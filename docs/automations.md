@@ -1,7 +1,7 @@
 # Automations
 
 The manifest declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, so a
-host automation can poll each with its read method and keep the page cursor. The plugin itself schedules nothing. The
+host automation can poll each with its read method and keep the page cursor. The plugin itself runs no recurring job. The
 table below is generated from the manifest.
 
 <!-- generated:automations -->
@@ -35,9 +35,11 @@ later message of that chat, and a drained cursor keeps a 60 second floor behind 
 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
 is not restarted after a session ends, which belongs with sign-in.
 
-The plugin declares twenty-seven methods: eleven reads, the eight plans `plan_send`, `plan_reply`, `plan_edit`,
-`plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note` and `plan_react`, and the eight commits `commit_send`,
-`commit_reply`, `commit_edit`, `commit_delete`, `commit_mark_read`, `commit_draft`, `commit_note` and `commit_react`,
-which are class `send`, `delete` or `write` with `effect: "ask"`. It also declares eight actions, send, reply, edit,
-delete, mark read, draft, note and react, and the `changed` bus event. It does not declare sign-in, files or a
-scheduler.
+The plugin declares thirty-seven methods: thirteen reads, the twelve plans `plan_send`, `plan_reply`, `plan_edit`,
+`plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note`, `plan_react`, `plan_schedule`, `plan_schedule_cancel`,
+`plan_poll` and `plan_invite`, and the twelve commits `commit_send`, `commit_reply`, `commit_edit`, `commit_delete`,
+`commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule`, `commit_schedule_cancel`,
+`commit_poll` and `commit_invite`, which are class `send`, `delete` or `write` with `effect: "ask"`. It also declares
+twelve actions, send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create
+a poll and invite a person to a group, and the `changed` bus event. It never votes in a poll and never creates, joins
+or leaves a group, and it does not declare sign-in or files.

@@ -61,6 +61,12 @@ test("every port method refuses with NEEDS_SIGN_IN in the contract form", async 
     ["markRead", () => telegram.markRead("work", { chat: "1", maxId: 1 })],
     ["saveDraft", () => telegram.saveDraft("work", { chat: "1", text: "Hello" })],
     ["react", () => telegram.react("work", { chat: "1", id: 1, emoji: "👍" })],
+    ["schedule", () => telegram.schedule("work", { chat: "1", text: "Hello", sendAt: 1_800_000_000 })],
+    ["scheduled", () => telegram.scheduled("work", { chat: "1" })],
+    ["cancelScheduled", () => telegram.cancelScheduled("work", { chat: "1", id: 1 })],
+    ["createPoll", () => telegram.createPoll("work", { chat: "1", question: "Which day?", options: ["A", "B"], multiple: false, anonymous: true })],
+    ["poll", () => telegram.poll("work", { chat: "1", id: 1 })],
+    ["invite", () => telegram.invite("work", { chat: "1", user: "2" })],
   ]
   for (const [name, call] of calls) {
     try {

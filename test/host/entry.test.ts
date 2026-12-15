@@ -248,6 +248,12 @@ test("each new read resolves an unknown alias and a missing alias through the re
       plan_draft: { chat: "2000101", text: "Hello" },
       plan_note: { text: "Hello" },
       plan_react: { chat: "2000101", message: 10, emoji: "👍" },
+      plan_schedule: { to: "2000101", text: "Hello", at: "2027-01-05T09:00:00Z" },
+      scheduled_list: { chat: "2000101" },
+      plan_schedule_cancel: { chat: "2000101", scheduled: 1 },
+      plan_poll: { to: "2000101", question: "Which day works?", options: ["Tuesday", "Thursday"] },
+      poll_read: { chat: "2000101", message: 2 },
+      plan_invite: { chat: "-4000303", user: "2000101" },
     }
     for (const [method, input] of Object.entries(inputs)) {
       await assert.rejects(
@@ -287,7 +293,7 @@ test("each new read resolves an unknown alias and a missing alias through the re
   }
 })
 
-test("the plans and commits for send, reply, edit, delete, mark_read, draft, note and react are registered through the real setup", async () => {
+test("the plans and commits for send, reply, edit, delete, mark_read, draft, note, react, schedule, schedule_cancel, poll and invite are registered through the real setup", async () => {
   const host = doors()
   const dispose = await setup(host.ctx)
   try {
@@ -300,6 +306,10 @@ test("the plans and commits for send, reply, edit, delete, mark_read, draft, not
       "commit_draft",
       "commit_note",
       "commit_react",
+      "commit_schedule",
+      "commit_schedule_cancel",
+      "commit_poll",
+      "commit_invite",
     ] as const) {
       await assert.rejects(
         () => host.call("ses_test", method, { planId: "plan_nobody_made" }),

@@ -20,12 +20,18 @@ import { commitDraftHandler, planDraftHandler } from "./draft.ts"
 import { commitEditHandler, planEditHandler } from "./edit.ts"
 import { eventsListHandler } from "./events-list.ts"
 import { foldersListHandler } from "./folders-list.ts"
+import { commitInviteHandler, planInviteHandler } from "./invite.ts"
 import { commitMarkReadHandler, planMarkReadHandler } from "./mark-read.ts"
 import { mentionsListHandler } from "./mentions-list.ts"
 import { commitNoteHandler, planNoteHandler } from "./note.ts"
+import { commitPollHandler, planPollHandler } from "./poll.ts"
+import { pollReadHandler } from "./poll-read.ts"
 import { probeHandler } from "./probe.ts"
 import { commitReactHandler, planReactHandler } from "./react.ts"
 import { commitReplyHandler, planReplyHandler } from "./reply.ts"
+import { commitScheduleCancelHandler, planScheduleCancelHandler } from "./schedule-cancel.ts"
+import { commitScheduleHandler, planScheduleHandler } from "./schedule.ts"
+import { scheduledListHandler } from "./scheduled-list.ts"
 import { searchHandler } from "./search.ts"
 import { commitSendHandler, planSendHandler } from "./send.ts"
 import { statusHandler } from "./status.ts"
@@ -83,5 +89,15 @@ export function handlersFor(runtime: HandlerRuntime, nudges?: Nudges): HandlerTa
     commit_note: commitNoteHandler(guarded),
     plan_react: planReactHandler(guarded),
     commit_react: commitReactHandler(guarded),
+    plan_schedule: planScheduleHandler(guarded),
+    commit_schedule: commitScheduleHandler(guarded),
+    scheduled_list: scheduledListHandler(guarded),
+    plan_schedule_cancel: planScheduleCancelHandler(guarded),
+    commit_schedule_cancel: commitScheduleCancelHandler(guarded),
+    plan_poll: planPollHandler(guarded),
+    commit_poll: commitPollHandler(guarded),
+    poll_read: pollReadHandler(guarded),
+    plan_invite: planInviteHandler(guarded),
+    commit_invite: commitInviteHandler(guarded),
   }
 }

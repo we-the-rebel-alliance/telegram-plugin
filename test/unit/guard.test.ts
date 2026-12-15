@@ -2,9 +2,10 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { SERVICE_CHAT_ID, withLoginCodeGuard } from "../../src/provider/guard.ts"
-import type { TelegramMessage, TelegramPort } from "../../src/provider/port.ts"
+import type { TelegramMessage, TelegramPort, TelegramScheduled } from "../../src/provider/port.ts"
 import { noChat } from "../../src/provider/telegram.ts"
 import { fakeTelegram, PERSONAL, PERSONAL_USER, SERVICE_TEXT, SHARED_WORD } from "../support/fake.ts"
+import { run, runtimeFor } from "../support/handlers.ts"
 
 const ALIAS = "personal"
 
@@ -277,7 +278,7 @@ test("the guard refuses a non-canonical chat id on send without calling the inne
   }
 })
 
-test("the guard refuses a non-canonical chat id on edit, remove, markRead, saveDraft and react without calling the inner port", async () => {
+test("the guard refuses a non-canonical chat id on edit, remove, markRead, saveDraft, react, schedule, scheduled, cancelScheduled, createPoll and invite without calling the inner port", async () => {
   for (const chat of ["0777000", "0", "-0", "-0777000", "+2000101", " 2000101", "2000101 ", "2000101\n"]) {
     for (const [name, action] of [
       ["edit", (port: TelegramPort) => port.edit(ALIAS, { chat, id: 1, text: "Hello" })],
@@ -285,6 +286,11 @@ test("the guard refuses a non-canonical chat id on edit, remove, markRead, saveD
       ["markRead", (port: TelegramPort) => port.markRead(ALIAS, { chat, maxId: 1 })],
       ["saveDraft", (port: TelegramPort) => port.saveDraft(ALIAS, { chat, text: "Hello" })],
       ["react", (port: TelegramPort) => port.react(ALIAS, { chat, id: 1, emoji: "👍" })],
+      ["schedule", (port: TelegramPort) => port.schedule(ALIAS, { chat, text: "Hello", sendAt: 1_800_000_000 })],
+      ["scheduled", (port: TelegramPort) => port.scheduled(ALIAS, { chat })],
+      ["cancelScheduled", (port: TelegramPort) => port.cancelScheduled(ALIAS, { chat, id: 1 })],
+      ["createPoll", (port: TelegramPort) => port.createPoll(ALIAS, { chat, question: "Which day?", options: ["A", "B"], multiple: false, anonymous: true })],
+      ["invite", (port: TelegramPort) => port.invite(ALIAS, { chat, user: "2000101" })],
     ] as const) {
       const inner = fakeTelegram()
       const guarded = withLoginCodeGuard(inner)
@@ -296,6 +302,23 @@ test("the guard refuses a non-canonical chat id on edit, remove, markRead, saveD
       assert.deepEqual(inner.calls, [], `${name} ${JSON.stringify(chat)} must not reach the inner port`)
     }
   }
+})
+
+test("the guard refuses the service user and a non-canonical user id on invite without calling the inner port", async () => {
+  for (const user of [SERVICE_CHAT_ID, "0777000", "0", "-2000101", "+2000101", " 2000101", "2000101 ", "2000101\n"]) {
+    const inner = fakeTelegram()
+    const guarded = withLoginCodeGuard(inner)
+    const error = await refusalOf(() => guarded.invite(ALIAS, { chat: "-4000303", user }))
+    const expected = noChat(user)
+    assert.equal(error.code, "INPUT_INVALID", JSON.stringify(user))
+    assert.equal(error.what, expected.what, JSON.stringify(user))
+    assert.equal(error.next, expected.next, JSON.stringify(user))
+    assert.deepEqual(inner.calls, [], `invite ${JSON.stringify(user)} must not reach the inner port`)
+  }
+  const inner = fakeTelegram()
+  const guarded = withLoginCodeGuard(inner)
+  await guarded.poll(ALIAS, { chat: "2000101", id: 1 })
+  assert.ok(inner.calls.some((call) => call.method === "poll"), "a canonical poll read reaches the inner port")
 })
 
 test("the guard refuses the service chat id exactly as it refuses an unknown chat, without calling the inner port", async () => {
@@ -311,6 +334,12 @@ test("the guard refuses the service chat id exactly as it refuses an unknown cha
     ["markRead", (port) => port.markRead(ALIAS, { chat: SERVICE_CHAT_ID, maxId: 1 })],
     ["saveDraft", (port) => port.saveDraft(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello" })],
     ["react", (port) => port.react(ALIAS, { chat: SERVICE_CHAT_ID, id: 1, emoji: "👍" })],
+    ["schedule", (port) => port.schedule(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello", sendAt: 1_800_000_000 })],
+    ["scheduled", (port) => port.scheduled(ALIAS, { chat: SERVICE_CHAT_ID })],
+    ["cancelScheduled", (port) => port.cancelScheduled(ALIAS, { chat: SERVICE_CHAT_ID, id: 1 })],
+    ["createPoll", (port) => port.createPoll(ALIAS, { chat: SERVICE_CHAT_ID, question: "Which day?", options: ["A", "B"], multiple: false, anonymous: true })],
+    ["poll", (port) => port.poll(ALIAS, { chat: SERVICE_CHAT_ID, id: serviceMessage().id })],
+    ["invite", (port) => port.invite(ALIAS, { chat: SERVICE_CHAT_ID, user: "2000101" })],
   ]
   const expected = noChat(SERVICE_CHAT_ID)
   for (const [name, action] of actions) {
@@ -367,6 +396,47 @@ test("the guard drops every service message from cross-chat search and mentions"
   )
   assert.equal(JSON.stringify(searchMessages).includes(SERVICE_TEXT), false)
   assert.equal(JSON.stringify(mentionMessages).includes(SERVICE_TEXT), false)
+})
+
+test("the guard drops a schedule queue entry for the service chat or from the service user", async () => {
+  const clean: TelegramScheduled = {
+    chatId: "2000101",
+    id: 1,
+    sendAt: 1_800_000_200,
+    out: true,
+    from: { id: "2000101", name: "Kai Example" },
+    text: "Clean entry.",
+    files: [],
+  }
+  const serviceChatEntry: TelegramScheduled = {
+    ...clean,
+    chatId: SERVICE_CHAT_ID,
+    id: 2,
+    text: "Service chat entry.",
+  }
+  const serviceSenderEntry: TelegramScheduled = {
+    ...clean,
+    id: 3,
+    from: { id: SERVICE_CHAT_ID, name: "Service Notices" },
+    text: "Service sender entry.",
+  }
+  const base = fakeTelegram()
+  const port: TelegramPort = {
+    ...base,
+    async scheduled() {
+      return [clean, serviceChatEntry, serviceSenderEntry]
+    },
+  }
+  const guarded = withLoginCodeGuard(port)
+  assert.deepEqual(await guarded.scheduled(ALIAS, { chat: "2000101" }), [clean])
+
+  const runtime = runtimeFor(undefined, { provider: guarded })
+  const answer = (await run(runtime, "scheduled_list", { chat: "2000101" }, "personal")) as Record<string, unknown>
+  assert.deepEqual(
+    (answer["scheduled"] as ReadonlyArray<Record<string, unknown>>).map((entry) => entry["id"]),
+    [1],
+  )
+  assert.equal(JSON.stringify(answer).includes("Service"), false)
 })
 
 test("the guard drops a service-attributed message even in another chat", async () => {

@@ -8,12 +8,17 @@ import { DELETE_INPUT, DELETE_OUTPUT } from "../../src/handlers/delete.ts"
 import { DRAFT_INPUT, DRAFT_OUTPUT } from "../../src/handlers/draft.ts"
 import { EDIT_INPUT, EDIT_OUTPUT } from "../../src/handlers/edit.ts"
 import { handlersFor } from "../../src/handlers/index.ts"
+import { INVITE_INPUT, INVITE_OUTPUT } from "../../src/handlers/invite.ts"
 import { MARK_READ_INPUT, MARK_READ_OUTPUT } from "../../src/handlers/mark-read.ts"
 import { NOTE_INPUT, NOTE_OUTPUT } from "../../src/handlers/note.ts"
+import { POLL_INPUT, POLL_OUTPUT } from "../../src/handlers/poll.ts"
 import { REACT_INPUT, REACT_OUTPUT } from "../../src/handlers/react.ts"
 import { REPLY_INPUT, REPLY_OUTPUT } from "../../src/handlers/reply.ts"
+import { SCHEDULE_CANCEL_INPUT, SCHEDULE_CANCEL_OUTPUT } from "../../src/handlers/schedule-cancel.ts"
+import { SCHEDULE_INPUT, SCHEDULE_OUTPUT } from "../../src/handlers/schedule.ts"
 import { SEND_INPUT, SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName, version } from "../../src/manifest.ts"
+import { fakeTelegram } from "../support/fake.ts"
 import { runtimeFor } from "../support/handlers.ts"
 
 test("the package is named for its repository, and the manifest keeps the plugin id", () => {
@@ -61,7 +66,7 @@ test("accounts are held through one OpenCode integration per alias", () => {
   assert.equal(profile.properties?.["attribution"]?.["default"], true)
 })
 
-test("the manifest declares the eleven read methods and the eight plans and commits with their operations", () => {
+test("the manifest declares the thirteen read methods and the twelve plans and commits with their operations", () => {
   assert.deepEqual(Object.keys(manifest.methods).sort(), [
     "accounts_list",
     "chat_read",
@@ -69,10 +74,14 @@ test("the manifest declares the eleven read methods and the eight plans and comm
     "commit_delete",
     "commit_draft",
     "commit_edit",
+    "commit_invite",
     "commit_mark_read",
     "commit_note",
+    "commit_poll",
     "commit_react",
     "commit_reply",
+    "commit_schedule",
+    "commit_schedule_cancel",
     "commit_send",
     "direct_list",
     "events_list",
@@ -81,12 +90,18 @@ test("the manifest declares the eleven read methods and the eight plans and comm
     "plan_delete",
     "plan_draft",
     "plan_edit",
+    "plan_invite",
     "plan_mark_read",
     "plan_note",
+    "plan_poll",
     "plan_react",
     "plan_reply",
+    "plan_schedule",
+    "plan_schedule_cancel",
     "plan_send",
+    "poll_read",
     "probe",
+    "scheduled_list",
     "search",
     "status",
     "thread_read",
@@ -111,6 +126,12 @@ test("the manifest declares the eleven read methods and the eight plans and comm
     plan_draft: { accounts: "optional", operations: ["account.read", "chats.list"] },
     plan_note: { accounts: "optional", operations: ["account.read"] },
     plan_react: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    plan_schedule: { accounts: "optional", operations: ["account.read", "chats.list"] },
+    plan_schedule_cancel: { accounts: "optional", operations: ["account.read", "chats.list", "scheduled.read"] },
+    scheduled_list: { accounts: "optional", operations: ["account.read", "chats.list", "scheduled.read"] },
+    plan_poll: { accounts: "optional", operations: ["account.read", "chats.list"] },
+    plan_invite: { accounts: "optional", operations: ["account.read", "chats.list"] },
+    poll_read: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read", "polls.read"] },
   } as const
   for (const [name, entry] of Object.entries(expected)) {
     assert.equal(manifest.methods[name]?.class, "read", name)
@@ -125,6 +146,10 @@ test("the manifest declares the eleven read methods and the eight plans and comm
   assert.equal(manifest.methods.plan_draft?.plans, true)
   assert.equal(manifest.methods.plan_note?.plans, true)
   assert.equal(manifest.methods.plan_react?.plans, true)
+  assert.equal(manifest.methods.plan_schedule?.plans, true)
+  assert.equal(manifest.methods.plan_schedule_cancel?.plans, true)
+  assert.equal(manifest.methods.plan_poll?.plans, true)
+  assert.equal(manifest.methods.plan_invite?.plans, true)
   for (const [method, plan] of [["commit_send", "plan_send"], ["commit_reply", "plan_reply"]] as const) {
     assert.equal(manifest.methods[method]?.class, "send", method)
     assert.equal(manifest.methods[method]?.accounts, "optional", method)
@@ -137,6 +162,16 @@ test("the manifest declares the eleven read methods and the eight plans and comm
   assert.equal(manifest.methods.commit_edit?.commits, "plan_edit")
   assert.equal(manifest.methods.commit_edit?.effect, "ask")
   assert.deepEqual(manifest.methods.commit_edit?.operations, ["account.read", "messages.read", "messages.edit"])
+  assert.equal(manifest.methods.commit_schedule?.class, "send")
+  assert.equal(manifest.methods.commit_schedule?.accounts, "optional")
+  assert.equal(manifest.methods.commit_schedule?.commits, "plan_schedule")
+  assert.equal(manifest.methods.commit_schedule?.effect, "ask")
+  assert.deepEqual(manifest.methods.commit_schedule?.operations, ["account.read", "messages.schedule"])
+  assert.equal(manifest.methods.commit_poll?.class, "send")
+  assert.equal(manifest.methods.commit_poll?.accounts, "optional")
+  assert.equal(manifest.methods.commit_poll?.commits, "plan_poll")
+  assert.equal(manifest.methods.commit_poll?.effect, "ask")
+  assert.deepEqual(manifest.methods.commit_poll?.operations, ["account.read", "polls.create"])
   assert.equal(manifest.methods.commit_delete?.class, "delete")
   assert.equal(manifest.methods.commit_delete?.accounts, "optional")
   assert.equal(manifest.methods.commit_delete?.commits, "plan_delete")
@@ -147,6 +182,8 @@ test("the manifest declares the eleven read methods and the eight plans and comm
     ["commit_draft", "plan_draft", ["account.read", "drafts.save"]],
     ["commit_note", "plan_note", ["account.read", "messages.send"]],
     ["commit_react", "plan_react", ["account.read", "messages.react"]],
+    ["commit_schedule_cancel", "plan_schedule_cancel", ["account.read", "scheduled.read", "scheduled.cancel"]],
+    ["commit_invite", "plan_invite", ["account.read", "chats.list", "members.invite"]],
   ] as const) {
     assert.equal(manifest.methods[method]?.class, "write", method)
     assert.equal(manifest.methods[method]?.accounts, "optional", method)
@@ -174,6 +211,12 @@ test("the manifest declares the eleven read methods and the eight plans and comm
     "plan_draft",
     "plan_note",
     "plan_react",
+    "plan_schedule",
+    "plan_schedule_cancel",
+    "scheduled_list",
+    "plan_poll",
+    "poll_read",
+    "plan_invite",
   ] as const) {
     assert.equal(manifest.methods[name]?.effect, undefined, name)
   }
@@ -192,6 +235,10 @@ test("the manifest declares the eleven read methods and the eight plans and comm
       "telegram.draft",
       "telegram.note",
       "telegram.react",
+      "telegram.schedule",
+      "telegram.schedule-cancel",
+      "telegram.poll",
+      "telegram.invite",
     ],
   )
   const send = manifest.actions[0]
@@ -202,6 +249,10 @@ test("the manifest declares the eleven read methods and the eight plans and comm
   const draft = manifest.actions[5]
   const note = manifest.actions[6]
   const react = manifest.actions[7]
+  const schedule = manifest.actions[8]
+  const scheduleCancel = manifest.actions[9]
+  const poll = manifest.actions[10]
+  const invite = manifest.actions[11]
   assert.ok(
     send !== undefined &&
       reply !== undefined &&
@@ -210,7 +261,11 @@ test("the manifest declares the eleven read methods and the eight plans and comm
       markRead !== undefined &&
       draft !== undefined &&
       note !== undefined &&
-      react !== undefined,
+      react !== undefined &&
+      schedule !== undefined &&
+      scheduleCancel !== undefined &&
+      poll !== undefined &&
+      invite !== undefined,
   )
   assert.deepEqual(send.input, SEND_INPUT, "the send action's input is the preview's own schema")
   assert.deepEqual(send.output, SEND_OUTPUT, "the send action's output is the commit's own schema")
@@ -268,7 +323,77 @@ test("the manifest declares the eleven read methods and the eight plans and comm
   assert.equal(react.effect, "local")
   assert.equal(react.preview, "plan_react")
   assert.equal(react.commit, "commit_react")
+  assert.deepEqual(schedule.input, SCHEDULE_INPUT, "the schedule action's input is the preview's own schema")
+  assert.deepEqual(schedule.output, SCHEDULE_OUTPUT, "the schedule action's output is the commit's own schema")
+  assert.equal(schedule.title, "Schedule a message")
+  assert.equal(schedule.reversible, true)
+  assert.equal(schedule.effect, "notify")
+  assert.equal(schedule.preview, "plan_schedule")
+  assert.equal(schedule.commit, "commit_schedule")
+  assert.deepEqual(scheduleCancel.input, SCHEDULE_CANCEL_INPUT, "the schedule cancel action's input is the preview's own schema")
+  assert.deepEqual(scheduleCancel.output, SCHEDULE_CANCEL_OUTPUT, "the schedule cancel action's output is the commit's own schema")
+  assert.equal(scheduleCancel.title, "Cancel a scheduled message")
+  assert.equal(scheduleCancel.reversible, false)
+  assert.equal(scheduleCancel.effect, "local")
+  assert.equal(scheduleCancel.preview, "plan_schedule_cancel")
+  assert.equal(scheduleCancel.commit, "commit_schedule_cancel")
+  assert.deepEqual(poll.input, POLL_INPUT, "the poll action's input is the preview's own schema")
+  assert.deepEqual(poll.output, POLL_OUTPUT, "the poll action's output is the commit's own schema")
+  assert.equal(poll.title, "Create a poll")
+  assert.equal(poll.reversible, false)
+  assert.equal(poll.effect, "notify")
+  assert.equal(poll.preview, "plan_poll")
+  assert.equal(poll.commit, "commit_poll")
+  assert.deepEqual(invite.input, INVITE_INPUT, "the invite action's input is the preview's own schema")
+  assert.deepEqual(invite.output, INVITE_OUTPUT, "the invite action's output is the commit's own schema")
+  assert.equal(invite.title, "Invite a person to a group")
+  assert.equal(invite.reversible, false)
+  assert.equal(invite.effect, "notify")
+  assert.equal(invite.preview, "plan_invite")
+  assert.equal(invite.commit, "commit_invite")
   assert.deepEqual(manifest.events, { changed: {} })
+})
+
+test("no method votes, joins, leaves or creates a group, and the port members are pinned", () => {
+  const fake = fakeTelegram()
+  const portKeys = Object.keys(fake).sort()
+  assert.deepEqual(portKeys, [
+    "arrive",
+    "calls",
+    "cancelScheduled",
+    "chat",
+    "chats",
+    "createPoll",
+    "edit",
+    "folderChats",
+    "folders",
+    "history",
+    "invite",
+    "markRead",
+    "mentions",
+    "message",
+    "newer",
+    "poll",
+    "react",
+    "remove",
+    "saveDraft",
+    "schedule",
+    "scheduled",
+    "search",
+    "send",
+    "setFolderChats",
+    "thread",
+    "user",
+    "watch",
+  ])
+  const groupCreation = /create_group|createGroup|createChat|create_chat/i
+  for (const name of [...Object.keys(manifest.methods), ...Object.keys(handlersFor(runtimeFor())), ...portKeys]) {
+    const lower = name.toLowerCase()
+    assert.equal(lower.includes("vote"), false, name)
+    assert.equal(lower.includes("join"), false, name)
+    assert.equal(lower.includes("leave"), false, name)
+    assert.equal(groupCreation.test(name), false, name)
+  }
 })
 
 test("the manifest and the handler table declare the same methods", () => {

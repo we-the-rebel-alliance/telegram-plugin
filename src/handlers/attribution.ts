@@ -28,3 +28,15 @@ export function editedText(words: string, accounts: readonly AccountProfile[], a
   const stripped = words.replace(TRAILING, "")
   return stripped.endsWith(AGENT_LINE) ? stripped : postedText(words, accounts, alias)
 }
+
+/**
+ * The question Telegram shows for the clean question `words`: one space, then the agent line, unless the account turned
+ * the line off. A poll's question stays on one line, so the separator is a space, not line breaks. The line is already
+ * present only when the clean question ends with one ordinary space followed by the line. When attribution is off it
+ * answers the clean question.
+ */
+export function pollQuestion(words: string, accounts: readonly AccountProfile[], alias: string): string {
+  const profile = accounts.find((entry) => entry.alias === alias)?.profile
+  if (profile?.["attribution"] === false) return words
+  return words.endsWith(` ${AGENT_LINE}`) ? words : `${words} ${AGENT_LINE}`
+}
