@@ -5,8 +5,9 @@
  * Folder membership is resolved on every call and never stored, so a chat that moves in is answered from the cursor's
  * position on and a chat that moves out is left out. The cursor is a position in the total order of date, numeric chat
  * id and message id. Messages dated in the current second or later are held back for a later call, and a drained read
- * moves the window start to the clock so old activity stops counting as a candidate. Each chat is read for `limit + 1`
- * messages, and a page consumes at most `limit` messages, counting refused ones, so a full chat is not overtaken.
+ * moves the window start to a floor 60 seconds behind the clock so late-visible messages are kept while old activity
+ * stops counting as a candidate. Each chat is read for `limit + 1` messages, and a page consumes at most `limit`
+ * messages, counting refused ones, so a full chat is not overtaken.
  */
 import {
   SourceError,
@@ -33,7 +34,6 @@ import {
   messageEvent,
   pageExtras,
   parsePosition,
-  positionOf,
   positionState,
   type Position,
 } from "./events.ts"
@@ -42,6 +42,8 @@ import { resolveScopeChats, type ParsedScope } from "./scope.ts"
 import { ownerOf } from "./shared.ts"
 
 const MAX_CANDIDATES = 100
+/** Seconds of late-visible messages a drained cursor keeps in its window, tolerating delivery lag or a fast local clock. */
+const LATE_MESSAGE_GRACE_SECONDS = 60
 
 /** `events_list` with a folder in its scope: read the chats the folders show at this call. */
 export async function folderEventsList(
@@ -81,9 +83,10 @@ export async function folderEventsList(
     })
   }
 
-  const listed: Array<{ readonly message: TelegramMessage; readonly event: SourceEvent }> = []
+  const listed: Array<{ readonly message: TelegramMessage; readonly event: SourceEvent; readonly at: number }> = []
   let anyFull = false
   for (const chat of candidates) {
+    const ownChat = position.c !== undefined && position.i !== undefined && chat.id === position.c
     let query: { readonly since: number } | { readonly afterId: number }
     if (position.c === undefined || position.i === undefined) {
       query = { since: position.t }
@@ -98,15 +101,39 @@ export async function folderEventsList(
       { chat: chat.id, limit: request.limit + 1, ...query },
       call.signal,
     )
-    const eligible = found.filter(
-      (message) => message.date < currentSecond && isAfterPosition(message, position),
-    )
+    const eligible: Array<{ readonly message: TelegramMessage; readonly at: number }> = []
+    if (ownChat && position.i !== undefined) {
+      const ordered = [...found].sort((left, right) => left.id - right.id)
+      let floor = position.t
+      for (const message of ordered) {
+        if (message.date >= currentSecond) continue
+        if (message.id <= position.i) continue
+        const at = Math.max(message.date, floor)
+        eligible.push({ message, at })
+        floor = at
+      }
+    } else {
+      for (const message of found) {
+        if (message.date >= currentSecond) continue
+        if (!isAfterPosition(message, position)) continue
+        eligible.push({ message, at: message.date })
+      }
+    }
     if (found.length > request.limit && eligible.length > 0) anyFull = true
-    for (const message of eligible) {
-      listed.push({ message, event: messageEvent(CHATS_SOURCE, call.account, message) })
+    for (const item of eligible) {
+      listed.push({
+        message: item.message,
+        event: messageEvent(CHATS_SOURCE, call.account, item.message),
+        at: item.at,
+      })
     }
   }
-  listed.sort((left, right) => compareMessages(left.message, right.message))
+  listed.sort((left, right) =>
+    compareMessages(
+      { date: left.at, chatId: left.message.chatId, id: left.message.id },
+      { date: right.at, chatId: right.message.chatId, id: right.message.id },
+    ),
+  )
 
   const screened = screenEvents(listed.map((item) => item.event))
   const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]))
@@ -114,24 +141,30 @@ export async function folderEventsList(
   const events: SourceEvent[] = []
   const refused: RefusedEvent[] = []
   let consumed = 0
-  let lastConsumed: TelegramMessage | undefined
+  let lastConsumed: { readonly message: TelegramMessage; readonly at: number } | undefined
   for (const item of listed) {
     if (fits > 0 && events.length === fits) break
     if (consumed >= request.limit) break
     const drop = refusedById.get(item.event.external_id)
     if (drop === undefined) events.push(item.event)
     else refused.push(drop)
-    lastConsumed = item.message
+    lastConsumed = { message: item.message, at: item.at }
     consumed += 1
   }
 
   const leftOver = consumed < listed.length
   const more = leftOver || anyFull
+  const consumedPosition: Position | undefined =
+    lastConsumed === undefined
+      ? undefined
+      : { t: lastConsumed.at, c: lastConsumed.message.chatId, i: lastConsumed.message.id }
   let nextPosition: Position
   if (more) {
-    nextPosition = lastConsumed === undefined ? position : positionOf(lastConsumed)
+    nextPosition = consumedPosition ?? position
   } else {
-    nextPosition = { t: Math.max(position.t, currentSecond) }
+    const base = consumedPosition ?? position
+    const floor = currentSecond - LATE_MESSAGE_GRACE_SECONDS
+    nextPosition = base.t < floor ? { t: floor } : base
   }
   const cursor = encodeCursor(binding, positionState(nextPosition), "events_list")
   const extras = pageExtras(packageName, now, scope, refused)

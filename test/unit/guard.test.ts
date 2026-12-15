@@ -102,6 +102,58 @@ test("the guard drops the service chat from a folder's chats and passes an unkno
   assert.ok(inner.calls.some((call) => call.method === "folderChats" && call.alias === ALIAS))
 })
 
+test("the guard reads on when a full newer page drops service messages", async () => {
+  const clean = PERSONAL.messages["2000101"]?.[0]
+  assert.ok(clean !== undefined)
+  const kai = { id: "2000101", name: "Kai Example" }
+  const service = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const make = (count: number): TelegramMessage[] =>
+    Array.from({ length: count }, (_, index) => ({
+      ...clean,
+      chatId: "2000101",
+      id: index + 1,
+      from: index === 1 ? service : kai,
+    }))
+  {
+    const messages = make(4)
+    const calls: Array<{ readonly limit: number; readonly afterId?: number }> = []
+    const base = fakeTelegram()
+    const port: TelegramPort = {
+      ...base,
+      async newer(_alias, input) {
+        calls.push({ limit: input.limit, ...(input.afterId === undefined ? {} : { afterId: input.afterId }) })
+        return messages.filter((entry) => input.afterId === undefined || entry.id > input.afterId).slice(0, input.limit)
+      },
+    }
+    const guarded = withLoginCodeGuard(port)
+    const result = await guarded.newer(ALIAS, { chat: "2000101", limit: 2 })
+    assert.deepEqual(
+      result.map((entry) => entry.id),
+      [1, 3],
+    )
+    assert.deepEqual(calls, [{ limit: 2 }, { limit: 1, afterId: 2 }])
+  }
+  {
+    const messages = make(2)
+    const calls: Array<{ readonly limit: number; readonly afterId?: number }> = []
+    const base = fakeTelegram()
+    const port: TelegramPort = {
+      ...base,
+      async newer(_alias, input) {
+        calls.push({ limit: input.limit, ...(input.afterId === undefined ? {} : { afterId: input.afterId }) })
+        return messages.filter((entry) => input.afterId === undefined || entry.id > input.afterId).slice(0, input.limit)
+      },
+    }
+    const guarded = withLoginCodeGuard(port)
+    const result = await guarded.newer(ALIAS, { chat: "2000101", limit: 3 })
+    assert.deepEqual(
+      result.map((entry) => entry.id),
+      [1],
+    )
+    assert.deepEqual(calls, [{ limit: 3 }])
+  }
+})
+
 test("the guard drops service chat and service sender notes before the listener", async () => {
   const inner = fakeTelegram()
   const guarded = withLoginCodeGuard(inner)

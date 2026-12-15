@@ -22835,8 +22835,29 @@ function withLoginCodeGuard(port) {
     },
     async newer(alias, input, signal) {
       if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
-      const messages = await port.newer(alias, input, signal);
-      return messages.filter(visibleMessage);
+      if (input.limit <= 0) return [];
+      const visible = [];
+      let afterId = input.afterId;
+      let remaining = input.limit;
+      for (; ; ) {
+        const messages = await port.newer(
+          alias,
+          {
+            chat: input.chat,
+            limit: remaining,
+            ...afterId === void 0 ? input.since === void 0 ? {} : { since: input.since } : { afterId }
+          },
+          signal
+        );
+        visible.push(...messages.filter(visibleMessage));
+        if (visible.length >= input.limit) return visible.slice(0, input.limit);
+        if (messages.length < remaining) return visible;
+        const last = messages[messages.length - 1];
+        if (last === void 0) return visible;
+        afterId = last.id;
+        remaining = input.limit - visible.length;
+        if (remaining <= 0) return visible.slice(0, input.limit);
+      }
     },
     async message(alias, input, signal) {
       if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
@@ -23782,7 +23803,7 @@ function directListHandler(runtime) {
 // src/handlers/scope.ts
 var MAX_SCOPE_IDS = 16;
 var CHAT_ID = /^-?\d+$/;
-var FOLDER_ID = /^\d{1,10}$/;
+var FOLDER_ID = /^(0|[1-9]\d{0,9})$/;
 function isPlainObject4(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -23898,6 +23919,7 @@ async function resolveScopeChats(provider, alias, parsed, options) {
 
 // src/handlers/folder-feed.ts
 var MAX_CANDIDATES2 = 100;
+var LATE_MESSAGE_GRACE_SECONDS = 60;
 async function folderEventsList(runtime, call, request, parsed) {
   const scope2 = request.scope;
   const binding = {
@@ -23928,6 +23950,7 @@ async function folderEventsList(runtime, call, request, parsed) {
   const listed = [];
   let anyFull = false;
   for (const chat of candidates) {
+    const ownChat = position.c !== void 0 && position.i !== void 0 && chat.id === position.c;
     let query;
     if (position.c === void 0 || position.i === void 0) {
       query = { since: position.t };
@@ -23942,15 +23965,39 @@ async function folderEventsList(runtime, call, request, parsed) {
       { chat: chat.id, limit: request.limit + 1, ...query },
       call.signal
     );
-    const eligible = found.filter(
-      (message2) => message2.date < currentSecond && isAfterPosition(message2, position)
-    );
+    const eligible = [];
+    if (ownChat && position.i !== void 0) {
+      const ordered = [...found].sort((left, right) => left.id - right.id);
+      let floor = position.t;
+      for (const message2 of ordered) {
+        if (message2.date >= currentSecond) continue;
+        if (message2.id <= position.i) continue;
+        const at = Math.max(message2.date, floor);
+        eligible.push({ message: message2, at });
+        floor = at;
+      }
+    } else {
+      for (const message2 of found) {
+        if (message2.date >= currentSecond) continue;
+        if (!isAfterPosition(message2, position)) continue;
+        eligible.push({ message: message2, at: message2.date });
+      }
+    }
     if (found.length > request.limit && eligible.length > 0) anyFull = true;
-    for (const message2 of eligible) {
-      listed.push({ message: message2, event: messageEvent(CHATS_SOURCE, call.account, message2) });
+    for (const item2 of eligible) {
+      listed.push({
+        message: item2.message,
+        event: messageEvent(CHATS_SOURCE, call.account, item2.message),
+        at: item2.at
+      });
     }
   }
-  listed.sort((left, right) => compareMessages(left.message, right.message));
+  listed.sort(
+    (left, right) => compareMessages(
+      { date: left.at, chatId: left.message.chatId, id: left.message.id },
+      { date: right.at, chatId: right.message.chatId, id: right.message.id }
+    )
+  );
   const screened = screenEvents(listed.map((item2) => item2.event));
   const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]));
   const fits = fitPage(screened.events, request.limit, 65536);
@@ -23964,16 +24011,19 @@ async function folderEventsList(runtime, call, request, parsed) {
     const drop = refusedById.get(item2.event.external_id);
     if (drop === void 0) events2.push(item2.event);
     else refused.push(drop);
-    lastConsumed = item2.message;
+    lastConsumed = { message: item2.message, at: item2.at };
     consumed += 1;
   }
   const leftOver = consumed < listed.length;
   const more = leftOver || anyFull;
+  const consumedPosition = lastConsumed === void 0 ? void 0 : { t: lastConsumed.at, c: lastConsumed.message.chatId, i: lastConsumed.message.id };
   let nextPosition;
   if (more) {
-    nextPosition = lastConsumed === void 0 ? position : positionOf(lastConsumed);
+    nextPosition = consumedPosition ?? position;
   } else {
-    nextPosition = { t: Math.max(position.t, currentSecond) };
+    const base = consumedPosition ?? position;
+    const floor = currentSecond - LATE_MESSAGE_GRACE_SECONDS;
+    nextPosition = base.t < floor ? { t: floor } : base;
   }
   const cursor = encodeCursor(binding, positionState(nextPosition), "events_list");
   const extras = pageExtras(packageName, now, scope2, refused);

@@ -1,9 +1,9 @@
 /**
  * The `chats` and `folders` scope keys that `events_list` and `thread_read` share.
  *
- * Each key takes a string or a list of 1 to 16 ids, each once: chats as signed decimal ids and folders as the decimal
- * ids `folders_list` answers. A scope with neither key names nothing. Folder membership is read from the port at each
- * call and is never stored or cached.
+ * Each key takes a string or a list of 1 to 16 ids, each once: chats as signed decimal ids and folders as the
+ * canonical decimal ids `folders_list` answers. A scope with neither key names nothing. Folder membership is read from
+ * the port at each call and is never stored or cached.
  */
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { TelegramChat, TelegramPort } from "../provider/port.ts"
@@ -15,7 +15,7 @@ import { refuseInput } from "./shared.ts"
 export const MAX_SCOPE_IDS = 16
 
 const CHAT_ID = /^-?\d+$/
-const FOLDER_ID = /^\d{1,10}$/
+const FOLDER_ID = /^(0|[1-9]\d{0,9})$/
 
 type ScopeKey = "chats" | "folders"
 

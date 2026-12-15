@@ -58,8 +58,33 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
       signal?: AbortSignal,
     ): Promise<readonly TelegramMessage[]> {
       if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat)
-      const messages = await port.newer(alias, input, signal)
-      return messages.filter(visibleMessage)
+      if (input.limit <= 0) return []
+      const visible: TelegramMessage[] = []
+      let afterId = input.afterId
+      let remaining = input.limit
+      for (;;) {
+        const messages = await port.newer(
+          alias,
+          {
+            chat: input.chat,
+            limit: remaining,
+            ...(afterId === undefined
+              ? input.since === undefined
+                ? {}
+                : { since: input.since }
+              : { afterId }),
+          },
+          signal,
+        )
+        visible.push(...messages.filter(visibleMessage))
+        if (visible.length >= input.limit) return visible.slice(0, input.limit)
+        if (messages.length < remaining) return visible
+        const last = messages[messages.length - 1]
+        if (last === undefined) return visible
+        afterId = last.id
+        remaining = input.limit - visible.length
+        if (remaining <= 0) return visible.slice(0, input.limit)
+      }
     },
     async message(alias: string, input: { readonly chat: string; readonly id: number }, signal?: AbortSignal): Promise<TelegramMessage | undefined> {
       if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat)

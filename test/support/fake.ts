@@ -560,7 +560,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
           if (input.afterId !== undefined) return entry.id > input.afterId
           return input.since === undefined || entry.date >= input.since
         })
-        .sort(byOldest)
+        .sort(input.afterId === undefined ? byOldest : (left, right) => left.id - right.id)
       return kept.slice(0, Math.max(0, input.limit))
     },
     async message(alias, input, signal) {
