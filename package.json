@@ -736,6 +736,7 @@
             "text": {
               "type": "string",
               "title": "Message text",
+              "maxLength": 4096,
               "description": "The message's new text, exactly as it will be stored."
             },
             "edited_at": {

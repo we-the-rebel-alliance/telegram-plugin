@@ -19,7 +19,7 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor, ownMessage } from "./own.ts"
 import { partyOf, resolveTarget } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, PARTY, refuseInput, STORED_TEXT_LIMIT, USER_ID } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.delete"
@@ -120,7 +120,7 @@ function planned(
     messageId < 1 ||
     messageId > MAX_MESSAGE_ID ||
     typeof text !== "string" ||
-    text.length > TEXT_LIMIT ||
+    text.length > STORED_TEXT_LIMIT ||
     typeof files !== "number" ||
     !Number.isInteger(files) ||
     files < 0 ||
@@ -150,7 +150,14 @@ export function planDeleteHandler(runtime: HandlerRuntime): MethodHandler {
       const port = runtime.provider
       const user = await port.user(call.account, call.signal)
       const chat = await resolveTarget(port, call.account, reference, call.signal)
-      const original = await ownMessage(port, call.account, user, { chat: chat.id, id: message }, "delete", call.signal)
+      const original = await ownMessage(port, call.account, user, { chat: chat.id, id: message }, call.signal)
+      if (original.text.length > STORED_TEXT_LIMIT) {
+        throw failure(
+          "INPUT_INVALID",
+          `the message ${message} has a text of ${original.text.length} characters, which is more than this plugin handles`,
+          "Ask the person to change it in Telegram.",
+        )
+      }
       const party = partyOf(chat)
       const changes = [
         cutText(
@@ -211,7 +218,6 @@ export function commitDeleteHandler(runtime: HandlerRuntime): MethodHandler {
         call.account,
         user,
         { chat: plan.chat_id, id: plan.message_id },
-        "delete",
         call.signal,
       )
       if (current.text !== plan.text || current.files.length !== plan.files) {

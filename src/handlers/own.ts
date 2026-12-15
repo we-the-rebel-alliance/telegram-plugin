@@ -22,7 +22,6 @@ export async function ownMessage(
   alias: string,
   user: TelegramUser,
   where: { readonly chat: string; readonly id: number },
-  _action: "edit" | "delete",
   signal?: AbortSignal,
 ): Promise<TelegramMessage> {
   const message = await port.message(alias, { chat: where.chat, id: where.id }, signal)

@@ -178,6 +178,8 @@ test("the edit action's manifest schemas are the handler's schemas", () => {
   assert.equal(input["message"]?.["maximum"], 2147483647)
   assert.equal(output["message_id"]?.["minimum"], 1)
   assert.equal(output["message_id"]?.["maximum"], 2147483647)
+  assert.equal(output["previous_text"]?.["maxLength"], undefined)
+  assert.equal(output["text"]?.["maxLength"], 4096)
 })
 
 test("plan_edit answers the whole preview for an own message in a private chat by id and @username, a group and a supergroup", async () => {
@@ -513,7 +515,7 @@ test("commit_edit refuses a plan that is not a plan_edit answer, including a pla
     ["an empty text", { ...planned, output: { ...output, text: "" } }],
     ["a blank text", { ...planned, output: { ...output, text: "   " } }],
     ["a too long text", { ...planned, output: { ...output, text: "x".repeat(4097) } }],
-    ["a too long previous_text", { ...planned, output: { ...output, previous_text: "x".repeat(4097) } }],
+    ["a previous_text over the sanity bound", { ...planned, output: { ...output, previous_text: "x".repeat(32769) } }],
     ["a missing previous_text", { ...planned, output: withoutKey(output, "previous_text") }],
     ["message_id zero", { ...planned, output: { ...output, message_id: 0 } }],
     ["message_id fraction", { ...planned, output: { ...output, message_id: 1.5 } }],
@@ -719,6 +721,38 @@ test("edit attribution is appended by default, not doubled, and off for one alia
   assert.equal(editedText("Hello", accounts, "work"), "Hello")
   assert.equal(editedText(already, accounts, "work"), already)
   assert.equal(editedText(already, accounts, "personal"), already)
+  assert.equal(editedText(`${already}\u200B`, accounts, "personal"), already)
+  assert.equal(editedText(`${already}\u200B \u200C\u200D\u2060\uFEFF`, accounts, "work"), already)
+  assert.equal(editedText(`${already} \t\n`, accounts, "personal"), already)
+
+  const trailing = await previewEdit(runtime, { chat: KAI, message: 20, text: `${already}\u200B` }, "personal")
+  assert.equal((trailing["output"] as Answer)["text"], already)
+})
+
+test("an own message of 6000 units in the chat can be planned and committed for edit with one edit call", async () => {
+  const oldText = "o".repeat(6000)
+  const data = withMessage(PERSONAL, KAI, ownMessageOf(KAI, 60, 1795170000, oldText))
+  const { fake, runtime } = runtimeWithPersonal(data)
+  const planned = await previewEdit(runtime, { chat: KAI, message: 60, text: TEXT }, "personal")
+  assert.equal((planned["output"] as Answer)["previous_text"], oldText)
+  assert.equal((planned["output"] as Answer)["text"], POSTED_TEXT)
+  const receipt = await commitEdit(runtime, planned, "personal")
+  assert.equal(receipt["previous_text"], oldText)
+  assert.equal(receipt["text"], POSTED_TEXT)
+  assert.deepEqual(withoutSignal(edits(fake)), [
+    { method: "edit", alias: "personal", input: { chat: KAI, id: 60, text: POSTED_TEXT } },
+  ])
+})
+
+test("plan_edit refuses an own message whose text is over the sanity bound", async () => {
+  const oldText = "o".repeat(32769)
+  const data = withMessage(PERSONAL, KAI, ownMessageOf(KAI, 61, 1795170000, oldText))
+  const { fake, runtime } = runtimeWithPersonal(data)
+  const error = await refusalOf(() => run(runtime, "plan_edit", { chat: KAI, message: 61, text: TEXT }, "personal"))
+  assert.equal(error.code, "INPUT_INVALID")
+  assert.equal(error.what, "the message 61 has a text of 32769 characters, which is more than this plugin handles")
+  assert.equal(error.next, "Ask the person to change it in Telegram.")
+  assert.equal(edits(fake).length, 0)
 })
 
 test("an edit of 4096 characters is refused with the line and accepted without it, and 4097 is refused either way", async () => {
@@ -763,7 +797,7 @@ test("plan_edit refuses an empty or invisible-only text with nothing edited", as
     const error = await refusalOf(() => run(runtime, "plan_edit", { chat: KAI, message: 20, text }, "personal"))
     assert.equal(error.code, "INPUT_INVALID", name)
     assert.equal(error.what, "the message's text is empty", name)
-    assert.equal(error.next, "Pass the words to send as text.", name)
+    assert.equal(error.next, "Pass the text the message should have.", name)
     assert.equal(edits(fake).length, 0, name)
   }
   const { fake, runtime } = runtimeWithPersonal()

@@ -10,6 +10,8 @@ export const EMPTY: JsonSchema = { type: "object", properties: {}, additionalPro
 
 /** The most characters one text message or draft carries, counted as UTF-16 code units. */
 export const TEXT_LIMIT = 4096
+/** The generous sanity bound for old message text this plugin stores in a plan, counted as UTF-16 code units. */
+export const STORED_TEXT_LIMIT = 32768
 /** The largest message id Telegram accepts in a chat. */
 export const MAX_MESSAGE_ID = 2147483647
 /** A canonical signed decimal chat id: one a port or a stored plan may name. */
@@ -40,7 +42,7 @@ export function hasExactKeys(record: Readonly<Record<string, unknown>>, keys: re
 const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
 
 /** The message's words, trimmed, or a refusal when they are missing, empty or longer than one message keeps. */
-export function wordsOf(value: unknown): string {
+export function wordsOf(value: unknown, emptyNext = "Pass the words to send as text."): string {
   if (value === undefined) refuseInput(['"text" is required'])
   if (typeof value !== "string") refuseInput(['"text" must be text'])
   if (value.length < 1 || value.length > TEXT_LIMIT) {
@@ -51,7 +53,7 @@ export function wordsOf(value: unknown): string {
     )
   }
   if (value.replace(INVISIBLE, "") === "") {
-    throw failure("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.")
+    throw failure("INPUT_INVALID", "the message's text is empty", emptyNext)
   }
   return value.trim()
 }

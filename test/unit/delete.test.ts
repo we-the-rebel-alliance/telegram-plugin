@@ -176,6 +176,7 @@ test("the delete action's manifest schemas are the handler's schemas", () => {
   assert.equal(output["files"]?.["minimum"], 0)
   assert.equal(output["message_id"]?.["minimum"], 1)
   assert.equal(output["message_id"]?.["maximum"], 2147483647)
+  assert.equal(output["text"]?.["maxLength"], undefined)
 })
 
 test("plan_delete answers the whole preview for an own message in a private chat by id and @username, a group and a supergroup", async () => {
@@ -458,6 +459,30 @@ test("commit_delete reads the message again and refuses one removed, changed, no
   }
 })
 
+test("an own message of 6000 units in the chat can be planned and committed for delete with one remove call", async () => {
+  const oldText = "o".repeat(6000)
+  const data = withMessage(PERSONAL, KAI, ownMessageOf(KAI, 60, 1795170000, oldText))
+  const { fake, runtime } = runtimeWithPersonal(data)
+  const planned = await previewDelete(runtime, { chat: KAI, message: 60 })
+  assert.equal((planned["output"] as Answer)["text"], oldText)
+  const receipt = await commitDelete(runtime, planned, "personal")
+  assert.equal(receipt["text"], oldText)
+  assert.deepEqual(withoutSignal(removals(fake)), [
+    { method: "remove", alias: "personal", input: { chat: KAI, id: 60 } },
+  ])
+})
+
+test("plan_delete refuses an own message whose text is over the sanity bound", async () => {
+  const oldText = "o".repeat(32769)
+  const data = withMessage(PERSONAL, KAI, ownMessageOf(KAI, 61, 1795170000, oldText))
+  const { fake, runtime } = runtimeWithPersonal(data)
+  const error = await refusalOf(() => run(runtime, "plan_delete", { chat: KAI, message: 61 }, "personal"))
+  assert.equal(error.code, "INPUT_INVALID")
+  assert.equal(error.what, "the message 61 has a text of 32769 characters, which is more than this plugin handles")
+  assert.equal(error.next, "Ask the person to change it in Telegram.")
+  assert.equal(removals(fake).length, 0)
+})
+
 test("changed is emitted with reason delete for telegram.chats on a group and both capabilities on a private chat", async () => {
   {
     const { runtime } = runtimeWithPersonal()
@@ -501,7 +526,7 @@ test("commit_delete refuses a plan that is not a plan_delete answer, including a
     ["an extra output key", { ...planned, output: { ...output, note: "extra" } }],
     ["a missing output key", { ...planned, output: withoutKey(output, "trust") }],
     ["a missing files", { ...planned, output: withoutKey(output, "files") }],
-    ["a too long text", { ...planned, output: { ...output, text: "x".repeat(4097) } }],
+    ["a text over the sanity bound", { ...planned, output: { ...output, text: "x".repeat(32769) } }],
     ["message_id zero", { ...planned, output: { ...output, message_id: 0 } }],
     ["message_id fraction", { ...planned, output: { ...output, message_id: 1.5 } }],
     ["message_id too large", { ...planned, output: { ...output, message_id: 2147483648 } }],
