@@ -44,6 +44,7 @@ export default Plugin.define({
         provider: createTelegram(),
         problems: accountRegistration.problems,
         accountTelemetry: createAccountTelemetry(manifest, { version }),
+        workingFolder: context.location?.directory,
       },
       {
         ...(wiring === undefined ? {} : { grant: wiring }),

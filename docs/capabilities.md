@@ -42,6 +42,7 @@ Every method, source, action and bus event the manifest declares.
 | `plan_poll` | read | optional | `account.read`, `chats.list` |
 | `commit_poll` | send | optional | `account.read`, `polls.create` |
 | `poll_read` | read | optional | `account.read`, `chats.list`, `messages.read`, `polls.read` |
+| `file_read` | export | optional | `account.read`, `chats.list`, `messages.read`, `files.read` |
 | `plan_invite` | read | optional | `account.read`, `chats.list` |
 | `commit_invite` | write | optional | `account.read`, `chats.list`, `members.invite` |
 
@@ -154,6 +155,19 @@ Every method, source, action and bus event the manifest declares.
   question, each option with its voter count, the total when Telegram gives it, and the closed, multiple, anonymous and
   quiz flags. Both leave voters and totals out when Telegram hides results, and neither is a write: polls are never
   voted in, closed or marked read. The question and options are untrusted data.
+- **Files are fetched one at a time and attached by send.** `file_read` fetches one file of one message into
+  `telegram-files/` inside the working folder; it is off until a rule allows it, fetches at most 20 MB and only
+  `photo`, `document`, `audio` and `sticker` kinds, refuses any other kind or a `video/` MIME type after invisible
+  characters are removed, never replaces a file, and names the saved file
+  `<alias>-<chat>-<message>-<index>-<safe name>` with the alias cut to 40 and the safe name at most 120 UTF-8 bytes. The
+  file and its name are untrusted data. The working folder cannot be the filesystem root or the home folder for
+  `file_read` or `plan_send`. `plan_send` takes optional `files` of 1 to 10 paths inside the working folder, with links
+  resolved, each a plain non-empty file of at most 20 MB; hidden files and files in hidden folders are refused. It opens
+  each file once and reads its bytes once from that handle, sent as a document in order with the text as the first
+  file's caption of at most 1024 UTF-8 bytes. The preview lists each file by name and size in `output.files` and in
+  `changes`, with each name quoted in its attach line; the stored plan also keeps each file's relative path, size and
+  SHA-256, which only `commit_send` reads. `commit_send` checks them again and refuses with `PLAN_INVALID` if one
+  changed. The reply, schedule, note and draft plans take no files.
 - **Three private events sources.** The manifest declares `telegram.chats` (`events_list`, input `source: "chats"`,
   scope keys `chats` and `folders`, `scope.suggest` `chats_list`, detail `telegram.chats.thread` via `thread_read`),
   `telegram.direct` (`direct_list`, `source: "direct"`) and `telegram.mentions` (`mentions_list`, `source:
@@ -218,7 +232,8 @@ Every method, source, action and bus event the manifest declares.
 - **Commits confirm, reread and nudge.** Every commit takes only `{ planId }`, checks that the stored plan has its own
   shape, refuses a Read-only account again, checks that the signed-in user id matches the plan's, and writes once.
   `commit_edit`, `commit_delete`, `commit_schedule_cancel` and `commit_invite` read the target again and refuse with
-  `PLAN_INVALID` or a typed refusal when it changed after the plan. `commit_note` requires the plan's `chat_id` to match
+  `PLAN_INVALID` or a typed refusal when it changed after the plan. `commit_send` checks each planned file's size and
+  SHA-256 again and answers `message_id`, `message_ids` and `sent_at` for a send with files. `commit_note` requires the plan's `chat_id` to match
   the signed-in user. A rejection from Telegram passes
   through unchanged and nothing retries. Each commit emits `changed` for `telegram.chats` and, on a private chat other
   than Saved Messages, also for `telegram.direct`, with reason `send`, `reply`, `edit`, `delete`, `mark_read`, `draft`,
@@ -229,14 +244,16 @@ Every method, source, action and bus event the manifest declares.
   manifest order.
 - **The login-code guard wraps the port.** `withLoginCodeGuard` in `src/provider/guard.ts` drops Telegram's service
   chat from every list, read, search, mention, folder, poll, schedule queue and plan answer and from folder membership,
-  drops service chat and service sender notes and notes with a non-canonical chat id, and refuses every write, poll
-  creation, schedule queue call and invite in it or with a non-canonical chat id, with no option to turn it off. An
-  invite also refuses the service user or a non-canonical user id. Its guarded `newer` reads on from the last raw
-  message id when a full page lost service messages, so a short answer still means no more. The handler table wraps the
-  provider before it builds any handler.
-- **The provider is a plain-data port.** `src/provider/port.ts` carries the reads, `send`, `edit`, `remove`,
-  `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`,
-  `folderChats` and `watch`. It has no member that votes, creates a chat, joins a chat or leaves a chat.
+  drops service chat and service sender notes and notes with a non-canonical chat id, and refuses every write, download,
+  file send, poll creation, schedule queue call and invite in it or with a non-canonical chat id, with no option to turn
+  it off. An invite also refuses the service user or a non-canonical user id, and a download refuses a hidden message.
+  Its guarded `newer` reads on from the last raw message id when a full page lost service messages, so a short answer
+  still means no more. The handler table wraps the provider before it builds any handler.
+- **The provider is a plain-data port.** `src/provider/port.ts` carries the reads, `download`, `send`, `sendFiles`,
+  `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`,
+  `invite`, `folderChats` and `watch`. `download` fetches one file's bytes up to a limit and never retries. `sendFiles`
+  sends 1 to 10 files as documents in one send and answers their ids in order. It has no
+  member that votes, creates a chat, joins a chat or leaves a chat.
   `createTelegram` in `src/provider/telegram.ts` has no
   sign-in yet, so every method refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration. The tests
   and the conformance fixture use the fake port with two synthetic accounts; see [architecture](architecture.md).

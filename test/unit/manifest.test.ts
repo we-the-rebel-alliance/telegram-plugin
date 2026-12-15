@@ -66,7 +66,7 @@ test("accounts are held through one OpenCode integration per alias", () => {
   assert.equal(profile.properties?.["attribution"]?.["default"], true)
 })
 
-test("the manifest declares the thirteen read methods and the twelve plans and commits with their operations", () => {
+test("the manifest declares the thirteen read methods, file_read and the twelve plans and commits with their operations", () => {
   assert.deepEqual(Object.keys(manifest.methods).sort(), [
     "accounts_list",
     "chat_read",
@@ -85,6 +85,7 @@ test("the manifest declares the thirteen read methods and the twelve plans and c
     "commit_send",
     "direct_list",
     "events_list",
+    "file_read",
     "folders_list",
     "mentions_list",
     "plan_delete",
@@ -155,7 +156,11 @@ test("the manifest declares the thirteen read methods and the twelve plans and c
     assert.equal(manifest.methods[method]?.accounts, "optional", method)
     assert.equal(manifest.methods[method]?.commits, plan, method)
     assert.equal(manifest.methods[method]?.effect, "ask", method)
-    assert.deepEqual(manifest.methods[method]?.operations, ["account.read", "messages.send"], method)
+    assert.deepEqual(
+      manifest.methods[method]?.operations,
+      ["account.read", "messages.send"],
+      method,
+    )
   }
   assert.equal(manifest.methods.commit_edit?.class, "send")
   assert.equal(manifest.methods.commit_edit?.accounts, "optional")
@@ -193,6 +198,10 @@ test("the manifest declares the thirteen read methods and the twelve plans and c
   }
   assert.equal(manifest.methods.direct_list?.effect, "deny")
   assert.equal(manifest.methods.mentions_list?.effect, "deny")
+  assert.equal(manifest.methods.file_read?.class, "export")
+  assert.equal(manifest.methods.file_read?.accounts, "optional")
+  assert.equal(manifest.methods.file_read?.effect, "deny")
+  assert.deepEqual(manifest.methods.file_read?.operations, ["account.read", "chats.list", "messages.read", "files.read"])
   for (const name of [
     "status",
     "accounts_list",
@@ -364,6 +373,7 @@ test("no method votes, joins, leaves or creates a group, and the port members ar
     "chat",
     "chats",
     "createPoll",
+    "download",
     "edit",
     "folderChats",
     "folders",
@@ -381,6 +391,7 @@ test("no method votes, joins, leaves or creates a group, and the port members ar
     "scheduled",
     "search",
     "send",
+    "sendFiles",
     "setFolderChats",
     "thread",
     "user",

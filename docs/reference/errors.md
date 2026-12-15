@@ -42,13 +42,19 @@ accept in a chat. It refuses a scheduled time that is not an ISO date-time with 
 `2027-01-05T09:00:00Z`, outside one minute to 365 days, or too near at commit; a poll with fewer than 2 or more than
 10 different options, a question plus the agent line over 255 characters or an option over
 100; an invite to a non-group, of this account or of a bot, or for a user who is already a member; and a message that
-carries no poll. `CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED`
-refuses `direct_list` and `mentions_list` until a rule allows them, refuses a `thread_read` whose scope does not hold
+carries no poll. It also refuses a file position a message does not have, any kind outside `photo`, `document`,
+`audio` and `sticker` or a `video/` MIME type for `file_read`, a hidden path, a path not to a plain non-empty file
+inside the working folder, a duplicate real file, an unsafe file name, a caption over 1024 UTF-8 bytes with files, and
+an eleventh file on a send.
+`CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED`
+refuses `direct_list`, `mentions_list` and `file_read` until a rule allows them, refuses a `thread_read` whose scope does not hold
 every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
-scheduled message that is not the account's own, refuses a poll in a chat that forbids it, and refuses an invite the
+scheduled message that is not the account's own, refuses a poll in a chat that forbids it, refuses sending a file in a
+chat that forbids it, and refuses an invite the
 account cannot send or the user's privacy settings refuse. `TOO_LARGE` covers a
 folder scope with more than 100 chats active since the cursor, more than 50 private chats or five chat pages for
-`direct_list`, more than 500 mentions for `mentions_list`, and a thread over 500 replies or 65,536 bytes.
+`direct_list`, more than 500 mentions for `mentions_list`, a thread over 500 replies or 65,536 bytes, and a file over
+20 MB for `file_read` or `plan_send`.
 `SOURCE_UNKNOWN` covers an unknown `source` on a feed method or `probe`.
 
 ## Writes and waits
@@ -58,7 +64,8 @@ from Telegram is `RATE_LIMITED` and carries `retryAfterSec`; the plugin reports 
 takes only `{ planId }` and asks at every access level. An unknown or expired plan is `PLAN_INVALID`; a plan whose
 commit completed answers the first result again and writes nothing more; a plan whose commit started and failed is
 `PLAN_USED`; a changed signed-in user is `ACCOUNT_MISMATCH`. A message changed after an edit or delete was planned, a
-scheduled message changed or a group changed after its cancellation or invite was planned, a scheduled time less than
+file changed, moved or became a link after a send was planned, a scheduled message changed or a group changed after its
+cancellation or invite was planned, a scheduled time less than
 30 seconds away, or a note plan whose `chat_id` is not the signed-in user, is `PLAN_INVALID`.
 
 ## Where the next step is

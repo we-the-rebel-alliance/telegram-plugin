@@ -5,7 +5,9 @@
 // This script records this plugin's fake port: it is deterministic, so every recorded answer can be rebuilt after a
 // change to the fake port, the handlers or the manifest. Recording from real accounts comes with a later change.
 import { createHash, createPrivateKey, createPublicKey } from "node:crypto"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { signGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
 import { manifestHash } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { manifest, packageName } from "../src/manifest.ts"
@@ -386,6 +388,55 @@ const pollCommit = await run(
 const pollReadInput = { chat: workSupergroup, message: pollCommit.message_id }
 const pollReadAnswer = await run(pollRuntime, "poll_read", pollReadInput, account)
 
+// The file read records into a temporary working folder that is removed; its answer carries only a relative path.
+const fileChat = "1001"
+const fileText = "invented notes\n"
+const fileBytes = new TextEncoder().encode(fileText)
+const fileWork = {
+  ...WORK,
+  chats: [
+    ...WORK.chats,
+    {
+      id: fileChat,
+      kind: "user",
+      title: "File Notes",
+      username: "filenotes",
+      unread: 0,
+      mentions: 0,
+      lastMessageAt: 1795000000,
+    },
+  ],
+  messages: {
+    ...WORK.messages,
+    [fileChat]: [
+      {
+        chatId: fileChat,
+        id: 2,
+        date: 1795000000,
+        out: false,
+        from: { id: "2000101", name: "Kai Example" },
+        text: "Notes attached.",
+        mentioned: false,
+        files: [{ kind: "document", name: "notes.txt", mime: "text/plain", size: fileBytes.length }],
+      },
+    ],
+  },
+  fileBytes: { [fileChat]: { 2: [fileBytes] } },
+}
+const fileFolder = mkdtempSync(join(tmpdir(), "tg-fixture-"))
+let fileReadInput
+let fileReadAnswer
+try {
+  const fileRuntime = runtimeFor(undefined, {
+    provider: fakeTelegram({ data: { work: fileWork } }),
+    workingFolder: fileFolder,
+  })
+  fileReadInput = { chat: fileChat, message: 2 }
+  fileReadAnswer = await run(fileRuntime, "file_read", fileReadInput, account)
+} finally {
+  rmSync(fileFolder, { recursive: true, force: true })
+}
+
 // The invite action records on a fresh fake, adding one existing private chat user to the work supergroup.
 const inviteRuntime = runtimeFor()
 const inviteInput = { chat: workSupergroup, user: "2100101" }
@@ -535,6 +586,7 @@ const fixture = {
   accounts_list: accountsList,
   scheduled_list: { account, input: scheduledListInput, answer: scheduledListAnswer },
   poll_read: { account, input: pollReadInput, answer: pollReadAnswer },
+  file_read: { account, input: fileReadInput, answer: fileReadAnswer },
   probe_refusal: { account: "work", refuses: refusal },
   events: { emitted: ["changed"], status },
   sources,
@@ -615,6 +667,7 @@ const fixture = {
       plan_schedule_cancel: cancelInput,
       plan_poll: pollInput,
       plan_invite: inviteInput,
+      file_read: fileReadInput,
     },
   },
   namespace: manifest.plugin.summary,

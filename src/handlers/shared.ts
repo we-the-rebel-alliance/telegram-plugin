@@ -69,7 +69,8 @@ export function hasExactKeys(record: Readonly<Record<string, unknown>>, keys: re
   return Object.keys(record).length === keys.length && keys.every((key) => Object.hasOwn(record, key))
 }
 
-const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
+/** Whitespace and invisible format characters removed before checking text. */
+export const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
 
 /** The words of one text input, trimmed, or a refusal when they are missing, empty or too long. */
 export function wordsOf(

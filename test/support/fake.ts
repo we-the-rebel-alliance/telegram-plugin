@@ -159,6 +159,36 @@
  *   joins that thread: https://core.telegram.org/api/threads.
  * - Refusals for a reply include `REPLY_MESSAGE_ID_INVALID`, `TOPIC_CLOSED` and `TOPIC_DELETED`:
  *   https://core.telegram.org/method/messages.sendMessage.
+ * - "Any file can be downloaded by calling upload.getFile." It takes a location, `offset` ("Number of bytes to be
+ *   skipped") and `limit` ("Number of bytes to be returned"), so a client fetches a file in parts and can stop early.
+ *   Listed refusals: `FILE_REFERENCE_EXPIRED`, `LOCATION_INVALID`, `OFFSET_INVALID`, `LIMIT_INVALID` and
+ *   `FLOOD_PREMIUM_WAIT_%d` ("Please wait %d seconds before repeating the action"):
+ *   https://core.telegram.org/method/upload.getFile and https://core.telegram.org/api/files
+ * - A `document` carries `size`, `mime_type`, `dc_id` and `attributes`: https://core.telegram.org/constructor/document.
+ *   A photo has no size of its own; it has `sizes`, and each `photoSize` has `w`, `h` and `size`:
+ *   https://core.telegram.org/api/files
+ * - The pages do not say that a declared size is always present or always equal to the bytes served, so the plugin
+ *   checks the declared size first and counts the bytes it receives as well.
+ * - A file is sent with `messages.sendMedia`, which takes a peer, the media, `message` (the "Caption"), `random_id`
+ *   ("Random ID to avoid resending the same message.") and an optional `reply_to`, and answers `Updates`:
+ *   https://core.telegram.org/method/messages.sendMedia
+ * - Several files go as one media group with `messages.sendMultiMedia`: "maximum 10 per media group". It "allows
+ *   grouping photos into albums and generic files (audio, documents) into media groups." Each file can carry "a custom
+ *   per-file caption". Its listed refusals include `MULTI_MEDIA_TOO_LONG` ("Too many media files for album."),
+ *   `MEDIA_EMPTY`, `MEDIA_INVALID`, `MEDIA_CAPTION_TOO_LONG` ("The caption is too long."),
+ *   `CHAT_SEND_MEDIA_FORBIDDEN` ("You can't send media in this chat.") and `CHAT_WRITE_FORBIDDEN`:
+ *   https://core.telegram.org/api/files and https://core.telegram.org/method/messages.sendMultiMedia
+ * - `messages.sendMedia` also lists `CHAT_SEND_DOCS_FORBIDDEN` ("You can't send documents in this chat."),
+ *   `FILE_PARTS_INVALID` and `FILE_PART_EMPTY` ("The file part sent is empty"):
+ *   https://core.telegram.org/method/messages.sendMedia
+ * - `inputMediaUploadedDocument` has `force_file`: "Force the media file to be uploaded as document", so the bytes
+ *   arrive unchanged: https://core.telegram.org/constructor/inputMediaUploadedDocument
+ * - A caption holds at most 1024 for an account without Premium: `caption_length_limit_default`, "The maximum UTF-8
+ *   length of media captions sendable by non-Premium users". The page does not say how the length is counted, so the
+ *   plugin counts UTF-8 bytes, the stricter count: https://core.telegram.org/api/config
+ * - Telegram's own upload limit is far higher (`upload_max_fileparts_default` 4000 parts of 524288 bytes). The
+ *   plugin's own limit is lower.
+ * - In a media group each file is its own message (already above): https://core.telegram.org/api/files.
  */
 import type {
   ChatKind,
@@ -175,6 +205,7 @@ import type {
 } from "../../src/provider/port.ts"
 import {
   alreadyMember,
+  badFiles,
   badOffset,
   badPoll,
   badReaction,
@@ -183,9 +214,12 @@ import {
   cannotChange,
   cannotInvite,
   cannotPoll,
+  cannotSendFiles,
   cannotWrite,
+  fileTooLarge,
   needsSignIn,
   noChat,
+  noFile,
   noMessage,
   noScheduled,
 } from "../../src/provider/telegram.ts"
@@ -249,7 +283,7 @@ function chat(
   unread: number,
   mentions: number,
   lastMessageAt: number | undefined,
-  extra: { readonly username?: string; readonly members?: number; readonly forum?: boolean; readonly canSend?: boolean; readonly canInvite?: boolean } = {},
+  extra: { readonly username?: string; readonly members?: number; readonly forum?: boolean; readonly canSend?: boolean; readonly canSendFiles?: boolean; readonly canInvite?: boolean } = {},
 ): TelegramChat {
   return {
     id,
@@ -262,6 +296,7 @@ function chat(
     ...(extra.members === undefined ? {} : { members: extra.members }),
     ...(extra.forum === undefined ? {} : { forum: extra.forum }),
     ...(extra.canSend === undefined ? {} : { canSend: extra.canSend }),
+    ...(extra.canSendFiles === undefined ? {} : { canSendFiles: extra.canSendFiles }),
     ...(extra.canInvite === undefined ? {} : { canInvite: extra.canInvite }),
   }
 }
@@ -280,6 +315,8 @@ export interface FakeAccountData {
   readonly scheduled?: Readonly<Record<string, readonly TelegramScheduled[]>>
   /** Polls seeded by chat id and then message id. */
   readonly polls?: Readonly<Record<string, Readonly<Record<number, TelegramPoll>>>>
+  /** File bytes seeded by chat id, then message id, then file index. */
+  readonly fileBytes?: Readonly<Record<string, Readonly<Record<number, readonly Uint8Array[]>>>>
   /** The user ids in each group chat, by chat id. */
   readonly memberIds?: Readonly<Record<string, readonly string[]>>
   /** User ids whose privacy settings refuse an add. */
@@ -413,6 +450,8 @@ export interface FakeTelegramOptions {
   readonly failures?: Readonly<Record<string, Error | string>>
   /** A failure for one alias, thrown from its send before anything is appended. */
   readonly sendFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its sendFiles before anything is appended. */
+  readonly sendFilesFailures?: Readonly<Record<string, Error>>
   /** A failure for one alias, thrown from its edit before anything changes. */
   readonly editFailures?: Readonly<Record<string, Error>>
   /** A failure for one alias, thrown from its remove before anything changes. */
@@ -431,6 +470,8 @@ export interface FakeTelegramOptions {
   readonly pollFailures?: Readonly<Record<string, Error>>
   /** A failure for one alias, thrown from its invite before anything changes. */
   readonly inviteFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its download before any bytes are answered. */
+  readonly downloadFailures?: Readonly<Record<string, Error>>
   /** Chat ids whose administrators allow no reactions; setting one there is refused. */
   readonly noReactions?: readonly string[]
   /** Chat ids that refuse a poll; creating one there is refused. */
@@ -520,6 +561,7 @@ interface CopyData {
   scheduled: Record<string, TelegramScheduled[]>
   scheduledSeqs: Record<string, number>
   polls: Record<string, Record<number, TelegramPoll>>
+  fileBytes: Record<string, Record<number, readonly Uint8Array[]>>
   memberIds: Record<string, readonly string[]>
   privateUsers: readonly string[]
 }
@@ -568,6 +610,14 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     }
     const memberIds: Record<string, readonly string[]> = {}
     for (const [chatId, ids] of Object.entries(source.memberIds ?? {})) memberIds[chatId] = [...ids]
+    const fileBytes: Record<string, Record<number, readonly Uint8Array[]>> = {}
+    for (const [chatId, byMessage] of Object.entries(source.fileBytes ?? {})) {
+      const copied: Record<number, readonly Uint8Array[]> = {}
+      for (const [messageId, files] of Object.entries(byMessage)) {
+        copied[Number(messageId)] = files.map((bytes) => new Uint8Array(bytes))
+      }
+      fileBytes[chatId] = copied
+    }
     const copy: CopyData = {
       user: source.user,
       chats: [...source.chats],
@@ -580,6 +630,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       scheduled,
       scheduledSeqs,
       polls,
+      fileBytes,
       memberIds,
       privateUsers: source.privateUsers === undefined ? [] : [...source.privateUsers],
     }
@@ -764,6 +815,21 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       const data = accountOf(alias)
       return chatMessages(data, input.chat).find((entry) => entry.id === input.id)
     },
+    async download(alias, input, signal) {
+      record("download", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const downloadFailure = options.downloadFailures?.[alias]
+      if (downloadFailure !== undefined) throw downloadFailure
+      const data = accountOf(alias)
+      if (!data.chats.some((entry) => entry.id === input.chat)) throw noChat(input.chat)
+      const found = (data.messages[input.chat] ?? []).find((entry) => entry.id === input.id)
+      if (found === undefined) throw noMessage(input.chat, input.id)
+      if (found.files[input.index] === undefined) throw noFile(input.chat, input.id, input.index)
+      const bytes = data.fileBytes[input.chat]?.[input.id]?.[input.index]
+      if (bytes === undefined) throw noFile(input.chat, input.id, input.index)
+      if (bytes.length > input.maxBytes) throw fileTooLarge(input.maxBytes)
+      return new Uint8Array(bytes)
+    },
     async search(alias, input, signal) {
       record("search", alias, signal, input)
       const data = accountOf(alias)
@@ -885,6 +951,69 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       data.chats[chatIndex] = { ...chat, lastMessageAt: date }
       notify(alias, sent)
       return { id, date }
+    },
+    async sendFiles(alias, input, signal) {
+      record("sendFiles", alias, signal, {
+        chat: input.chat,
+        caption: input.caption,
+        files: input.files.map((file) => ({ name: file.name, bytes: new Uint8Array(file.bytes) })),
+      })
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const sendFilesFailure = options.sendFilesFailures?.[alias]
+      if (sendFilesFailure !== undefined) throw sendFilesFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      if (chat.canSend === false) throw cannotWrite(chat.id)
+      if (chat.canSendFiles === false) throw cannotSendFiles(chat.id)
+      if (input.files.length === 0 || input.files.length > 10 || input.files.some((file) => file.bytes.length === 0)) {
+        throw badFiles(chat.id)
+      }
+      const existing = data.messages[input.chat] ?? []
+      let firstId: number
+      if (chat.kind === "supergroup" || chat.kind === "channel") {
+        firstId = existing.reduce((highest, entry) => Math.max(highest, entry.id), 0) + 1
+      } else {
+        let highest = 0
+        for (const [chatId, messages] of Object.entries(data.messages)) {
+          const shared = data.chats.find((entry) => entry.id === chatId)
+          if (shared === undefined || !SHARED_SEQUENCE.has(shared.kind)) continue
+          for (const entry of messages) highest = Math.max(highest, entry.id)
+        }
+        firstId = highest + 1
+      }
+      const date = clockDate()
+      const from = senderOf(data)
+      const messages = [...existing]
+      const ids: number[] = []
+      const sentMessages: TelegramMessage[] = []
+      input.files.forEach((file, index) => {
+        const id = firstId + index
+        ids.push(id)
+        const bytes = new Uint8Array(file.bytes)
+        data.fileBytes[input.chat] = {
+          ...(data.fileBytes[input.chat] ?? {}),
+          [id]: [bytes],
+        }
+        const sent: TelegramMessage = {
+          chatId: input.chat,
+          id,
+          date,
+          out: true,
+          from,
+          text: index === 0 ? input.caption : "",
+          mentioned: false,
+          files: [{ kind: "document", name: file.name, size: file.bytes.length }],
+        }
+        messages.push(sent)
+        sentMessages.push(sent)
+      })
+      data.messages[input.chat] = messages
+      data.chats[chatIndex] = { ...chat, lastMessageAt: date }
+      for (const sent of sentMessages) notify(alias, sent)
+      return { ids, date }
     },
     async edit(alias, input, signal) {
       record("edit", alias, signal, input)
@@ -1119,6 +1248,16 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
 /** The `send` calls the fake received, in order, for a test that asserts what was sent. */
 export function sends(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
   return fake.calls.filter((call) => call.method === "send")
+}
+
+/** The `download` calls the fake received, in order, for a test that asserts what was downloaded. */
+export function downloads(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "download")
+}
+
+/** The `sendFiles` calls the fake received, in order, for a test that asserts what files were sent. */
+export function fileSends(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "sendFiles")
 }
 
 /** The `edit` calls the fake received, in order, for a test that asserts what was edited. */

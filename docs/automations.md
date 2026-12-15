@@ -18,8 +18,8 @@ table below is generated from the manifest.
 `mentions_list`. Their fixed input selects `source: "chats"`, `source: "direct"` and `source: "mentions"`; the suggested
 cadences are 2, 2 and 5 minutes, and all three signal `bus`. `events_list` takes `scope.chats` from `chats_list`,
 `scope.folders` from `folders_list` or both; a folder means the chats in it at each read. `scope.suggest` lists chats
-only, while folder ids come from `folders_list`. `direct_list` and `mentions_list` declare `effect: "deny"` until a rule
-allows them, and an RPC call to a denied method stays refused.
+only, while folder ids come from `folders_list`. `direct_list`, `mentions_list` and `file_read` declare
+`effect: "deny"` until a rule allows them, and an RPC call to a denied method stays refused.
 
 The `changed` bus event is a nudge to read again and carries only capability, account and reason. A new message emits
 `reason: "message"` for `telegram.chats`, for `telegram.direct` on a private chat and for `telegram.mentions` when it
@@ -35,11 +35,12 @@ later message of that chat, and a drained cursor keeps a 60 second floor behind 
 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
 is not restarted after a session ends, which belongs with sign-in.
 
-The plugin declares thirty-seven methods: thirteen reads, the twelve plans `plan_send`, `plan_reply`, `plan_edit`,
+The plugin declares thirty-eight methods: fourteen reads, the twelve plans `plan_send`, `plan_reply`, `plan_edit`,
 `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note`, `plan_react`, `plan_schedule`, `plan_schedule_cancel`,
 `plan_poll` and `plan_invite`, and the twelve commits `commit_send`, `commit_reply`, `commit_edit`, `commit_delete`,
 `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule`, `commit_schedule_cancel`,
-`commit_poll` and `commit_invite`, which are class `send`, `delete` or `write` with `effect: "ask"`. It also declares
+`commit_poll` and `commit_invite`, which are class `send`, `delete` or `write` with `effect: "ask"`. `file_read` is
+class `export` with `effect: "deny"`. It also declares
 twelve actions, send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create
 a poll and invite a person to a group, and the `changed` bus event. It never votes in a poll and never creates, joins
-or leaves a group, and it does not declare sign-in or files.
+or leaves a group, and it does not declare sign-in.

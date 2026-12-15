@@ -47,12 +47,48 @@ export function cannotWrite(chat: string): SourceError {
   })
 }
 
+/** The refusal for a chat Telegram does not let the signed-in user send a file in, in the contract's one form. */
+export function cannotSendFiles(chat: string): SourceError {
+  return new SourceError({
+    code: "PERMISSION_DENIED",
+    what: `Telegram does not let this account send a file in the chat ${cutText(chat, 60)}`,
+    next: "Send the text alone, or tell the person.",
+  })
+}
+
+/** The refusal for files Telegram does not accept in a chat, in the contract's one form. */
+export function badFiles(chat: string): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `Telegram does not accept those files in the chat ${cutText(chat, 60)}`,
+    next: "Tell the person; nothing was sent.",
+  })
+}
+
 /** The refusal for a message a chat does not have, in the contract's one form. */
 export function noMessage(chat: string, id: number): SourceError {
   return new SourceError({
     code: "INPUT_INVALID",
     what: `the chat ${cutText(chat, 60)} has no message ${id}`,
     next: "Read the chat with chat_read and pass a message id from it.",
+  })
+}
+
+/** The refusal for a message that carries no file at a position, in the contract's one form. */
+export function noFile(chat: string, id: number, index: number): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `the message ${id} in the chat ${cutText(chat, 60)} has no file ${index}`,
+    next: "Read the message and pass the position of one of its files, counted from 0.",
+  })
+}
+
+/** The refusal for a file larger than the fetch limit, in the contract's one form. */
+export function fileTooLarge(limit: number): SourceError {
+  return new SourceError({
+    code: "TOO_LARGE",
+    what: `the file is larger than ${limit} bytes`,
+    next: "Tell the person; they can open it in Telegram themselves.",
   })
 }
 
@@ -186,6 +222,9 @@ export function createTelegram(): TelegramPort {
     async message(alias: string): Promise<TelegramMessage | undefined> {
       throw needsSignIn(alias)
     },
+    async download(alias: string): Promise<Uint8Array> {
+      throw needsSignIn(alias)
+    },
     async search(alias: string): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }> {
       throw needsSignIn(alias)
     },
@@ -205,6 +244,9 @@ export function createTelegram(): TelegramPort {
       throw needsSignIn(alias)
     },
     async send(alias: string): Promise<{ readonly id: number; readonly date: number }> {
+      throw needsSignIn(alias)
+    },
+    async sendFiles(alias: string): Promise<{ readonly ids: readonly number[]; readonly date: number }> {
       throw needsSignIn(alias)
     },
     async edit(alias: string): Promise<{ readonly date: number }> {

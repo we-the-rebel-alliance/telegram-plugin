@@ -3,13 +3,15 @@
  *
  * `withLoginCodeGuard` wraps a port and drops the service chat from every list, read, search, mention, folder, poll and
  * schedule queue answer, drops watch notes whose chat or sender is the service chat or whose chat id is not canonical,
- * and refuses every write, schedule queue call, poll creation and invite to it or with a non-canonical chat id, for
- * every account, with no option to turn it off. An invite also refuses the service user or a non-canonical user id.
- * The wrapper is idempotent, so a guarded port is never wrapped twice. A message or scheduled entry whose chat or
- * sender is the service chat is dropped as well. This module is the only place the service chat id appears in the handlers' path.
+ * and refuses every write, file send, schedule queue call, poll creation, invite and download to it or with a
+ * non-canonical chat id, for every account, with no option to turn it off. An invite also refuses the service user or
+ * a non-canonical user id. A download also refuses a message the guard hides, such as one from the service user. The
+ * wrapper is idempotent,
+ * so a guarded port is never wrapped twice. A message or scheduled entry whose chat or sender is the service chat is
+ * dropped as well. This module is the only place the service chat id appears in the handlers' path.
  */
 import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPoll, TelegramPort, TelegramScheduled, TelegramUser } from "./port.ts"
-import { noChat } from "./telegram.ts"
+import { noChat, noMessage } from "./telegram.ts"
 
 /** The Telegram service chat's user id as a signed decimal string. Login codes arrive from it. */
 export const SERVICE_CHAT_ID = "777000"
@@ -102,6 +104,16 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
       const found = await port.message(alias, input, signal)
       return found === undefined || !visibleMessage(found) ? undefined : found
     },
+    async download(
+      alias: string,
+      input: { readonly chat: string; readonly id: number; readonly index: number; readonly maxBytes: number },
+      signal?: AbortSignal,
+    ): Promise<Uint8Array> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      const found = await port.message(alias, { chat: input.chat, id: input.id }, signal)
+      if (found === undefined || !visibleMessage(found)) throw noMessage(input.chat, input.id)
+      return port.download(alias, input, signal)
+    },
     async search(
       alias: string,
       input: { readonly query: string; readonly chat?: string; readonly fromId?: string; readonly since?: number; readonly until?: number; readonly limit: number; readonly offset?: string },
@@ -164,6 +176,18 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
     ): Promise<{ readonly id: number; readonly date: number }> {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
       return port.send(alias, input, signal)
+    },
+    async sendFiles(
+      alias: string,
+      input: {
+        readonly chat: string
+        readonly caption: string
+        readonly files: readonly { readonly name: string; readonly bytes: Uint8Array }[]
+      },
+      signal?: AbortSignal,
+    ): Promise<{ readonly ids: readonly number[]; readonly date: number }> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.sendFiles(alias, input, signal)
     },
     async edit(
       alias: string,

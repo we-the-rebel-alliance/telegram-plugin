@@ -275,7 +275,7 @@ test("each new read resolves an unknown alias and a missing alias through the re
         },
       )
     }
-    for (const method of ["direct_list", "mentions_list"] as const) {
+    for (const method of ["direct_list", "mentions_list", "file_read"] as const) {
       for (const input of [{ account: "nobodyhere" }, {}]) {
         await assert.rejects(
           () => host.call("ses_test", method, input),

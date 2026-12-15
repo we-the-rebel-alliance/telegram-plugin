@@ -1,13 +1,14 @@
 # Telegram
 
 <p class="subtitle">
-A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, thirteen reads, three events sources and twelve previewed actions.
+A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, fourteen reads, three events sources and twelve previewed actions.
 </p>
 
 Telegram is an OpenCode plugin on plugin-contract v0. It works with a person's own Telegram account through one OpenCode
-integration per account alias. It declares thirty-seven methods: thirteen reads (`status`, `accounts_list`, `probe`, and
-ten content reads: `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`,
-`mentions_list`, `scheduled_list` and `poll_read`) and the twelve action pairs (`plan_send`, `commit_send`,
+integration per account alias. It declares thirty-eight methods: fourteen reads (`status`, `accounts_list`, `probe`, and
+eleven content reads: `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`,
+`mentions_list`, `scheduled_list`, `poll_read` and `file_read`, with `file_read` class `export` and `effect: "deny"`) and
+the twelve action pairs (`plan_send`, `commit_send`,
 `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`, `plan_delete`, `commit_delete`, `plan_mark_read`,
 `commit_mark_read`, `plan_draft`, `commit_draft`, `plan_note`, `commit_note`, `plan_react`, `commit_react`,
 `plan_schedule`, `commit_schedule`, `plan_schedule_cancel`, `commit_schedule_cancel`, `plan_poll`, `commit_poll`,

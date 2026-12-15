@@ -4,9 +4,14 @@
  * behind `handlersFor(runtimeFor(...))`, because `src/index.ts` builds its own provider.
  */
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { basename, join } from "node:path"
 import { mock, test } from "node:test"
+import { AGENT_LINE } from "../../src/handlers/attribution.ts"
 import { mustWait } from "../../src/provider/telegram.ts"
-import { cancels, drafts, edits, fakeTelegram, inviteCalls, memberIdsOf, markReads, pollCalls, reactionCalls, removals, schedules, sends, WORK, WORK_USER, type FakeAccountData, type FakeTelegram, type TelegramCall } from "../support/fake.ts"
+import { cancels, drafts, edits, fakeTelegram, fileSends, inviteCalls, memberIdsOf, markReads, pollCalls, reactionCalls, removals, schedules, sends, WORK, WORK_USER, type FakeAccountData, type FakeTelegram, type TelegramCall } from "../support/fake.ts"
 import { runtimeFor } from "../support/handlers.ts"
 import { registered } from "../support/register.ts"
 
@@ -71,6 +76,142 @@ test("plan_send answers a planId and commit_send, and commit_send takes only { p
     assert.equal(sends(fake).length, 1)
   } finally {
     await plugin.dispose()
+  }
+})
+
+test("the plan_send answer through the register has only the seven public keys and carries no path or hash", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "tg-host-send-"))
+  const bytes = new TextEncoder().encode("invented host notes\n")
+  await writeFile(join(folder, "notes.txt"), bytes)
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake, workingFolder: folder }), { access: "all" })
+  try {
+    const preview = answerOf(
+      await plugin.call("plan_send", { account: "work", to: WORK_GROUP, text: TEXT, files: ["notes.txt"] }),
+    )
+    assert.deepEqual(Object.keys(preview).sort(), ["changes", "cost", "method", "output", "planId", "reaches", "trust"])
+    assert.equal(Object.hasOwn(preview, "files"), false)
+    assert.equal(Object.hasOwn(preview, "user"), false)
+    const output = answerOf(preview["output"])
+    assert.deepEqual(output["files"], [{ name: "notes.txt", size: bytes.length }])
+    assert.equal(
+      (preview["changes"] as readonly string[]).some((line) => line.includes('"notes.txt"')),
+      true,
+    )
+    const json = JSON.stringify(preview)
+    assert.equal(json.includes(createHash("sha256").update(bytes).digest("hex")), false)
+    assert.equal(json.includes(basename(folder)), false)
+    assert.equal(fileSends(fake).length, 0)
+    assert.equal(sends(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("plan_send through the register refuses eleven files before the handler and plans ten", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "tg-host-send-"))
+  try {
+    const names = Array.from({ length: 11 }, (_, index) => `file-${index + 1}.txt`)
+    for (const name of names) await writeFile(join(folder, name), `invented ${name}\n`)
+    const fake = fakeTelegram()
+    const plugin = await registered(runtimeFor(undefined, { provider: fake, workingFolder: folder }), { access: "all" })
+    try {
+      await assert.rejects(
+        () => plugin.call("plan_send", { account: "work", to: WORK_GROUP, text: TEXT, files: names }),
+        /INPUT_INVALID:/,
+      )
+      assert.equal(fake.calls.length, 0, "the handler did not run")
+      assert.equal(fileSends(fake).length, 0)
+      assert.equal(sends(fake).length, 0)
+      const planned = answerOf(
+        await plugin.call("plan_send", { account: "work", to: WORK_GROUP, text: TEXT, files: names.slice(0, 10) }),
+      )
+      assert.equal(typeof planned["planId"], "string")
+      assert.equal((answerOf(planned["output"])["files"] as readonly unknown[]).length, 10)
+      assert.equal(fileSends(fake).length, 0)
+      assert.equal(sends(fake).length, 0)
+    } finally {
+      await plugin.dispose()
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a send with one file through the register asks before the write, takes only { planId }, sends once and replays", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "tg-host-send-"))
+  const bytes = new TextEncoder().encode("invented host notes\n")
+  await writeFile(join(folder, "notes.txt"), bytes)
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake, workingFolder: folder }), { access: "all" })
+  try {
+    const preview = answerOf(
+      await plugin.call("plan_send", { account: "work", to: WORK_GROUP, text: TEXT, files: ["notes.txt"] }),
+    )
+    assert.equal(typeof preview["planId"], "string")
+    assert.equal(fileSends(fake).length, 0, "the preview sends nothing")
+    const planId = String(preview["planId"])
+    await assert.rejects(() => plugin.call("commit_send", { planId, to: "2100101" }), /PLAN_INVALID:/)
+    await assert.rejects(() => plugin.call("commit_send", { planId, account: "work" }), /PLAN_INVALID:/)
+    assert.equal(fileSends(fake).length, 0, "a commit with another key sends nothing")
+    const before = plugin.asked.length
+    const committed = answerOf(await plugin.call("commit_send", { planId }))
+    const asks = plugin.asked.slice(before).filter((ask) => ask.action === "telegram.commit_send")
+    assert.deepEqual(asks, [
+      {
+        sessionID: "ses_unit",
+        agent: "build",
+        action: "telegram.commit_send",
+        resources: ["work:account.read", "work:messages.send"],
+        save: ["work:*"],
+        source: { type: "tool", messageID: "msg_unit", id: "call_commit_send" },
+      },
+    ])
+    assert.equal(committed["account"], "work")
+    assert.equal(committed["chat_id"], WORK_GROUP)
+    assert.deepEqual(fileSends(fake).map((call) => ({ alias: call.alias, input: call.input })), [
+      {
+        alias: "work",
+        input: {
+          chat: WORK_GROUP,
+          caption: `${TEXT}\n\n${AGENT_LINE}`,
+          files: [{ name: "notes.txt", bytes }],
+        },
+      },
+    ])
+    assert.equal(sends(fake).length, 0)
+    const second = answerOf(await plugin.call("commit_send", { planId }))
+    assert.deepEqual(second, committed, "a completed plan answers its first result")
+    assert.equal(fileSends(fake).length, 1)
+  } finally {
+    await plugin.dispose()
+    await rm(folder, { recursive: true, force: true })
+  }
+})
+
+test("a rejected ask for a send with one file sends nothing", async () => {
+  const folder = await mkdtemp(join(tmpdir(), "tg-host-send-"))
+  await writeFile(join(folder, "notes.txt"), new TextEncoder().encode("invented host notes\n"))
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake, workingFolder: folder }), {
+    access: "all",
+    answer: "deny",
+  })
+  try {
+    const preview = answerOf(
+      await plugin.call("plan_send", { account: "work", to: WORK_GROUP, text: TEXT, files: ["notes.txt"] }),
+    )
+    const before = plugin.asked.length
+    await assert.rejects(() => plugin.call("commit_send", { planId: String(preview["planId"]) }), /PERMISSION_DENIED:/)
+    const asks = plugin.asked.slice(before).filter((ask) => ask.action === "telegram.commit_send")
+    assert.equal(asks.length, 1)
+    assert.deepEqual(asks[0]?.resources, ["work:account.read", "work:messages.send"])
+    assert.equal(fileSends(fake).length, 0)
+    assert.equal(sends(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+    await rm(folder, { recursive: true, force: true })
   }
 })
 

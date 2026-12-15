@@ -19,6 +19,7 @@ import { directListHandler } from "./direct-list.ts"
 import { commitDraftHandler, planDraftHandler } from "./draft.ts"
 import { commitEditHandler, planEditHandler } from "./edit.ts"
 import { eventsListHandler } from "./events-list.ts"
+import { fileReadHandler } from "./file-read.ts"
 import { foldersListHandler } from "./folders-list.ts"
 import { commitInviteHandler, planInviteHandler } from "./invite.ts"
 import { commitMarkReadHandler, planMarkReadHandler } from "./mark-read.ts"
@@ -54,6 +55,8 @@ export interface HandlerRuntime {
   readonly accountTelemetry: AccountTelemetry
   /** The clock in milliseconds for feed reads; `Date.now` when absent. */
   readonly now?: () => number
+  /** The session's working folder: the folder OpenCode loaded the plugin for. File methods read and write only inside it. */
+  readonly workingFolder?: string
 }
 
 /** Every method's handler, with the guarded port observed by the message watch when nudges are given. */
@@ -97,6 +100,7 @@ export function handlersFor(runtime: HandlerRuntime, nudges?: Nudges): HandlerTa
     plan_poll: planPollHandler(guarded),
     commit_poll: commitPollHandler(guarded),
     poll_read: pollReadHandler(guarded),
+    file_read: fileReadHandler(guarded),
     plan_invite: planInviteHandler(guarded),
     commit_invite: commitInviteHandler(guarded),
   }
