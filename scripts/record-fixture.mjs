@@ -234,6 +234,79 @@ const deleteCommit = await run(
   { plan: deletePlanned },
 )
 
+// The local actions record on fresh fakes. Their previews carry no reaches, because the effect stays with the account.
+const markReadRuntime = runtimeFor()
+const markReadInput = { chat: "-1000000700000001" }
+const markReadPlanned = await run(markReadRuntime, "plan_mark_read", markReadInput, account)
+const markReadPreview = {
+  output: markReadPlanned.output,
+  changes: markReadPlanned.changes,
+  cost: markReadPlanned.cost,
+  trust: markReadPlanned.trust,
+}
+const markReadCommit = await run(
+  markReadRuntime,
+  "commit_mark_read",
+  { planId: "plan_fixture_mark_read_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: markReadPlanned },
+)
+
+const draftRuntime = runtimeFor()
+const draftInput = { chat: "2100101", text: "A draft from the telegram plugin." }
+const draftPlanned = await run(draftRuntime, "plan_draft", draftInput, account)
+const draftPreview = {
+  output: draftPlanned.output,
+  changes: draftPlanned.changes,
+  cost: draftPlanned.cost,
+  trust: draftPlanned.trust,
+}
+const draftCommit = await run(
+  draftRuntime,
+  "commit_draft",
+  { planId: "plan_fixture_draft_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: draftPlanned },
+)
+
+const noteRuntime = runtimeFor()
+const noteInput = { text: "A note from the telegram plugin." }
+const notePlanned = await run(noteRuntime, "plan_note", noteInput, account)
+const notePreview = {
+  output: notePlanned.output,
+  changes: notePlanned.changes,
+  cost: notePlanned.cost,
+  trust: notePlanned.trust,
+}
+const noteCommit = await run(
+  noteRuntime,
+  "commit_note",
+  { planId: "plan_fixture_note_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: notePlanned },
+)
+
+const reactRuntime = runtimeFor()
+const reactInput = { chat: "2100101", message: 2, emoji: "👍" }
+const reactPlanned = await run(reactRuntime, "plan_react", reactInput, account)
+const reactPreview = {
+  output: reactPlanned.output,
+  changes: reactPlanned.changes,
+  cost: reactPlanned.cost,
+  trust: reactPlanned.trust,
+}
+const reactCommit = await run(
+  reactRuntime,
+  "commit_react",
+  { planId: "plan_fixture_react_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: reactPlanned },
+)
+
 // The grants the action's host signs: one that verifies, and the four refusals #40 asks every adopter to prove.
 // The key comes from a fixed seed so recording twice gives the same fixture bytes.
 const seed = createHash("sha256").update("telegram-plugin conformance fixture host key").digest()
@@ -367,9 +440,40 @@ const fixture = {
       preview: { answer: deletePreview },
       commit: { answer: deleteCommit },
     },
+    {
+      id: "telegram.mark-read",
+      preview: { answer: markReadPreview },
+      commit: { answer: markReadCommit },
+    },
+    {
+      id: "telegram.draft",
+      preview: { answer: draftPreview },
+      commit: { answer: draftCommit },
+    },
+    {
+      id: "telegram.note",
+      preview: { answer: notePreview },
+      commit: { answer: noteCommit },
+    },
+    {
+      id: "telegram.react",
+      preview: { answer: reactPreview },
+      commit: { answer: reactCommit },
+    },
   ],
   grants,
-  rpc: { inputs: { plan_send: sendInput, plan_reply: replyInput, plan_edit: editInput, plan_delete: deleteInput } },
+  rpc: {
+    inputs: {
+      plan_send: sendInput,
+      plan_reply: replyInput,
+      plan_edit: editInput,
+      plan_delete: deleteInput,
+      plan_mark_read: markReadInput,
+      plan_draft: draftInput,
+      plan_note: noteInput,
+      plan_react: reactInput,
+    },
+  },
   namespace: manifest.plugin.summary,
 }
 

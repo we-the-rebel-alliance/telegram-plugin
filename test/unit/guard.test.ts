@@ -277,11 +277,14 @@ test("the guard refuses a non-canonical chat id on send without calling the inne
   }
 })
 
-test("the guard refuses a non-canonical chat id on edit and remove without calling the inner port", async () => {
+test("the guard refuses a non-canonical chat id on edit, remove, markRead, saveDraft and react without calling the inner port", async () => {
   for (const chat of ["0777000", "0", "-0", "-0777000", "+2000101", " 2000101", "2000101 ", "2000101\n"]) {
     for (const [name, action] of [
       ["edit", (port: TelegramPort) => port.edit(ALIAS, { chat, id: 1, text: "Hello" })],
       ["remove", (port: TelegramPort) => port.remove(ALIAS, { chat, id: 1 })],
+      ["markRead", (port: TelegramPort) => port.markRead(ALIAS, { chat, maxId: 1 })],
+      ["saveDraft", (port: TelegramPort) => port.saveDraft(ALIAS, { chat, text: "Hello" })],
+      ["react", (port: TelegramPort) => port.react(ALIAS, { chat, id: 1, emoji: "👍" })],
     ] as const) {
       const inner = fakeTelegram()
       const guarded = withLoginCodeGuard(inner)
@@ -305,6 +308,9 @@ test("the guard refuses the service chat id exactly as it refuses an unknown cha
     ["send", (port) => port.send(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello" })],
     ["edit", (port) => port.edit(ALIAS, { chat: SERVICE_CHAT_ID, id: 1, text: "Hello" })],
     ["remove", (port) => port.remove(ALIAS, { chat: SERVICE_CHAT_ID, id: 1 })],
+    ["markRead", (port) => port.markRead(ALIAS, { chat: SERVICE_CHAT_ID, maxId: 1 })],
+    ["saveDraft", (port) => port.saveDraft(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello" })],
+    ["react", (port) => port.react(ALIAS, { chat: SERVICE_CHAT_ID, id: 1, emoji: "👍" })],
   ]
   const expected = noChat(SERVICE_CHAT_ID)
   for (const [name, action] of actions) {

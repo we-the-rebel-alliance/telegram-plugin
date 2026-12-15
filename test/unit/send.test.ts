@@ -31,6 +31,10 @@ const SHORTFALL = { what: "Telegram: send a message", fix: "sign_in", signIn: { 
 const REPLY_SHORTFALL = { what: "Telegram: reply to a message", fix: "sign_in", signIn: { access: "write" } }
 const EDIT_SHORTFALL = { what: "Telegram: edit a message", fix: "sign_in", signIn: { access: "write" } }
 const DELETE_SHORTFALL = { what: "Telegram: delete a message", fix: "sign_in", signIn: { access: "write" } }
+const MARK_READ_SHORTFALL = { what: "Telegram: mark a chat read", fix: "sign_in", signIn: { access: "write" } }
+const DRAFT_SHORTFALL = { what: "Telegram: save a draft", fix: "sign_in", signIn: { access: "write" } }
+const NOTE_SHORTFALL = { what: "Telegram: write a note to Saved Messages", fix: "sign_in", signIn: { access: "write" } }
+const REACT_SHORTFALL = { what: "Telegram: add or remove a reaction", fix: "sign_in", signIn: { access: "write" } }
 
 function answerOf(value: unknown): Answer {
   assert.ok(typeof value === "object" && value !== null && !Array.isArray(value))
@@ -503,7 +507,7 @@ test("status lists the write shortfalls in manifest order on the Read-only alias
       state: "ready",
       integrationID: "telegram-work",
       owner: { id: `telegram:${WORK_USER.id}`, label: WORK_USER.name },
-      shortfalls: [SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL],
+      shortfalls: [SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL, MARK_READ_SHORTFALL, DRAFT_SHORTFALL, NOTE_SHORTFALL, REACT_SHORTFALL],
     },
     {
       alias: "personal",

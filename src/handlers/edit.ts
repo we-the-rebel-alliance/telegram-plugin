@@ -21,18 +21,12 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor, ownMessage } from "./own.ts"
 import { partyOf, resolveTarget } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, ownerOf, PARTY, refuseInput, USER_ID } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.edit"
-/**
- * The most characters one text message carries. Telegram's pages do not say how the length is counted, so the plugin
- * counts UTF-16 code units (`text.length`), the stricter count.
- */
-const TEXT_LIMIT = 4096
 const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const OUTPUT_KEYS = ["account", "chat_id", "chat", "message_id", "previous_text", "text", "trust"]
-const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
 
 /** The input the action, its preview and its tool all take. Every property carries a title and a description. */
 export const EDIT_INPUT: JsonSchema = {
@@ -95,32 +89,6 @@ export const EDIT_PLAN_ANSWER: JsonSchema = {
   },
   required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
   additionalProperties: false,
-}
-
-/** The message's words, trimmed, or a refusal when they are missing, empty or longer than one message keeps. */
-function wordsOf(value: unknown): string {
-  if (value === undefined) refuseInput(['"text" is required'])
-  if (typeof value !== "string") refuseInput(['"text" must be text'])
-  if (value.length < 1 || value.length > TEXT_LIMIT) {
-    throw failure(
-      "INPUT_INVALID",
-      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
-      "Shorten the message, then plan it again.",
-    )
-  }
-  if (value.replace(INVISIBLE, "") === "") {
-    throw failure("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.")
-  }
-  return value.trim()
-}
-
-/** The message id to edit, an integer from 1 to 2147483647. */
-function messageIdOf(value: unknown): number {
-  if (value === undefined) refuseInput(['"message" is required'])
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MESSAGE_ID) {
-    refuseInput([`"message" must be an integer from 1 to ${MAX_MESSAGE_ID}`])
-  }
-  return value
 }
 
 /** The plan a preview stored, or a refusal when it is not one `plan_edit` answered for this account. */

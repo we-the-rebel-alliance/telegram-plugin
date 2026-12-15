@@ -2,10 +2,10 @@
  * The login-code guard: Telegram's service chat carries login codes and never leaves the port.
  *
  * `withLoginCodeGuard` wraps a port and drops the service chat from every list, read, search, mention and folder
- * answer, drops watch notes whose chat or sender is the service chat or whose chat id is not canonical, and refuses a
- * send, edit or removal in it or with a non-canonical chat id, for every account, with no option to turn it off. The
- * wrapper is idempotent, so a guarded port is never wrapped twice. A message whose chat or sender is the service chat
- * is dropped as well. This module is the only place the service chat id appears in the handlers' path.
+ * answer, drops watch notes whose chat or sender is the service chat or whose chat id is not canonical, and refuses
+ * every write to it or with a non-canonical chat id, for every account, with no option to turn it off. The wrapper is
+ * idempotent, so a guarded port is never wrapped twice. A message whose chat or sender is the service chat is dropped
+ * as well. This module is the only place the service chat id appears in the handlers' path.
  */
 import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPort, TelegramUser } from "./port.ts"
 import { noChat } from "./telegram.ts"
@@ -178,6 +178,30 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
     ): Promise<void> {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
       return port.remove(alias, input, signal)
+    },
+    async markRead(
+      alias: string,
+      input: { readonly chat: string; readonly maxId: number },
+      signal?: AbortSignal,
+    ): Promise<void> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.markRead(alias, input, signal)
+    },
+    async saveDraft(
+      alias: string,
+      input: { readonly chat: string; readonly text: string },
+      signal?: AbortSignal,
+    ): Promise<void> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.saveDraft(alias, input, signal)
+    },
+    async react(
+      alias: string,
+      input: { readonly chat: string; readonly id: number; readonly emoji?: string },
+      signal?: AbortSignal,
+    ): Promise<void> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.react(alias, input, signal)
     },
   }
   guarded.add(wrapped)

@@ -1,17 +1,18 @@
 # Telegram
 
 <p class="subtitle">
-A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, eleven reads, three events sources and four previewed actions.
+A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, eleven reads, three events sources and eight previewed actions.
 </p>
 
 Telegram is an OpenCode plugin on plugin-contract v0. It works with a person's own Telegram account through one OpenCode
-integration per account alias. It declares nineteen methods: eleven reads (`status`, `accounts_list`, `probe`, and eight
-content reads: `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and
-`mentions_list`) and the send, reply, edit and delete pairs (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`,
-`plan_edit`, `commit_edit`, `plan_delete` and `commit_delete`). It declares three private events sources,
+integration per account alias. It declares twenty-seven methods: eleven reads (`status`, `accounts_list`, `probe`, and
+eight content reads: `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`
+and `mentions_list`) and the eight action pairs (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`,
+`commit_edit`, `plan_delete`, `commit_delete`, `plan_mark_read`, `commit_mark_read`, `plan_draft`, `commit_draft`,
+`plan_note`, `commit_note`, `plan_react` and `commit_react`). It declares three private events sources,
 `telegram.chats`, `telegram.direct` and `telegram.mentions`, read by `events_list`, `direct_list` and `mentions_list`,
-four actions, `telegram.send`, `telegram.reply`, `telegram.edit` and `telegram.delete`, and the content-free `changed`
-nudge.
+eight actions, `telegram.send`, `telegram.reply`, `telegram.edit`, `telegram.delete`, `telegram.mark-read`,
+`telegram.draft`, `telegram.note` and `telegram.react`, and the content-free `changed` nudge.
 
 The provider is a plain-data port in `src/provider/`. The tests and the recorded conformance fixture use a deterministic
 fake port with two synthetic accounts, so they make no network call and carry no phone number. Sign-in arrives with a
@@ -23,7 +24,7 @@ The [decision record](decisions/0001-personal-accounts-only.md) records that rul
 ## Start here
 
 - [Installation](getting-started/installation.md) installs the plugin and starts OpenCode.
-- [Quick start](getting-started/quick-start.md) configures aliases, calls the reads and plans and commits sends and replies.
+- [Quick start](getting-started/quick-start.md) configures aliases, calls the reads and plans and commits every action.
 - [Accounts](accounts.md) explains the integration mechanism and how to pick an account.
 - [Capabilities](capabilities.md) lists every method, source, action and bus event.
 - [Decision record](decisions/0001-personal-accounts-only.md) records why the plugin serves personal accounts only.
@@ -35,6 +36,6 @@ The [decision record](decisions/0001-personal-accounts-only.md) records that rul
 
 ## What it is not
 
-Telegram is not a bot gateway, not a chat client and not a second account. It reads the account's content and can send,
-reply, edit and delete only through previewed commits. The plugin declares four actions, send, reply, edit and delete,
-and the `changed` event, and folder scopes read membership at each call without storing it.
+Telegram is not a bot gateway, not a chat client and not a second account. It reads the account's content and changes
+it only through previewed commits. The plugin declares eight actions, send, reply, edit, delete, mark read, draft, note
+and react, and the `changed` event, and folder scopes read membership at each call without storing it.

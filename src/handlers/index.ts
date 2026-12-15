@@ -16,11 +16,15 @@ import { chatReadHandler } from "./chat-read.ts"
 import { chatsListHandler } from "./chats-list.ts"
 import { commitDeleteHandler, planDeleteHandler } from "./delete.ts"
 import { directListHandler } from "./direct-list.ts"
+import { commitDraftHandler, planDraftHandler } from "./draft.ts"
 import { commitEditHandler, planEditHandler } from "./edit.ts"
 import { eventsListHandler } from "./events-list.ts"
 import { foldersListHandler } from "./folders-list.ts"
+import { commitMarkReadHandler, planMarkReadHandler } from "./mark-read.ts"
 import { mentionsListHandler } from "./mentions-list.ts"
+import { commitNoteHandler, planNoteHandler } from "./note.ts"
 import { probeHandler } from "./probe.ts"
+import { commitReactHandler, planReactHandler } from "./react.ts"
 import { commitReplyHandler, planReplyHandler } from "./reply.ts"
 import { searchHandler } from "./search.ts"
 import { commitSendHandler, planSendHandler } from "./send.ts"
@@ -71,5 +75,13 @@ export function handlersFor(runtime: HandlerRuntime, nudges?: Nudges): HandlerTa
     commit_edit: commitEditHandler(guarded),
     plan_delete: planDeleteHandler(guarded),
     commit_delete: commitDeleteHandler(guarded),
+    plan_mark_read: planMarkReadHandler(guarded),
+    commit_mark_read: commitMarkReadHandler(guarded),
+    plan_draft: planDraftHandler(guarded),
+    commit_draft: commitDraftHandler(guarded),
+    plan_note: planNoteHandler(guarded),
+    commit_note: commitNoteHandler(guarded),
+    plan_react: planReactHandler(guarded),
+    commit_react: commitReactHandler(guarded),
   }
 }

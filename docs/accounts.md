@@ -23,11 +23,12 @@ integration.
 
 ## Picking an account
 
-Pass `account: "<alias>"` on a method that takes one (`probe`, the reads, `plan_send`, `plan_reply`, `plan_edit` and
-`plan_delete`). With two aliases and no account, the call is refused with `ACCOUNT_REQUIRED`, whose next step lists the
-aliases. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`. `status` and `accounts_list` take no account.
-`commit_send`, `commit_reply`, `commit_edit` and `commit_delete` take only `{ planId }`; the register runs them as the
-account stored in the plan.
+Pass `account: "<alias>"` on a method that takes one (`probe`, the reads, `plan_send`, `plan_reply`, `plan_edit`,
+`plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note` and `plan_react`). With two aliases and no account, the call
+is refused with `ACCOUNT_REQUIRED`, whose next step lists the aliases. An alias the plugin does not serve is
+`ACCOUNT_UNKNOWN`. `status` and `accounts_list` take no account. `commit_send`, `commit_reply`, `commit_edit`,
+`commit_delete`, `commit_mark_read`, `commit_draft`, `commit_note` and `commit_react` take only `{ planId }`; the
+register runs them as the account stored in the plan.
 
 ## Status
 
@@ -36,15 +37,19 @@ account stored in the plan.
 `SourceError` whose code matches the contract's code form gives `<CODE>: The account could not be read.`, and any other
 failure gives `The account could not be read.`. When an alias is ready with `access: "read"`, its entry carries
 `shortfalls`, one per declared action in manifest order: for send, `what` is `Telegram: send a message`; for reply,
-`what` is `Telegram: reply to a message`; for edit, `Telegram: edit a message`; for delete, `Telegram: delete a
-message`; all have `fix: "sign_in"` and `signIn: { access: "write" }`. A Read and write alias carries no shortfalls. `accounts_list` lists every signed-in alias as
-`{ accounts, trust: "untrusted" }`.
+`Telegram: reply to a message`; for edit, `Telegram: edit a message`; for delete, `Telegram: delete a message`; for
+mark read, `Telegram: mark a chat read`; for draft, `Telegram: save a draft`; for note, `Telegram: write a note to
+Saved Messages`; for react, `Telegram: add or remove a reaction`; all have `fix: "sign_in"` and
+`signIn: { access: "write" }`. A Read and write alias carries no shortfalls. `accounts_list` lists every signed-in
+alias as `{ accounts, trust: "untrusted" }`.
 
 ## The profile fields
 
 Each alias carries a profile with two fields, and both take effect for writes. `access` is `read` or `write` (default
-`write`): a `read` account is Read-only, so `plan_send`, `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`,
-`commit_edit`, `plan_delete` and `commit_delete` refuse it with `SCOPE_MISSING`, carrying the account and the action's
-shortfall, and `status` reports the shortfalls. `attribution` is
-a boolean (default `true`): every previewed text ends with `Sent by an agent on my behalf.` unless the account sets
-`attribution: false`, when the words go alone. Sign-in still arrives with a later change.
+`write`): a `read` account is Read-only, so every plan and commit, from `plan_send` and `commit_send` through
+`plan_mark_read`, `commit_mark_read`, `plan_draft`, `commit_draft`, `plan_note`, `commit_note`, `plan_react` and
+`commit_react`, refuses it with `SCOPE_MISSING`, carrying the account and the action's shortfall, and `status` reports
+the shortfalls. `attribution` is a boolean (default `true`): every previewed text of a send, reply or edit ends with
+`Sent by an agent on my behalf.` unless the account sets `attribution: false`, when the words go alone. An edit does
+not double the line when the words already end with it, and a draft or a note never carries it. Sign-in still arrives
+with a later change.

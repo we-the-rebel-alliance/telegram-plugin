@@ -2,11 +2,14 @@
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema, Owner } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { cutText } from "../cut.ts"
+import { failure } from "../errors.ts"
 import type { TelegramUser } from "../provider/port.ts"
 
 /** A method that takes no input. */
 export const EMPTY: JsonSchema = { type: "object", properties: {}, additionalProperties: false }
 
+/** The most characters one text message or draft carries, counted as UTF-16 code units. */
+export const TEXT_LIMIT = 4096
 /** The largest message id Telegram accepts in a chat. */
 export const MAX_MESSAGE_ID = 2147483647
 /** A canonical signed decimal chat id: one a port or a stored plan may name. */
@@ -32,6 +35,34 @@ export const isRecord = (value: unknown): value is Record<string, unknown> =>
 /** True when a record holds exactly the named keys and no others. */
 export function hasExactKeys(record: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
   return Object.keys(record).length === keys.length && keys.every((key) => Object.hasOwn(record, key))
+}
+
+const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
+
+/** The message's words, trimmed, or a refusal when they are missing, empty or longer than one message keeps. */
+export function wordsOf(value: unknown): string {
+  if (value === undefined) refuseInput(['"text" is required'])
+  if (typeof value !== "string") refuseInput(['"text" must be text'])
+  if (value.length < 1 || value.length > TEXT_LIMIT) {
+    throw failure(
+      "INPUT_INVALID",
+      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
+      "Shorten the message, then plan it again.",
+    )
+  }
+  if (value.replace(INVISIBLE, "") === "") {
+    throw failure("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.")
+  }
+  return value.trim()
+}
+
+/** The message id an input names, an integer from 1 to 2147483647. */
+export function messageIdOf(value: unknown): number {
+  if (value === undefined) refuseInput(['"message" is required'])
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MESSAGE_ID) {
+    refuseInput([`"message" must be an integer from 1 to ${MAX_MESSAGE_ID}`])
+  }
+  return value
 }
 
 /** Refuse an input the contract's parser rejected, in the contract's one form. */

@@ -5,12 +5,16 @@ import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { verifyGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
 import { DELETE_OUTPUT } from "../../src/handlers/delete.ts"
+import { DRAFT_OUTPUT } from "../../src/handlers/draft.ts"
 import { EDIT_OUTPUT } from "../../src/handlers/edit.ts"
+import { MARK_READ_OUTPUT } from "../../src/handlers/mark-read.ts"
+import { NOTE_OUTPUT } from "../../src/handlers/note.ts"
+import { REACT_OUTPUT } from "../../src/handlers/react.ts"
 import { REPLY_OUTPUT } from "../../src/handlers/reply.ts"
 import { SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
-import { edits, fakeTelegram, removals, sends } from "../support/fake.ts"
+import { draftOf, drafts, edits, fakeTelegram, markReads, ownReaction, reactionCalls, removals, sends } from "../support/fake.ts"
 import { FIXTURE_NOW, recordingBus, run, runtimeFor, type Method } from "../support/handlers.ts"
 
 interface RecordedGrantCase {
@@ -538,6 +542,212 @@ test("the recorded delete commit replays through commit_delete, answers the acti
   const read = (await run(replayRuntime, "chat_read", { chat: String(committed["chat_id"]), limit: 1 }, "work")) as Record<string, unknown>
   const messages = read["messages"] as ReadonlyArray<Record<string, unknown>>
   assert.equal(messages.some((entry) => entry["id"] === committed["message_id"]), false)
+})
+
+test("the recorded mark-read preview replays through plan_mark_read, which writes nothing", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.mark-read")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.mark-read action")
+  const recorded = action.preview?.answer
+  assert.ok(recorded !== undefined, "the action records no preview")
+  const plan = recorded as Record<string, unknown>
+  const input = fixture.rpc?.inputs?.["plan_mark_read"]
+  assert.ok(input !== undefined, "the fixture records no plan_mark_read input")
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const preview = (await run(replayRuntime, "plan_mark_read", input, "work")) as Record<string, unknown>
+  assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["changes"], plan["changes"])
+  assert.equal(preview["cost"], plan["cost"])
+  assert.equal(preview["trust"], "untrusted")
+  assert.equal("reaches" in preview, false)
+  assert.equal(markReads(fake).length, 0)
+})
+
+test("the recorded mark-read commit replays through commit_mark_read, answers the action's output and nudges changed", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.mark-read")
+  assert.ok(action !== undefined)
+  const recorded = action.commit?.answer
+  assert.ok(recorded !== undefined, "the action records no commit")
+  const input = fixture.rpc?.inputs?.["plan_mark_read"]
+  assert.ok(input !== undefined)
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const plan = (await run(replayRuntime, "plan_mark_read", input, "work")) as Record<string, unknown>
+  const { bus, emitted } = recordingBus()
+  const committed = (await run(
+    replayRuntime,
+    "commit_mark_read",
+    { planId: "plan_fixture_mark_read_1" },
+    "work",
+    { ok: true, agents: [] },
+    { plan, bus },
+  )) as Record<string, unknown>
+  assert.deepEqual(committed, recorded)
+  assert.deepEqual(emitted, [
+    { event: "changed", data: { capability: "telegram.chats", account: "work", reason: "mark_read" } },
+  ])
+  const compiled = inlineOutputSchema(MARK_READ_OUTPUT)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(committed)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  assert.equal((await fake.chat("work", { id: "-1000000700000001" }))?.unread, 0)
+})
+
+test("the recorded draft preview replays through plan_draft, which writes nothing", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.draft")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.draft action")
+  const recorded = action.preview?.answer
+  assert.ok(recorded !== undefined, "the action records no preview")
+  const plan = recorded as Record<string, unknown>
+  const input = fixture.rpc?.inputs?.["plan_draft"]
+  assert.ok(input !== undefined, "the fixture records no plan_draft input")
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const preview = (await run(replayRuntime, "plan_draft", input, "work")) as Record<string, unknown>
+  assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["changes"], plan["changes"])
+  assert.equal(preview["cost"], plan["cost"])
+  assert.equal(preview["trust"], "untrusted")
+  assert.equal("reaches" in preview, false)
+  assert.equal(drafts(fake).length, 0)
+})
+
+test("the recorded draft commit replays through commit_draft, answers the action's output and nudges changed", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.draft")
+  assert.ok(action !== undefined)
+  const recorded = action.commit?.answer
+  assert.ok(recorded !== undefined, "the action records no commit")
+  const input = fixture.rpc?.inputs?.["plan_draft"]
+  assert.ok(input !== undefined)
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const plan = (await run(replayRuntime, "plan_draft", input, "work")) as Record<string, unknown>
+  const { bus, emitted } = recordingBus()
+  const committed = (await run(
+    replayRuntime,
+    "commit_draft",
+    { planId: "plan_fixture_draft_1" },
+    "work",
+    { ok: true, agents: [] },
+    { plan, bus },
+  )) as Record<string, unknown>
+  assert.deepEqual(committed, recorded)
+  assert.deepEqual(emitted, [
+    { event: "changed", data: { capability: "telegram.chats", account: "work", reason: "draft" } },
+    { event: "changed", data: { capability: "telegram.direct", account: "work", reason: "draft" } },
+  ])
+  const compiled = inlineOutputSchema(DRAFT_OUTPUT)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(committed)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  assert.equal(draftOf(fake, "work", "2100101"), committed["text"])
+})
+
+test("the recorded note preview replays through plan_note, which writes nothing", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.note")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.note action")
+  const recorded = action.preview?.answer
+  assert.ok(recorded !== undefined, "the action records no preview")
+  const plan = recorded as Record<string, unknown>
+  const input = fixture.rpc?.inputs?.["plan_note"]
+  assert.ok(input !== undefined, "the fixture records no plan_note input")
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const preview = (await run(replayRuntime, "plan_note", input, "work")) as Record<string, unknown>
+  assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["changes"], plan["changes"])
+  assert.equal(preview["cost"], plan["cost"])
+  assert.equal(preview["trust"], "untrusted")
+  assert.equal("reaches" in preview, false)
+  assert.equal(sends(fake).length, 0)
+})
+
+test("the recorded note commit replays through commit_note, answers the action's output and nudges changed", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.note")
+  assert.ok(action !== undefined)
+  const recorded = action.commit?.answer
+  assert.ok(recorded !== undefined, "the action records no commit")
+  const input = fixture.rpc?.inputs?.["plan_note"]
+  assert.ok(input !== undefined)
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const plan = (await run(replayRuntime, "plan_note", input, "work")) as Record<string, unknown>
+  const { bus, emitted } = recordingBus()
+  const committed = (await run(
+    replayRuntime,
+    "commit_note",
+    { planId: "plan_fixture_note_1" },
+    "work",
+    { ok: true, agents: [] },
+    { plan, bus },
+  )) as Record<string, unknown>
+  assert.deepEqual(committed, recorded)
+  assert.deepEqual(emitted, [
+    { event: "changed", data: { capability: "telegram.chats", account: "work", reason: "note" } },
+  ])
+  const compiled = inlineOutputSchema(NOTE_OUTPUT)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(committed)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  const read = (await run(replayRuntime, "chat_read", { chat: String(committed["chat_id"]), limit: 1 }, "work")) as Record<string, unknown>
+  const newest = (read["messages"] as ReadonlyArray<Record<string, unknown>>)[0]
+  assert.equal(newest?.["id"], committed["message_id"])
+  assert.equal(newest?.["out"], true)
+  assert.equal(newest?.["text"], committed["text"])
+})
+
+test("the recorded react preview replays through plan_react, which writes nothing", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.react")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.react action")
+  const recorded = action.preview?.answer
+  assert.ok(recorded !== undefined, "the action records no preview")
+  const plan = recorded as Record<string, unknown>
+  const input = fixture.rpc?.inputs?.["plan_react"]
+  assert.ok(input !== undefined, "the fixture records no plan_react input")
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const preview = (await run(replayRuntime, "plan_react", input, "work")) as Record<string, unknown>
+  assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["changes"], plan["changes"])
+  assert.equal(preview["cost"], plan["cost"])
+  assert.equal(preview["trust"], "untrusted")
+  assert.equal("reaches" in preview, false)
+  assert.equal(reactionCalls(fake).length, 0)
+})
+
+test("the recorded react commit replays through commit_react, answers the action's output and nudges changed", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.react")
+  assert.ok(action !== undefined)
+  const recorded = action.commit?.answer
+  assert.ok(recorded !== undefined, "the action records no commit")
+  const input = fixture.rpc?.inputs?.["plan_react"]
+  assert.ok(input !== undefined)
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const plan = (await run(replayRuntime, "plan_react", input, "work")) as Record<string, unknown>
+  const { bus, emitted } = recordingBus()
+  const committed = (await run(
+    replayRuntime,
+    "commit_react",
+    { planId: "plan_fixture_react_1" },
+    "work",
+    { ok: true, agents: [] },
+    { plan, bus },
+  )) as Record<string, unknown>
+  assert.deepEqual(committed, recorded)
+  assert.deepEqual(emitted, [
+    { event: "changed", data: { capability: "telegram.chats", account: "work", reason: "react" } },
+    { event: "changed", data: { capability: "telegram.direct", account: "work", reason: "react" } },
+  ])
+  const compiled = inlineOutputSchema(REACT_OUTPUT)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(committed)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  assert.equal(ownReaction(fake, "work", "2100101", 2), committed["emoji"])
 })
 
 async function refusalOf(action: () => Promise<unknown>): Promise<SourceError> {

@@ -5,8 +5,12 @@ import { accountName, accountsOf } from "@we-the-rebel-alliance/plugin-contract/
 import { checkManifest, manifestHash } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { methodEntries } from "@we-the-rebel-alliance/plugin-contract/register"
 import { DELETE_INPUT, DELETE_OUTPUT } from "../../src/handlers/delete.ts"
+import { DRAFT_INPUT, DRAFT_OUTPUT } from "../../src/handlers/draft.ts"
 import { EDIT_INPUT, EDIT_OUTPUT } from "../../src/handlers/edit.ts"
 import { handlersFor } from "../../src/handlers/index.ts"
+import { MARK_READ_INPUT, MARK_READ_OUTPUT } from "../../src/handlers/mark-read.ts"
+import { NOTE_INPUT, NOTE_OUTPUT } from "../../src/handlers/note.ts"
+import { REACT_INPUT, REACT_OUTPUT } from "../../src/handlers/react.ts"
 import { REPLY_INPUT, REPLY_OUTPUT } from "../../src/handlers/reply.ts"
 import { SEND_INPUT, SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName, version } from "../../src/manifest.ts"
@@ -57,13 +61,17 @@ test("accounts are held through one OpenCode integration per alias", () => {
   assert.equal(profile.properties?.["attribution"]?.["default"], true)
 })
 
-test("the manifest declares the eleven read methods and the send, reply, edit and delete plans and commits with their operations", () => {
+test("the manifest declares the eleven read methods and the eight plans and commits with their operations", () => {
   assert.deepEqual(Object.keys(manifest.methods).sort(), [
     "accounts_list",
     "chat_read",
     "chats_list",
     "commit_delete",
+    "commit_draft",
     "commit_edit",
+    "commit_mark_read",
+    "commit_note",
+    "commit_react",
     "commit_reply",
     "commit_send",
     "direct_list",
@@ -71,7 +79,11 @@ test("the manifest declares the eleven read methods and the send, reply, edit an
     "folders_list",
     "mentions_list",
     "plan_delete",
+    "plan_draft",
     "plan_edit",
+    "plan_mark_read",
+    "plan_note",
+    "plan_react",
     "plan_reply",
     "plan_send",
     "probe",
@@ -95,6 +107,10 @@ test("the manifest declares the eleven read methods and the send, reply, edit an
     plan_reply: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
     plan_edit: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
     plan_delete: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    plan_mark_read: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    plan_draft: { accounts: "optional", operations: ["account.read", "chats.list"] },
+    plan_note: { accounts: "optional", operations: ["account.read"] },
+    plan_react: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
   } as const
   for (const [name, entry] of Object.entries(expected)) {
     assert.equal(manifest.methods[name]?.class, "read", name)
@@ -105,6 +121,10 @@ test("the manifest declares the eleven read methods and the send, reply, edit an
   assert.equal(manifest.methods.plan_reply?.plans, true)
   assert.equal(manifest.methods.plan_edit?.plans, true)
   assert.equal(manifest.methods.plan_delete?.plans, true)
+  assert.equal(manifest.methods.plan_mark_read?.plans, true)
+  assert.equal(manifest.methods.plan_draft?.plans, true)
+  assert.equal(manifest.methods.plan_note?.plans, true)
+  assert.equal(manifest.methods.plan_react?.plans, true)
   for (const [method, plan] of [["commit_send", "plan_send"], ["commit_reply", "plan_reply"]] as const) {
     assert.equal(manifest.methods[method]?.class, "send", method)
     assert.equal(manifest.methods[method]?.accounts, "optional", method)
@@ -122,6 +142,18 @@ test("the manifest declares the eleven read methods and the send, reply, edit an
   assert.equal(manifest.methods.commit_delete?.commits, "plan_delete")
   assert.equal(manifest.methods.commit_delete?.effect, "ask")
   assert.deepEqual(manifest.methods.commit_delete?.operations, ["account.read", "messages.read", "messages.delete"])
+  for (const [method, plan, operations] of [
+    ["commit_mark_read", "plan_mark_read", ["account.read", "chats.mark_read"]],
+    ["commit_draft", "plan_draft", ["account.read", "drafts.save"]],
+    ["commit_note", "plan_note", ["account.read", "messages.send"]],
+    ["commit_react", "plan_react", ["account.read", "messages.react"]],
+  ] as const) {
+    assert.equal(manifest.methods[method]?.class, "write", method)
+    assert.equal(manifest.methods[method]?.accounts, "optional", method)
+    assert.equal(manifest.methods[method]?.commits, plan, method)
+    assert.equal(manifest.methods[method]?.effect, "ask", method)
+    assert.deepEqual(manifest.methods[method]?.operations, operations, method)
+  }
   assert.equal(manifest.methods.direct_list?.effect, "deny")
   assert.equal(manifest.methods.mentions_list?.effect, "deny")
   for (const name of [
@@ -138,6 +170,10 @@ test("the manifest declares the eleven read methods and the send, reply, edit an
     "plan_reply",
     "plan_edit",
     "plan_delete",
+    "plan_mark_read",
+    "plan_draft",
+    "plan_note",
+    "plan_react",
   ] as const) {
     assert.equal(manifest.methods[name]?.effect, undefined, name)
   }
@@ -147,13 +183,35 @@ test("the manifest declares the eleven read methods and the send, reply, edit an
   )
   assert.deepEqual(
     manifest.actions.map((entry) => entry.id),
-    ["telegram.send", "telegram.reply", "telegram.edit", "telegram.delete"],
+    [
+      "telegram.send",
+      "telegram.reply",
+      "telegram.edit",
+      "telegram.delete",
+      "telegram.mark-read",
+      "telegram.draft",
+      "telegram.note",
+      "telegram.react",
+    ],
   )
   const send = manifest.actions[0]
   const reply = manifest.actions[1]
   const edit = manifest.actions[2]
   const del = manifest.actions[3]
-  assert.ok(send !== undefined && reply !== undefined && edit !== undefined && del !== undefined)
+  const markRead = manifest.actions[4]
+  const draft = manifest.actions[5]
+  const note = manifest.actions[6]
+  const react = manifest.actions[7]
+  assert.ok(
+    send !== undefined &&
+      reply !== undefined &&
+      edit !== undefined &&
+      del !== undefined &&
+      markRead !== undefined &&
+      draft !== undefined &&
+      note !== undefined &&
+      react !== undefined,
+  )
   assert.deepEqual(send.input, SEND_INPUT, "the send action's input is the preview's own schema")
   assert.deepEqual(send.output, SEND_OUTPUT, "the send action's output is the commit's own schema")
   assert.equal(send.title, "Send a message")
@@ -182,6 +240,34 @@ test("the manifest declares the eleven read methods and the send, reply, edit an
   assert.equal(del.effect, "irreversible")
   assert.equal(del.preview, "plan_delete")
   assert.equal(del.commit, "commit_delete")
+  assert.deepEqual(markRead.input, MARK_READ_INPUT, "the mark_read action's input is the preview's own schema")
+  assert.deepEqual(markRead.output, MARK_READ_OUTPUT, "the mark_read action's output is the commit's own schema")
+  assert.equal(markRead.title, "Mark a chat read")
+  assert.equal(markRead.reversible, false)
+  assert.equal(markRead.effect, "local")
+  assert.equal(markRead.preview, "plan_mark_read")
+  assert.equal(markRead.commit, "commit_mark_read")
+  assert.deepEqual(draft.input, DRAFT_INPUT, "the draft action's input is the preview's own schema")
+  assert.deepEqual(draft.output, DRAFT_OUTPUT, "the draft action's output is the commit's own schema")
+  assert.equal(draft.title, "Save a draft")
+  assert.equal(draft.reversible, false)
+  assert.equal(draft.effect, "local")
+  assert.equal(draft.preview, "plan_draft")
+  assert.equal(draft.commit, "commit_draft")
+  assert.deepEqual(note.input, NOTE_INPUT, "the note action's input is the preview's own schema")
+  assert.deepEqual(note.output, NOTE_OUTPUT, "the note action's output is the commit's own schema")
+  assert.equal(note.title, "Write a note to Saved Messages")
+  assert.equal(note.reversible, true)
+  assert.equal(note.effect, "local")
+  assert.equal(note.preview, "plan_note")
+  assert.equal(note.commit, "commit_note")
+  assert.deepEqual(react.input, REACT_INPUT, "the react action's input is the preview's own schema")
+  assert.deepEqual(react.output, REACT_OUTPUT, "the react action's output is the commit's own schema")
+  assert.equal(react.title, "Add or remove a reaction")
+  assert.equal(react.reversible, true)
+  assert.equal(react.effect, "local")
+  assert.equal(react.preview, "plan_react")
+  assert.equal(react.commit, "commit_react")
   assert.deepEqual(manifest.events, { changed: {} })
 })
 

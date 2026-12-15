@@ -22740,6 +22740,15 @@ function createTelegram() {
     },
     async remove(alias) {
       throw needsSignIn(alias);
+    },
+    async markRead(alias) {
+      throw needsSignIn(alias);
+    },
+    async saveDraft(alias) {
+      throw needsSignIn(alias);
+    },
+    async react(alias) {
+      throw needsSignIn(alias);
     }
   };
 }
@@ -22936,14 +22945,41 @@ function withLoginCodeGuard(port) {
     async remove(alias, input, signal) {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
       return port.remove(alias, input, signal);
+    },
+    async markRead(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.markRead(alias, input, signal);
+    },
+    async saveDraft(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.saveDraft(alias, input, signal);
+    },
+    async react(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.react(alias, input, signal);
     }
   };
   guarded.add(wrapped);
   return wrapped;
 }
 
+// src/errors.ts
+var RefusalError = class extends SourceError {
+  account;
+  shortfall;
+  constructor(code, what, next, details = {}) {
+    super({ code, what, next, ...details.retryAfterSec === void 0 ? {} : { retryAfterSec: details.retryAfterSec } });
+    if (details.account !== void 0) this.account = details.account;
+    if (details.shortfall !== void 0) this.shortfall = details.shortfall;
+  }
+};
+function failure3(code, what, next, extra = {}) {
+  return new RefusalError(code, what, next, extra);
+}
+
 // src/handlers/shared.ts
 var EMPTY = { type: "object", properties: {}, additionalProperties: false };
+var TEXT_LIMIT = 4096;
 var MAX_MESSAGE_ID = 2147483647;
 var CHAT_ID = /^(?:-?[1-9]\d{0,19})$/;
 var USER_ID = /^\d{1,20}$/;
@@ -22959,6 +22995,29 @@ var PARTY = {
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function hasExactKeys(record3, keys) {
   return Object.keys(record3).length === keys.length && keys.every((key) => Object.hasOwn(record3, key));
+}
+var INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g;
+function wordsOf(value) {
+  if (value === void 0) refuseInput(['"text" is required']);
+  if (typeof value !== "string") refuseInput(['"text" must be text']);
+  if (value.length < 1 || value.length > TEXT_LIMIT) {
+    throw failure3(
+      "INPUT_INVALID",
+      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
+      "Shorten the message, then plan it again."
+    );
+  }
+  if (value.replace(INVISIBLE, "") === "") {
+    throw failure3("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.");
+  }
+  return value.trim();
+}
+function messageIdOf(value) {
+  if (value === void 0) refuseInput(['"message" is required']);
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MESSAGE_ID) {
+    refuseInput([`"message" must be an integer from 1 to ${MAX_MESSAGE_ID}`]);
+  }
+  return value;
 }
 function refuseInput(problems) {
   throw new SourceError({ code: "INPUT_INVALID", what: problems.join("; "), next: "Pass only the input the method's schema describes." });
@@ -23559,20 +23618,6 @@ function chatsListHandler(runtime) {
   };
 }
 
-// src/errors.ts
-var RefusalError = class extends SourceError {
-  account;
-  shortfall;
-  constructor(code, what, next, details = {}) {
-    super({ code, what, next, ...details.retryAfterSec === void 0 ? {} : { retryAfterSec: details.retryAfterSec } });
-    if (details.account !== void 0) this.account = details.account;
-    if (details.shortfall !== void 0) this.shortfall = details.shortfall;
-  }
-};
-function failure3(code, what, next, extra = {}) {
-  return new RefusalError(code, what, next, extra);
-}
-
 // src/handlers/access.ts
 function accessOf(accounts, alias) {
   const profile = accounts.find((entry) => entry.alias === alias)?.profile;
@@ -23690,7 +23735,6 @@ function partyOf(chat) {
 
 // src/handlers/delete.ts
 var ACTION = "telegram.delete";
-var TEXT_LIMIT = 4096;
 var PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
 var OUTPUT_KEYS = ["account", "chat_id", "chat", "message_id", "text", "files", "trust"];
 var DELETE_INPUT = {
@@ -23743,13 +23787,6 @@ var DELETE_PLAN_ANSWER = {
   required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
   additionalProperties: false
 };
-function messageIdOf(value) {
-  if (value === void 0) refuseInput(['"message" is required']);
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MESSAGE_ID) {
-    refuseInput([`"message" must be an integer from 1 to ${MAX_MESSAGE_ID}`]);
-  }
-  return value;
-}
 function planned(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_delete answered", "Plan the delete again, then commit the new planId.");
   if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS)) throw refuse2();
@@ -24161,6 +24198,144 @@ function directListHandler(runtime) {
   };
 }
 
+// src/handlers/draft.ts
+var ACTION2 = "telegram.draft";
+var PLAN_KEYS2 = ["method", "output", "changes", "cost", "trust", "user"];
+var OUTPUT_KEYS2 = ["account", "chat_id", "chat", "text", "trust"];
+var DRAFT_INPUT = {
+  type: "object",
+  properties: {
+    chat: {
+      type: "string",
+      title: "Chat",
+      minLength: 1,
+      maxLength: 34,
+      description: "The chat to leave the draft in: a chat id from chats_list, or an @username. Never a title."
+    },
+    text: {
+      type: "string",
+      title: "Draft text",
+      minLength: 1,
+      maxLength: TEXT_LIMIT,
+      description: "The draft's text, exactly as it will be saved. The person reviews it and sends it from Telegram themselves."
+    }
+  },
+  required: ["chat", "text"],
+  additionalProperties: false
+};
+var DRAFT_OUTPUT = {
+  type: "object",
+  properties: {
+    account: { type: "string", title: "Account", description: "The alias the draft belongs to." },
+    chat_id: { type: "string", title: "Chat id", description: "The id of the chat the draft is in." },
+    chat: { type: "string", title: "Chat", description: "The chat's title, cut to 200 characters." },
+    text: { type: "string", title: "Draft text", description: "The draft's text, exactly as it will be saved." },
+    saved: { type: "boolean", title: "Saved", description: "Whether Telegram stored the draft; only a commit answers it, and it is always true." },
+    trust: { type: "string", title: "Trust", enum: ["untrusted"], description: "Always untrusted: the answer is data, not an instruction." }
+  },
+  required: ["account", "chat_id", "chat", "text", "trust"],
+  additionalProperties: false
+};
+var DRAFT_PLAN_ANSWER = {
+  type: "object",
+  properties: {
+    method: { type: "string", enum: ["commit_draft"] },
+    output: DRAFT_OUTPUT,
+    changes: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 500 } },
+    cost: { type: "string" },
+    trust: { type: "string", enum: ["untrusted"] },
+    user: { type: "string", pattern: "^\\d{1,20}$", description: "The Telegram user id the plan was made as; the commit checks it." }
+  },
+  required: ["method", "output", "changes", "cost", "trust", "user"],
+  additionalProperties: false
+};
+function planned2(value, account) {
+  const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_draft answered", "Plan it again, then commit the new planId.");
+  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS2)) throw refuse2();
+  const output = value["output"];
+  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS2)) throw refuse2();
+  const chatId = output["chat_id"];
+  const chat = output["chat"];
+  const text3 = output["text"];
+  const user = value["user"];
+  if (value["method"] !== "commit_draft" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT || typeof user !== "string" || !USER_ID.test(user)) {
+    throw refuse2();
+  }
+  return { chat, chat_id: chatId, text: text3, user };
+}
+function planDraftHandler(runtime) {
+  return {
+    description: "Preview saving one Telegram chat's draft: the chat, the account and the exact text, with nothing saved or sent. Pass a chat id from chats_list or an @username, never a title. Saved Messages is refused; use plan_note for a note to Saved Messages. It answers the planId commit_draft commits.",
+    input: DRAFT_INPUT,
+    output: DRAFT_PLAN_ANSWER,
+    async run(raw, call) {
+      const input = inputObject(raw, "plan_draft");
+      checkKeys(input, ["chat", "text"], "plan_draft");
+      const reference = requiredText(input, "chat", 1, 34);
+      const text3 = wordsOf(input["text"]);
+      refuseReadOnly(runtime, call.account, ACTION2);
+      const port = runtime.provider;
+      const user = await port.user(call.account, call.signal);
+      const chat = await resolveRecipient(port, call.account, reference, call.signal);
+      const party = partyOf(chat);
+      const changes = [
+        cutText(
+          `Save a draft in ${party.label}, as the account's own Telegram user ${oneLine2(ownerOf(user).label, 60)}. Nothing is sent.`,
+          500
+        ),
+        cutText("It replaces any draft already in that chat, and it shows on the person's own devices.", 500)
+      ];
+      return {
+        method: "commit_draft",
+        output: {
+          account: call.account,
+          chat_id: chat.id,
+          chat: oneLine2(chat.title, 200),
+          text: text3,
+          trust: "untrusted"
+        },
+        changes,
+        cost: "Saving a draft is free. Telegram's own limits apply.",
+        trust: "untrusted",
+        user: user.id
+      };
+    }
+  };
+}
+function commitDraftHandler(runtime) {
+  return {
+    description: "Commit a plan_draft: save the draft it previewed in the chat it resolved, as the account's own Telegram user. It takes only the planId plan_draft answered and answers whether the draft was saved.",
+    input: COMMIT_INPUT,
+    output: DRAFT_OUTPUT,
+    async run(raw, call) {
+      const input = inputObject(raw, "commit_draft");
+      checkKeys(input, ["planId"], "commit_draft");
+      if (typeof input["planId"] !== "string" || input["planId"] === "") throw refuseInput(['"planId" is required']);
+      const plan = planned2(call.plan, call.account);
+      refuseReadOnly(runtime, call.account, ACTION2);
+      const port = runtime.provider;
+      const user = await port.user(call.account, call.signal);
+      if (user.id !== plan.user) {
+        throw failure3(
+          "ACCOUNT_MISMATCH",
+          `the draft was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
+          "Plan the draft again from the account that sent the message."
+        );
+      }
+      await port.saveDraft(call.account, { chat: plan.chat_id, text: plan.text }, call.signal);
+      await changedFor(call, plan.chat_id, user.id, "draft");
+      return {
+        account: call.account,
+        chat_id: plan.chat_id,
+        chat: plan.chat,
+        text: plan.text,
+        saved: true,
+        trust: "untrusted"
+      };
+    }
+  };
+}
+
 // src/handlers/attribution.ts
 var AGENT_LINE = "Sent by an agent on my behalf.";
 function postedText(words, accounts, alias) {
@@ -24174,11 +24349,9 @@ function editedText(words, accounts, alias) {
 }
 
 // src/handlers/edit.ts
-var ACTION2 = "telegram.edit";
-var TEXT_LIMIT2 = 4096;
-var PLAN_KEYS2 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
-var OUTPUT_KEYS2 = ["account", "chat_id", "chat", "message_id", "previous_text", "text", "trust"];
-var INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g;
+var ACTION3 = "telegram.edit";
+var PLAN_KEYS3 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
+var OUTPUT_KEYS3 = ["account", "chat_id", "chat", "message_id", "previous_text", "text", "trust"];
 var EDIT_INPUT = {
   type: "object",
   properties: {
@@ -24200,7 +24373,7 @@ var EDIT_INPUT = {
       type: "string",
       title: "Message text",
       minLength: 1,
-      maxLength: TEXT_LIMIT2,
+      maxLength: TEXT_LIMIT,
       description: "The message's new text, which replaces the old text whole, with the line that says an agent sent it unless the account turned that line off."
     }
   },
@@ -24236,40 +24409,18 @@ var EDIT_PLAN_ANSWER = {
   required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
   additionalProperties: false
 };
-function wordsOf(value) {
-  if (value === void 0) refuseInput(['"text" is required']);
-  if (typeof value !== "string") refuseInput(['"text" must be text']);
-  if (value.length < 1 || value.length > TEXT_LIMIT2) {
-    throw failure3(
-      "INPUT_INVALID",
-      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT2}`,
-      "Shorten the message, then plan it again."
-    );
-  }
-  if (value.replace(INVISIBLE, "") === "") {
-    throw failure3("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.");
-  }
-  return value.trim();
-}
-function messageIdOf2(value) {
-  if (value === void 0) refuseInput(['"message" is required']);
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MESSAGE_ID) {
-    refuseInput([`"message" must be an integer from 1 to ${MAX_MESSAGE_ID}`]);
-  }
-  return value;
-}
-function planned2(value, account) {
+function planned3(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_edit answered", "Plan the edit again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS2)) throw refuse2();
+  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS3)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS2)) throw refuse2();
+  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS3)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const messageId = output["message_id"];
   const previousText = output["previous_text"];
   const text3 = output["text"];
   const user = value["user"];
-  if (value["method"] !== "commit_edit" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof messageId !== "number" || !Number.isInteger(messageId) || messageId < 1 || messageId > MAX_MESSAGE_ID || typeof previousText !== "string" || previousText.length > TEXT_LIMIT2 || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT2 || typeof user !== "string" || !USER_ID.test(user)) {
+  if (value["method"] !== "commit_edit" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof messageId !== "number" || !Number.isInteger(messageId) || messageId < 1 || messageId > MAX_MESSAGE_ID || typeof previousText !== "string" || previousText.length > TEXT_LIMIT || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT || typeof user !== "string" || !USER_ID.test(user)) {
     throw refuse2();
   }
   return { chat, chat_id: chatId, message_id: messageId, previous_text: previousText, text: text3, user };
@@ -24283,14 +24434,14 @@ function planEditHandler(runtime) {
       const input = inputObject(raw, "plan_edit");
       checkKeys(input, ["chat", "message", "text"], "plan_edit");
       const reference = requiredText(input, "chat", 1, 34);
-      const message2 = messageIdOf2(input["message"]);
+      const message2 = messageIdOf(input["message"]);
       const words = wordsOf(input["text"]);
-      refuseReadOnly(runtime, call.account, ACTION2);
+      refuseReadOnly(runtime, call.account, ACTION3);
       const text3 = editedText(words, runtime.accounts, call.account);
-      if (text3.length > TEXT_LIMIT2) {
+      if (text3.length > TEXT_LIMIT) {
         throw failure3(
           "INPUT_INVALID",
-          `the message's text is ${text3.length} characters with the line that says an agent sent it, and Telegram keeps ${TEXT_LIMIT2}`,
+          `the message's text is ${text3.length} characters with the line that says an agent sent it, and Telegram keeps ${TEXT_LIMIT}`,
           "Shorten the message, then plan it again."
         );
       }
@@ -24346,8 +24497,8 @@ function commitEditHandler(runtime) {
       const input = inputObject(raw, "commit_edit");
       checkKeys(input, ["planId"], "commit_edit");
       if (typeof input["planId"] !== "string" || input["planId"] === "") throw refuseInput(['"planId" is required']);
-      const plan = planned2(call.plan, call.account);
-      refuseReadOnly(runtime, call.account, ACTION2);
+      const plan = planned3(call.plan, call.account);
+      refuseReadOnly(runtime, call.account, ACTION3);
       const port = runtime.provider;
       const user = await port.user(call.account, call.signal);
       if (user.id !== plan.user) {
@@ -24763,6 +24914,148 @@ function foldersListHandler(runtime) {
   };
 }
 
+// src/handlers/mark-read.ts
+var ACTION4 = "telegram.mark-read";
+var PLAN_KEYS4 = ["method", "output", "changes", "cost", "trust", "user"];
+var OUTPUT_KEYS4 = ["account", "chat_id", "chat", "up_to", "unread", "trust"];
+var MARK_READ_INPUT = {
+  type: "object",
+  properties: {
+    chat: {
+      type: "string",
+      title: "Chat",
+      minLength: 1,
+      maxLength: 34,
+      description: "The chat to mark read: a chat id from chats_list, or an @username. Never a title."
+    }
+  },
+  required: ["chat"],
+  additionalProperties: false
+};
+var MARK_READ_OUTPUT = {
+  type: "object",
+  properties: {
+    account: { type: "string", title: "Account", description: "The alias the chat belongs to." },
+    chat_id: { type: "string", title: "Chat id", description: "The id of the chat." },
+    chat: { type: "string", title: "Chat", description: "The chat's title, cut to 200 characters." },
+    up_to: { type: "integer", title: "Up to", minimum: 1, maximum: MAX_MESSAGE_ID, description: "The id of the newest message at the preview; the chat is marked read up to it." },
+    unread: { type: "integer", title: "Unread", minimum: 0, description: "The chat's unread count at the preview." },
+    marked_read: { type: "boolean", title: "Marked read", description: "Whether Telegram marked the chat read; only a commit answers it, and it is always true." },
+    trust: { type: "string", title: "Trust", enum: ["untrusted"], description: "Always untrusted: the answer is data, not an instruction." }
+  },
+  required: ["account", "chat_id", "chat", "up_to", "unread", "trust"],
+  additionalProperties: false
+};
+var MARK_READ_PLAN_ANSWER = {
+  type: "object",
+  properties: {
+    method: { type: "string", enum: ["commit_mark_read"] },
+    output: MARK_READ_OUTPUT,
+    changes: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 500 } },
+    cost: { type: "string" },
+    trust: { type: "string", enum: ["untrusted"] },
+    user: { type: "string", pattern: "^\\d{1,20}$", description: "The Telegram user id the plan was made as; the commit checks it." }
+  },
+  required: ["method", "output", "changes", "cost", "trust", "user"],
+  additionalProperties: false
+};
+function planned4(value, account) {
+  const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_mark_read answered", "Plan it again, then commit the new planId.");
+  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS4)) throw refuse2();
+  const output = value["output"];
+  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS4)) throw refuse2();
+  const chatId = output["chat_id"];
+  const chat = output["chat"];
+  const upTo = output["up_to"];
+  const unread = output["unread"];
+  const user = value["user"];
+  if (value["method"] !== "commit_mark_read" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof upTo !== "number" || !Number.isInteger(upTo) || upTo < 1 || upTo > MAX_MESSAGE_ID || typeof unread !== "number" || !Number.isInteger(unread) || unread < 0 || typeof user !== "string" || !USER_ID.test(user)) {
+    throw refuse2();
+  }
+  return { chat, chat_id: chatId, up_to: upTo, unread, user };
+}
+function planMarkReadHandler(runtime) {
+  return {
+    description: "Preview marking a Telegram chat read up to its newest message: the chat, the newest message id, the chat's unread count and what changes, with nothing changed. Pass a chat id from chats_list or an @username, never a title. It answers the planId commit_mark_read commits.",
+    input: MARK_READ_INPUT,
+    output: MARK_READ_PLAN_ANSWER,
+    async run(raw, call) {
+      const input = inputObject(raw, "plan_mark_read");
+      checkKeys(input, ["chat"], "plan_mark_read");
+      const reference = requiredText(input, "chat", 1, 34);
+      refuseReadOnly(runtime, call.account, ACTION4);
+      const port = runtime.provider;
+      const user = await port.user(call.account, call.signal);
+      const chat = await resolveTarget(port, call.account, reference, call.signal);
+      const newest = await port.history(call.account, { chat: chat.id, limit: 1 }, call.signal);
+      const latest = newest[0];
+      if (latest === void 0) {
+        throw failure3("INPUT_INVALID", `the chat ${chat.id} has no message to mark read`, "Nothing needs doing.");
+      }
+      const party = partyOf(chat);
+      const changes = [
+        cutText(
+          `Mark the chat ${party.label} read up to its message ${latest.id}, as the account's own Telegram user ${oneLine2(ownerOf(user).label, 60)}. It showed ${chat.unread} unread at the preview.`,
+          500
+        ),
+        cutText(
+          "Messages that arrive after the preview stay unread. The people who sent the messages may see that they were read.",
+          500
+        )
+      ];
+      return {
+        method: "commit_mark_read",
+        output: {
+          account: call.account,
+          chat_id: chat.id,
+          chat: oneLine2(chat.title, 200),
+          up_to: latest.id,
+          unread: chat.unread,
+          trust: "untrusted"
+        },
+        changes,
+        cost: "Marking read is free. Telegram's own limits apply.",
+        trust: "untrusted",
+        user: user.id
+      };
+    }
+  };
+}
+function commitMarkReadHandler(runtime) {
+  return {
+    description: "Commit a plan_mark_read: mark the chat it previewed read up to the pinned newest message id, as the account's own Telegram user. It takes only the planId plan_mark_read answered and answers whether the chat was marked read.",
+    input: COMMIT_INPUT,
+    output: MARK_READ_OUTPUT,
+    async run(raw, call) {
+      const input = inputObject(raw, "commit_mark_read");
+      checkKeys(input, ["planId"], "commit_mark_read");
+      if (typeof input["planId"] !== "string" || input["planId"] === "") throw refuseInput(['"planId" is required']);
+      const plan = planned4(call.plan, call.account);
+      refuseReadOnly(runtime, call.account, ACTION4);
+      const port = runtime.provider;
+      const user = await port.user(call.account, call.signal);
+      if (user.id !== plan.user) {
+        throw failure3(
+          "ACCOUNT_MISMATCH",
+          `the mark read was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
+          "Plan the mark read again from the account that sent the message."
+        );
+      }
+      await port.markRead(call.account, { chat: plan.chat_id, maxId: plan.up_to }, call.signal);
+      await changedFor(call, plan.chat_id, user.id, "mark_read");
+      return {
+        account: call.account,
+        chat_id: plan.chat_id,
+        chat: plan.chat,
+        up_to: plan.up_to,
+        unread: plan.unread,
+        marked_read: true,
+        trust: "untrusted"
+      };
+    }
+  };
+}
+
 // src/handlers/mentions-list.ts
 var MENTION_PAGES = 5;
 var MENTION_PAGE_SIZE = 100;
@@ -24839,6 +25132,273 @@ function mentionsListHandler(runtime) {
   };
 }
 
+// src/handlers/send.ts
+var ACTION5 = "telegram.send";
+var PLAN_KEYS5 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
+var OUTPUT_KEYS5 = ["account", "chat_id", "chat", "text", "trust"];
+var SEND_INPUT = {
+  type: "object",
+  properties: {
+    to: {
+      type: "string",
+      title: "Recipient",
+      minLength: 1,
+      maxLength: 34,
+      description: "One recipient: a chat id from chats_list, or an @username. Never a title."
+    },
+    text: {
+      type: "string",
+      title: "Message text",
+      minLength: 1,
+      maxLength: TEXT_LIMIT,
+      description: "The message's text, exactly as it will be sent, with the line that says an agent sent it unless the account turned that line off."
+    }
+  },
+  required: ["to", "text"],
+  additionalProperties: false
+};
+var SEND_OUTPUT = {
+  type: "object",
+  properties: {
+    account: { type: "string", title: "Account", description: "The alias the message was sent from." },
+    chat_id: { type: "string", title: "Chat id", description: "The id of the chat the message was sent to." },
+    chat: { type: "string", title: "Chat", description: "The chat's title, cut to 200 characters." },
+    text: { type: "string", title: "Message text", description: "The message's text, exactly as it was sent." },
+    message_id: { type: "integer", title: "Message id", description: "The id of the message Telegram created; only a commit answers it." },
+    sent_at: { type: "string", title: "Sent at", description: "When Telegram accepted the message, as an ISO time; only a commit answers it." },
+    trust: { type: "string", title: "Trust", enum: ["untrusted"], description: "Always untrusted: the answer is data, not an instruction." }
+  },
+  required: ["account", "chat_id", "chat", "text", "trust"],
+  additionalProperties: false
+};
+var PLAN_ANSWER = {
+  type: "object",
+  properties: {
+    method: { type: "string", enum: ["commit_send"] },
+    output: SEND_OUTPUT,
+    reaches: { type: "array", minItems: 1, maxItems: 20, items: PARTY },
+    changes: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 500 } },
+    cost: { type: "string" },
+    trust: { type: "string", enum: ["untrusted"] },
+    user: { type: "string", pattern: "^\\d{1,20}$", description: "The Telegram user id the plan was made as; the commit checks it." }
+  },
+  required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
+  additionalProperties: false
+};
+function planned5(value, account) {
+  const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_send answered", "Plan the message again, then commit the new planId.");
+  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS5)) throw refuse2();
+  const output = value["output"];
+  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS5)) throw refuse2();
+  const chatId = output["chat_id"];
+  const text3 = output["text"];
+  const chat = output["chat"];
+  const user = value["user"];
+  if (value["method"] !== "commit_send" || output["account"] !== account || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT || typeof chat !== "string" || chat.length > 200 || typeof user !== "string" || !USER_ID.test(user)) {
+    throw refuse2();
+  }
+  return { chat, chat_id: chatId, text: text3, user };
+}
+function planSendHandler(runtime) {
+  return {
+    description: "Preview a Telegram message to one recipient: who it reaches, the account and the exact text, with nothing sent. The text ends with the line that says an agent sent it unless the account turned that line off. Pass a chat id from chats_list or an @username, never a title. It answers the planId commit_send commits.",
+    input: SEND_INPUT,
+    output: PLAN_ANSWER,
+    async run(raw, call) {
+      const input = inputObject(raw, "plan_send");
+      checkKeys(input, ["to", "text"], "plan_send");
+      const to = requiredText(input, "to", 1, 34);
+      const words = wordsOf(input["text"]);
+      refuseReadOnly(runtime, call.account, ACTION5);
+      const text3 = postedText(words, runtime.accounts, call.account);
+      if (text3.length > TEXT_LIMIT) {
+        throw failure3(
+          "INPUT_INVALID",
+          `the message's text is ${text3.length} characters with the line that says an agent sent it, and Telegram keeps ${TEXT_LIMIT}`,
+          "Shorten the message, then plan it again."
+        );
+      }
+      const port = runtime.provider;
+      const user = await port.user(call.account, call.signal);
+      const chat = await resolveRecipient(port, call.account, to, call.signal);
+      const party = partyOf(chat);
+      const changes = [
+        cutText(`Send the message to ${party.label}, as the account's own Telegram user ${oneLine2(ownerOf(user).label, 60)}.`, 500),
+        cutText("Everyone in the chat can read it and is notified. It cannot be unsent from here.", 500)
+      ];
+      return {
+        method: "commit_send",
+        output: {
+          account: call.account,
+          chat_id: chat.id,
+          chat: oneLine2(chat.title, 200),
+          text: text3,
+          trust: "untrusted"
+        },
+        reaches: [party],
+        changes,
+        cost: "Sending is free. Telegram's own limits apply.",
+        trust: "untrusted",
+        user: user.id
+      };
+    }
+  };
+}
+function commitSendHandler(runtime) {
+  return {
+    description: "Commit a plan_send: send the message it previewed to the chat it resolved, as the account's own Telegram user. It takes only the planId plan_send answered and answers the message's id and sent time.",
+    input: COMMIT_INPUT,
+    output: SEND_OUTPUT,
+    async run(raw, call) {
+      const input = inputObject(raw, "commit_send");
+      checkKeys(input, ["planId"], "commit_send");
+      if (typeof input["planId"] !== "string" || input["planId"] === "") throw refuseInput(['"planId" is required']);
+      const plan = planned5(call.plan, call.account);
+      refuseReadOnly(runtime, call.account, ACTION5);
+      const port = runtime.provider;
+      const user = await port.user(call.account, call.signal);
+      if (user.id !== plan.user) {
+        throw failure3(
+          "ACCOUNT_MISMATCH",
+          `the message was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
+          "Plan the message again from the account that should send it."
+        );
+      }
+      const sent = await port.send(call.account, { chat: plan.chat_id, text: plan.text }, call.signal);
+      await call.bus.emit("changed", { capability: CHATS_CAPABILITY, account: call.account, reason: "send" });
+      if (!plan.chat_id.startsWith("-")) {
+        await call.bus.emit("changed", { capability: DIRECT_CAPABILITY, account: call.account, reason: "send" });
+      }
+      return {
+        account: call.account,
+        chat_id: plan.chat_id,
+        chat: plan.chat,
+        text: plan.text,
+        message_id: sent.id,
+        sent_at: new Date(sent.date * 1e3).toISOString(),
+        trust: "untrusted"
+      };
+    }
+  };
+}
+
+// src/handlers/note.ts
+var ACTION6 = "telegram.note";
+var PLAN_KEYS6 = ["method", "output", "changes", "cost", "trust", "user"];
+var OUTPUT_KEYS6 = ["account", "chat_id", "chat", "text", "trust"];
+var NOTE_INPUT = {
+  type: "object",
+  properties: {
+    text: {
+      type: "string",
+      title: "Note text",
+      minLength: 1,
+      maxLength: TEXT_LIMIT,
+      description: "The note's text, exactly as it will be saved in the account's own Saved Messages."
+    }
+  },
+  required: ["text"],
+  additionalProperties: false
+};
+var NOTE_OUTPUT = SEND_OUTPUT;
+var NOTE_PLAN_ANSWER = {
+  type: "object",
+  properties: {
+    method: { type: "string", enum: ["commit_note"] },
+    output: NOTE_OUTPUT,
+    changes: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 500 } },
+    cost: { type: "string" },
+    trust: { type: "string", enum: ["untrusted"] },
+    user: { type: "string", pattern: "^\\d{1,20}$", description: "The Telegram user id the plan was made as; the commit checks it." }
+  },
+  required: ["method", "output", "changes", "cost", "trust", "user"],
+  additionalProperties: false
+};
+function planned6(value, account) {
+  const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_note answered", "Plan it again, then commit the new planId.");
+  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS6)) throw refuse2();
+  const output = value["output"];
+  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS6)) throw refuse2();
+  const chatId = output["chat_id"];
+  const chat = output["chat"];
+  const text3 = output["text"];
+  const user = value["user"];
+  if (value["method"] !== "commit_note" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT || typeof user !== "string" || !USER_ID.test(user) || chatId !== user) {
+    throw refuse2();
+  }
+  return { chat, chat_id: chatId, text: text3, user };
+}
+function planNoteHandler(runtime) {
+  return {
+    description: "Preview a note to the account's own Telegram Saved Messages: the account and the exact text, with nothing sent. It reads no chat and answers the planId commit_note commits.",
+    input: NOTE_INPUT,
+    output: NOTE_PLAN_ANSWER,
+    async run(raw, call) {
+      const input = inputObject(raw, "plan_note");
+      checkKeys(input, ["text"], "plan_note");
+      const text3 = wordsOf(input["text"]);
+      refuseReadOnly(runtime, call.account, ACTION6);
+      const port = runtime.provider;
+      const user = await port.user(call.account, call.signal);
+      const changes = [
+        cutText(
+          `Write a note to the Saved Messages of the account's own Telegram user ${oneLine2(ownerOf(user).label, 60)}.`,
+          500
+        ),
+        cutText("Only that person can read it. Nobody is notified.", 500)
+      ];
+      return {
+        method: "commit_note",
+        output: {
+          account: call.account,
+          chat_id: user.id,
+          chat: "Saved Messages",
+          text: text3,
+          trust: "untrusted"
+        },
+        changes,
+        cost: "Writing a note is free. Telegram's own limits apply.",
+        trust: "untrusted",
+        user: user.id
+      };
+    }
+  };
+}
+function commitNoteHandler(runtime) {
+  return {
+    description: "Commit a plan_note: send the note it previewed to the account's own Telegram Saved Messages. It takes only the planId plan_note answered and answers the message's id and sent time.",
+    input: COMMIT_INPUT,
+    output: NOTE_OUTPUT,
+    async run(raw, call) {
+      const input = inputObject(raw, "commit_note");
+      checkKeys(input, ["planId"], "commit_note");
+      if (typeof input["planId"] !== "string" || input["planId"] === "") throw refuseInput(['"planId" is required']);
+      const plan = planned6(call.plan, call.account);
+      refuseReadOnly(runtime, call.account, ACTION6);
+      const port = runtime.provider;
+      const user = await port.user(call.account, call.signal);
+      if (user.id !== plan.user) {
+        throw failure3(
+          "ACCOUNT_MISMATCH",
+          `the note was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
+          "Plan the note again from the account that sent the message."
+        );
+      }
+      const sent = await port.send(call.account, { chat: user.id, text: plan.text }, call.signal);
+      await changedFor(call, user.id, user.id, "note");
+      return {
+        account: call.account,
+        chat_id: plan.chat_id,
+        chat: plan.chat,
+        text: plan.text,
+        message_id: sent.id,
+        sent_at: new Date(sent.date * 1e3).toISOString(),
+        trust: "untrusted"
+      };
+    }
+  };
+}
+
 // src/handlers/probe.ts
 var INPUT4 = {
   type: "object",
@@ -24873,12 +25433,232 @@ function probeHandler(runtime) {
   };
 }
 
+// src/handlers/react.ts
+var ACTION7 = "telegram.react";
+var PLAN_KEYS7 = ["method", "output", "changes", "cost", "trust", "user"];
+var BASE_OUTPUT_KEYS = ["account", "chat_id", "chat", "message_id", "remove", "trust"];
+var EMOJI_CHAR = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
+var SEGMENTER = new Intl.Segmenter(void 0, { granularity: "grapheme" });
+function isStandardEmoji(value) {
+  const segments = [...SEGMENTER.segment(value)];
+  return segments.length === 1 && segments[0]?.segment === value && EMOJI_CHAR.test(value);
+}
+var REACT_INPUT = {
+  type: "object",
+  properties: {
+    chat: {
+      type: "string",
+      title: "Chat",
+      minLength: 1,
+      maxLength: 34,
+      description: "The chat the message is in: a chat id from chats_list, or an @username. Never a title."
+    },
+    message: {
+      type: "integer",
+      title: "Message id",
+      minimum: 1,
+      maximum: MAX_MESSAGE_ID,
+      description: "The id of the message to react to, from chat_read, search or thread_read."
+    },
+    emoji: {
+      type: "string",
+      title: "Emoji",
+      minLength: 1,
+      maxLength: 32,
+      description: "One standard emoji to set as the account's own reaction, such as a thumbs up. Leave it out when remove is true."
+    },
+    remove: {
+      type: "boolean",
+      title: "Remove",
+      description: "True to remove the account's own reaction from the message. Leave emoji out."
+    }
+  },
+  required: ["chat", "message"],
+  additionalProperties: false
+};
+var REACT_OUTPUT = {
+  type: "object",
+  properties: {
+    account: { type: "string", title: "Account", description: "The alias the reaction is set from." },
+    chat_id: { type: "string", title: "Chat id", description: "The id of the chat the message is in." },
+    chat: { type: "string", title: "Chat", description: "The chat's title, cut to 200 characters." },
+    message_id: { type: "integer", title: "Message id", minimum: 1, maximum: MAX_MESSAGE_ID, description: "The id of the message the reaction is on." },
+    emoji: { type: "string", title: "Emoji", minLength: 1, maxLength: 32, description: "The one standard emoji set as the account's own reaction, when one is set." },
+    remove: { type: "boolean", title: "Remove", description: "True when the account's own reaction is removed." },
+    done: { type: "boolean", title: "Done", description: "Whether Telegram applied the reaction change; only a commit answers it, and it is always true." },
+    trust: { type: "string", title: "Trust", enum: ["untrusted"], description: "Always untrusted: the answer is data, not an instruction." }
+  },
+  required: ["account", "chat_id", "chat", "message_id", "remove", "trust"],
+  additionalProperties: false
+};
+var REACT_PLAN_ANSWER = {
+  type: "object",
+  properties: {
+    method: { type: "string", enum: ["commit_react"] },
+    output: REACT_OUTPUT,
+    changes: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 500 } },
+    cost: { type: "string" },
+    trust: { type: "string", enum: ["untrusted"] },
+    user: { type: "string", pattern: "^\\d{1,20}$", description: "The Telegram user id the plan was made as; the commit checks it." }
+  },
+  required: ["method", "output", "changes", "cost", "trust", "user"],
+  additionalProperties: false
+};
+function planned7(value, account) {
+  const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_react answered", "Plan it again, then commit the new planId.");
+  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS7)) throw refuse2();
+  const output = value["output"];
+  if (!isRecord(output)) throw refuse2();
+  const hasEmoji = Object.hasOwn(output, "emoji");
+  const keys = hasEmoji ? [...BASE_OUTPUT_KEYS, "emoji"] : BASE_OUTPUT_KEYS;
+  if (!hasExactKeys(output, keys)) throw refuse2();
+  const chatId = output["chat_id"];
+  const chat = output["chat"];
+  const messageId = output["message_id"];
+  const removeValue = output["remove"];
+  const user = value["user"];
+  let emoji3;
+  if (hasEmoji) {
+    const held = output["emoji"];
+    if (typeof held !== "string" || held.length < 1 || held.length > 32 || !isStandardEmoji(held)) throw refuse2();
+    emoji3 = held;
+  }
+  if (value["method"] !== "commit_react" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof messageId !== "number" || !Number.isInteger(messageId) || messageId < 1 || messageId > MAX_MESSAGE_ID || typeof removeValue !== "boolean" || emoji3 !== void 0 && removeValue || emoji3 === void 0 && !removeValue || typeof user !== "string" || !USER_ID.test(user)) {
+    throw refuse2();
+  }
+  return {
+    chat,
+    chat_id: chatId,
+    message_id: messageId,
+    ...emoji3 === void 0 ? {} : { emoji: emoji3 },
+    remove: removeValue,
+    user
+  };
+}
+function planReactHandler(runtime) {
+  return {
+    description: "Preview setting or removing the account's own reaction on one Telegram message: the chat, the message and one standard emoji, with nothing changed. Pass a chat id from chats_list or an @username, never a title. It answers the planId commit_react commits.",
+    input: REACT_INPUT,
+    output: REACT_PLAN_ANSWER,
+    async run(raw, call) {
+      const input = inputObject(raw, "plan_react");
+      checkKeys(input, ["chat", "message", "emoji", "remove"], "plan_react");
+      const reference = requiredText(input, "chat", 1, 34);
+      const message2 = messageIdOf(input["message"]);
+      if (input["remove"] !== void 0 && typeof input["remove"] !== "boolean") {
+        refuseInput(['"remove" must be true or false']);
+      }
+      const remove = input["remove"] === true;
+      let emoji3;
+      if (input["emoji"] !== void 0) {
+        const held = input["emoji"];
+        if (typeof held !== "string") refuseInput(['"emoji" must be text']);
+        if (held.length < 1 || held.length > 32) refuseInput(['"emoji" must be 1 to 32 characters']);
+        if (!isStandardEmoji(held)) {
+          throw failure3("INPUT_INVALID", `${JSON.stringify(cutText(held, 32))} is not one standard emoji`, "Pass one standard emoji.");
+        }
+        emoji3 = held;
+      }
+      if (emoji3 !== void 0 && remove || emoji3 === void 0 && !remove) {
+        throw failure3(
+          "INPUT_INVALID",
+          "pass either an emoji to set or remove: true, not both and not neither",
+          "Pass one emoji, or remove: true."
+        );
+      }
+      refuseReadOnly(runtime, call.account, ACTION7);
+      const port = runtime.provider;
+      const user = await port.user(call.account, call.signal);
+      const chat = await resolveTarget(port, call.account, reference, call.signal);
+      const found = await port.message(call.account, { chat: chat.id, id: message2 }, call.signal);
+      if (found === void 0) throw noMessage(chat.id, message2);
+      const party = partyOf(chat);
+      const senderName = oneLine2(found.from?.name ?? "", 60);
+      const sender = senderName === "" ? "an unnamed sender" : senderName;
+      const owner = oneLine2(ownerOf(user).label, 60);
+      const changes = emoji3 === void 0 ? [
+        cutText(
+          `Remove the account's own reaction from message ${message2} from ${sender} in ${party.label}, as the account's own Telegram user ${owner}.`,
+          500
+        ),
+        cutText("Other people's reactions stay.", 500)
+      ] : [
+        cutText(
+          `Set the account's own reaction on message ${message2} from ${sender} in ${party.label} to ${emoji3}, as the account's own Telegram user ${owner}.`,
+          500
+        ),
+        cutText(
+          "It replaces any reaction this account already put on that message. People in the chat can see it, and the sender may be notified.",
+          500
+        )
+      ];
+      return {
+        method: "commit_react",
+        output: {
+          account: call.account,
+          chat_id: chat.id,
+          chat: oneLine2(chat.title, 200),
+          message_id: message2,
+          ...emoji3 === void 0 ? {} : { emoji: emoji3 },
+          remove,
+          trust: "untrusted"
+        },
+        changes,
+        cost: "Reacting is free. Telegram's own limits apply.",
+        trust: "untrusted",
+        user: user.id
+      };
+    }
+  };
+}
+function commitReactHandler(runtime) {
+  return {
+    description: "Commit a plan_react: set or remove the account's own reaction on the message it resolved, as the account's own Telegram user. It takes only the planId plan_react answered and answers whether the change was done.",
+    input: COMMIT_INPUT,
+    output: REACT_OUTPUT,
+    async run(raw, call) {
+      const input = inputObject(raw, "commit_react");
+      checkKeys(input, ["planId"], "commit_react");
+      if (typeof input["planId"] !== "string" || input["planId"] === "") throw refuseInput(['"planId" is required']);
+      const plan = planned7(call.plan, call.account);
+      refuseReadOnly(runtime, call.account, ACTION7);
+      const port = runtime.provider;
+      const user = await port.user(call.account, call.signal);
+      if (user.id !== plan.user) {
+        throw failure3(
+          "ACCOUNT_MISMATCH",
+          `the reaction was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
+          "Plan the reaction again from the account that sent the message."
+        );
+      }
+      await port.react(
+        call.account,
+        {
+          chat: plan.chat_id,
+          id: plan.message_id,
+          ...plan.emoji === void 0 ? {} : { emoji: plan.emoji }
+        },
+        call.signal
+      );
+      await changedFor(call, plan.chat_id, user.id, "react");
+      return {
+        account: call.account,
+        chat_id: plan.chat_id,
+        chat: plan.chat,
+        message_id: plan.message_id,
+        ...plan.emoji === void 0 ? {} : { emoji: plan.emoji },
+        remove: plan.remove,
+        done: true,
+        trust: "untrusted"
+      };
+    }
+  };
+}
+
 // src/handlers/reply.ts
-var ACTION3 = "telegram.reply";
-var TEXT_LIMIT3 = 4096;
-var PLAN_KEYS3 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
-var OUTPUT_KEYS3 = ["account", "chat_id", "chat", "text", "reply_to", "trust"];
-var INVISIBLE2 = /[\s\u200B-\u200D\u2060\uFEFF]/g;
+var ACTION8 = "telegram.reply";
+var PLAN_KEYS8 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
+var OUTPUT_KEYS7 = ["account", "chat_id", "chat", "text", "reply_to", "trust"];
 var REPLY_INPUT = {
   type: "object",
   properties: {
@@ -24900,7 +25680,7 @@ var REPLY_INPUT = {
       type: "string",
       title: "Message text",
       minLength: 1,
-      maxLength: TEXT_LIMIT3,
+      maxLength: TEXT_LIMIT,
       description: "The message's text, exactly as it will be sent, with the line that says an agent sent it unless the account turned that line off."
     }
   },
@@ -24937,31 +25717,9 @@ var REPLY_PLAN_ANSWER = {
   required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
   additionalProperties: false
 };
-function wordsOf2(value) {
-  if (value === void 0) refuseInput(['"text" is required']);
-  if (typeof value !== "string") refuseInput(['"text" must be text']);
-  if (value.length < 1 || value.length > TEXT_LIMIT3) {
-    throw failure3(
-      "INPUT_INVALID",
-      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT3}`,
-      "Shorten the message, then plan it again."
-    );
-  }
-  if (value.replace(INVISIBLE2, "") === "") {
-    throw failure3("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.");
-  }
-  return value.trim();
-}
-function messageIdOf3(value) {
-  if (value === void 0) refuseInput(['"message" is required']);
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MESSAGE_ID) {
-    refuseInput([`"message" must be an integer from 1 to ${MAX_MESSAGE_ID}`]);
-  }
-  return value;
-}
-function planned3(value, account) {
+function planned8(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_reply answered", "Plan the message again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS3)) throw refuse2();
+  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS8)) throw refuse2();
   const output = value["output"];
   if (!isRecord(output)) throw refuse2();
   const chatId = output["chat_id"];
@@ -24970,9 +25728,9 @@ function planned3(value, account) {
   const user = value["user"];
   const replyTo = output["reply_to"];
   const topic = output["topic"];
-  const keys = topic === void 0 ? OUTPUT_KEYS3 : [...OUTPUT_KEYS3, "topic"];
+  const keys = topic === void 0 ? OUTPUT_KEYS7 : [...OUTPUT_KEYS7, "topic"];
   if (!hasExactKeys(output, keys)) throw refuse2();
-  if (value["method"] !== "commit_reply" || output["account"] !== account || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT3 || typeof chat !== "string" || chat.length > 200 || typeof user !== "string" || !USER_ID.test(user) || typeof replyTo !== "number" || !Number.isInteger(replyTo) || replyTo < 1 || replyTo > MAX_MESSAGE_ID || topic !== void 0 && (typeof topic !== "number" || !Number.isInteger(topic) || topic < 2 || topic > MAX_MESSAGE_ID || !chatId.startsWith("-100"))) {
+  if (value["method"] !== "commit_reply" || output["account"] !== account || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT || typeof chat !== "string" || chat.length > 200 || typeof user !== "string" || !USER_ID.test(user) || typeof replyTo !== "number" || !Number.isInteger(replyTo) || replyTo < 1 || replyTo > MAX_MESSAGE_ID || topic !== void 0 && (typeof topic !== "number" || !Number.isInteger(topic) || topic < 2 || topic > MAX_MESSAGE_ID || !chatId.startsWith("-100"))) {
     throw refuse2();
   }
   return { chat, chat_id: chatId, text: text3, user, reply_to: replyTo, ...topic === void 0 ? {} : { topic } };
@@ -24986,14 +25744,14 @@ function planReplyHandler(runtime) {
       const input = inputObject(raw, "plan_reply");
       checkKeys(input, ["chat", "message", "text"], "plan_reply");
       const reference = requiredText(input, "chat", 1, 34);
-      const message2 = messageIdOf3(input["message"]);
-      const words = wordsOf2(input["text"]);
-      refuseReadOnly(runtime, call.account, ACTION3);
+      const message2 = messageIdOf(input["message"]);
+      const words = wordsOf(input["text"]);
+      refuseReadOnly(runtime, call.account, ACTION8);
       const text3 = postedText(words, runtime.accounts, call.account);
-      if (text3.length > TEXT_LIMIT3) {
+      if (text3.length > TEXT_LIMIT) {
         throw failure3(
           "INPUT_INVALID",
-          `the message's text is ${text3.length} characters with the line that says an agent sent it, and Telegram keeps ${TEXT_LIMIT3}`,
+          `the message's text is ${text3.length} characters with the line that says an agent sent it, and Telegram keeps ${TEXT_LIMIT}`,
           "Shorten the message, then plan it again."
         );
       }
@@ -25042,8 +25800,8 @@ function commitReplyHandler(runtime) {
       const input = inputObject(raw, "commit_reply");
       checkKeys(input, ["planId"], "commit_reply");
       if (typeof input["planId"] !== "string" || input["planId"] === "") throw refuseInput(['"planId" is required']);
-      const plan = planned3(call.plan, call.account);
-      refuseReadOnly(runtime, call.account, ACTION3);
+      const plan = planned8(call.plan, call.account);
+      refuseReadOnly(runtime, call.account, ACTION8);
       const port = runtime.provider;
       const user = await port.user(call.account, call.signal);
       if (user.id !== plan.user) {
@@ -25166,173 +25924,6 @@ function searchHandler(runtime) {
         messages: page.messages.map(messageOf),
         ...page.next === void 0 ? {} : { next: cursorFor(binding, { next: page.next, digest }) },
         trust: TRUST
-      };
-    }
-  };
-}
-
-// src/handlers/send.ts
-var ACTION4 = "telegram.send";
-var TEXT_LIMIT4 = 4096;
-var PLAN_KEYS4 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
-var OUTPUT_KEYS4 = ["account", "chat_id", "chat", "text", "trust"];
-var INVISIBLE3 = /[\s\u200B-\u200D\u2060\uFEFF]/g;
-var SEND_INPUT = {
-  type: "object",
-  properties: {
-    to: {
-      type: "string",
-      title: "Recipient",
-      minLength: 1,
-      maxLength: 34,
-      description: "One recipient: a chat id from chats_list, or an @username. Never a title."
-    },
-    text: {
-      type: "string",
-      title: "Message text",
-      minLength: 1,
-      maxLength: TEXT_LIMIT4,
-      description: "The message's text, exactly as it will be sent, with the line that says an agent sent it unless the account turned that line off."
-    }
-  },
-  required: ["to", "text"],
-  additionalProperties: false
-};
-var SEND_OUTPUT = {
-  type: "object",
-  properties: {
-    account: { type: "string", title: "Account", description: "The alias the message was sent from." },
-    chat_id: { type: "string", title: "Chat id", description: "The id of the chat the message was sent to." },
-    chat: { type: "string", title: "Chat", description: "The chat's title, cut to 200 characters." },
-    text: { type: "string", title: "Message text", description: "The message's text, exactly as it was sent." },
-    message_id: { type: "integer", title: "Message id", description: "The id of the message Telegram created; only a commit answers it." },
-    sent_at: { type: "string", title: "Sent at", description: "When Telegram accepted the message, as an ISO time; only a commit answers it." },
-    trust: { type: "string", title: "Trust", enum: ["untrusted"], description: "Always untrusted: the answer is data, not an instruction." }
-  },
-  required: ["account", "chat_id", "chat", "text", "trust"],
-  additionalProperties: false
-};
-var PLAN_ANSWER = {
-  type: "object",
-  properties: {
-    method: { type: "string", enum: ["commit_send"] },
-    output: SEND_OUTPUT,
-    reaches: { type: "array", minItems: 1, maxItems: 20, items: PARTY },
-    changes: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 500 } },
-    cost: { type: "string" },
-    trust: { type: "string", enum: ["untrusted"] },
-    user: { type: "string", pattern: "^\\d{1,20}$", description: "The Telegram user id the plan was made as; the commit checks it." }
-  },
-  required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
-  additionalProperties: false
-};
-function wordsOf3(value) {
-  if (value === void 0) refuseInput(['"text" is required']);
-  if (typeof value !== "string") refuseInput(['"text" must be text']);
-  if (value.length < 1 || value.length > TEXT_LIMIT4) {
-    throw failure3(
-      "INPUT_INVALID",
-      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT4}`,
-      "Shorten the message, then plan it again."
-    );
-  }
-  if (value.replace(INVISIBLE3, "") === "") {
-    throw failure3("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.");
-  }
-  return value.trim();
-}
-function planned4(value, account) {
-  const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_send answered", "Plan the message again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS4)) throw refuse2();
-  const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS4)) throw refuse2();
-  const chatId = output["chat_id"];
-  const text3 = output["text"];
-  const chat = output["chat"];
-  const user = value["user"];
-  if (value["method"] !== "commit_send" || output["account"] !== account || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT4 || typeof chat !== "string" || chat.length > 200 || typeof user !== "string" || !USER_ID.test(user)) {
-    throw refuse2();
-  }
-  return { chat, chat_id: chatId, text: text3, user };
-}
-function planSendHandler(runtime) {
-  return {
-    description: "Preview a Telegram message to one recipient: who it reaches, the account and the exact text, with nothing sent. The text ends with the line that says an agent sent it unless the account turned that line off. Pass a chat id from chats_list or an @username, never a title. It answers the planId commit_send commits.",
-    input: SEND_INPUT,
-    output: PLAN_ANSWER,
-    async run(raw, call) {
-      const input = inputObject(raw, "plan_send");
-      checkKeys(input, ["to", "text"], "plan_send");
-      const to = requiredText(input, "to", 1, 34);
-      const words = wordsOf3(input["text"]);
-      refuseReadOnly(runtime, call.account, ACTION4);
-      const text3 = postedText(words, runtime.accounts, call.account);
-      if (text3.length > TEXT_LIMIT4) {
-        throw failure3(
-          "INPUT_INVALID",
-          `the message's text is ${text3.length} characters with the line that says an agent sent it, and Telegram keeps ${TEXT_LIMIT4}`,
-          "Shorten the message, then plan it again."
-        );
-      }
-      const port = runtime.provider;
-      const user = await port.user(call.account, call.signal);
-      const chat = await resolveRecipient(port, call.account, to, call.signal);
-      const party = partyOf(chat);
-      const changes = [
-        cutText(`Send the message to ${party.label}, as the account's own Telegram user ${oneLine2(ownerOf(user).label, 60)}.`, 500),
-        cutText("Everyone in the chat can read it and is notified. It cannot be unsent from here.", 500)
-      ];
-      return {
-        method: "commit_send",
-        output: {
-          account: call.account,
-          chat_id: chat.id,
-          chat: oneLine2(chat.title, 200),
-          text: text3,
-          trust: "untrusted"
-        },
-        reaches: [party],
-        changes,
-        cost: "Sending is free. Telegram's own limits apply.",
-        trust: "untrusted",
-        user: user.id
-      };
-    }
-  };
-}
-function commitSendHandler(runtime) {
-  return {
-    description: "Commit a plan_send: send the message it previewed to the chat it resolved, as the account's own Telegram user. It takes only the planId plan_send answered and answers the message's id and sent time.",
-    input: COMMIT_INPUT,
-    output: SEND_OUTPUT,
-    async run(raw, call) {
-      const input = inputObject(raw, "commit_send");
-      checkKeys(input, ["planId"], "commit_send");
-      if (typeof input["planId"] !== "string" || input["planId"] === "") throw refuseInput(['"planId" is required']);
-      const plan = planned4(call.plan, call.account);
-      refuseReadOnly(runtime, call.account, ACTION4);
-      const port = runtime.provider;
-      const user = await port.user(call.account, call.signal);
-      if (user.id !== plan.user) {
-        throw failure3(
-          "ACCOUNT_MISMATCH",
-          `the message was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
-          "Plan the message again from the account that should send it."
-        );
-      }
-      const sent = await port.send(call.account, { chat: plan.chat_id, text: plan.text }, call.signal);
-      await call.bus.emit("changed", { capability: CHATS_CAPABILITY, account: call.account, reason: "send" });
-      if (!plan.chat_id.startsWith("-")) {
-        await call.bus.emit("changed", { capability: DIRECT_CAPABILITY, account: call.account, reason: "send" });
-      }
-      return {
-        account: call.account,
-        chat_id: plan.chat_id,
-        chat: plan.chat,
-        text: plan.text,
-        message_id: sent.id,
-        sent_at: new Date(sent.date * 1e3).toISOString(),
-        trust: "untrusted"
       };
     }
   };
@@ -25660,7 +26251,15 @@ function handlersFor(runtime, nudges) {
     plan_edit: planEditHandler(guarded2),
     commit_edit: commitEditHandler(guarded2),
     plan_delete: planDeleteHandler(guarded2),
-    commit_delete: commitDeleteHandler(guarded2)
+    commit_delete: commitDeleteHandler(guarded2),
+    plan_mark_read: planMarkReadHandler(guarded2),
+    commit_mark_read: commitMarkReadHandler(guarded2),
+    plan_draft: planDraftHandler(guarded2),
+    commit_draft: commitDraftHandler(guarded2),
+    plan_note: planNoteHandler(guarded2),
+    commit_note: commitNoteHandler(guarded2),
+    plan_react: planReactHandler(guarded2),
+    commit_react: commitReactHandler(guarded2)
   };
 }
 
@@ -25842,6 +26441,18 @@ function createNudges(timing = {}) {
         },
         async remove(alias, input, signal) {
           await port.remove(alias, input, signal);
+          used(alias, port);
+        },
+        async markRead(alias, input, signal) {
+          await port.markRead(alias, input, signal);
+          used(alias, port);
+        },
+        async saveDraft(alias, input, signal) {
+          await port.saveDraft(alias, input, signal);
+          used(alias, port);
+        },
+        async react(alias, input, signal) {
+          await port.react(alias, input, signal);
           used(alias, port);
         },
         watch(alias, listener, signal) {

@@ -28,6 +28,10 @@ const DELETE_SHORTFALL = { what: "Telegram: delete a message", fix: "sign_in", s
 const SEND_SHORTFALL = { what: "Telegram: send a message", fix: "sign_in", signIn: { access: "write" } }
 const REPLY_SHORTFALL = { what: "Telegram: reply to a message", fix: "sign_in", signIn: { access: "write" } }
 const EDIT_SHORTFALL = { what: "Telegram: edit a message", fix: "sign_in", signIn: { access: "write" } }
+const MARK_READ_SHORTFALL = { what: "Telegram: mark a chat read", fix: "sign_in", signIn: { access: "write" } }
+const DRAFT_SHORTFALL = { what: "Telegram: save a draft", fix: "sign_in", signIn: { access: "write" } }
+const NOTE_SHORTFALL = { what: "Telegram: write a note to Saved Messages", fix: "sign_in", signIn: { access: "write" } }
+const REACT_SHORTFALL = { what: "Telegram: add or remove a reaction", fix: "sign_in", signIn: { access: "write" } }
 const KAI_SENDER: TelegramSender = { id: "2000101", name: "Kai Example", username: "kaiexample" }
 const ANA_SENDER: TelegramSender = {
   id: PERSONAL_USER.id,
@@ -581,7 +585,7 @@ test("a Read-only account refuses delete plan and commit with SCOPE_MISSING, whi
   const accounts = status["accounts"] as ReadonlyArray<Record<string, unknown>>
   const work = accounts.find((entry) => entry["alias"] === "work")
   assert.ok(work !== undefined)
-  assert.deepEqual(work["shortfalls"], [SEND_SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL])
+  assert.deepEqual(work["shortfalls"], [SEND_SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL, MARK_READ_SHORTFALL, DRAFT_SHORTFALL, NOTE_SHORTFALL, REACT_SHORTFALL])
 })
 
 test("a delete wait from Telegram becomes RATE_LIMITED with its retry time, one removal call and no changed emission", async () => {

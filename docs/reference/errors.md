@@ -36,19 +36,23 @@ None. The plugin declares no code of its own, so every failure it answers is one
 ## Reads and limits
 
 `INPUT_INVALID` covers a malformed scope and folder ids that are not canonical decimal strings from `folders_list`.
-`CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED` refuses
-`direct_list` and `mentions_list` until a rule allows them, and refuses a `thread_read` whose scope does not hold every
-chat of the page. `TOO_LARGE` covers a folder scope with more than 100 chats active since the cursor, more than 50
-private chats or five chat pages for `direct_list`, more than 500 mentions for `mentions_list`, and a thread over 500
-replies or 65,536 bytes. `SOURCE_UNKNOWN` covers an unknown `source` on a feed method or `probe`.
+It also refuses a chat with no message to mark read, a message carrying a file for edit, a new text equal to the
+message's current text, a reaction that is not one standard emoji and Telegram's own refusal of a reaction it does not
+accept in a chat. `CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED`
+refuses `direct_list` and `mentions_list` until a rule allows them, refuses a `thread_read` whose scope does not hold
+every chat of the page, and refuses edit or delete of a message that is not the account's own. `TOO_LARGE` covers a
+folder scope with more than 100 chats active since the cursor, more than 50 private chats or five chat pages for
+`direct_list`, more than 500 mentions for `mentions_list`, and a thread over 500 replies or 65,536 bytes.
+`SOURCE_UNKNOWN` covers an unknown `source` on a feed method or `probe`.
 
 ## Writes and waits
 
 A write on a Read-only account is `SCOPE_MISSING` and carries the account alias and the action's shortfall. A wait
 from Telegram is `RATE_LIMITED` and carries `retryAfterSec`; the plugin reports the wait and never retries. A commit
 takes only `{ planId }` and asks at every access level. An unknown or expired plan is `PLAN_INVALID`; a plan whose
-commit completed answers the first result again and sends nothing more; a plan whose commit started and failed is
-`PLAN_USED`; a changed signed-in user is `ACCOUNT_MISMATCH`.
+commit completed answers the first result again and writes nothing more; a plan whose commit started and failed is
+`PLAN_USED`; a changed signed-in user is `ACCOUNT_MISMATCH`. A message changed after an edit or delete was planned, or
+a note plan whose `chat_id` is not the signed-in user, is `PLAN_INVALID`.
 
 ## Where the next step is
 

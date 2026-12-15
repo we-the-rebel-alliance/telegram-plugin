@@ -244,6 +244,10 @@ test("each new read resolves an unknown alias and a missing alias through the re
       plan_reply: { chat: "2000101", message: 10, text: "Hello" },
       plan_edit: { chat: "2000101", message: 10, text: "Hello" },
       plan_delete: { chat: "2000101", message: 10 },
+      plan_mark_read: { chat: "2000101" },
+      plan_draft: { chat: "2000101", text: "Hello" },
+      plan_note: { text: "Hello" },
+      plan_react: { chat: "2000101", message: 10, emoji: "👍" },
     }
     for (const [method, input] of Object.entries(inputs)) {
       await assert.rejects(
@@ -283,11 +287,20 @@ test("each new read resolves an unknown alias and a missing alias through the re
   }
 })
 
-test("the send, reply, edit and delete plans and commits are registered through the real setup", async () => {
+test("the plans and commits for send, reply, edit, delete, mark_read, draft, note and react are registered through the real setup", async () => {
   const host = doors()
   const dispose = await setup(host.ctx)
   try {
-    for (const method of ["commit_send", "commit_reply", "commit_edit", "commit_delete"] as const) {
+    for (const method of [
+      "commit_send",
+      "commit_reply",
+      "commit_edit",
+      "commit_delete",
+      "commit_mark_read",
+      "commit_draft",
+      "commit_note",
+      "commit_react",
+    ] as const) {
       await assert.rejects(
         () => host.call("ses_test", method, { planId: "plan_nobody_made" }),
         (error: unknown) => {

@@ -19,15 +19,10 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor, ownMessage } from "./own.ts"
 import { partyOf, resolveTarget } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, ownerOf, PARTY, refuseInput, USER_ID } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.delete"
-/**
- * The most characters one text message carries. Telegram's pages do not say how the length is counted, so the plugin
- * counts UTF-16 code units (`text.length`), the stricter count.
- */
-const TEXT_LIMIT = 4096
 const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const OUTPUT_KEYS = ["account", "chat_id", "chat", "message_id", "text", "files", "trust"]
 
@@ -85,15 +80,6 @@ export const DELETE_PLAN_ANSWER: JsonSchema = {
   },
   required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
   additionalProperties: false,
-}
-
-/** The message id to delete, an integer from 1 to 2147483647. */
-function messageIdOf(value: unknown): number {
-  if (value === undefined) refuseInput(['"message" is required'])
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MESSAGE_ID) {
-    refuseInput([`"message" must be an integer from 1 to ${MAX_MESSAGE_ID}`])
-  }
-  return value
 }
 
 /** The plan a preview stored, or a refusal when it is not one `plan_delete` answered for this account. */
