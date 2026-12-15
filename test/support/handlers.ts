@@ -50,7 +50,18 @@ function callFor(account: string, unguardedAgents: UnguardedAgentsResult): Metho
 }
 
 /** Every method the handlers serve. */
-export type Method = "status" | "accounts_list" | "probe" | "chats_list" | "folders_list" | "chat_read" | "search"
+export type Method =
+  | "status"
+  | "accounts_list"
+  | "probe"
+  | "chats_list"
+  | "folders_list"
+  | "chat_read"
+  | "search"
+  | "thread_read"
+  | "events_list"
+  | "direct_list"
+  | "mentions_list"
 
 /** Run one handler with an account and the input `register` would pass. */
 export async function run(

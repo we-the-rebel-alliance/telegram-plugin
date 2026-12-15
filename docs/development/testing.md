@@ -19,11 +19,12 @@ the pack check, the docs check and the conformance check.
 |---|---|
 | `test/unit/accounts.test.ts` | one OpenCode integration per alias, the default integration, no MCP server, and a bad alias refused |
 | `test/unit/provider.test.ts` | `createTelegram` refuses every alias with `NEEDS_SIGN_IN` and names the right integration |
-| `test/unit/handlers.test.ts` | `status`, `accounts_list`, `probe` and the four content reads through the fake with two accounts, including one without a session, coded and fixed error reasons, malformed input and output schemas |
+| `test/unit/handlers.test.ts` | `status`, `accounts_list`, `probe` and malformed input for every method through the fake with two accounts, including one without a session, coded and fixed error reasons and output schemas |
 | `test/unit/guard.test.ts` | the login-code guard on every port method: the service chat is absent from chats, chat, history, newer, message, thread, search and mentions, and the inner port is not called for the service chat id |
 | `test/unit/chats.test.ts` | every documented chat matching rule: `me`, id, `@username`, exact then unique part of a title, ambiguous candidates, empty, numeric references and the guarded service chat |
 | `test/unit/reads.test.ts` | `chats_list`, `folders_list`, `chat_read` and `search`: exact answers, output schemas, cursors, time windows, sender filters, account separation, files as metadata only, unchanged unread counts and the absent service chat |
-| `test/unit/manifest.test.ts` | the package name, integration accounts, profile fields, the seven methods and the handler table matching `capabilities.methods` |
+| `test/unit/feeds.test.ts` | `thread_read`, `events_list`, `direct_list` and `mentions_list`: exact events and owners, oldest-first paging across same-second messages, cursor bindings and refusals, scopes, time windows, secret screening, files as labels only, thread limits and whole answers, account separation, unchanged unread counts and the absent service chat |
+| `test/unit/manifest.test.ts` | the package name, integration accounts, profile fields, the eleven methods, the denied feed effects and the handler table matching `capabilities.methods` |
 | `test/unit/notice.test.ts` | every package inlined into the bundle has its licence in `NOTICE` |
 | `test/unit/lockfile.test.ts` | no installed `cross-spawn` below the advisory's floor, and the override that keeps it there |
 | `test/unit/telemetry.test.ts` | one sign-in event for a ready account, and none when the state repeats |
@@ -33,7 +34,7 @@ the pack check, the docs check and the conformance check.
 | `test/unit/names.test.ts` | `AGENTS.md` has the Names table with the three fixed terms, and no tracked text file uses the forbidden product word for Telegram |
 | `test/unit/boundary.test.ts` | no file under `src/` outside `src/provider/` names a Telegram address or client library |
 | `test/conformance/fixture.test.ts` | the recorded status and probe answers replay through the handlers, no bus event is declared, and the fixture holds nothing shaped like a phone number, session or registration value |
-| `test/host/entry.test.ts` | `setup` from `src/index.ts` registers the integration accounts, answers through the real `register`, and refuses missing and unknown aliases for `probe` and each new read |
+| `test/host/entry.test.ts` | `setup` from `src/index.ts` registers the integration accounts, answers through the real `register`, refuses missing and unknown aliases for `probe` and each read that resolves an account, and asserts the register denies `direct_list` and `mentions_list` before resolving an account |
 | `test/host/host.test.ts` | the host gate: a tested host starts, an untested one is refused, `allowUntestedHost` starts it |
 | `test/host/skills.test.ts` | every skill loads in a real OpenCode 2.5.1 host, with the description it wrote |
 

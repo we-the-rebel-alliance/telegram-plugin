@@ -270,7 +270,19 @@ test("probe refuses any source, and refuses it before reading the port", async (
 })
 
 test("malformed input is refused with INPUT_INVALID for every method", async () => {
-  for (const method of ["status", "accounts_list", "probe", "chats_list", "folders_list", "chat_read", "search"] as const) {
+  for (const method of [
+    "status",
+    "accounts_list",
+    "probe",
+    "chats_list",
+    "folders_list",
+    "chat_read",
+    "search",
+    "thread_read",
+    "events_list",
+    "direct_list",
+    "mentions_list",
+  ] as const) {
     const extra = await refusalOf(() => run(runtime, method, { notAField: 1 }))
     assert.equal(extra.code, "INPUT_INVALID", `${method} extra key`)
     const wrong = await refusalOf(() => run(runtime, method, "not an object" as unknown as Readonly<Record<string, unknown>>))
@@ -294,6 +306,10 @@ test("malformed input is refused with INPUT_INVALID for every method", async () 
     ["search", {}, "search missing query"],
     ["search", { query: "   " }, "search blank query"],
     ["search", { query: "code", limit: 0 }, "search limit below range"],
+    ["thread_read", {}, "thread_read neither way in"],
+    ["events_list", { scope: { chats: ["2000101"] }, limit: 0 }, "events_list limit below range"],
+    ["direct_list", { limit: 0 }, "direct_list limit below range"],
+    ["mentions_list", { scope: { chats: ["2000101"] } }, "mentions_list scope"],
   ]
   for (const [method, input, name] of malformed) {
     const error = await refusalOf(() => run(runtime, method, input))

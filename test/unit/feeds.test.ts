@@ -1,0 +1,1222 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { decodeBoundCursor, encodeBoundCursor } from "@we-the-rebel-alliance/plugin-contract/cursor"
+import { eventHash, PAGE_SCHEMA, SourceError, type SourceEvent } from "@we-the-rebel-alliance/plugin-contract/events"
+import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
+import { cursorBinding, cursorFor } from "../../src/handlers/inputs.ts"
+import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
+import type { TelegramChat, TelegramMessage, TelegramPort, TelegramSender } from "../../src/provider/port.ts"
+import { fakeTelegram, PERSONAL, PERSONAL_USER, SERVICE_TEXT, WORK_USER, type FakeAccountData } from "../support/fake.ts"
+import { run, runtimeFor, type Method } from "../support/handlers.ts"
+
+interface PagedAnswer extends Record<string, unknown> {
+  readonly source: string
+  readonly account: string
+  readonly owner: { readonly id: string; readonly label: string }
+  readonly events: readonly Record<string, unknown>[]
+  readonly cursor: string
+  readonly more: boolean
+  readonly trust: string
+  readonly plugin?: string
+  readonly asOf?: string
+  readonly scope?: Record<string, unknown>
+  readonly refused?: readonly Record<string, unknown>[]
+}
+
+const NOW = Date.parse("2026-11-21T09:00:00Z")
+const AS_OF = new Date(NOW).toISOString()
+const PACKAGE = "@we-the-rebel-alliance/telegram-plugin"
+const KAI = "2000101"
+const PRIYA = "2100101"
+const DESIGN = "-1000000500000001"
+const FORUM = "-1000000500000002"
+const DISCUSSION = "-1000000500000003"
+const CHANNEL = "-1000000600000001"
+const WORK_SUPERGROUP = "-1000000700000001"
+
+const KAI_SENDER: TelegramSender = { id: "2000101", name: "Kai Example", username: "kaiexample" }
+const ANA_SENDER: TelegramSender = { id: "1000001", name: "Ana Example", username: "anaexample" }
+const LEE_SENDER: TelegramSender = { id: "2000104", name: "Lee Example", username: "lee_example" }
+
+const compiledPage = inlineOutputSchema(PAGE_SCHEMA)
+
+function answerOf(value: unknown): PagedAnswer {
+  assert.ok(typeof value === "object" && value !== null && !Array.isArray(value))
+  return value as PagedAnswer
+}
+
+async function refusalOf(action: () => Promise<unknown>): Promise<SourceError> {
+  try {
+    await action()
+  } catch (error) {
+    assert.ok(error instanceof SourceError, `expected a SourceError, got ${String(error)}`)
+    return error
+  }
+  assert.fail("expected a refusal")
+}
+
+function validates(schema: JsonSchema, answer: unknown): void {
+  const compiled = inlineOutputSchema(schema)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(answer)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+}
+
+function validatePage(answer: unknown): void {
+  assert.equal(compiledPage.problem, undefined, compiledPage.problem)
+  assert.ok(compiledPage.check !== undefined)
+  const checked = compiledPage.check(answer)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  validates(PAGE_SCHEMA, answer)
+}
+
+function runtimeWith(provider: TelegramPort = fakeTelegram(), now = NOW) {
+  return runtimeFor(undefined, { provider, now: () => now })
+}
+
+async function pageOf(
+  runtime: ReturnType<typeof runtimeFor>,
+  method: Method,
+  input: Readonly<Record<string, unknown>> = {},
+  account = "personal",
+): Promise<PagedAnswer> {
+  const answer = answerOf(await run(runtime, method, input, account))
+  validatePage(answer)
+  assert.equal(answer.trust, "untrusted")
+  return answer
+}
+
+function hashed(event: Omit<SourceEvent, "hash">): SourceEvent {
+  return { ...event, hash: eventHash(event) }
+}
+
+function externalIdsOf(page: PagedAnswer): string[] {
+  return page.events.map((event) => String(event["external_id"]))
+}
+
+function chatOf(
+  id: string,
+  kind: TelegramChat["kind"],
+  title: string,
+  lastMessageAt?: number,
+  extra: Partial<TelegramChat> = {},
+): TelegramChat {
+  return {
+    id,
+    kind,
+    title,
+    unread: 0,
+    mentions: 0,
+    ...(lastMessageAt === undefined ? {} : { lastMessageAt }),
+    ...extra,
+  }
+}
+
+function messageOf(
+  chatId: string,
+  id: number,
+  date: number,
+  from: TelegramSender,
+  text: string,
+  extra: Partial<TelegramMessage> = {},
+): TelegramMessage {
+  return {
+    chatId,
+    id,
+    date,
+    out: false,
+    from,
+    text,
+    mentioned: false,
+    files: [],
+    ...extra,
+  }
+}
+
+function personalWith(change: Partial<FakeAccountData>): FakeAccountData {
+  return { ...PERSONAL, ...change }
+}
+
+function providerWith(personal: FakeAccountData) {
+  return fakeTelegram({ data: { personal } })
+}
+
+async function drain(
+  runtime: ReturnType<typeof runtimeFor>,
+  method: Method,
+  input: Readonly<Record<string, unknown>>,
+  limit: number,
+  account = "personal",
+): Promise<{ readonly seen: string[]; readonly cursor: string; readonly last: PagedAnswer }> {
+  const seen: string[] = []
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (let page = 0; page < 50; page += 1) {
+    const answer = await pageOf(runtime, method, { ...input, limit, ...(cursor === undefined ? {} : { cursor }) }, account)
+    seen.push(...externalIdsOf(answer))
+    cursor = answer.cursor
+    last = answer
+    if (!answer.more) break
+  }
+  assert.ok(last !== undefined)
+  return { seen, cursor: last.cursor, last }
+}
+
+const TIE = Date.parse("2026-12-01T10:00:00Z") / 1000
+const TIE_NEXT = TIE + 1
+const TIE_SINCE = "2026-12-01T00:00:00Z"
+
+const EVENTS_TIE_A = "2000501"
+const EVENTS_TIE_B = "2000502"
+const EVENTS_TIE_DATA = personalWith({
+  chats: [
+    chatOf(EVENTS_TIE_A, "user", "Alpha Person", TIE_NEXT),
+    chatOf(EVENTS_TIE_B, "user", "Beta Person", TIE_NEXT),
+  ],
+  messages: {
+    [EVENTS_TIE_A]: [
+      messageOf(EVENTS_TIE_A, 10, TIE, KAI_SENDER, "A ten"),
+      messageOf(EVENTS_TIE_A, 11, TIE, KAI_SENDER, "A eleven"),
+      messageOf(EVENTS_TIE_A, 14, TIE_NEXT, KAI_SENDER, "A fourteen"),
+    ],
+    [EVENTS_TIE_B]: [
+      messageOf(EVENTS_TIE_B, 12, TIE, KAI_SENDER, "B twelve"),
+      messageOf(EVENTS_TIE_B, 13, TIE_NEXT, KAI_SENDER, "B thirteen"),
+    ],
+  },
+})
+
+const DIRECT_TIE_A = "2000601"
+const DIRECT_TIE_B = "2000602"
+const DIRECT_TIE_DATA = personalWith({
+  chats: [
+    chatOf(DIRECT_TIE_A, "user", "Alpha Person", TIE),
+    chatOf(DIRECT_TIE_B, "user", "Beta Person", TIE),
+    chatOf("1000001", "self", "Saved Messages", TIE),
+    chatOf("-4000901", "group", "A Group", TIE),
+    chatOf("-1000000900000001", "channel", "A Channel", TIE),
+  ],
+  messages: {
+    [DIRECT_TIE_A]: [
+      messageOf(DIRECT_TIE_A, 20, TIE, KAI_SENDER, "A twenty"),
+      messageOf(DIRECT_TIE_A, 22, TIE, KAI_SENDER, "A twenty two"),
+    ],
+    [DIRECT_TIE_B]: [
+      messageOf(DIRECT_TIE_B, 21, TIE, KAI_SENDER, "B twenty one"),
+      messageOf(DIRECT_TIE_B, 23, TIE, KAI_SENDER, "B twenty three"),
+    ],
+    "1000001": [messageOf("1000001", 100, TIE, ANA_SENDER, "Saved note", { out: true })],
+    "-4000901": [messageOf("-4000901", 101, TIE, KAI_SENDER, "Group note")],
+    "-1000000900000001": [messageOf("-1000000900000001", 102, TIE, KAI_SENDER, "Channel note")],
+  },
+})
+
+const MENTIONS_TIE_A = "2000701"
+const MENTIONS_TIE_B = "2000702"
+const MENTIONS_TIE_DATA = personalWith({
+  chats: [
+    chatOf(MENTIONS_TIE_A, "user", "Alpha Person", TIE_NEXT),
+    chatOf(MENTIONS_TIE_B, "user", "Beta Person", TIE_NEXT),
+  ],
+  messages: {
+    [MENTIONS_TIE_A]: [
+      messageOf(MENTIONS_TIE_A, 30, TIE, KAI_SENDER, "A mention 30", { mentioned: true }),
+      messageOf(MENTIONS_TIE_A, 31, TIE, KAI_SENDER, "A mention 31", { mentioned: true }),
+      messageOf(MENTIONS_TIE_A, 34, TIE, ANA_SENDER, "A own mention", { out: true, mentioned: true }),
+    ],
+    [MENTIONS_TIE_B]: [
+      messageOf(MENTIONS_TIE_B, 32, TIE, KAI_SENDER, "B mention 32", { mentioned: true }),
+      messageOf(MENTIONS_TIE_B, 33, TIE_NEXT, KAI_SENDER, "B mention 33", { mentioned: true }),
+    ],
+  },
+})
+
+test("events_list answers exact events oldest first, with labels for files and the owner", async () => {
+  const page = await pageOf(
+    runtimeWith(),
+    "events_list",
+    { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z", limit: 10 },
+    "personal",
+  )
+  assert.equal(page.source, "chats")
+  assert.equal(page.account, "personal")
+  assert.deepEqual(page.owner, { id: `telegram:${PERSONAL_USER.id}`, label: PERSONAL_USER.name })
+  assert.equal(page.plugin, PACKAGE)
+  assert.equal(page.asOf, AS_OF)
+  assert.deepEqual(page.scope, { chats: [KAI] })
+  assert.equal(page.more, false)
+  assert.deepEqual(externalIdsOf(page), [`${KAI}:2`, `${KAI}:8`, `${KAI}:10`])
+  assert.deepEqual(
+    page.events.map((event) => event["labels"]),
+    [
+      [`chat:${KAI}`, "file:document"],
+      [`chat:${KAI}`, "file:photo"],
+      [`chat:${KAI}`, "file:voice"],
+    ],
+  )
+  assert.deepEqual(page.events[0], hashed({
+    source: "chats",
+    account: "personal",
+    external_id: `${KAI}:2`,
+    kind: "message",
+    occurred_at: "2026-11-18T09:00:00.000Z",
+    thread: null,
+    actors: [{ role: "from", id: "telegram:2000101", name: "Kai Example" }],
+    title: "The release code is ready for review.",
+    text: "The release code is ready for review.",
+    url: null,
+    labels: [`chat:${KAI}`, "file:document"],
+  }))
+  const ownActors = page.events[1]?.["actors"] as ReadonlyArray<Record<string, unknown>>
+  assert.deepEqual(ownActors[0], {
+    role: "from",
+    id: "telegram:1000001",
+    name: "Ana Example",
+    self: true,
+  })
+})
+
+test("direct_list answers private messages both ways with self marked and leaves other chats out", async () => {
+  const page = await pageOf(runtimeWith(), "direct_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "personal")
+  assert.equal(page.source, "direct")
+  assert.equal(page.account, "personal")
+  assert.deepEqual(page.owner, { id: `telegram:${PERSONAL_USER.id}`, label: PERSONAL_USER.name })
+  assert.equal(page.plugin, PACKAGE)
+  assert.equal(page.asOf, AS_OF)
+  assert.equal(page.scope, undefined)
+  assert.equal(page.more, false)
+  assert.deepEqual(externalIdsOf(page), [
+    `${KAI}:2`,
+    "3000202:3",
+    "2000102:5",
+    "2000103:6",
+    "2000104:7",
+    `${KAI}:8`,
+    `${KAI}:10`,
+  ])
+  assert.deepEqual(
+    page.events.map((event) => String(event["external_id"]).split(":")[0]),
+    [KAI, "3000202", "2000102", "2000103", "2000104", KAI, KAI],
+  )
+  assert.deepEqual(page.events[5], hashed({
+    source: "direct",
+    account: "personal",
+    external_id: `${KAI}:8`,
+    kind: "message",
+    occurred_at: "2026-11-19T09:00:00.000Z",
+    thread: null,
+    actors: [{ role: "from", id: "telegram:1000001", name: "Ana Example", self: true }],
+    title: "Thanks. I will check the photo.",
+    text: "Thanks. I will check the photo.",
+    url: null,
+    labels: [`chat:${KAI}`, "file:photo"],
+  }))
+  assert.deepEqual(page.events[0]?.["actors"], [{ role: "from", id: "telegram:2000101", name: "Kai Example" }])
+  const json = JSON.stringify(page)
+  assert.equal(json.includes("Saved note"), false)
+  assert.equal(json.includes("Group note"), false)
+  assert.equal(json.includes("Channel note"), false)
+})
+
+test("mentions_list answers exact mentions, dropping own and login-code messages", async () => {
+  const page = await pageOf(runtimeWith(), "mentions_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "personal")
+  assert.equal(page.source, "mentions")
+  assert.equal(page.account, "personal")
+  assert.deepEqual(page.owner, { id: `telegram:${PERSONAL_USER.id}`, label: PERSONAL_USER.name })
+  assert.equal(page.plugin, PACKAGE)
+  assert.equal(page.asOf, AS_OF)
+  assert.equal(page.scope, undefined)
+  assert.equal(page.more, false)
+  assert.deepEqual(externalIdsOf(page), [`${DESIGN}:4`])
+  assert.deepEqual(page.events[0], hashed({
+    source: "mentions",
+    account: "personal",
+    external_id: `${DESIGN}:4`,
+    kind: "message",
+    occurred_at: "2026-11-20T09:00:00.000Z",
+    thread: null,
+    actors: [{ role: "from", id: "telegram:2000101", name: "Kai Example" }],
+    title: "Ana, can you confirm the design code?",
+    text: "Ana, can you confirm the design code?",
+    url: null,
+    labels: [`chat:${DESIGN}`, "mention"],
+  }))
+  const json = JSON.stringify(page)
+  assert.equal(json.includes(SERVICE_CHAT_ID), false)
+  assert.equal(json.includes(SERVICE_TEXT), false)
+})
+
+test("thread_read answers a supergroup reply thread the same from a reply and its top message", async () => {
+  const runtime = runtimeWith()
+  const fromTop = await pageOf(runtime, "thread_read", { chat: DESIGN, message: 1 }, "personal")
+  const fromReply = await pageOf(runtime, "thread_read", { chat: DESIGN, message: 2 }, "personal")
+  assert.deepEqual(fromReply, fromTop)
+  assert.equal(fromTop.source, "chats")
+  assert.equal(fromTop.account, "personal")
+  assert.deepEqual(fromTop.owner, { id: `telegram:${PERSONAL_USER.id}`, label: PERSONAL_USER.name })
+  assert.equal(fromTop.plugin, PACKAGE)
+  assert.equal(fromTop.asOf, AS_OF)
+  assert.equal(fromTop.scope, undefined)
+  assert.equal(fromTop.more, false)
+  assert.equal(fromTop.refused, undefined)
+  assert.deepEqual(externalIdsOf(fromTop), [`${DESIGN}:1`, `${DESIGN}:2`, `${DESIGN}:3`])
+  assert.deepEqual(fromTop.events[0], hashed({
+    source: "chats",
+    account: "personal",
+    external_id: `${DESIGN}:1`,
+    kind: "message",
+    occurred_at: "2026-11-19T10:00:00.000Z",
+    thread: `telegram-thread:${DESIGN}:1`,
+    actors: [{ role: "from", id: "telegram:2000101", name: "Kai Example" }],
+    title: "Design review starts here. The code draft is linked.",
+    text: "Design review starts here. The code draft is linked.",
+    url: null,
+    labels: [`chat:${DESIGN}`, "thread-parent"],
+  }))
+  assert.equal(fromTop.events[1]?.["thread"], `telegram-thread:${DESIGN}:1`)
+  assert.deepEqual(fromTop.events[1]?.["labels"], [`chat:${DESIGN}`, "thread-reply"])
+  assert.deepEqual(fromTop.events[2]?.["actors"], [
+    { role: "from", id: "telegram:1000001", name: "Ana Example", self: true },
+  ])
+  const decoded = decodeBoundCursor(
+    { plugin: "telegram", source: "chats.thread", account: "personal", scope: { chats: [DESIGN] } },
+    fromTop.cursor,
+  )
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: 1 })
+})
+
+test("thread_read answers a forum topic and starts at the first reply when the top is absent", async () => {
+  const page = await pageOf(runtimeWith(), "thread_read", { chat: FORUM, message: 10 }, "personal")
+  assert.deepEqual(externalIdsOf(page), [`${FORUM}:10`, `${FORUM}:11`])
+  assert.equal(page.events[1]?.["thread"], `telegram-thread:${FORUM}:10`)
+  assert.deepEqual(page.events[1]?.["labels"], [`chat:${FORUM}`, "thread-reply"])
+
+  const REPLY_CHAT = "-1000000500000010"
+  const absentTop = personalWith({
+    chats: [
+      chatOf(REPLY_CHAT, "supergroup", "Absent Topic Forum", TIE, { forum: true }),
+    ],
+    messages: {
+      [REPLY_CHAT]: [
+        messageOf(REPLY_CHAT, 7, TIE, LEE_SENDER, "Only reply.", { replyToId: 5, threadId: 5 }),
+      ],
+    },
+  })
+  const absent = await pageOf(
+    runtimeWith(providerWith(absentTop)),
+    "thread_read",
+    { fields: { thread: `telegram-thread:${REPLY_CHAT}:5` } },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(absent), [`${REPLY_CHAT}:7`])
+  assert.equal(absent.events[0]?.["thread"], `telegram-thread:${REPLY_CHAT}:5`)
+  assert.equal(absent.more, false)
+})
+
+test("thread_read answers a channel post's comments with the discussion group's chat id", async () => {
+  const page = await pageOf(runtimeWith(), "thread_read", { chat: CHANNEL, message: 1 }, "personal")
+  assert.deepEqual(externalIdsOf(page), [`${CHANNEL}:1`, `${DISCUSSION}:1`, `${DISCUSSION}:2`])
+  assert.deepEqual(page.events[0]?.["labels"], [`chat:${CHANNEL}`, "thread-parent"])
+  assert.deepEqual(page.events[1], hashed({
+    source: "chats",
+    account: "personal",
+    external_id: `${DISCUSSION}:1`,
+    kind: "message",
+    occurred_at: "2026-11-19T12:30:00.000Z",
+    thread: `telegram-thread:${DISCUSSION}:1`,
+    actors: [{ role: "from", id: "telegram:2000101", name: "Kai Example" }],
+    title: "Great news.",
+    text: "Great news.",
+    url: null,
+    labels: [`chat:${DISCUSSION}`],
+  }))
+  const decoded = decodeBoundCursor(
+    { plugin: "telegram", source: "chats.thread", account: "personal", scope: { chats: [CHANNEL] } },
+    page.cursor,
+  )
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: 1 })
+})
+
+test("thread_read answers a reply chain in a private chat oldest first, ending with the message", async () => {
+  const CHAIN_CHAT = "2000401"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const chainData = personalWith({
+    chats: [chatOf(CHAIN_CHAT, "user", "Chain Person", T0 + 3)],
+    messages: {
+      [CHAIN_CHAT]: [
+        messageOf(CHAIN_CHAT, 1, T0, KAI_SENDER, "Chain root"),
+        messageOf(CHAIN_CHAT, 2, T0 + 1, KAI_SENDER, "Chain reply one", { replyToId: 1 }),
+        messageOf(CHAIN_CHAT, 3, T0 + 2, ANA_SENDER, "Chain reply two", { out: true, replyToId: 2 }),
+        messageOf(CHAIN_CHAT, 4, T0 + 3, KAI_SENDER, "Dangling reply", { replyToId: 999 }),
+      ],
+    },
+  })
+  const runtime = runtimeWith(providerWith(chainData))
+  const page = await pageOf(runtime, "thread_read", { chat: CHAIN_CHAT, message: 3 }, "personal")
+  assert.deepEqual(externalIdsOf(page), [`${CHAIN_CHAT}:1`, `${CHAIN_CHAT}:2`, `${CHAIN_CHAT}:3`])
+  assert.deepEqual(page.events[2], hashed({
+    source: "chats",
+    account: "personal",
+    external_id: `${CHAIN_CHAT}:3`,
+    kind: "message",
+    occurred_at: new Date((T0 + 2) * 1000).toISOString(),
+    thread: null,
+    actors: [{ role: "from", id: "telegram:1000001", name: "Ana Example", self: true }],
+    title: "Chain reply two",
+    text: "Chain reply two",
+    url: null,
+    labels: [`chat:${CHAIN_CHAT}`],
+  }))
+  const dangling = await pageOf(runtime, "thread_read", { chat: CHAIN_CHAT, message: 4 }, "personal")
+  assert.deepEqual(externalIdsOf(dangling), [`${CHAIN_CHAT}:4`])
+
+  const LONG_CHAT = "2000402"
+  const longMessages = Array.from({ length: 25 }, (_, index) =>
+    messageOf(
+      LONG_CHAT,
+      index + 1,
+      T0 + index,
+      KAI_SENDER,
+      `Chain step ${index + 1}`,
+      index === 0 ? {} : { replyToId: index },
+    ),
+  )
+  const longData = personalWith({
+    chats: [chatOf(LONG_CHAT, "user", "Long Chain Person", T0 + 25)],
+    messages: { [LONG_CHAT]: longMessages },
+  })
+  const longPage = await pageOf(runtimeWith(providerWith(longData)), "thread_read", { chat: LONG_CHAT, message: 25 }, "personal")
+  const longIds = externalIdsOf(longPage)
+  assert.equal(longIds.length, 21)
+  assert.equal(longIds[0], `${LONG_CHAT}:5`)
+  assert.equal(longIds[20], `${LONG_CHAT}:25`)
+})
+
+test("thread_read takes fields.thread from an events_list event and refuses a scope that does not confirm it", async () => {
+  const runtime = runtimeWith()
+  const listed = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [DESIGN] }, since: "2026-11-19T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  const thread = listed.events[0]?.["thread"]
+  assert.equal(thread, `telegram-thread:${DESIGN}:1`)
+  const page = await pageOf(
+    runtime,
+    "thread_read",
+    { fields: { thread }, scope: { chats: [DESIGN] } },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(page), [`${DESIGN}:1`, `${DESIGN}:2`, `${DESIGN}:3`])
+  assert.deepEqual(page.scope, { chats: [DESIGN] })
+  assert.equal(page.more, false)
+
+  const emptyScope = await pageOf(runtime, "thread_read", { fields: { thread }, scope: { chats: [] } }, "personal")
+  assert.deepEqual(externalIdsOf(emptyScope), [`${DESIGN}:1`, `${DESIGN}:2`, `${DESIGN}:3`])
+
+  for (const input of [
+    { fields: { thread }, scope: { chats: [KAI] } },
+    { chat: DESIGN, message: 1, scope: { chats: [KAI] } },
+  ]) {
+    const error = await refusalOf(() => run(runtime, "thread_read", input, "personal"))
+    assert.equal(error.code, "PERMISSION_DENIED")
+    assert.equal(error.what, `the thread is in ${DESIGN}, which the scope does not confirm`)
+    assert.match(error.message, /^PERMISSION_DENIED: .+\. Next step: .+\.$/)
+  }
+
+  const badKey = await refusalOf(() => run(runtime, "thread_read", { fields: { thread: "not-a-thread" } }, "personal"))
+  assert.equal(badKey.code, "INPUT_INVALID")
+  const foreignKey = await refusalOf(() =>
+    run(runtime, "thread_read", { fields: { thread: `slack-thread:${DESIGN}:1` } }, "personal"),
+  )
+  assert.equal(foreignKey.code, "INPUT_INVALID")
+})
+
+test("events_list pages same-second messages across chats once in order, then lists only the new message", async () => {
+  const expected = [`${EVENTS_TIE_A}:10`, `${EVENTS_TIE_A}:11`, `${EVENTS_TIE_B}:12`, `${EVENTS_TIE_A}:14`, `${EVENTS_TIE_B}:13`]
+  for (const limit of [1, 2]) {
+    const provider = providerWith(EVENTS_TIE_DATA)
+    const runtime = runtimeWith(provider)
+    const drained = await drain(
+      runtime,
+      "events_list",
+      { scope: { chats: [EVENTS_TIE_A, EVENTS_TIE_B] }, since: TIE_SINCE },
+      limit,
+    )
+    assert.deepEqual(drained.seen, expected, `limit ${limit}`)
+    assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
+    assert.equal(drained.last.more, false, `limit ${limit}`)
+
+    const updated = personalWith({
+      chats: EVENTS_TIE_DATA.chats.map((chat) =>
+        chat.id === EVENTS_TIE_A ? { ...chat, lastMessageAt: TIE_NEXT + 1 } : chat,
+      ),
+      messages: {
+        ...EVENTS_TIE_DATA.messages,
+        [EVENTS_TIE_A]: [
+          ...(EVENTS_TIE_DATA.messages[EVENTS_TIE_A] ?? []),
+          messageOf(EVENTS_TIE_A, 15, TIE_NEXT + 1, KAI_SENDER, "A fifteen"),
+        ],
+      },
+    })
+    const later = await pageOf(
+      runtimeWith(providerWith(updated)),
+      "events_list",
+      { scope: { chats: [EVENTS_TIE_A, EVENTS_TIE_B] }, cursor: drained.cursor, limit: 10 },
+      "personal",
+    )
+    assert.deepEqual(externalIdsOf(later), [`${EVENTS_TIE_A}:15`], `limit ${limit} new message`)
+    assert.equal(later.more, false, `limit ${limit} new message`)
+  }
+})
+
+test("direct_list pages same-second private messages once in order, then lists only the new message", async () => {
+  const expected = [`${DIRECT_TIE_A}:20`, `${DIRECT_TIE_B}:21`, `${DIRECT_TIE_A}:22`, `${DIRECT_TIE_B}:23`]
+  for (const limit of [1, 2]) {
+    const runtime = runtimeWith(providerWith(DIRECT_TIE_DATA))
+    const drained = await drain(runtime, "direct_list", { since: TIE_SINCE }, limit)
+    assert.deepEqual(drained.seen, expected, `limit ${limit}`)
+    assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
+    assert.equal(drained.last.more, false, `limit ${limit}`)
+
+    const updated = personalWith({
+      chats: DIRECT_TIE_DATA.chats.map((chat) =>
+        chat.id === DIRECT_TIE_A ? { ...chat, lastMessageAt: TIE + 1 } : chat,
+      ),
+      messages: {
+        ...DIRECT_TIE_DATA.messages,
+        [DIRECT_TIE_A]: [
+          ...(DIRECT_TIE_DATA.messages[DIRECT_TIE_A] ?? []),
+          messageOf(DIRECT_TIE_A, 24, TIE + 1, KAI_SENDER, "A twenty four"),
+        ],
+      },
+    })
+    const later = await pageOf(
+      runtimeWith(providerWith(updated)),
+      "direct_list",
+      { cursor: drained.cursor, limit: 10 },
+      "personal",
+    )
+    assert.deepEqual(externalIdsOf(later), [`${DIRECT_TIE_A}:24`], `limit ${limit} new message`)
+    assert.equal(later.more, false, `limit ${limit} new message`)
+  }
+})
+
+test("mentions_list pages same-second mentions across chats once in order, then lists only the new message", async () => {
+  const expected = [`${MENTIONS_TIE_A}:30`, `${MENTIONS_TIE_A}:31`, `${MENTIONS_TIE_B}:32`, `${MENTIONS_TIE_B}:33`]
+  for (const limit of [1, 2]) {
+    const runtime = runtimeWith(providerWith(MENTIONS_TIE_DATA))
+    const drained = await drain(runtime, "mentions_list", { since: TIE_SINCE }, limit)
+    assert.deepEqual(drained.seen, expected, `limit ${limit}`)
+    assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
+    assert.equal(drained.seen.includes(`${MENTIONS_TIE_A}:34`), false, `limit ${limit} own message`)
+    assert.equal(drained.last.more, false, `limit ${limit}`)
+
+    const updated = personalWith({
+      chats: MENTIONS_TIE_DATA.chats.map((chat) =>
+        chat.id === MENTIONS_TIE_B ? { ...chat, lastMessageAt: TIE + 2 } : chat,
+      ),
+      messages: {
+        ...MENTIONS_TIE_DATA.messages,
+        [MENTIONS_TIE_B]: [
+          ...(MENTIONS_TIE_DATA.messages[MENTIONS_TIE_B] ?? []),
+          messageOf(MENTIONS_TIE_B, 35, TIE + 2, KAI_SENDER, "B mention 35", { mentioned: true }),
+        ],
+      },
+    })
+    const later = await pageOf(
+      runtimeWith(providerWith(updated)),
+      "mentions_list",
+      { cursor: drained.cursor, limit: 10 },
+      "personal",
+    )
+    assert.deepEqual(externalIdsOf(later), [`${MENTIONS_TIE_B}:35`], `limit ${limit} new message`)
+    assert.equal(later.more, false, `limit ${limit} new message`)
+  }
+})
+
+test("mentions_list interleaves mentions from two chats by date and leaves the person's own mention out", async () => {
+  const A = "2000711"
+  const B = "2000712"
+  const D1 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [
+      chatOf(A, "user", "Alpha Person", D1 + 3),
+      chatOf(B, "user", "Beta Person", D1 + 4),
+    ],
+    messages: {
+      [A]: [
+        messageOf(A, 40, D1, KAI_SENDER, "A one", { mentioned: true }),
+        messageOf(A, 42, D1 + 2, KAI_SENDER, "A two", { mentioned: true }),
+        messageOf(A, 44, D1 + 2, ANA_SENDER, "A own", { out: true, mentioned: true }),
+      ],
+      [B]: [
+        messageOf(B, 41, D1 + 1, KAI_SENDER, "B one", { mentioned: true }),
+        messageOf(B, 43, D1 + 3, KAI_SENDER, "B two", { mentioned: true }),
+      ],
+    },
+  })
+  const page = await pageOf(runtimeWith(providerWith(data)), "mentions_list", { since: TIE_SINCE, limit: 100 }, "personal")
+  assert.deepEqual(externalIdsOf(page), [`${A}:40`, `${B}:41`, `${A}:42`, `${B}:43`])
+})
+
+test("since bounds the first read and a first read without since starts 24 hours before now", async () => {
+  const A = "2000801"
+  const B = "2000802"
+  const MID_NOW = Date.parse("2026-12-02T12:00:00Z")
+  const OLD = Date.parse("2026-12-01T11:00:00Z") / 1000
+  const MID = Date.parse("2026-12-01T13:00:00Z") / 1000
+  const NEW = Date.parse("2026-12-01T15:00:00Z") / 1000
+  const data = personalWith({
+    chats: [
+      chatOf(A, "user", "Alpha Person", MID),
+      chatOf(B, "user", "Beta Person", NEW),
+    ],
+    messages: {
+      [A]: [
+        messageOf(A, 1, OLD, KAI_SENDER, "Old message", { mentioned: true }),
+        messageOf(A, 2, MID, KAI_SENDER, "Middle message", { mentioned: true }),
+      ],
+      [B]: [messageOf(B, 3, NEW, KAI_SENDER, "New message", { mentioned: true })],
+    },
+  })
+  const runtime = runtimeWith(providerWith(data), MID_NOW)
+  const cases: ReadonlyArray<readonly [Method, Readonly<Record<string, unknown>>]> = [
+    ["events_list", { scope: { chats: [A, B] } }],
+    ["direct_list", {}],
+    ["mentions_list", {}],
+  ]
+  for (const [method, base] of cases) {
+    const byDefault = await pageOf(runtime, method, { ...base, limit: 100 }, "personal")
+    assert.deepEqual(externalIdsOf(byDefault), [`${A}:2`, `${B}:3`], method)
+    assert.equal(byDefault.asOf, new Date(MID_NOW).toISOString(), method)
+    const later = await pageOf(runtime, method, { ...base, since: "2026-12-01T14:00:00Z", limit: 100 }, "personal")
+    assert.deepEqual(externalIdsOf(later), [`${B}:3`], method)
+    const earlier = await pageOf(runtime, method, { ...base, since: "2026-12-01T10:00:00Z", limit: 100 }, "personal")
+    assert.deepEqual(externalIdsOf(earlier), [`${A}:1`, `${A}:2`, `${B}:3`], method)
+  }
+})
+
+test("a cursor wins over since on every list read", async () => {
+  const runtime = runtimeWith()
+  const eventsFirst = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z", limit: 1 },
+    "personal",
+  )
+  const eventsSecond = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [KAI] }, cursor: eventsFirst.cursor, since: "2030-01-01", limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(eventsFirst), [`${KAI}:2`])
+  assert.deepEqual(externalIdsOf(eventsSecond), [`${KAI}:8`])
+
+  const directFirst = await pageOf(runtime, "direct_list", { since: "2026-11-18T00:00:00Z", limit: 1 }, "personal")
+  const directSecond = await pageOf(
+    runtime,
+    "direct_list",
+    { cursor: directFirst.cursor, since: "2030-01-01", limit: 1 },
+    "personal",
+  )
+  assert.notDeepEqual(externalIdsOf(directFirst), externalIdsOf(directSecond))
+  assert.equal(directSecond.events.length, 1)
+
+  const mentionsRuntime = runtimeWith(providerWith(MENTIONS_TIE_DATA))
+  const mentionsFirst = await pageOf(mentionsRuntime, "mentions_list", { since: TIE_SINCE, limit: 1 }, "personal")
+  const mentionsSecond = await pageOf(
+    mentionsRuntime,
+    "mentions_list",
+    { cursor: mentionsFirst.cursor, since: "2030-01-01", limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(mentionsFirst), [`${MENTIONS_TIE_A}:30`])
+  assert.deepEqual(externalIdsOf(mentionsSecond), [`${MENTIONS_TIE_A}:31`])
+})
+
+test("feed cursors are bound to account, method, scope and state shape", async () => {
+  const runtime = runtimeWith()
+  const events = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z", limit: 1 },
+    "personal",
+  )
+  const directPage = await pageOf(runtime, "direct_list", { since: "2026-11-18T00:00:00Z", limit: 1 }, "personal")
+  const mentionsPage = await pageOf(
+    runtimeWith(providerWith(MENTIONS_TIE_DATA)),
+    "mentions_list",
+    { since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  const cases: ReadonlyArray<readonly [Method, Record<string, unknown>, string, string?]> = [
+    ["events_list", { scope: { chats: [KAI] }, cursor: events.cursor }, "work"],
+    ["events_list", { scope: { chats: [DESIGN] }, cursor: events.cursor }, "personal"],
+    ["events_list", { scope: { chats: [KAI] }, cursor: directPage.cursor }, "personal"],
+    ["events_list", { scope: { chats: [KAI] }, cursor: mentionsPage.cursor }, "personal"],
+    ["direct_list", { cursor: events.cursor }, "personal"],
+    ["direct_list", { cursor: directPage.cursor }, "work"],
+    ["direct_list", { cursor: mentionsPage.cursor }, "personal"],
+    ["mentions_list", { cursor: events.cursor }, "personal"],
+    ["mentions_list", { cursor: directPage.cursor }, "personal"],
+    ["mentions_list", { cursor: mentionsPage.cursor }, "work"],
+    ["events_list", { scope: { chats: [KAI] }, cursor: "not-a-cursor" }, "personal"],
+    ["direct_list", { cursor: "not-a-cursor" }, "personal"],
+    ["mentions_list", { cursor: "not-a-cursor" }, "personal"],
+  ]
+  for (const [method, input, account] of cases) {
+    const error = await refusalOf(() => run(runtime, method, input, account))
+    assert.equal(error.code, "CURSOR_INVALID", `${method} ${JSON.stringify(input)} ${account}`)
+    assert.equal(error.next, "Read again without a cursor, with since, to start again.")
+    assert.match(error.message, /^CURSOR_INVALID: .+\. Next step: .+\.$/)
+  }
+
+  const eventsBinding = {
+    plugin: "telegram",
+    source: "chats",
+    account: "personal",
+    scope: { chats: [KAI] },
+  }
+  const badEvents = encodeBoundCursor(eventsBinding, { t: "not a second", c: {} })
+  const badEventsError = await refusalOf(() =>
+    run(runtime, "events_list", { scope: { chats: [KAI] }, cursor: badEvents }, "personal"),
+  )
+  assert.equal(badEventsError.code, "CURSOR_INVALID")
+  assert.equal(badEventsError.next, "Read again without a cursor, with since, to start again.")
+
+  const badDirect = cursorFor(cursorBinding("telegram", "direct", "personal"), { t: "not a second" })
+  const badDirectError = await refusalOf(() => run(runtime, "direct_list", { cursor: badDirect }, "personal"))
+  assert.equal(badDirectError.code, "CURSOR_INVALID")
+  assert.equal(badDirectError.next, "Read again without a cursor, with since, to start again.")
+
+  const badMentions = cursorFor(cursorBinding("telegram", "mentions", "personal"), { t: 1, k: "not a list" })
+  const badMentionsError = await refusalOf(() => run(runtime, "mentions_list", { cursor: badMentions }, "personal"))
+  assert.equal(badMentionsError.code, "CURSOR_INVALID")
+  assert.equal(badMentionsError.next, "Read again without a cursor, with since, to start again.")
+})
+
+test("feed methods accept their own source and refuse another before calling the port", async () => {
+  const cases: ReadonlyArray<readonly [Method, Readonly<Record<string, unknown>>, string, string]> = [
+    ["events_list", { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z" }, "chats", "direct"],
+    ["direct_list", { since: "2026-11-18T00:00:00Z" }, "direct", "chats"],
+    ["mentions_list", { since: "2026-11-18T00:00:00Z" }, "mentions", "direct"],
+    ["thread_read", { chat: DESIGN, message: 1 }, "chats", "mentions"],
+  ]
+  for (const [method, input, own, wrong] of cases) {
+    const accepted = await pageOf(runtimeWith(), method, { ...input, source: own }, "personal")
+    assert.equal(accepted.source, own, method)
+    const fake = fakeTelegram()
+    const error = await refusalOf(() => run(runtimeWith(fake), method, { ...input, source: wrong }, "personal"))
+    assert.equal(error.code, "SOURCE_UNKNOWN", method)
+    assert.match(error.message, /^SOURCE_UNKNOWN: .+\. Next step: .+\.$/, method)
+    assert.deepEqual(fake.calls, [], method)
+  }
+})
+
+test("malformed feed input is INPUT_INVALID", async () => {
+  const runtime = runtimeWith()
+  const missingScope = await refusalOf(() => run(runtime, "events_list", { since: TIE_SINCE }, "personal"))
+  assert.equal(missingScope.code, "INPUT_INVALID")
+  assert.equal(missingScope.what, "events_list needs the chats to read")
+  assert.equal(missingScope.next, "Pass scope.chats with chat ids from chats_list.")
+
+  const seventeen = Array.from({ length: 17 }, (_, index) => String(2001000 + index))
+  const cases: ReadonlyArray<readonly [Method, Readonly<Record<string, unknown>>, string]> = [
+    ["events_list", { scope: { chats: [KAI, KAI] } }, "repeated chat"],
+    ["events_list", { scope: { chats: ["Kai Example"] } }, "title in scope"],
+    ["events_list", { scope: { chats: ["@kaiexample"] } }, "username in scope"],
+    ["events_list", { scope: { chats: seventeen } }, "seventeen chats"],
+    ["events_list", { scope: { chats: [KAI] }, limit: 0 }, "events limit zero"],
+    ["events_list", { scope: { chats: [KAI] }, limit: 501 }, "events limit above range"],
+    ["events_list", { scope: { chats: [KAI] }, since: "yesterday" }, "events bad date"],
+    ["events_list", { scope: { chats: [KAI] }, extra: true }, "events unknown key"],
+    ["direct_list", { limit: 0 }, "direct limit zero"],
+    ["direct_list", { limit: 501 }, "direct limit above range"],
+    ["direct_list", { scope: { chats: [KAI] } }, "direct scope"],
+    ["direct_list", { since: 7 }, "direct wrong since type"],
+    ["direct_list", { extra: true }, "direct unknown key"],
+    ["mentions_list", { limit: 0 }, "mentions limit zero"],
+    ["mentions_list", { limit: 501 }, "mentions limit above range"],
+    ["mentions_list", { scope: { chats: [KAI] } }, "mentions scope"],
+    ["mentions_list", { since: 7 }, "mentions wrong since type"],
+    ["mentions_list", { extra: true }, "mentions unknown key"],
+    ["thread_read", {}, "thread neither way in"],
+    ["thread_read", { chat: DESIGN }, "thread chat without message"],
+    ["thread_read", { message: 1 }, "thread message without chat"],
+    [
+      "thread_read",
+      { chat: DESIGN, message: 1, fields: { thread: `telegram-thread:${DESIGN}:1` } },
+      "thread both ways in",
+    ],
+    ["thread_read", { chat: DESIGN, message: 0 }, "thread message zero"],
+    ["thread_read", { chat: DESIGN, message: "1" }, "thread wrong message type"],
+    ["thread_read", { chat: 7, message: 1 }, "thread wrong chat type"],
+    ["thread_read", { chat: DESIGN, message: 999 }, "thread missing message"],
+    ["thread_read", { fields: { thread: 7 } }, "thread wrong key type"],
+    ["thread_read", { fields: { thread: `telegram-thread:${DESIGN}:1`, other: true } }, "thread fields unknown key"],
+    ["thread_read", { fields: { thread: `telegram-thread:${DESIGN}:1` }, scope: { chats: "all" } }, "thread scope wrong type"],
+    ["thread_read", { fields: { thread: `telegram-thread:${DESIGN}:1` }, scope: { other: [KAI] } }, "thread scope unknown key"],
+    ["thread_read", { fields: { thread: `telegram-thread:${DESIGN}:1` }, source: 7 }, "thread wrong source type"],
+    ["thread_read", { chat: DESIGN, message: 1, extra: true }, "thread unknown key"],
+  ]
+  for (const [method, input, name] of cases) {
+    const error = await refusalOf(() => run(runtime, method, input, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.match(error.message, /^INPUT_INVALID: .+\. Next step: .+\.$/, name)
+  }
+})
+
+test("a signed-out account is NEEDS_SIGN_IN naming its integration for every feed method", async () => {
+  const runtime = runtimeWith(fakeTelegram({ signedOut: ["work"] }))
+  const cases: ReadonlyArray<readonly [Method, Readonly<Record<string, unknown>>]> = [
+    ["events_list", { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z" }],
+    ["direct_list", { since: "2026-11-18T00:00:00Z" }],
+    ["mentions_list", { since: "2026-11-18T00:00:00Z" }],
+    ["thread_read", { chat: DESIGN, message: 1 }],
+  ]
+  for (const [method, input] of cases) {
+    const error = await refusalOf(() => run(runtime, method, input, "work"))
+    assert.equal(error.code, "NEEDS_SIGN_IN", method)
+    assert.ok(error.message.includes("telegram-work"), method)
+    assert.equal(error.message.includes("telegram-personal"), false, method)
+  }
+})
+
+test("the two accounts answer their own feed data only", async () => {
+  const runtime = runtimeWith()
+  const personalEvents = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  const workEvents = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [PRIYA] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "work",
+  )
+  assert.deepEqual(externalIdsOf(workEvents), [`${PRIYA}:2`])
+  assert.deepEqual(workEvents.owner, { id: `telegram:${WORK_USER.id}`, label: WORK_USER.name })
+  assert.equal(JSON.stringify(personalEvents).includes("client code"), false)
+  assert.equal(JSON.stringify(workEvents).includes("release code"), false)
+
+  const personalDirect = await pageOf(runtime, "direct_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "personal")
+  const workDirect = await pageOf(runtime, "direct_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "work")
+  assert.deepEqual(externalIdsOf(workDirect), [`${PRIYA}:2`])
+  assert.equal(JSON.stringify(personalDirect).includes(PRIYA), false)
+  assert.equal(JSON.stringify(workDirect).includes(KAI), false)
+
+  const personalMentions = await pageOf(
+    runtime,
+    "mentions_list",
+    { since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  const workMentions = await pageOf(runtime, "mentions_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "work")
+  assert.deepEqual(externalIdsOf(personalMentions), [`${DESIGN}:4`])
+  assert.deepEqual(externalIdsOf(workMentions), [`${WORK_SUPERGROUP}:2`])
+  assert.deepEqual(workMentions.owner, { id: `telegram:${WORK_USER.id}`, label: WORK_USER.name })
+  assert.equal(JSON.stringify(personalMentions).includes(WORK_SUPERGROUP), false)
+  assert.equal(JSON.stringify(workMentions).includes(DESIGN), false)
+
+  const crossThread = await refusalOf(() => run(runtime, "thread_read", { chat: DESIGN, message: 1 }, "work"))
+  assert.equal(crossThread.code, "INPUT_INVALID")
+})
+
+test("a message holding a secret is refused for good in every feed method and the cursor moves past it", async () => {
+  const fakeToken = ["9f8e7d6c5b4a39", "281706f5e4d3c2b1a0"].join("")
+  const secretText = `the migration key is token: ${fakeToken}`
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+
+  const eventsChat = "2000901"
+  const eventsData = personalWith({
+    chats: [chatOf(eventsChat, "user", "Alpha Person", T0 + 2)],
+    messages: {
+      [eventsChat]: [
+        messageOf(eventsChat, 1, T0, KAI_SENDER, secretText),
+        messageOf(eventsChat, 2, T0 + 1, KAI_SENDER, "plain one"),
+        messageOf(eventsChat, 3, T0 + 2, KAI_SENDER, "plain two"),
+      ],
+    },
+  })
+  const eventsRuntime = runtimeWith(providerWith(eventsData), Date.parse("2026-12-02T12:00:00Z"))
+  const eventsFirst = await pageOf(
+    eventsRuntime,
+    "events_list",
+    { scope: { chats: [eventsChat] }, since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(eventsFirst), [`${eventsChat}:2`])
+  assert.deepEqual(
+    (eventsFirst.refused ?? []).map((entry) => [entry["external_id"], entry["reason"]]),
+    [[`${eventsChat}:1`, "secret"]],
+  )
+  assert.equal(eventsFirst.more, true)
+  assert.equal(JSON.stringify(eventsFirst).includes(fakeToken), false)
+  const eventsSecond = await pageOf(
+    eventsRuntime,
+    "events_list",
+    { scope: { chats: [eventsChat] }, cursor: eventsFirst.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(eventsSecond), [`${eventsChat}:3`])
+  assert.equal(eventsSecond.refused, undefined)
+  assert.equal(JSON.stringify(eventsSecond).includes(fakeToken), false)
+
+  const directChat = "2000902"
+  const directData = personalWith({
+    chats: [chatOf(directChat, "user", "Alpha Person", T0 + 2)],
+    messages: {
+      [directChat]: [
+        messageOf(directChat, 1, T0, KAI_SENDER, secretText),
+        messageOf(directChat, 2, T0 + 1, KAI_SENDER, "plain one"),
+        messageOf(directChat, 3, T0 + 2, KAI_SENDER, "plain two"),
+      ],
+    },
+  })
+  const directRuntime = runtimeWith(providerWith(directData), Date.parse("2026-12-02T12:00:00Z"))
+  const directFirst = await pageOf(directRuntime, "direct_list", { since: TIE_SINCE, limit: 1 }, "personal")
+  assert.deepEqual(externalIdsOf(directFirst), [`${directChat}:2`])
+  assert.deepEqual(
+    (directFirst.refused ?? []).map((entry) => [entry["external_id"], entry["reason"]]),
+    [[`${directChat}:1`, "secret"]],
+  )
+  assert.equal(directFirst.more, true)
+  assert.equal(JSON.stringify(directFirst).includes(fakeToken), false)
+  const directSecond = await pageOf(
+    directRuntime,
+    "direct_list",
+    { cursor: directFirst.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(directSecond), [`${directChat}:3`])
+  assert.equal(directSecond.refused, undefined)
+  assert.equal(JSON.stringify(directSecond).includes(fakeToken), false)
+
+  const mentionsChat = "2000903"
+  const mentionsData = personalWith({
+    chats: [chatOf(mentionsChat, "user", "Alpha Person", T0 + 2)],
+    messages: {
+      [mentionsChat]: [
+        messageOf(mentionsChat, 1, T0, KAI_SENDER, secretText, { mentioned: true }),
+        messageOf(mentionsChat, 2, T0 + 1, KAI_SENDER, "plain mention one", { mentioned: true }),
+        messageOf(mentionsChat, 3, T0 + 2, KAI_SENDER, "plain mention two", { mentioned: true }),
+      ],
+    },
+  })
+  const mentionsRuntime = runtimeWith(providerWith(mentionsData), Date.parse("2026-12-02T12:00:00Z"))
+  const mentionsFirst = await pageOf(mentionsRuntime, "mentions_list", { since: TIE_SINCE, limit: 1 }, "personal")
+  assert.deepEqual(externalIdsOf(mentionsFirst), [`${mentionsChat}:2`])
+  assert.deepEqual(
+    (mentionsFirst.refused ?? []).map((entry) => [entry["external_id"], entry["reason"]]),
+    [[`${mentionsChat}:1`, "secret"]],
+  )
+  assert.equal(mentionsFirst.more, true)
+  assert.equal(JSON.stringify(mentionsFirst).includes(fakeToken), false)
+  const mentionsSecond = await pageOf(
+    mentionsRuntime,
+    "mentions_list",
+    { cursor: mentionsFirst.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(mentionsSecond), [`${mentionsChat}:3`])
+  assert.equal(mentionsSecond.refused, undefined)
+  assert.equal(JSON.stringify(mentionsSecond).includes(fakeToken), false)
+
+  const threadChat = "-1000000500000099"
+  const threadData = personalWith({
+    chats: [chatOf(threadChat, "supergroup", "Secret Thread", T0 + 2)],
+    messages: {
+      [threadChat]: [
+        messageOf(threadChat, 1, T0, KAI_SENDER, "Thread top", { replies: 2 }),
+        messageOf(threadChat, 2, T0 + 1, KAI_SENDER, secretText, { replyToId: 1, threadId: 1 }),
+        messageOf(threadChat, 3, T0 + 2, KAI_SENDER, "Plain reply", { replyToId: 1, threadId: 1 }),
+      ],
+    },
+  })
+  const threadPage = await pageOf(
+    runtimeWith(providerWith(threadData), Date.parse("2026-12-02T12:00:00Z")),
+    "thread_read",
+    { chat: threadChat, message: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(threadPage), [`${threadChat}:1`, `${threadChat}:3`])
+  assert.deepEqual(
+    (threadPage.refused ?? []).map((entry) => [entry["external_id"], entry["reason"]]),
+    [[`${threadChat}:2`, "secret"]],
+  )
+  assert.equal(threadPage.more, false)
+  assert.equal(JSON.stringify(threadPage.events).includes(fakeToken), false)
+})
+
+test("direct_list refuses more than 50 candidate chats and five full pages above t", async () => {
+  const runtimeNow = Date.parse("2026-12-02T12:00:00Z")
+  const manyChats = Array.from({ length: 51 }, (_, index) =>
+    chatOf(String(2001000 + index), "user", `Person ${index}`, TIE),
+  )
+  const manyData = personalWith({ chats: manyChats, messages: {} })
+  const tooMany = await refusalOf(() =>
+    run(runtimeWith(providerWith(manyData), runtimeNow), "direct_list", { since: TIE_SINCE }, "personal"),
+  )
+  assert.equal(tooMany.code, "TOO_LARGE")
+  assert.equal(tooMany.next, "Call direct_list again with a later since, without a cursor.")
+
+  const pageChats = Array.from({ length: 501 }, (_, index) =>
+    chatOf(`-${4000000 + index}`, "group", `Group ${index}`, TIE),
+  )
+  const pageData = personalWith({ chats: pageChats, messages: {} })
+  const fake = providerWith(pageData)
+  const tooManyPages = await refusalOf(() =>
+    run(runtimeWith(fake, runtimeNow), "direct_list", { since: TIE_SINCE }, "personal"),
+  )
+  assert.equal(tooManyPages.code, "TOO_LARGE")
+  assert.equal(tooManyPages.next, "Call direct_list again with a later since, without a cursor.")
+  assert.equal(
+    fake.calls.filter((call) => call.method === "chats").length,
+    5,
+  )
+})
+
+test("thread_read refuses a thread over 500 replies and a page over 65536 bytes whole", async () => {
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const bigChat = "-1000000500000098"
+  const bigMessages = [messageOf(bigChat, 1, T0, KAI_SENDER, "Big thread top", { replies: 501 })]
+  for (let index = 2; index <= 502; index += 1) {
+    bigMessages.push(
+      messageOf(bigChat, index, T0 + index, KAI_SENDER, `Reply ${index}`, { replyToId: 1, threadId: 1 }),
+    )
+  }
+  const bigData = personalWith({
+    chats: [chatOf(bigChat, "supergroup", "Big Thread", T0 + 502)],
+    messages: { [bigChat]: bigMessages },
+  })
+  const bigError = await refusalOf(() =>
+    run(runtimeWith(providerWith(bigData)), "thread_read", { chat: bigChat, message: 1 }, "personal"),
+  )
+  assert.equal(bigError.code, "TOO_LARGE")
+  assert.match(bigError.message, /^TOO_LARGE: .+\. Next step: .+\.$/)
+
+  const longChat = "-1000000500000097"
+  const longMessages = [messageOf(longChat, 1, T0, KAI_SENDER, "Long thread top", { replies: 20 })]
+  for (let index = 2; index <= 21; index += 1) {
+    longMessages.push(
+      messageOf(longChat, index, T0 + index, KAI_SENDER, "a".repeat(4000), { replyToId: 1, threadId: 1 }),
+    )
+  }
+  const longData = personalWith({
+    chats: [chatOf(longChat, "supergroup", "Long Thread", T0 + 21)],
+    messages: { [longChat]: longMessages },
+  })
+  const longError = await refusalOf(() =>
+    run(runtimeWith(providerWith(longData)), "thread_read", { chat: longChat, message: 1 }, "personal"),
+  )
+  assert.equal(longError.code, "TOO_LARGE")
+  assert.equal(longError.next, "Read the chat with chat_read in smaller pages.")
+})
+
+test("feed events carry document files as a label only, with no name, size, path or URL", async () => {
+  const page = await pageOf(
+    runtimeWith(),
+    "events_list",
+    { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  const documentEvent = page.events[0]
+  assert.ok(documentEvent !== undefined)
+  assert.ok(Array.isArray(documentEvent["labels"]))
+  assert.ok((documentEvent["labels"] as readonly string[]).includes("file:document"))
+  assert.equal(documentEvent["url"], null)
+  const json = JSON.stringify(documentEvent)
+  for (const absent of ["release-notes.pdf", "24576", "application/pdf", "fileId", "https://", "data:"]) {
+    assert.equal(json.includes(absent), false, absent)
+  }
+})
+
+test("the login-code chat is absent from every feed method and the raw fake would answer it first", async () => {
+  const raw = fakeTelegram()
+  const rawNewer = await raw.newer("personal", { chat: SERVICE_CHAT_ID, limit: 10, since: 0 })
+  assert.equal(rawNewer[0]?.chatId, SERVICE_CHAT_ID)
+  assert.equal(rawNewer[0]?.text, SERVICE_TEXT)
+  const rawMentions = await raw.mentions("personal", { since: 0, limit: 100 })
+  assert.ok(rawMentions.messages.map((message) => message.text).includes(SERVICE_TEXT))
+
+  const runtime = runtimeWith(fakeTelegram())
+  const serviceEvents = await refusalOf(() =>
+    run(runtime, "events_list", { scope: { chats: [SERVICE_CHAT_ID] }, since: "2026-11-18T00:00:00Z" }, "personal"),
+  )
+  const unknownEvents = await refusalOf(() =>
+    run(runtime, "events_list", { scope: { chats: ["4040404"] }, since: "2026-11-18T00:00:00Z" }, "personal"),
+  )
+  assert.equal(serviceEvents.code, "INPUT_INVALID")
+  assert.equal(unknownEvents.code, "INPUT_INVALID")
+  assert.equal(
+    serviceEvents.message.replaceAll(SERVICE_CHAT_ID, "<id>"),
+    unknownEvents.message.replaceAll("4040404", "<id>"),
+  )
+  assert.equal(serviceEvents.message.includes(SERVICE_TEXT), false)
+
+  for (const method of ["direct_list", "mentions_list"] as const) {
+    const answer = await pageOf(
+      runtimeWith(fakeTelegram()),
+      method,
+      { since: "2026-11-18T00:00:00Z", limit: 100 },
+      "personal",
+    )
+    const json = JSON.stringify(answer)
+    assert.equal(json.includes(SERVICE_CHAT_ID), false, method)
+    assert.equal(json.includes(SERVICE_TEXT), false, method)
+    assert.equal(externalIdsOf(answer).includes(`${SERVICE_CHAT_ID}:11`), false, method)
+  }
+
+  const serviceChat = await refusalOf(() =>
+    run(runtime, "thread_read", { chat: SERVICE_CHAT_ID, message: 11 }, "personal"),
+  )
+  const unknownChat = await refusalOf(() => run(runtime, "thread_read", { chat: "4040404", message: 11 }, "personal"))
+  assert.equal(serviceChat.code, "INPUT_INVALID")
+  assert.equal(unknownChat.code, "INPUT_INVALID")
+  assert.equal(
+    serviceChat.message.replaceAll(SERVICE_CHAT_ID, "<id>"),
+    unknownChat.message.replaceAll("4040404", "<id>"),
+  )
+  const serviceKey = await refusalOf(() =>
+    run(runtime, "thread_read", { fields: { thread: `telegram-thread:${SERVICE_CHAT_ID}:11` } }, "personal"),
+  )
+  const unknownKey = await refusalOf(() =>
+    run(runtime, "thread_read", { fields: { thread: "telegram-thread:4040404:11" } }, "personal"),
+  )
+  assert.equal(serviceKey.code, "INPUT_INVALID")
+  assert.equal(unknownKey.code, "INPUT_INVALID")
+  assert.equal(
+    serviceKey.message.replaceAll(SERVICE_CHAT_ID, "<id>"),
+    unknownKey.message.replaceAll("4040404", "<id>"),
+  )
+  assert.equal(serviceKey.message.includes(SERVICE_TEXT), false)
+})
+
+test("feed reads never change unread counts and the fake receives only reads", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeWith(fake)
+  await pageOf(runtime, "events_list", { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z", limit: 100 }, "personal")
+  await pageOf(runtime, "direct_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "personal")
+  await pageOf(runtime, "mentions_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "personal")
+  await pageOf(runtime, "thread_read", { chat: DESIGN, message: 1 }, "personal")
+  const after = await fake.chats("personal", { limit: 100 })
+  assert.deepEqual(
+    new Map(PERSONAL.chats.map((chat) => [chat.id, chat.unread])),
+    new Map(after.chats.map((chat) => [chat.id, chat.unread])),
+  )
+  const readMethods = new Set(["user", "chats", "chat", "message", "newer", "thread", "mentions"])
+  assert.ok(fake.calls.length > 0)
+  for (const call of fake.calls) {
+    assert.ok(readMethods.has(call.method), `unexpected call ${call.method}`)
+    assert.equal(call.alias, "personal")
+  }
+})

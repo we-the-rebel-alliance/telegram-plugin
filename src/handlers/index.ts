@@ -13,10 +13,14 @@ import { withLoginCodeGuard } from "../provider/guard.ts"
 import { accountsHandler } from "./accounts.ts"
 import { chatReadHandler } from "./chat-read.ts"
 import { chatsListHandler } from "./chats-list.ts"
+import { directListHandler } from "./direct-list.ts"
+import { eventsListHandler } from "./events-list.ts"
 import { foldersListHandler } from "./folders-list.ts"
+import { mentionsListHandler } from "./mentions-list.ts"
 import { probeHandler } from "./probe.ts"
 import { searchHandler } from "./search.ts"
 import { statusHandler } from "./status.ts"
+import { threadReadHandler } from "./thread-read.ts"
 
 /** The plugin state the handlers read, built once in `setup`. Nothing here changes after `register` returns. */
 export interface HandlerRuntime {
@@ -33,6 +37,8 @@ export interface HandlerRuntime {
   readonly problems: readonly string[]
   /** The account events, built once in `setup` so a state that repeats writes nothing. */
   readonly accountTelemetry: AccountTelemetry
+  /** The clock in milliseconds for feed reads; `Date.now` when absent. */
+  readonly now?: () => number
 }
 
 /** Every method's handler. */
@@ -46,5 +52,9 @@ export function handlersFor(runtime: HandlerRuntime): HandlerTable {
     folders_list: foldersListHandler(guarded),
     chat_read: chatReadHandler(guarded),
     search: searchHandler(guarded),
+    thread_read: threadReadHandler(guarded),
+    events_list: eventsListHandler(guarded),
+    direct_list: directListHandler(guarded),
+    mentions_list: mentionsListHandler(guarded),
   }
 }

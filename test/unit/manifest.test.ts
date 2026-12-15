@@ -53,8 +53,20 @@ test("accounts are held through one OpenCode integration per alias", () => {
   assert.equal(profile.properties?.["attribution"]?.["default"], true)
 })
 
-test("the manifest declares exactly the seven read methods, each reading an account", () => {
-  assert.deepEqual(Object.keys(manifest.methods).sort(), ["accounts_list", "chat_read", "chats_list", "folders_list", "probe", "search", "status"])
+test("the manifest declares exactly the eleven read methods, each reading an account", () => {
+  assert.deepEqual(Object.keys(manifest.methods).sort(), [
+    "accounts_list",
+    "chat_read",
+    "chats_list",
+    "direct_list",
+    "events_list",
+    "folders_list",
+    "mentions_list",
+    "probe",
+    "search",
+    "status",
+    "thread_read",
+  ])
   const expected = {
     status: { accounts: "none", operations: ["account.read"] },
     accounts_list: { accounts: "none", operations: ["account.read"] },
@@ -63,11 +75,20 @@ test("the manifest declares exactly the seven read methods, each reading an acco
     folders_list: { accounts: "optional", operations: ["folders.list"] },
     chat_read: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
     search: { accounts: "optional", operations: ["account.read", "chats.list", "messages.search"] },
+    thread_read: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    events_list: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    direct_list: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    mentions_list: { accounts: "optional", operations: ["account.read", "messages.mentions"] },
   } as const
   for (const [name, entry] of Object.entries(expected)) {
     assert.equal(manifest.methods[name]?.class, "read", name)
     assert.equal(manifest.methods[name]?.accounts, entry.accounts, name)
     assert.deepEqual(manifest.methods[name]?.operations, entry.operations, name)
+  }
+  assert.equal(manifest.methods.direct_list?.effect, "deny")
+  assert.equal(manifest.methods.mentions_list?.effect, "deny")
+  for (const name of ["status", "accounts_list", "probe", "chats_list", "folders_list", "chat_read", "search", "thread_read", "events_list"] as const) {
+    assert.equal(manifest.methods[name]?.effect, undefined, name)
   }
   assert.deepEqual(manifest.sources, [])
   assert.deepEqual(manifest.actions, [])

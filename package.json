@@ -2,7 +2,7 @@
   "name": "@we-the-rebel-alliance/telegram-plugin",
   "version": "0.0.0",
   "private": true,
-  "description": "An OpenCode plugin for a person's own Telegram account: integration accounts, a guarded plain-data port and read methods for chats, folders, messages and search.",
+  "description": "An OpenCode plugin for a person's own Telegram account: integration accounts, a guarded plain-data port and read methods for chats, folders, messages, search, threads and feeds.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -163,6 +163,43 @@
           "account.read",
           "chats.list",
           "messages.search"
+        ]
+      },
+      "thread_read": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "account.read",
+          "chats.list",
+          "messages.read"
+        ]
+      },
+      "events_list": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "account.read",
+          "chats.list",
+          "messages.read"
+        ]
+      },
+      "direct_list": {
+        "class": "read",
+        "accounts": "optional",
+        "effect": "deny",
+        "operations": [
+          "account.read",
+          "chats.list",
+          "messages.read"
+        ]
+      },
+      "mentions_list": {
+        "class": "read",
+        "accounts": "optional",
+        "effect": "deny",
+        "operations": [
+          "account.read",
+          "messages.mentions"
         ]
       }
     },

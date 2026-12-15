@@ -14,6 +14,10 @@ Every method, source, action and bus event the manifest declares.
 | `folders_list` | read | optional | `folders.list` |
 | `chat_read` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `search` | read | optional | `account.read`, `chats.list`, `messages.search` |
+| `thread_read` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `events_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `direct_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `mentions_list` | read | optional | `account.read`, `messages.mentions` |
 
 ### Sources
 
@@ -53,9 +57,34 @@ None.
   size.
 - **`search`** takes an optional account and searches messages inside one chat or across chats newest first as
   `{ messages, next?, trust: "untrusted" }`. `from` needs `chat`. Files are metadata only.
+- **`thread_read`** takes an optional account and reads one reply thread, forum topic, channel post's comments or reply
+  chain whole, oldest first, as a page with `more: false`. Enter with `chat` and `message`, or with `fields.thread`
+  from a listed event. A non-empty `scope.chats` must hold the thread's chat id, else `PERMISSION_DENIED`. A thread
+  over 500 replies or a page over 65,536 bytes is refused whole with `TOO_LARGE`. Each comment event keeps its own
+  chat id, so comments on a channel post carry the discussion group's id. The cursor is bound to `chats.thread` and the
+  thread's chat.
+- **`events_list`** takes an optional account and lists the messages of `scope.chats` (1 to 16 chat ids, no repeats)
+  after a cursor, oldest first, as a page. It accepts `source: "chats"`, pages with `limit` and `cursor`, and starts
+  at `since` or 24 hours before now without a cursor. A message holding a secret is listed in `refused`, not `events`,
+  and the cursor moves past it.
+- **`direct_list`** takes an optional account and lists the messages of the private chats of kind `user` and `bot`,
+  both ways, oldest first, as a page. It takes no scope and accepts `source: "direct"`. Own messages carry
+  `actors[0].self: true`; Saved Messages, groups and channels are left out. More than 50 candidate chats, or five chat
+  pages that do not reach the window start, is `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
+- **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
+  oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and same-second
+  mentions across chats are ordered by date, chat id and message id. It declares `effect: "deny"` until a rule allows
+  it.
+- **Feed events carry files as labels only.** `messageEvent` builds one contract event per message: the external id is
+  `<chat id>:<message id>`, the thread is the thread key when the message has one, labels name the chat, thread
+  position, mention and one `file:<kind>` per distinct file kind. No event carries a file name, size, path or URL, and
+  every event's `url` is `null`.
 - **Paged reads use bound cursors.** `chats_list`, `chat_read` and `search` bind their cursor to the plugin, method and
-  account, and keep a digest of the resolved chat, query, sender and time window. A cursor from another account,
-  method or input is refused with `CURSOR_INVALID`.
+  account, and keep a digest of the resolved chat, query, sender and time window. `events_list`, `direct_list` and
+  `mentions_list` bind their page cursors to the plugin, source, account and, when given, scope. `thread_read` binds
+  its cursor to `chats.thread`, the account and the thread's chat. A cursor from another account, method, source, scope
+  or input is refused with `CURSOR_INVALID`. The plugin declares no source, action or bus event yet; the three sources
+  and their rules are not bound yet.
 - **The login-code guard wraps the port.** `withLoginCodeGuard` in `src/provider/guard.ts` drops Telegram's service
   chat from every list, read, search and mention answer, with no option to turn it off. The handler table wraps the
   provider before it builds any handler.

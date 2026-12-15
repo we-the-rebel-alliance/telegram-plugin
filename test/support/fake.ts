@@ -243,6 +243,8 @@ export interface FakeTelegramOptions {
   readonly signedOut?: readonly string[]
   /** Another failure for one alias, thrown from its reads. */
   readonly failures?: Readonly<Record<string, Error | string>>
+  /** Account data for one alias, replacing the built-in data for that alias. */
+  readonly data?: Readonly<Record<string, FakeAccountData>>
 }
 
 /** One read the fake received. */
@@ -307,7 +309,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
     const failure = options.failures?.[alias]
     if (failure !== undefined) throw typeof failure === "string" ? new Error(failure) : failure
-    const found = ACCOUNTS[alias]
+    const found = options.data?.[alias] ?? ACCOUNTS[alias]
     if (found === undefined) throw needsSignIn(alias)
     return found
   }

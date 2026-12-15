@@ -8,7 +8,7 @@
 | Accounts | `src/accounts.ts` | one OpenCode integration per alias, through the contract's `accounts` module |
 | Manifest | `src/manifest.ts` | reads `package.json` `capabilities` and checks it with the contract's validator |
 | Skills | `src/skills.ts` | reads every `skills/<name>/SKILL.md`, parses its YAML frontmatter (including `>` and `|` block scalars), checks it and registers it with `ctx.skill.transform` |
-| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape and thread keys, and `inputs.ts` holds input and cursor checks |
+| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape and thread keys, `events.ts` builds feed events and page cursors, and `inputs.ts` holds input and cursor checks |
 | Provider | `src/provider/port.ts`, `src/provider/telegram.ts`, `src/provider/guard.ts` | the plain-data Telegram port; `createTelegram`, which refuses every alias with `NEEDS_SIGN_IN` until sign-in arrives; and `withLoginCodeGuard`, which drops the login-code service chat from every answer with no option to turn it off |
 
 The entry is deliberately thin. `assertHost` refuses a host outside the manifest's range before anything registers.
@@ -58,6 +58,18 @@ positive numeric user id passed to the port unchanged, or an `@username` resolve
 one chat or all chats. Every content read shapes messages with `messageOf` in `src/handlers/messages.ts`, marks the
 answer `trust: "untrusted"`, and reports files as metadata only. Paged reads bind their cursors to the plugin, method,
 account and a digest of the other inputs. No read marks a chat read.
+
+The four feed reads answer contract pages with `messageEvent` and `eventsListResult` from the contract's events module.
+Every page names the plugin, the account, the owner, `asOf` from the clock and the scope when the call named one. A
+message holding a secret is screened out into `refused` and the cursor moves past it. `events_list` reads the chats in
+`scope.chats`, asking each chat for `limit + 1` messages after its own bound, and orders same-second messages by date,
+scope order and message id. `direct_list` finds the private chats of kind `user` and `bot` whose newest message is in
+the window, reads each one both ways, marks own messages with `self: true` and orders messages by the shared private
+message id. `mentions_list` reads up to five mention pages, drops own messages and the ids already consumed at the
+cursor's second, and orders by date, chat id and message id. `thread_read` reads the top message, up to five reply
+pages, or a reply chain of at most 20 steps in a private chat, and refuses whole over 500 replies or 65,536 bytes.
+Feed cursors are bound to the plugin, source, account and scope; the thread cursor is bound to `chats.thread` and the
+thread's chat. The plugin declares no source, action or bus event yet; the three sources stay for a later change.
 
 ## OpenCode APIs
 
