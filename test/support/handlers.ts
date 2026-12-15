@@ -90,6 +90,8 @@ export type Method =
   | "mentions_list"
   | "plan_send"
   | "commit_send"
+  | "plan_reply"
+  | "commit_reply"
 
 /** Run one handler with an account and the input `register` would pass. */
 export async function run(

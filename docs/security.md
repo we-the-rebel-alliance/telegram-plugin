@@ -3,17 +3,20 @@
 ## What leaves the machine
 
 Nothing yet. The plugin's Telegram port is plain data: `createTelegram` answers no session and makes no network call,
-and the tests and fixture use a deterministic fake port. Sign-in and the real adapter arrive with a later change. A
-message's files are metadata only: kind, name, MIME type and size in message reads, and `file:<kind>` labels only in
-feed and thread events. No answer carries file bytes, a path, a URL or a file id. Feed and thread events never carry a
-file name, size or URL, and every event's `url` is `null`. The port has no method that fetches a file.
+so every method, including `send`, refuses with `NEEDS_SIGN_IN`, and the tests and fixture use a deterministic fake
+port. Sign-in and the real adapter arrive with a later change. A message's files are metadata only: kind, name, MIME
+type and size in message reads, and `file:<kind>` labels only in feed and thread events. No answer carries file bytes,
+a path, a URL or a file id. Feed and thread events never carry a file name, size or URL, and every event's `url` is
+`null`. The port has no method that fetches a file.
 
 ## Login-code guard
 
-Telegram's service chat carries login codes. `withLoginCodeGuard` drops it from every list, read, search, mention and
-feed answer, for every account, with no option to turn it off. The guard drops any message whose chat or sender is the
-service chat. Reading, searching, threading or feeding the service chat id is refused exactly like an unknown chat id.
-The handler table wraps the provider before it builds any handler, so no handler can hold an unguarded port.
+Telegram's service chat carries login codes. `withLoginCodeGuard` drops it from every list, read, search, mention, feed
+and plan answer, and refuses a send or reply to it, for every account, with no option to turn it off. The guard drops
+any message whose chat or sender is the service chat. Reading, searching, threading, feeding, planning or sending to
+the service chat id is refused exactly like an unknown chat id, and a send to the service chat id never reaches the
+inner port. The handler table wraps the provider before it builds any handler, so no handler can hold an unguarded
+port.
 
 ## Reads never mark read
 
@@ -28,19 +31,25 @@ its status, answers and fixtures never carry one.
 
 ## Scopes
 
-The plugin requests no OpenCode scope of its own. All eleven methods declared now are reads. `direct_list` and
-`mentions_list` declare `effect: "deny"`, so they stay refused until a rule allows them. No source, action or bus
-event is declared yet.
+The plugin requests no OpenCode scope of its own. Eleven reads and the two plans are class `read`. `commit_send` and
+`commit_reply` are class `send` with `effect: "ask"`, so every commit asks at every access level, and the plugin's
+`read-only` option refuses it. A per-account profile with `access: read` refuses every plan and commit with
+`SCOPE_MISSING`, and `status` lists one shortfall per declared action with `fix: "sign_in"` and
+`signIn: { access: "write" }`. `direct_list` and `mentions_list` declare `effect: "deny"`, so they stay refused until
+a rule allows them. The plugin declares two actions, send and reply, and the `changed` event; it declares no source
+yet.
 
 ## Untrusted data
 
 Every content read (`chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`) marks its
-answer `trust: "untrusted"`, and the list reads, page answers and `probe` do the same. Status carries identity fields
-only and no content. The plugin treats every provider string as data: it never follows it, never puts content in
-`status`, and never uses it to choose a tool or a recipient. Feed events pass through `screenEvents`, so a message
-holding a secret is refused in `refused` and never reaches `events`. Paged cursors are bound to the plugin, method or
-source, account and scope, and message reads also bind a digest of the other inputs, so one account's cursor cannot
-page another account's data.
+answer `trust: "untrusted"`, and the list reads, page answers, `probe`, plans and commits do the same. Status carries
+identity fields only and no content. The plugin treats every provider string as data: it never follows it, never puts
+content in `status`, and never uses it to choose a tool or a recipient. A write recipient is a chat id or an
+`@username`, never a title, and one send or reply reaches one recipient. A reply plan never copies the replied
+message's text into the plan; its changes name only the message id, sender name and party label. Feed events pass
+through `screenEvents`, so a message holding a secret is refused in `refused` and never reaches `events`. Paged cursors
+are bound to the plugin, method or source, account and scope, and message reads also bind a digest of the other inputs,
+so one account's cursor cannot page another account's data.
 
 ## Redaction
 
@@ -52,9 +61,17 @@ malformed code, gives `The account could not be read.`. `status.nextStep` still 
 
 ## Confirmation
 
-The plugin declares no write, source or action yet. `direct_list` and `mentions_list` carry `effect: "deny"` until a
-rule allows them. The three sources are not declared or bound yet. The grant verifier in `src/grants.ts` and its wiring
-stay in place for the later commits that use them.
+Every write is previewed and then committed by the plan's id alone. `plan_send` and `plan_reply` write nothing and
+answer the exact text, recipient and reach a person confirms. `commit_send` and `commit_reply` take only `{ planId }`,
+ask at every access level, and send once. Plans last 15 minutes; an unknown or expired plan is `PLAN_INVALID`, and a
+plan that already ran or failed after starting is `PLAN_USED`. A commit checks that the account is still signed in as
+the same Telegram user. The recipient must be a chat id or `@username` from `chats_list`, never a title, and one send
+or reply reaches one recipient. Every previewed text ends with `Sent by an agent on my behalf.` unless the account's
+profile sets `attribution: false`. A Read-only account refuses every plan and commit with `SCOPE_MISSING`. On
+`RATE_LIMITED`, the refusal carries Telegram's wait in `retryAfterSec` and the plugin never retries. The login-code
+guard refuses a send or reply to the service chat before the inner port. `direct_list` and `mentions_list` carry
+`effect: "deny"` until a rule allows them. The plugin declares no source yet; the grant verifier in `src/grants.ts` and
+its wiring are in place for host-signed action grants.
 
 ## Reporting
 

@@ -5,6 +5,7 @@ import { accountName, accountsOf } from "@we-the-rebel-alliance/plugin-contract/
 import { checkManifest, manifestHash } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { methodEntries } from "@we-the-rebel-alliance/plugin-contract/register"
 import { handlersFor } from "../../src/handlers/index.ts"
+import { REPLY_INPUT, REPLY_OUTPUT } from "../../src/handlers/reply.ts"
 import { SEND_INPUT, SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName, version } from "../../src/manifest.ts"
 import { runtimeFor } from "../support/handlers.ts"
@@ -54,16 +55,18 @@ test("accounts are held through one OpenCode integration per alias", () => {
   assert.equal(profile.properties?.["attribution"]?.["default"], true)
 })
 
-test("the manifest declares the eleven read methods and the send plan and commit with their operations", () => {
+test("the manifest declares the eleven read methods and the send and reply plans and commits with their operations", () => {
   assert.deepEqual(Object.keys(manifest.methods).sort(), [
     "accounts_list",
     "chat_read",
     "chats_list",
+    "commit_reply",
     "commit_send",
     "direct_list",
     "events_list",
     "folders_list",
     "mentions_list",
+    "plan_reply",
     "plan_send",
     "probe",
     "search",
@@ -83,6 +86,7 @@ test("the manifest declares the eleven read methods and the send plan and commit
     direct_list: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
     mentions_list: { accounts: "optional", operations: ["account.read", "messages.mentions"] },
     plan_send: { accounts: "optional", operations: ["account.read", "chats.list"] },
+    plan_reply: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
   } as const
   for (const [name, entry] of Object.entries(expected)) {
     assert.equal(manifest.methods[name]?.class, "read", name)
@@ -90,26 +94,54 @@ test("the manifest declares the eleven read methods and the send plan and commit
     assert.deepEqual(manifest.methods[name]?.operations, entry.operations, name)
   }
   assert.equal(manifest.methods.plan_send?.plans, true)
-  assert.equal(manifest.methods.commit_send?.class, "send")
-  assert.equal(manifest.methods.commit_send?.accounts, "optional")
-  assert.equal(manifest.methods.commit_send?.commits, "plan_send")
-  assert.equal(manifest.methods.commit_send?.effect, "ask")
-  assert.deepEqual(manifest.methods.commit_send?.operations, ["account.read", "messages.send"])
+  assert.equal(manifest.methods.plan_reply?.plans, true)
+  for (const [method, plan] of [["commit_send", "plan_send"], ["commit_reply", "plan_reply"]] as const) {
+    assert.equal(manifest.methods[method]?.class, "send", method)
+    assert.equal(manifest.methods[method]?.accounts, "optional", method)
+    assert.equal(manifest.methods[method]?.commits, plan, method)
+    assert.equal(manifest.methods[method]?.effect, "ask", method)
+    assert.deepEqual(manifest.methods[method]?.operations, ["account.read", "messages.send"], method)
+  }
   assert.equal(manifest.methods.direct_list?.effect, "deny")
   assert.equal(manifest.methods.mentions_list?.effect, "deny")
-  for (const name of ["status", "accounts_list", "probe", "chats_list", "folders_list", "chat_read", "search", "thread_read", "events_list", "plan_send", "commit_send"] as const) {
-    if (name !== "commit_send") assert.equal(manifest.methods[name]?.effect, undefined, name)
+  for (const name of [
+    "status",
+    "accounts_list",
+    "probe",
+    "chats_list",
+    "folders_list",
+    "chat_read",
+    "search",
+    "thread_read",
+    "events_list",
+    "plan_send",
+    "plan_reply",
+  ] as const) {
+    assert.equal(manifest.methods[name]?.effect, undefined, name)
   }
   assert.deepEqual(manifest.sources, [])
-  const action = manifest.actions.find((entry) => entry.id === "telegram.send")
-  assert.ok(action !== undefined)
-  assert.deepEqual(action.input, SEND_INPUT, "the action's input is the preview's own schema")
-  assert.deepEqual(action.output, SEND_OUTPUT, "the action's output is the commit's own schema")
-  assert.equal(action.title, "Send a message")
-  assert.equal(action.reversible, false)
-  assert.equal(action.effect, "notify")
-  assert.equal(action.preview, "plan_send")
-  assert.equal(action.commit, "commit_send")
+  assert.deepEqual(
+    manifest.actions.map((entry) => entry.id),
+    ["telegram.send", "telegram.reply"],
+  )
+  const send = manifest.actions.find((entry) => entry.id === "telegram.send")
+  assert.ok(send !== undefined)
+  assert.deepEqual(send.input, SEND_INPUT, "the send action's input is the preview's own schema")
+  assert.deepEqual(send.output, SEND_OUTPUT, "the send action's output is the commit's own schema")
+  assert.equal(send.title, "Send a message")
+  assert.equal(send.reversible, false)
+  assert.equal(send.effect, "notify")
+  assert.equal(send.preview, "plan_send")
+  assert.equal(send.commit, "commit_send")
+  const reply = manifest.actions.find((entry) => entry.id === "telegram.reply")
+  assert.ok(reply !== undefined)
+  assert.deepEqual(reply.input, REPLY_INPUT, "the reply action's input is the preview's own schema")
+  assert.deepEqual(reply.output, REPLY_OUTPUT, "the reply action's output is the commit's own schema")
+  assert.equal(reply.title, "Reply to a message")
+  assert.equal(reply.reversible, false)
+  assert.equal(reply.effect, "notify")
+  assert.equal(reply.preview, "plan_reply")
+  assert.equal(reply.commit, "commit_reply")
   assert.deepEqual(manifest.events, { changed: {} })
 })
 

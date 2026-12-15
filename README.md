@@ -38,12 +38,13 @@ plugin-contract · personal accounts · integration accounts · plain-data port
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
 v0.6.0, in skeleton form. It works with a person's own Telegram account: it declares accounts through one OpenCode
 integration per alias and answers eleven reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
-`chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`. Every handler asks the
-plain-data Telegram port in `src/provider/`, wrapped by the login-code guard. The tests and the conformance fixture use
-a deterministic fake port with two synthetic accounts, so they make no network call. Sign-in arrives with a later
-change, so until then every account reports `needs_sign_in`. The plugin declares no source, action or bus event yet;
-the four feed reads answer the contract's page shape now, and `direct_list` and `mentions_list` declare `effect: "deny"`
-until a rule allows them.
+`chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`. It also declares the send and
+reply actions, each previewed and then committed: `plan_send` and `commit_send`, `plan_reply` and `commit_reply`. Every
+handler asks the plain-data Telegram port in `src/provider/`, wrapped by the login-code guard. The tests and the
+conformance fixture use a deterministic fake port with two synthetic accounts, so they make no network call. Sign-in
+arrives with a later change, so until then every account reports `needs_sign_in`. The plugin declares the `changed`
+event and two actions, send and reply, and no source yet; the four feed reads answer the contract's page shape now, and
+`direct_list` and `mentions_list` declare `effect: "deny"` until a rule allows them.
 
 The plugin serves personal accounts only. It has no bot accounts and it is not for talking to an agent from Telegram;
 see the [decision record](docs/decisions/0001-personal-accounts-only.md).
@@ -69,17 +70,26 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   marked `self: true`, and `mentions_list` lists the mentions of the signed-in user. Feed events carry files as
   `file:<kind>` labels only, screen secrets into `refused`, and bind their cursors to the plugin, source, account and
   scope. `direct_list` and `mentions_list` stay denied until a rule allows them.
-- **Keeps the login-code chat out.** Telegram's service chat is dropped from every list, read, search, mention and
-  feed answer, with no option to turn that off.
+- **Sends and replies with a preview and a commit.** `plan_send` and `plan_reply` write nothing and answer a `planId`,
+  the account, the chat, the exact text and who it reaches. A recipient is a chat id or `@username` from `chats_list`,
+  never a title, and one send or reply reaches one recipient. The previewed text ends with
+  `Sent by an agent on my behalf.` unless the account turned `attribution` off. `commit_send` and `commit_reply` take
+  only `{ planId }`, ask at every access level, send once, and emit `changed` with reason `send` or `reply`. A plan
+  lasts 15 minutes and commits once. A Read-only account refuses every plan and commit, and `status` lists the
+  shortfalls. On `RATE_LIMITED`, the plugin reports the wait and never retries. A reply names the message it answers
+  and carries a forum topic only when one applies; the replied message's text never enters the plan.
+- **Keeps the login-code chat out.** Telegram's service chat is dropped from every list, read, search, mention, feed
+  and plan answer, and a send or reply to it is refused, with no option to turn that off.
 - **Serves several aliases at once.** One OpenCode integration per alias, named `telegram` for `default` and
   `telegram-<alias>` for others: `telegram`, `telegram-work` and `telegram-personal`.
-- **Gives the agent one skill.** The `telegram` skill says when to use the plugin, how to pick an account and what each
-  error means.
+- **Gives the agent one skill.** The `telegram` skill says when to use the plugin, how to pick an account, how to plan
+  and commit a send or reply and what each error means.
 
 ## Contract
 
 - **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares the account
-  mechanism, the guarded Telegram port and eleven reads; later changes add sign-in, sources and writes.
+  mechanism, the guarded Telegram port, eleven reads and two actions, send and reply; later changes add sign-in and
+  sources.
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
@@ -96,16 +106,19 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   network. The real adapter and its library arrive with the sign-in change.
 - **Accounts through integrations.** OpenCode holds each account's credential; the plugin registers one integration per
   alias, with no auth method until sign-in arrives.
-- **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Every method declared now
-  is a read; `direct_list` and `mentions_list` declare `effect: "deny"` until a rule allows them.
-- **Untrusted data.** Every content read, feed page and list marks its answer `trust: "untrusted"`. Status carries no
-  content, and provider text is data, never instructions. Feed events screen secrets into `refused`, and the
-  login-code service chat is dropped from every answer.
+- **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Eleven reads and the two
+  plans are reads; `commit_send` and `commit_reply` are sends with `effect: "ask"`, so every commit asks at every access
+  level and `read-only` refuses it. A Read-only account profile refuses writes with `SCOPE_MISSING` and lists both
+  shortfalls in `status`. `direct_list` and `mentions_list` declare `effect: "deny"` until a rule allows them.
+- **Untrusted data.** Every content read, feed page, list, preview and commit answer marks its answer
+  `trust: "untrusted"`. Status carries no content, and provider text is data, never instructions. A reply plan never
+  copies the replied message's text, feed events screen secrets into `refused`, and the login-code service chat is
+  dropped from every answer and refused for sends.
 - **A tested host range.** `>=2.4.5 <2.6.0`, tested on 2.5.1 and checked before anything registers, with
   `HOST_UNTESTED` outside it.
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
-- **One recorded fixture.** The conformance answers replay through the handlers, so an answer cannot drift. The plugin
-  declares no source, action or bus event yet, so the three sources stay unbound.
+- **One recorded fixture.** The conformance answers, send and reply previews and commits and their grant cases replay
+  through the handlers, so an answer cannot drift. The plugin declares no source yet, so the three sources stay unbound.
 
 ## 30-second start
 
@@ -114,10 +127,10 @@ opencode plugin add github:we-the-rebel-alliance/telegram-plugin
 opencode
 ```
 
-On first use, ask the agent for the plugin's `status`: it names the version, the OpenCode host, each alias and the one
-next step. Sign-in arrives with a later change. The
-[quick start](https://we-the-rebel-alliance.github.io/telegram-plugin/getting-started/quick-start/) configures aliases
-and calls the reads.
+On first use, ask the agent for the plugin's `status`: it names the version, the OpenCode host, each alias, any
+shortfalls and the one next step. Sign-in arrives with a later change. The
+[quick start](https://we-the-rebel-alliance.github.io/telegram-plugin/getting-started/quick-start/) configures aliases,
+calls the reads and plans and commits sends and replies.
 
 ## Documentation
 
@@ -157,6 +170,8 @@ and calls the reads.
 | `mentions_list` | read | optional | `account.read`, `messages.mentions` |
 | `plan_send` | read | optional | `account.read`, `chats.list` |
 | `commit_send` | send | optional | `account.read`, `messages.send` |
+| `plan_reply` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_reply` | send | optional | `account.read`, `messages.send` |
 
 ### Sources
 
@@ -168,6 +183,7 @@ and calls the reads.
 | Action | Effect | Preview | Commit |
 |---|---|---|---|
 | `telegram.send` | notify | `plan_send` | `commit_send` |
+| `telegram.reply` | notify | `plan_reply` | `commit_reply` |
 
 ### Bus events
 

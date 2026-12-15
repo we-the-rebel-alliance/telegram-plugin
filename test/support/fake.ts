@@ -53,6 +53,15 @@
  * - In a channel only its creator and administrators with the post right may post; in a group a person may be banned
  *   from sending (`send_messages` in the banned rights): https://core.telegram.org/constructor/channel and
  *   https://core.telegram.org/constructor/chatBannedRights.
+ * - A reply names the message it answers in `reply_to_msg_id`:
+ *   https://core.telegram.org/constructor/inputReplyToMessage.
+ * - In a forum, a reply to a message inside a topic sets `reply_to_msg_id` to the message and `top_msg_id` to the topic
+ *   id, "unless the topic is General or equal to the reply ID". A message with no topic goes to General, whose id is 1:
+ *   https://core.telegram.org/api/forum.
+ * - In a supergroup that is not a forum, replying to a message of a thread needs only `reply_to_msg_id`; the reply
+ *   joins that thread: https://core.telegram.org/api/threads.
+ * - Refusals for a reply include `REPLY_MESSAGE_ID_INVALID`, `TOPIC_CLOSED` and `TOPIC_DELETED`:
+ *   https://core.telegram.org/method/messages.sendMessage.
  */
 import type {
   ChatKind,
@@ -64,6 +73,7 @@ import type {
   TelegramSender,
   TelegramUser,
 } from "../../src/provider/port.ts"
+import { failure } from "../../src/errors.ts"
 import { badOffset, cannotWrite, needsSignIn, noChat } from "../../src/provider/telegram.ts"
 
 /** The synthetic user behind the `personal` account. */
@@ -468,14 +478,27 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     async send(alias, input, signal) {
       record("send", alias, signal, input)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
-      const failure = options.sendFailures?.[alias]
-      if (failure !== undefined) throw failure
+      const sendFailure = options.sendFailures?.[alias]
+      if (sendFailure !== undefined) throw sendFailure
       const source = baseOf(alias)
       const data = copyOf(alias, source)
       const chat = data.chats.find((entry) => entry.id === input.chat)
       if (chat === undefined) throw noChat(input.chat)
       if (chat.canSend === false) throw cannotWrite(chat.id)
       const existing = data.messages[input.chat] ?? []
+      let threadId = input.topicId
+      if (input.replyToId !== undefined) {
+        const replied = existing.find((entry) => entry.id === input.replyToId)
+        if (replied === undefined) {
+          throw failure(
+            "INPUT_INVALID",
+            `the chat ${chat.id} has no message ${input.replyToId}`,
+            "Read the chat with chat_read and pass a message id from it.",
+          )
+        }
+        if (replied.threadId !== undefined) threadId = replied.threadId
+        else if (chat.kind === "supergroup" && replied.replyToId === undefined) threadId = replied.id
+      }
       let id: number
       if (chat.kind === "supergroup" || chat.kind === "channel") {
         id = existing.reduce((highest, entry) => Math.max(highest, entry.id), 0) + 1
@@ -504,7 +527,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
         from,
         text: input.text,
         ...(input.replyToId === undefined ? {} : { replyToId: input.replyToId }),
-        ...(input.topicId === undefined ? {} : { threadId: input.topicId }),
+        ...(threadId === undefined ? {} : { threadId }),
         mentioned: false,
         files: [],
       }

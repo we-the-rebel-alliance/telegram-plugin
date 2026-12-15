@@ -49,6 +49,26 @@ const commit = await run(
   { plan: planned },
 )
 
+// The reply action records on a fresh fake, so its first message id is the same on every replay.
+const replyRuntime = runtimeFor()
+const replyInput = { chat: "-1000000700000001", message: 2, text: "A reply from the telegram plugin." }
+const replyPlanned = await run(replyRuntime, "plan_reply", replyInput, account)
+const replyPreview = {
+  output: replyPlanned.output,
+  reaches: replyPlanned.reaches,
+  changes: replyPlanned.changes,
+  cost: replyPlanned.cost,
+  trust: replyPlanned.trust,
+}
+const replyCommit = await run(
+  replyRuntime,
+  "commit_reply",
+  { planId: "plan_fixture_reply_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: replyPlanned },
+)
+
 // The grants the action's host signs: one that verifies, and the four refusals #40 asks every adopter to prove.
 const keyPair = generateKeyPairSync("ed25519")
 const publicKey = keyPair.publicKey.export({ type: "spki", format: "pem" }).toString()
@@ -57,8 +77,11 @@ const audience = packageName
 const consumer = "consumer:fixture"
 const act = "telegram.send"
 const capability = "telegram.commit_send"
+const replyAct = "telegram.reply"
+const replyCapability = "telegram.commit_reply"
 const manifestDigest = manifestHash(manifest)
 const commitInput = { planId: "plan_fixture_send_1" }
+const replyCommitInput = { planId: "plan_fixture_reply_1" }
 let minted = 0
 
 /** One signed grant, for the fixture's own host key. */
@@ -89,6 +112,12 @@ const wrongaud = token({ audience: "@we-the-rebel-alliance/other-plugin" })
 const expiredtoken = token({ iat: nowSeconds - 120, exp: nowSeconds - 60 })
 const replayed = token()
 const replayedJti = JSON.parse(Buffer.from(replayed.split(".")[1], "base64url").toString("utf8")).jti
+const replyRequest = { act: replyAct, actions: { [replyAct]: "required" }, audience, consumer, capability: replyCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
+const replyValid = token({ act: replyAct, capability: replyCapability, input: replyCommitInput })
+const replyWrongAud = token({ act: replyAct, capability: replyCapability, input: replyCommitInput, audience: "@we-the-rebel-alliance/other-plugin" })
+const replyExpired = token({ act: replyAct, capability: replyCapability, input: replyCommitInput, iat: nowSeconds - 120, exp: nowSeconds - 60 })
+const replyReplayed = token({ act: replyAct, capability: replyCapability, input: replyCommitInput })
+const replyReplayedJti = JSON.parse(Buffer.from(replyReplayed.split(".")[1], "base64url").toString("utf8")).jti
 
 const grants = {
   publicKey,
@@ -98,6 +127,11 @@ const grants = {
     { name: "digest-mismatch", token: valid, input: { planId: "plan_fixture_other" }, request, store: { used: [] }, expect: { ok: false, code: "GRANT_DIGEST_MISMATCH" } },
     { name: "expired", token: expiredtoken, input: commitInput, request, store: { used: [] }, expect: { ok: false, code: "GRANT_EXPIRED" } },
     { name: "replayed", token: replayed, input: commitInput, request, store: { used: [replayedJti] }, expect: { ok: false, code: "GRANT_REPLAYED" } },
+    { name: "reply-valid", token: replyValid, input: replyCommitInput, request: replyRequest, store: { used: [] }, expect: { ok: true } },
+    { name: "reply-wrong-audience", token: replyWrongAud, input: replyCommitInput, request: replyRequest, store: { used: [] }, expect: { ok: false, code: "GRANT_AUDIENCE_MISMATCH" } },
+    { name: "reply-digest-mismatch", token: replyValid, input: { planId: "plan_fixture_other" }, request: replyRequest, store: { used: [] }, expect: { ok: false, code: "GRANT_DIGEST_MISMATCH" } },
+    { name: "reply-expired", token: replyExpired, input: replyCommitInput, request: replyRequest, store: { used: [] }, expect: { ok: false, code: "GRANT_EXPIRED" } },
+    { name: "reply-replayed", token: replyReplayed, input: replyCommitInput, request: replyRequest, store: { used: [replyReplayedJti] }, expect: { ok: false, code: "GRANT_REPLAYED" } },
   ],
 }
 
@@ -119,9 +153,14 @@ const fixture = {
       preview: { answer: preview },
       commit: { answer: commit },
     },
+    {
+      id: "telegram.reply",
+      preview: { answer: replyPreview },
+      commit: { answer: replyCommit },
+    },
   ],
   grants,
-  rpc: { inputs: { plan_send: sendInput } },
+  rpc: { inputs: { plan_send: sendInput, plan_reply: replyInput } },
   namespace: manifest.plugin.summary,
 }
 

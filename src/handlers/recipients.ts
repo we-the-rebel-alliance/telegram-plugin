@@ -60,7 +60,13 @@ export function partyOf(chat: TelegramChat): Party {
   let label: string
   if (chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel") {
     const kind = chat.kind === "channel" ? "channel" : "group"
-    label = chat.members === undefined ? `${chat.title} (${kind})` : `${chat.title} (${kind}, ${chat.members} members)`
+    if (chat.title.trim() === "") {
+      label = kind === "channel" ? "an untitled channel" : "an untitled group"
+    } else {
+      const count =
+        chat.members === undefined ? "" : chat.members === 1 ? ", 1 member" : `, ${chat.members} members`
+      label = `${chat.title} (${kind}${count})`
+    }
   } else {
     label = `${chat.title}${chat.username === undefined || chat.username === "" ? "" : ` (@${chat.username})`}`
   }

@@ -18,6 +18,7 @@ import { eventsListHandler } from "./events-list.ts"
 import { foldersListHandler } from "./folders-list.ts"
 import { mentionsListHandler } from "./mentions-list.ts"
 import { probeHandler } from "./probe.ts"
+import { commitReplyHandler, planReplyHandler } from "./reply.ts"
 import { searchHandler } from "./search.ts"
 import { commitSendHandler, planSendHandler } from "./send.ts"
 import { statusHandler } from "./status.ts"
@@ -59,5 +60,7 @@ export function handlersFor(runtime: HandlerRuntime): HandlerTable {
     mentions_list: mentionsListHandler(guarded),
     plan_send: planSendHandler(guarded),
     commit_send: commitSendHandler(guarded),
+    plan_reply: planReplyHandler(guarded),
+    commit_reply: commitReplyHandler(guarded),
   }
 }

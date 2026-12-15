@@ -20,6 +20,8 @@ Every method, source, action and bus event the manifest declares.
 | `mentions_list` | read | optional | `account.read`, `messages.mentions` |
 | `plan_send` | read | optional | `account.read`, `chats.list` |
 | `commit_send` | send | optional | `account.read`, `messages.send` |
+| `plan_reply` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_reply` | send | optional | `account.read`, `messages.send` |
 
 ### Sources
 
@@ -31,6 +33,7 @@ Every method, source, action and bus event the manifest declares.
 | Action | Effect | Preview | Commit |
 |---|---|---|---|
 | `telegram.send` | notify | `plan_send` | `commit_send` |
+| `telegram.reply` | notify | `plan_reply` | `commit_reply` |
 
 ### Bus events
 
@@ -90,11 +93,23 @@ Every method, source, action and bus event the manifest declares.
   account, and keep a digest of the resolved chat, query, sender and time window. `events_list`, `direct_list` and
   `mentions_list` bind their page cursors to the plugin, source, account and, when given, scope. `thread_read` binds
   its cursor to `chats.thread`, the account and the thread's chat. A cursor from another account, method, source, scope
-  or input is refused with `CURSOR_INVALID`. The plugin declares no source, action or bus event yet; the three sources
-  and their rules are not bound yet.
+  or input is refused with `CURSOR_INVALID`. The plugin declares two actions, send and reply, and the `changed` event;
+  it declares no source yet, so the three sources and their rules are not bound yet.
+- **Writes are previewed, then committed.** `plan_send` and `plan_reply` take an optional account, write nothing and
+  answer a `planId`, the account, the chat, the exact text, who it reaches, changes, cost and trust. The text ends with
+  `Sent by an agent on my behalf.` unless the account's profile sets `attribution: false`. A recipient is a chat id or
+  an `@username`, never a title, and one send or reply reaches one recipient. `plan_reply` also reads the message it
+  answers, sets `topic` only in a forum topic other than General or the message's own top message, and copies none of
+  the replied message's text into the plan. `commit_send` and `commit_reply` take only `{ planId }`, check the account is
+  still signed in as the same Telegram user, send exactly the planned text once, and emit `changed` with reason `send`
+  or `reply` for `telegram.chats` and, on a private chat, `telegram.direct`. Plans last 15 minutes and commit once; a
+  completed plan replays its first answer, an unknown or expired plan is `PLAN_INVALID`, and a plan that failed after
+  starting is `PLAN_USED`. On `RATE_LIMITED` the refusal carries `retryAfterSec` and the plugin never retries. A
+  Read-only account refuses every plan and commit with `SCOPE_MISSING`, carrying the account and the action's
+  shortfall, and `status` lists a shortfall per action, in manifest order.
 - **The login-code guard wraps the port.** `withLoginCodeGuard` in `src/provider/guard.ts` drops Telegram's service
-  chat from every list, read, search and mention answer, with no option to turn it off. The handler table wraps the
-  provider before it builds any handler.
+  chat from every list, read, search, mention and plan answer and refuses a send or reply to it, with no option to turn
+  it off. The handler table wraps the provider before it builds any handler.
 - **The provider is a plain-data port.** `createTelegram` in `src/provider/telegram.ts` has no sign-in yet, so every
-  method refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration. The tests and the conformance
-  fixture use the fake port with two synthetic accounts; see [architecture](architecture.md).
+  method, including `send`, refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration. The tests and
+  the conformance fixture use the fake port with two synthetic accounts; see [architecture](architecture.md).

@@ -269,18 +269,20 @@ test("each new read resolves an unknown alias and a missing alias through the re
   }
 })
 
-test("the send plan and commit are registered through the real setup", async () => {
+test("the send and reply plans and commits are registered through the real setup", async () => {
   const host = doors()
   const dispose = await setup(host.ctx)
   try {
-    await assert.rejects(
-      () => host.call("ses_test", "commit_send", { planId: "plan_nobody_made" }),
-      (error: unknown) => {
-        const held = error as { readonly message?: string; readonly data?: { readonly code?: string } }
-        assert.equal(held.data?.code, "PLAN_INVALID")
-        return true
-      },
-    )
+    for (const method of ["commit_send", "commit_reply"] as const) {
+      await assert.rejects(
+        () => host.call("ses_test", method, { planId: "plan_nobody_made" }),
+        (error: unknown) => {
+          const held = error as { readonly message?: string; readonly data?: { readonly code?: string } }
+          assert.equal(held.data?.code, "PLAN_INVALID", method)
+          return true
+        },
+      )
+    }
   } finally {
     await dispose()
   }

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { verifyGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
+import { REPLY_OUTPUT } from "../../src/handlers/reply.ts"
 import { SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName } from "../../src/manifest.ts"
 import { fakeTelegram, sends } from "../support/fake.ts"
@@ -224,6 +225,61 @@ test("the recorded send commit replays through commit_send, answers the action's
   assert.equal(newest?.["text"], committed["text"])
 })
 
+test("the recorded reply preview replays through plan_reply, which writes nothing", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.reply")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.reply action")
+  const recorded = action.preview?.answer
+  assert.ok(recorded !== undefined, "the action records no preview")
+  const plan = recorded as Record<string, unknown>
+  const replyInput = fixture.rpc?.inputs?.["plan_reply"]
+  assert.ok(replyInput !== undefined, "the fixture records no plan_reply input")
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const preview = (await run(replayRuntime, "plan_reply", replyInput, "work")) as Record<string, unknown>
+  assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["reaches"], plan["reaches"])
+  assert.deepEqual(preview["changes"], plan["changes"])
+  assert.equal(preview["cost"], plan["cost"])
+  assert.equal(preview["trust"], "untrusted")
+  assert.equal((preview["output"] as Record<string, unknown>)["message_id"], undefined)
+  assert.equal(sends(fake).length, 0)
+})
+
+test("the recorded reply commit replays through commit_reply, answers the action's output and nudges changed", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.reply")
+  assert.ok(action !== undefined)
+  const recorded = action.commit?.answer
+  assert.ok(recorded !== undefined, "the action records no commit")
+  const replyInput = fixture.rpc?.inputs?.["plan_reply"]
+  assert.ok(replyInput !== undefined)
+  const replayRuntime = runtimeFor()
+  const plan = (await run(replayRuntime, "plan_reply", replyInput, "work")) as Record<string, unknown>
+  const { bus, emitted } = recordingBus()
+  const committed = (await run(
+    replayRuntime,
+    "commit_reply",
+    { planId: "plan_fixture_reply_1" },
+    "work",
+    { ok: true, agents: [] },
+    { plan, bus },
+  )) as Record<string, unknown>
+  assert.deepEqual(committed, recorded)
+  assert.deepEqual(emitted, [
+    { event: "changed", data: { capability: "telegram.chats", account: "work", reason: "reply" } },
+  ])
+  const compiled = inlineOutputSchema(REPLY_OUTPUT)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(committed)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  const read = (await run(replayRuntime, "chat_read", { chat: String(committed["chat_id"]), limit: 1 }, "work")) as Record<string, unknown>
+  const newest = (read["messages"] as ReadonlyArray<Record<string, unknown>>)[0]
+  assert.equal(newest?.["id"], committed["message_id"])
+  assert.equal(newest?.["out"], true)
+  assert.equal(newest?.["text"], committed["text"])
+  assert.equal(newest?.["replyTo"], committed["reply_to"])
+})
+
 test("the recorded grant cases verify and refuse with their recorded codes", async () => {
   const grants = fixture.grants
   assert.ok(grants !== undefined, "the fixture records no grants")
@@ -231,7 +287,18 @@ test("the recorded grant cases verify and refuse with their recorded codes", asy
   assert.equal(grants.publicKey.includes("PRIVATE KEY"), false)
   assert.deepEqual(
     grants.cases.map((entry) => entry.name),
-    ["valid", "wrong-audience", "digest-mismatch", "expired", "replayed"],
+    [
+      "valid",
+      "wrong-audience",
+      "digest-mismatch",
+      "expired",
+      "replayed",
+      "reply-valid",
+      "reply-wrong-audience",
+      "reply-digest-mismatch",
+      "reply-expired",
+      "reply-replayed",
+    ],
   )
   for (const entry of grants.cases) {
     const header = JSON.parse(Buffer.from(entry.token.split(".")[0] ?? "", "base64url").toString("utf8")) as { readonly kid?: string }

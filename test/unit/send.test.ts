@@ -7,6 +7,7 @@ import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outpu
 import { RefusalError } from "../../src/errors.ts"
 import { AGENT_LINE, postedText } from "../../src/handlers/attribution.ts"
 import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
+import { partyOf } from "../../src/handlers/recipients.ts"
 import { PLAN_ANSWER, SEND_INPUT, SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID, withLoginCodeGuard } from "../../src/provider/guard.ts"
@@ -26,6 +27,7 @@ const TEXT = "See you at noon."
 const POSTED_TEXT = `${TEXT}\n\n${AGENT_LINE}`
 const SENT_AT = new Date(DEFAULT_SENT_DATE * 1000).toISOString()
 const SHORTFALL = { what: "Telegram: send a message", fix: "sign_in", signIn: { access: "write" } }
+const REPLY_SHORTFALL = { what: "Telegram: reply to a message", fix: "sign_in", signIn: { access: "write" } }
 
 function answerOf(value: unknown): Answer {
   assert.ok(typeof value === "object" && value !== null && !Array.isArray(value))
@@ -443,7 +445,7 @@ test("a Read-only account refuses plan_send and commit_send with SCOPE_MISSING a
   ])
 })
 
-test("status lists the write shortfall on the Read-only alias only and validates against STATUS_SCHEMA", async () => {
+test("status lists the write shortfalls in manifest order on the Read-only alias only and validates against STATUS_SCHEMA", async () => {
   const runtime = runtimeFor({ accounts: { work: { access: "read" }, personal: {} } }, { provider: fakeTelegram() })
   const answer = answerOf(await run(runtime, "status", {}))
   validates(STATUS_SCHEMA, answer)
@@ -453,7 +455,7 @@ test("status lists the write shortfall on the Read-only alias only and validates
       state: "ready",
       integrationID: "telegram-work",
       owner: { id: `telegram:${WORK_USER.id}`, label: WORK_USER.name },
-      shortfalls: [SHORTFALL],
+      shortfalls: [SHORTFALL, REPLY_SHORTFALL],
     },
     {
       alias: "personal",
@@ -462,6 +464,57 @@ test("status lists the write shortfall on the Read-only alias only and validates
       owner: { id: `telegram:${PERSONAL_USER.id}`, label: PERSONAL_USER.name },
     },
   ])
+})
+
+test("partyOf uses one member for a count of one and names an empty group or channel as untitled", async () => {
+  assert.deepEqual(partyOf({ id: "-4000999", kind: "group", title: "", unread: 0, mentions: 0 }), {
+    id: "telegram:-4000999",
+    label: "an untitled group",
+  })
+  assert.deepEqual(partyOf({ id: "-1000000600000099", kind: "channel", title: "", unread: 0, mentions: 0, members: 4 }), {
+    id: "telegram:-1000000600000099",
+    label: "an untitled channel",
+  })
+  assert.deepEqual(partyOf({ id: "-4000998", kind: "group", title: "Solo Group", unread: 0, mentions: 0, members: 1 }), {
+    id: "telegram:-4000998",
+    label: "Solo Group (group, 1 member)",
+  })
+  assert.deepEqual(partyOf({ id: "-1000000600000098", kind: "channel", title: "Solo Channel", unread: 0, mentions: 0, members: 1 }), {
+    id: "telegram:-1000000600000098",
+    label: "Solo Channel (channel, 1 member)",
+  })
+  assert.deepEqual(partyOf({ id: "-1000000700000099", kind: "supergroup", title: "Empty Team", unread: 0, mentions: 0 }), {
+    id: "telegram:-1000000700000099",
+    label: "Empty Team (group)",
+  })
+
+  const untitledGroup = { id: "-4000997", kind: "group" as const, title: "", unread: 0, mentions: 0, members: 5 }
+  const untitledChannel = { id: "-1000000600000097", kind: "channel" as const, title: "   ", unread: 0, mentions: 0, members: 2 }
+  const soloGroup = { id: "-4000996", kind: "group" as const, title: "Solo Group", unread: 0, mentions: 0, members: 1 }
+  const data: FakeAccountData = {
+    ...WORK,
+    chats: [...WORK.chats, untitledGroup, untitledChannel, soloGroup],
+  }
+  const fake = fakeTelegram({ data: { work: data } })
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const group = await preview(runtime, { to: untitledGroup.id, text: TEXT }, "work")
+  assert.equal((group["reaches"] as ReadonlyArray<Record<string, unknown>>)[0]?.["label"], "an untitled group")
+  assert.equal(
+    (group["changes"] as readonly string[])[0],
+    "Send the message to an untitled group, as the account's own Telegram user Bo Example.",
+  )
+  const channel = await preview(runtime, { to: untitledChannel.id, text: TEXT }, "work")
+  assert.equal((channel["reaches"] as ReadonlyArray<Record<string, unknown>>)[0]?.["label"], "an untitled channel")
+  assert.equal(
+    (channel["changes"] as readonly string[])[0],
+    "Send the message to an untitled channel, as the account's own Telegram user Bo Example.",
+  )
+  const solo = await preview(runtime, { to: soloGroup.id, text: TEXT }, "work")
+  assert.equal((solo["reaches"] as ReadonlyArray<Record<string, unknown>>)[0]?.["label"], "Solo Group (group, 1 member)")
+  assert.equal(
+    (solo["changes"] as readonly string[])[0],
+    "Send the message to Solo Group (group, 1 member), as the account's own Telegram user Bo Example.",
+  )
 })
 
 test("a Telegram wait becomes RATE_LIMITED with its retry time and the fake sees one send call only", async () => {

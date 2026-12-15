@@ -36,7 +36,10 @@ test("every write the plugin owns is the commit of a declared action", () => {
 })
 
 test("every action pairs a read-only plan with a write named plan_<x> and commit_<x>, and every input property has a title", () => {
-  assert.ok(manifest.actions.length > 0, "the plugin declares no action")
+  assert.deepEqual(
+    manifest.actions.map((action) => action.id),
+    ["telegram.send", "telegram.reply"],
+  )
   for (const action of manifest.actions) {
     const preview = manifest.methods[action.preview]
     const commit = manifest.methods[action.commit]
