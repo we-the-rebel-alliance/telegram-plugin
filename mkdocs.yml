@@ -1,0 +1,120 @@
+site_name: plugin-template
+site_description: "A conforming OpenCode plugin skeleton: an MCP account mechanism, one events source and a fake provider"
+site_url: https://we-the-rebel-alliance.github.io/plugin-template/
+repo_url: https://github.com/we-the-rebel-alliance/plugin-template
+repo_name: plugin-template
+edit_uri: edit/master/docs/
+strict: true
+
+theme:
+  name: material
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - toc.follow
+  icon:
+    repo: fontawesome/brands/github
+  # The theme's own loader asks Google Fonts for its faces; the site reads its own from `docs/fonts/` instead.
+  font: false
+
+plugins:
+  - search
+  - minify:
+      minify_html: true
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.betterem
+  - pymdownx.caret
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.smartsymbols
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.tilde
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/we-the-rebel-alliance/plugin-template
+  generator: false
+
+extra_css:
+  - stylesheets/extra.css
+
+extra_javascript:
+  - https://unpkg.com/mermaid@10.9.0/dist/mermaid.min.js
+  - javascripts/mermaid-init.js
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Installation: getting-started/installation.md
+      - Quick start: getting-started/quick-start.md
+  - Guides:
+      - Read messages: guides/read-messages.md
+      - Send a message: guides/send-a-message.md
+      - Replace the fake provider: guides/replace-the-provider.md
+  - Reference:
+      - Contract: reference/contract.md
+      - Capabilities: capabilities.md
+      - Configuration: configuration.md
+      - Accounts: accounts.md
+      - Automations: automations.md
+      - Access: reference/access.md
+      - Errors: reference/errors.md
+      - Security: security.md
+  - Development:
+      - Architecture: architecture.md
+      - Testing: development/testing.md
+      - CI: development/ci.md
+      - Release: development/release.md

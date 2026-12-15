@@ -1,0 +1,19 @@
+name: docs
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pages:
+    permissions:
+      pages: write
+      id-token: write
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-docs-publish.yml@master
+    with:
+      runner: boxd-public

@@ -1,0 +1,5 @@
+# The contract's forbidden scan, and why each allowance is here. One reason a line: <path>:<pattern> <reason>
+
+# This file holds no allowance: the repository's only scan finding was the deny list in
+# `test/unit/repository.test.ts`, and that list now assembles each name from fragments, so the file passes the same scan
+# it runs. The brand guard's own allowlist is `scripts/brand-allowlist.json`, and it is empty.

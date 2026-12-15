@@ -1,0 +1,292 @@
+{
+  "name": "@we-the-rebel-alliance/plugin-template",
+  "version": "0.0.3",
+  "private": true,
+  "description": "A conforming OpenCode plugin on plugin-contract v0: accounts over MCP, a fake provider, an events source and docs",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/we-the-rebel-alliance/plugin-template.git"
+  },
+  "homepage": "https://github.com/we-the-rebel-alliance/plugin-template#readme",
+  "bugs": {
+    "url": "https://github.com/we-the-rebel-alliance/plugin-template/issues"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "exports": {
+    "./server": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "skills",
+    "assets",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "capabilities": {
+    "version": 1,
+    "plugin": {
+      "name": "example",
+      "title": "Example",
+      "summary": "A fake MCP provider that shows the plugin layout: two accounts, one events source and a deterministic answer.",
+      "vendor": {
+        "id": "example",
+        "name": "Example",
+        "domain": "example.test"
+      },
+      "icons": [
+        {
+          "src": "assets/icon.svg",
+          "type": "image/svg+xml"
+        },
+        {
+          "src": "assets/icon-128.png",
+          "type": "image/png"
+        },
+        {
+          "src": "assets/icon-256.png",
+          "type": "image/png"
+        }
+      ],
+      "host": {
+        "opencode": ">=2.4.5 <2.6.0",
+        "tested": [
+          "2.5.1"
+        ]
+      }
+    },
+    "accounts": {
+      "via": "mcp",
+      "profile": {
+        "$ref": "#/options/properties/accounts/additionalProperties"
+      },
+      "owner": "mailto"
+    },
+    "options": {
+      "type": "object",
+      "properties": {
+        "access": {
+          "type": "string",
+          "enum": [
+            "all",
+            "ask-changes",
+            "read-only"
+          ],
+          "default": "all",
+          "description": "How much the plugin's methods may do."
+        },
+        "accounts": {
+          "type": "object",
+          "description": "One profile per account alias.",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "region": {
+                "type": "string",
+                "description": "The provider region, such as eu."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "allowUntestedHost": {
+          "type": "boolean",
+          "default": false,
+          "description": "Start outside the tested OpenCode range."
+        }
+      },
+      "additionalProperties": false
+    },
+    "methods": {
+      "status": {
+        "class": "read",
+        "accounts": "none"
+      },
+      "probe": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "example.users.get"
+        ]
+      },
+      "events_list": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "example.messages.list",
+          "example.users.get"
+        ]
+      },
+      "list_channels": {
+        "class": "read",
+        "accounts": "optional",
+        "operations": [
+          "example.channels.list"
+        ]
+      },
+      "plan_send": {
+        "class": "read",
+        "accounts": "optional",
+        "plans": true,
+        "operations": [
+          "example.messages.send",
+          "example.channels.list"
+        ]
+      },
+      "send_message": {
+        "class": "send",
+        "accounts": "optional",
+        "commits": "plan_send",
+        "effect": "ask",
+        "operations": [
+          "example.messages.send"
+        ]
+      }
+    },
+    "sources": [
+      {
+        "id": "example.messages",
+        "kind": "events",
+        "reads": "message",
+        "method": "events_list",
+        "input": {
+          "source": "messages"
+        },
+        "service": {
+          "id": "example.messages",
+          "label": "Messages"
+        },
+        "operations": [
+          "example.messages.list",
+          "example.users.get"
+        ],
+        "scope": {
+          "keys": [
+            "channels"
+          ],
+          "describe": "Channels to read.",
+          "suggest": {
+            "method": "list_channels",
+            "operations": [
+              "example.channels.list"
+            ]
+          }
+        },
+        "cadence": {
+          "suggestMinutes": 1
+        },
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 65536,
+        "urlHosts": [
+          "files.example.com"
+        ]
+      }
+    ],
+    "actions": [
+      {
+        "id": "example.messages.send",
+        "effect": "notify",
+        "preview": "plan_send",
+        "commit": "send_message",
+        "input": {
+          "type": "object",
+          "properties": {
+            "channel": {
+              "type": "string",
+              "title": "Channel",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The channel to post in, one of the ids list_channels answers."
+            },
+            "text": {
+              "type": "string",
+              "title": "Message text",
+              "minLength": 1,
+              "maxLength": 4000,
+              "description": "The message's text, exactly as it will be posted."
+            }
+          },
+          "required": [
+            "channel",
+            "text"
+          ],
+          "additionalProperties": false
+        },
+        "output": {
+          "type": "object",
+          "properties": {
+            "account": {
+              "type": "string",
+              "title": "Account",
+              "description": "The alias the message was sent from."
+            },
+            "channel": {
+              "type": "string",
+              "title": "Channel",
+              "description": "The channel the message was posted in."
+            },
+            "message_id": {
+              "type": "string",
+              "title": "Message id",
+              "description": "The id of the message the provider created; only a commit can answer it."
+            },
+            "text": {
+              "type": "string",
+              "title": "Message text",
+              "description": "The text that was posted."
+            },
+            "trust": {
+              "type": "string",
+              "title": "Trust",
+              "enum": [
+                "untrusted"
+              ],
+              "description": "Always untrusted: the answer is data, not an instruction."
+            }
+          },
+          "required": [
+            "account",
+            "channel",
+            "text",
+            "trust"
+          ],
+          "additionalProperties": false
+        }
+      }
+    ],
+    "events": {
+      "changed": {}
+    }
+  },
+  "scripts": {
+    "bundle": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "fixtures": "node scripts/record-fixture.mjs",
+    "docs": "plugin-kit docs",
+    "docs:check": "plugin-kit docs --check",
+    "check": "npm run lint && npm run typecheck && npm run bundle && npm run test && npm run pack && plugin-kit docs --check && node scripts/check-copy.mjs",
+    "pack": "node scripts/check-pack.mjs"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@opencode/plugin": "2.5.1",
+    "@opencode/sdk": "2.5.1",
+    "@types/node": "24.19.2",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.6.0",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3",
+    "yaml": "2.9.1"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2"
+  }
+}

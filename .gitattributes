@@ -1,0 +1,5 @@
+# Every text file is LF in the repository and in every checkout, Windows included.
+* text=auto eol=lf
+# The faces the documentation serves (`docs/fonts/`) are binary: keep their bytes as the release published them, so the
+# SHA-256 pins in each `ATTRIBUTION.md` hold in every checkout.
+*.woff2 binary

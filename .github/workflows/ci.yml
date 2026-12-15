@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  merge_group:
+
+permissions:
+  contents: read
+
+env:
+  NODE_EXTRA_CA_CERTS: /etc/ssl/certs/ca-certificates.crt
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  check:
+    name: check
+    runs-on: boxd-public
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Fetch the contract over HTTPS
+        run: git config --local url."https://github.com/".insteadOf "ssh://git@github.com/"
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: The committed bundle is the one the sources produce
+        run: npm run bundle && git diff --exit-code dist/
+      - run: npm test
+      - run: npm run pack
+      - name: A renamed copy passes the conformance gate
+        run: node scripts/check-copy.mjs
+      - run: npx --no-install plugin-kit docs --check
+
+  install:
+    name: install
+    runs-on: boxd-public
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install OpenCode 2.5.1 in an isolated HOME
+        env:
+          HOME: ${{ runner.temp }}/plugin-home
+          XDG_CONFIG_HOME: ${{ runner.temp }}/plugin-home/.config
+          XDG_CACHE_HOME: ${{ runner.temp }}/plugin-home/.cache
+          XDG_DATA_HOME: ${{ runner.temp }}/plugin-home/.local/share
+          XDG_STATE_HOME: ${{ runner.temp }}/plugin-home/.local/state
+          XDG_RUNTIME_DIR: ${{ runner.temp }}/plugin-home/.run
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.5.1 --no-modify-path
+          "$HOME/.opencode/bin/opencode" --version
+      - name: Install the pushed commit as an OpenCode plugin
+        env:
+          REPO: ${{ github.event.pull_request.head.repo.full_name || github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          HOME: ${{ runner.temp }}/plugin-home
+          XDG_CONFIG_HOME: ${{ runner.temp }}/plugin-home/.config
+          XDG_CACHE_HOME: ${{ runner.temp }}/plugin-home/.cache
+          XDG_DATA_HOME: ${{ runner.temp }}/plugin-home/.local/share
+          XDG_STATE_HOME: ${{ runner.temp }}/plugin-home/.local/state
+          XDG_RUNTIME_DIR: ${{ runner.temp }}/plugin-home/.run
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.opencode/bin:$PATH"
+          opencode plugin add "github:${REPO}#${HEAD_SHA}"
+          package="$(node -p "require('./package.json').name")"
+          case "$package" in
+            @we-the-rebel-alliance/plugin-template|@we-the-rebel-alliance/*-plugin) ;;
+            *) echo "package.json names $package, not @we-the-rebel-alliance/plugin-template or an @we-the-rebel-alliance/<name>-plugin" >&2; exit 1 ;;
+          esac
+          entry="$(find "$HOME/.cache/opencode/npm" -path "*/node_modules/$package/dist/index.js" -print -quit)"
+          test -n "$entry" || { echo "the installed package $package carries no dist/index.js" >&2; exit 1; }
+          echo "the installed package $package carries $entry"
+
+  docs:
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-docs.yml@master
+    with:
+      runner: boxd-public
+
+  actionlint:
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-actionlint.yml@master
+    with:
+      runner: boxd-public
+
+  repo-check:
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-repository-check.yml@master
+    with:
+      runner: boxd-public
+      kind: plugin
+
+  brand:
+    name: brand
+    runs-on: boxd-public
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: node scripts/brand-guard.mjs --self-test
+      - run: node scripts/brand-guard.mjs
+
+  ci:
+    name: ci
+    if: always()
+    needs: [check, install, docs, actionlint, repo-check, brand]
+    runs-on: boxd-public
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          set -euo pipefail
+          echo "The jobs ended: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != "success" ]; then
+              echo "A job did not pass: $result"
+              exit 1
+            fi
+          done
