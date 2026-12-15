@@ -105,7 +105,8 @@ on that message, or `remove: true` removes it. A scheduled message carries the a
 `at` needs seconds and a time zone, such as `2027-01-05T09:00:00Z`, is at least one minute and at most 365 days ahead,
 and the commit refuses a planned time under 30 seconds away. A poll adds the line that says an agent sent it to its
 question after one space unless the account sets `attribution: false`, and the question plus the line must fit 255
-characters; it has 2 to 10 different options, options of at most 100, and is anonymous unless asked otherwise. An invite
+characters; it has 2 to 10 different options, options of at most 100, and is anonymous unless asked otherwise. Line breaks
+and repeated spaces in a question or an option become one space. An invite
 adds one person to one existing group or
 supergroup, never to a channel and never a bot. The plugin never votes in a poll and never creates, joins or leaves a
 group. Edit and delete read the message again at commit; a message whose text

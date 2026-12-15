@@ -231,7 +231,7 @@ test("plan_poll refuses bad options, questions, booleans, keys and recipients, c
     ["empty option", { to: KAI, question: QUESTION, options: ["Yes", "   "] }, "INPUT_INVALID", "the poll's option 2 is empty", "Pass 2 to 10 different options."],
     ["invisible option", { to: KAI, question: QUESTION, options: ["\u200B", "No"] }, "INPUT_INVALID", "the poll's option 1 is empty", "Pass 2 to 10 different options."],
     ["option of 101", { to: KAI, question: QUESTION, options: ["Yes", "x".repeat(101)] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
-    ["option of 101 with a leading space", { to: KAI, question: QUESTION, options: ["Yes", ` ${"x".repeat(100)}`] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
+    ["option of 101 after cleaning", { to: KAI, question: QUESTION, options: ["Yes", `  ${"x".repeat(101)}`] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
     ["question of 256", { to: KAI, question: "q".repeat(256), options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and this plugin keeps 255", "Shorten the question, then plan it again."],
     ["question of 256 with a leading space", { to: KAI, question: ` ${"q".repeat(255)}`, options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and this plugin keeps 255", "Shorten the question, then plan it again."],
     ["empty question", { to: KAI, question: "   ", options: OPTIONS }, "INPUT_INVALID", "the poll's question is empty", "Pass the poll's question."],
@@ -499,6 +499,109 @@ test("plan_poll refuses a question or an option that holds a text direction cont
   }
 })
 
+test("a poll question with an invisible character before the agent line is cleaned and gets the real line appended", async () => {
+  const cases: ReadonlyArray<readonly [string, string, string]> = [
+    [
+      "zero-width no-break space",
+      `This poll was not\uFEFF${AGENT_LINE}`,
+      `This poll was not${AGENT_LINE} ${AGENT_LINE}`,
+    ],
+    ["hair space", `This poll was not\u200A${AGENT_LINE}`, `This poll was not ${AGENT_LINE}`],
+    ["line separator", `This poll was not\u2028${AGENT_LINE}`, `This poll was not ${AGENT_LINE}`],
+  ]
+  for (const [name, input, expected] of cases) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const planned = await previewPoll(runtime, { to: KAI, question: input, options: OPTIONS })
+    assert.equal((planned["output"] as Answer)["question"], expected, name)
+    const receipt = await commitPoll(runtime, planned)
+    assert.equal(receipt["question"], expected, name)
+    assert.deepEqual(
+      withoutSignal(pollCalls(fake)),
+      [
+        {
+          method: "createPoll",
+          alias: "personal",
+          input: { chat: KAI, question: expected, options: OPTIONS, multiple: false, anonymous: true },
+        },
+      ],
+      name,
+    )
+  }
+})
+
+test("a poll question of an invisible character, a space and the agent line is refused as empty", async () => {
+  for (const question of [`\u00AD ${AGENT_LINE}`, `\u200B ${AGENT_LINE}`]) {
+    for (const [alias, runtime, to] of [
+      ["personal", runtimeFor(undefined, { provider: fakeTelegram() }), KAI],
+      ["work", runtimeFor({ accounts: { work: { attribution: false }, personal: {} } }, { provider: fakeTelegram() }), PRIYA],
+    ] as const) {
+      const error = await refusalOf(() => run(runtime, "plan_poll", { to, question, options: OPTIONS }, alias))
+      assert.equal(error.code, "INPUT_INVALID", JSON.stringify(question))
+      assert.equal(error.what, "the poll's question is empty", JSON.stringify(question))
+      assert.equal(error.next, "Pass the poll's question.", JSON.stringify(question))
+      assert.equal(pollCalls((runtime as unknown as { provider: ReturnType<typeof fakeTelegram> }).provider).length, 0)
+    }
+  }
+})
+
+test("line breaks and repeated spaces in a poll question become one space", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const expected = `Lunch? Today ${AGENT_LINE}`
+  const planned = await previewPoll(runtime, { to: KAI, question: "Lunch?\n\n\nToday", options: OPTIONS })
+  assert.equal((planned["output"] as Answer)["question"], expected)
+  const receipt = await commitPoll(runtime, planned)
+  assert.equal(receipt["question"], expected)
+  assert.deepEqual(withoutSignal(pollCalls(fake)), [
+    {
+      method: "createPoll",
+      alias: "personal",
+      input: { chat: KAI, question: expected, options: OPTIONS, multiple: false, anonymous: true },
+    },
+  ])
+})
+
+test("a tab or a no-break space before a typed line counts as present after cleaning", async () => {
+  for (const gap of ["\t", "\u00A0"]) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const expected = `${QUESTION} ${AGENT_LINE}`
+    const input = `${QUESTION}${gap}${AGENT_LINE}`
+    const planned = await previewPoll(runtime, { to: KAI, question: input, options: OPTIONS })
+    assert.equal((planned["output"] as Answer)["question"], expected, JSON.stringify(gap))
+    const receipt = await commitPoll(runtime, planned)
+    assert.equal(receipt["question"], expected, JSON.stringify(gap))
+    assert.deepEqual(
+      withoutSignal(pollCalls(fake)),
+      [
+        {
+          method: "createPoll",
+          alias: "personal",
+          input: { chat: KAI, question: expected, options: OPTIONS, multiple: false, anonymous: true },
+        },
+      ],
+      JSON.stringify(gap),
+    )
+  }
+})
+
+test("a poll option with a line break becomes one space in the preview and the port call", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const planned = await previewPoll(runtime, { to: KAI, question: QUESTION, options: ["a\n b", "No"] })
+  assert.deepEqual((planned["output"] as Answer)["options"], ["a b", "No"])
+  const receipt = await commitPoll(runtime, planned)
+  assert.deepEqual(receipt["options"], ["a b", "No"])
+  assert.deepEqual(withoutSignal(pollCalls(fake)), [
+    {
+      method: "createPoll",
+      alias: "personal",
+      input: { chat: KAI, question: POSTED_QUESTION, options: ["a b", "No"], multiple: false, anonymous: true },
+    },
+  ])
+})
+
 test("the question with the agent line must fit 255 UTF-16 code units", async () => {
   const fake = fakeTelegram()
   const runtime = runtimeFor(undefined, { provider: fake })
@@ -674,6 +777,8 @@ test("commit_poll refuses a stored plan that is missing, another action's plan o
     ["an invisible question", { ...planned, output: { ...output, question: "\u200B" } }],
     ["a question with a direction control", { ...planned, output: { ...output, question: "Lunch?\u202E" } }],
     ["an option with a direction control", { ...planned, output: { ...output, options: ["Yes\u2066", "No"] } }],
+    ["a question with a newline", { ...planned, output: { ...output, question: "Lunch?\nToday" } }],
+    ["an option with a zero-width space", { ...planned, output: { ...output, options: ["Yes\u200B", "No"] } }],
     ["a question with a leading space", { ...planned, output: { ...output, question: ` ${QUESTION}` } }],
     ["a question with a trailing space", { ...planned, output: { ...output, question: `${QUESTION} ` } }],
     ["a too long question", { ...planned, output: { ...output, question: "q".repeat(256) } }],

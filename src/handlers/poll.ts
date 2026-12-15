@@ -27,9 +27,9 @@ const ACTION = "telegram.poll"
 const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const OUTPUT_KEYS = ["account", "chat_id", "chat", "question", "options", "multiple", "anonymous", "trust"]
 const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
+const POLL_INVISIBLE = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g
 const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g
 const WHITESPACE_RUN = /\s+/g
-const POLL_TRAILING = /[\s\u200B-\u200D\u2060\uFEFF\u00AD]+$/
 const DIRECTION_CONTROL = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
 const QUESTION_LIMIT = 255
 const OPTION_LIMIT = 100
@@ -43,6 +43,15 @@ export function pollOptionKey(value: string): string {
 
 function isBlank(value: string): boolean {
   return value.replace(INVISIBLE, "") === ""
+}
+
+/**
+ * The one clean line a poll's question or option keeps: remove invisible characters, the soft hyphen included, turn
+ * each run of whitespace into one ordinary space, then trim. The question and the agent line share one line, so
+ * nothing invisible may sit between them and no line break may push the line apart.
+ */
+export function cleanQuestion(value: string): string {
+  return value.replace(POLL_INVISIBLE, "").replace(WHITESPACE_RUN, " ").trim()
 }
 
 function refuseDirectionControl(): never {
@@ -69,7 +78,7 @@ export const POLL_INPUT: JsonSchema = {
       title: "Question",
       minLength: 1,
       maxLength: 255,
-      description: "The poll's question. The line that says an agent sent it is added after it unless the account turned that line off, and the whole must fit 255 characters.",
+      description: "The poll's question. The line that says an agent sent it is added after it unless the account turned that line off, and the whole must fit 255 characters. Line breaks and repeated spaces in a question or an option become one space.",
     },
     options: {
       type: "array",
@@ -77,7 +86,7 @@ export const POLL_INPUT: JsonSchema = {
       minItems: 2,
       maxItems: 10,
       items: { type: "string", minLength: 1, maxLength: 100 },
-      description: "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units as passed, sent trimmed and non-blank, and all different.",
+      description: "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units after cleaning, sent trimmed and non-blank, and all different. Line breaks and repeated spaces in a question or an option become one space.",
     },
     multiple: {
       type: "boolean",
@@ -147,13 +156,11 @@ function questionInput(value: unknown): string {
       "Shorten the question, then plan it again.",
     )
   }
-  if (isBlank(value)) {
+  const question = cleanQuestion(value)
+  if (question === "" || question === AGENT_LINE) {
     throw failure("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.")
   }
-  if (value.trim().replace(POLL_TRAILING, "") === AGENT_LINE) {
-    throw failure("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.")
-  }
-  return value.trim()
+  return question
 }
 
 function pollOptions(value: unknown): string[] {
@@ -167,17 +174,17 @@ function pollOptions(value: unknown): string[] {
   value.forEach((entry, index) => {
     if (typeof entry !== "string") refuseInput([`"options[${index}]" must be text`])
     if (DIRECTION_CONTROL.test(entry)) refuseDirectionControl()
-    if (entry.length > OPTION_LIMIT) {
+    const option = cleanQuestion(entry)
+    if (option === "") {
+      throw failure("INPUT_INVALID", `the poll's option ${index + 1} is empty`, "Pass 2 to 10 different options.")
+    }
+    if (option.length > OPTION_LIMIT) {
       throw failure(
         "INPUT_INVALID",
-        `the poll's option ${index + 1} is ${entry.length} characters, and Telegram keeps ${OPTION_LIMIT}`,
+        `the poll's option ${index + 1} is ${option.length} characters, and Telegram keeps ${OPTION_LIMIT}`,
         "Shorten the option, then plan it again.",
       )
     }
-    if (isBlank(entry)) {
-      throw failure("INPUT_INVALID", `the poll's option ${index + 1} is empty`, "Pass 2 to 10 different options.")
-    }
-    const option = entry.trim()
     const key = pollOptionKey(option)
     if (seen.has(key)) {
       throw failure(
@@ -236,8 +243,8 @@ function planned(
       stored.every(
         (item) =>
           item.length <= OPTION_LIMIT &&
-          !isBlank(item) &&
-          item === item.trim() &&
+          item === cleanQuestion(item) &&
+          item !== "" &&
           !DIRECTION_CONTROL.test(item),
       ) &&
       new Set(keys).size === keys.length
@@ -258,7 +265,7 @@ function planned(
     typeof question !== "string" ||
     DIRECTION_CONTROL.test(question) ||
     question.length > QUESTION_LIMIT ||
-    question !== question.trim() ||
+    question !== cleanQuestion(question) ||
     isBlank(question) ||
     options === undefined ||
     typeof multiple !== "boolean" ||

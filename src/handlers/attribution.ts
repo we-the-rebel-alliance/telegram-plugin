@@ -18,7 +18,6 @@ export function postedText(words: string, accounts: readonly AccountProfile[], a
 }
 
 const TRAILING = /[\s\u200B-\u200D\u2060\uFEFF]+$/
-const POLL_TRAILING = /[\s\u200B-\u200D\u2060\uFEFF\u00AD]+$/
 
 /**
  * The text an edit stores for `words`: the line is added as for a new message, except when the words already end with
@@ -31,19 +30,13 @@ export function editedText(words: string, accounts: readonly AccountProfile[], a
 }
 
 /**
- * The question Telegram shows for `words`: the trimmed question, one space, then the agent line, unless the account
- * turned the line off. A poll's question stays on one line, so the separator is a space, not line breaks. The line is
- * not added twice only when, after trailing whitespace and invisible characters including the soft hyphen are stripped,
- * the question ends with the line and the character before the line is whitespace. When attribution is off it answers
- * the trimmed question.
+ * The question Telegram shows for the clean question `words`: one space, then the agent line, unless the account turned
+ * the line off. A poll's question stays on one line, so the separator is a space, not line breaks. The line is already
+ * present only when the clean question ends with one ordinary space followed by the line. When attribution is off it
+ * answers the clean question.
  */
 export function pollQuestion(words: string, accounts: readonly AccountProfile[], alias: string): string {
-  const question = words.trim()
   const profile = accounts.find((entry) => entry.alias === alias)?.profile
-  if (profile?.["attribution"] === false) return question
-  const stripped = question.replace(POLL_TRAILING, "")
-  const beforeLine = stripped.length - AGENT_LINE.length - 1
-  const already =
-    stripped.endsWith(AGENT_LINE) && beforeLine >= 0 && /\s/.test(stripped.charAt(beforeLine))
-  return already ? stripped : `${question} ${AGENT_LINE}`
+  if (profile?.["attribution"] === false) return words
+  return words.endsWith(` ${AGENT_LINE}`) ? words : `${words} ${AGENT_LINE}`
 }

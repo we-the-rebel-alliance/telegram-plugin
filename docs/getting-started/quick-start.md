@@ -98,7 +98,7 @@ with scheduled ids that are not message ids, and `plan_schedule_cancel` and `com
 account's own scheduled messages. `plan_poll` and `commit_poll` create a poll with 2 to 10 different options, a question
 of at most 255 characters and options of at most 100, anonymous unless asked otherwise; the line that says an agent sent
 it is added to the question after one space unless the account turned `attribution` off, and the question plus the line
-must fit 255 characters. `poll_read`
+must fit 255 characters. Line breaks and repeated spaces in a question or an option become one space. `poll_read`
 reads its results, the plugin never votes, and hidden results leave out voters and the total. `plan_invite` and
 `commit_invite` add one person to one existing group or supergroup, never to a channel and never a bot; the plugin never
 creates, joins or leaves a group. An edit and a scheduled message end with the agent line unless the account turned

@@ -107,7 +107,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Creates polls and reads their results.** `plan_poll` and `commit_poll` create one poll in one chat: a raw question
   of at most 255 characters and 2 to 10 different options of at most 100 characters each, anonymous unless asked
   otherwise, with optional multiple answers. The line that says an agent sent it is added to the question after one
-  space unless the account turned `attribution` off, and the question plus the line must fit 255 characters. `poll_read`
+  space unless the account turned `attribution` off, and the question plus the line must fit 255 characters. Line breaks
+  and repeated spaces in a question or an option become one space. `poll_read`
   answers the question, each option with its voter count, the total when Telegram gives it, and the closed, multiple,
   anonymous and quiz flags; `voters` and `total_voters` are left out when Telegram hides the results. The plugin never
   votes. Poll creation emits `changed` with reason `poll`.

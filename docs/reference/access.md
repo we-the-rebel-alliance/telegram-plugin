@@ -38,7 +38,8 @@ Each account profile carries two fields:
 - `attribution` is a boolean, default `true`. When it is `false`, messages sent, replied, edited or scheduled through
   that account carry only the person's words, without the agent line, and a poll's question goes without the line too.
   When it is `true`, a poll adds the line to its question after one space, and the question plus the line must fit 255
-  characters. A draft and a note never carry the line.
+  characters. Line breaks and repeated spaces in a question or an option become one space. A draft and a note never carry
+  the line.
 
 ## Permissions
 

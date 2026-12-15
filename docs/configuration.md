@@ -34,7 +34,7 @@ The options and their defaults, generated from `capabilities.options`.
   lists one shortfall per action for it. `attribution: false` removes the agent line from that account's sends, replies,
   edits and scheduled messages; an edit does not double the line when the words already end with it. A poll carries the
   line on its question after one space unless `attribution` is false, and the question plus the line must fit 255
-  characters; a draft and a note never carry it. The other account keeps its own profile. Sign-in still arrives with a
-  later change.
+  characters. Line breaks and repeated spaces in a question or an option become one space; a draft and a note never carry
+  it. The other account keeps its own profile. Sign-in still arrives with a later change.
 - `allowUntestedHost` starts the plugin outside `>=2.4.5 <2.6.0`. Leave it `false`: the plugin refuses an untested host
   with `HOST_UNTESTED` and a next step.

@@ -1514,7 +1514,7 @@
               "title": "Question",
               "minLength": 1,
               "maxLength": 255,
-              "description": "The poll's question. The line that says an agent sent it is added after it unless the account turned that line off, and the whole must fit 255 characters."
+              "description": "The poll's question. The line that says an agent sent it is added after it unless the account turned that line off, and the whole must fit 255 characters. Line breaks and repeated spaces in a question or an option become one space."
             },
             "options": {
               "type": "array",
@@ -1526,7 +1526,7 @@
                 "minLength": 1,
                 "maxLength": 100
               },
-              "description": "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units as passed, sent trimmed and non-blank, and all different."
+              "description": "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units after cleaning, sent trimmed and non-blank, and all different. Line breaks and repeated spaces in a question or an option become one space."
             },
             "multiple": {
               "type": "boolean",

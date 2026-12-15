@@ -187,9 +187,10 @@ message and copies no text. `plan_schedule` parses `at`, which needs seconds and
 the agent line, and `commit_schedule` refuses a planned time under 30
 seconds away. `plan_schedule_cancel` reads the chat's queue through `ownScheduled` in `src/handlers/own.ts` and accepts
 only the account's own scheduled message. `plan_poll` checks that the raw question is at most 255 UTF-16 code units and
-the 2 to 10 raw options are at most 100 each, trims them to non-blank text, refuses options with equal comparison keys,
-is anonymous unless asked otherwise, and adds the line to the question after one space unless the account turned
-`attribution` off, with the question plus the line fitting 255 characters. `plan_invite` resolves one existing group or supergroup and one other person by user id or `@username`, never a
+the 2 to 10 options are at most 100 each after cleaning, trims them to non-blank text, refuses options with equal
+comparison keys, is anonymous unless asked otherwise, and adds the line to the question after one space unless the
+account turned `attribution` off, with the question plus the line fitting 255 characters. Line breaks and repeated spaces
+in a question or an option become one space. `plan_invite` resolves one existing group or supergroup and one other person by user id or `@username`, never a
 channel, bot or this account, and refuses a group the account cannot invite to. The plugin never votes in a poll and never
 creates, joins or leaves a group. Send, reply, edit, draft and note apply the 4096-character limit to the final text,
 counted as UTF-16 code units.

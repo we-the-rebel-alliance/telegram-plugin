@@ -124,10 +124,11 @@ reads the queue again; a gone entry is `INPUT_INVALID`, a changed one is `PLAN_I
 `PERMISSION_DENIED`.
 
 Polls: `plan_poll` takes `to`, `question`, `options`, and optional `multiple` (default false) and `anonymous` (default
-true). The raw question is at most 255 UTF-16 code units and the raw `options` are 2 to 10 strings of at most 100 code
-units each; the trimmed text must be non-blank, and options that match after Unicode NFC, invisible-character removal,
-whitespace collapse and trim are duplicates. The line that says an agent sent it is added to the question after one
-space unless the account turned `attribution` off, and the question plus the line must fit 255 UTF-16 code units.
+true). The raw question is at most 255 UTF-16 code units and the `options` are 2 to 10 strings of at most 100 code
+units each after cleaning; the cleaned text must be non-blank, and options that match after Unicode NFC,
+invisible-character removal, whitespace collapse and trim are duplicates. Line breaks and repeated spaces in a question
+or an option become one space. The line that says an agent sent it is added to the question after one space unless the
+account turned `attribution` off, and the question plus the line must fit 255 UTF-16 code units.
 `commit_poll` creates the poll once with the planned question unchanged and answers `message_id` and `sent_at`.
 `poll_read` takes `chat` and `message` and answers the question, each option with its `voters` when Telegram gives
 them, `total_voters` when given, and `closed`, `multiple`, `anonymous` and `quiz`. When Telegram hides the results,
@@ -259,10 +260,11 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   `PERMISSION_DENIED`. It cancels it once, asks at every access level, emits `changed` with `reason: "schedule_cancel"`
   and answers `cancelled: true`.
 - `tools.telegram.plan_poll` previews one poll. Pass `to` (a chat id or `@username`, never a title), `question` (at
-  most 255 UTF-16 code units), `options` (2 to 10 strings of at most 100 code units each, all different after Unicode
-  NFC, invisible-character removal, whitespace collapse and trim), and optional `multiple`
-  (default false) and `anonymous` (default true). The line that says an agent sent it is added to the question after one
-  space unless the account turned `attribution` off, and the question plus the line must fit 255 characters. It answers
+  most 255 UTF-16 code units), `options` (2 to 10 strings of at most 100 code units each after cleaning, all different
+  after Unicode NFC, invisible-character removal, whitespace collapse and trim), and optional `multiple`
+  (default false) and `anonymous` (default true). Line breaks and repeated spaces in a question or an option become one
+  space. The line that says an agent sent it is added to the question after one space unless the account turned
+  `attribution` off, and the question plus the line must fit 255 characters. It answers
   a `planId`, the account, chat, question, options, `multiple`, `anonymous`, reach, changes and cost, and writes
   nothing.
 - `tools.telegram.commit_poll` commits a `plan_poll` with `{ planId }` alone. It creates the poll once, asks at every
