@@ -139,8 +139,8 @@ Every method, source, action and bus event the manifest declares.
   at least one minute and at most 365 days ahead; the commit refuses a planned time under 30 seconds away, and a
   scheduled message carries the agent line as a sent message does. `plan_schedule_cancel` and `commit_schedule_cancel`
   cancel only the account's own scheduled messages. `plan_poll` and `commit_poll` create a poll with 2 to 10 different
-  options, a question of at most 255 characters and options of at most 100, anonymous unless asked otherwise, with no
-  agent line; `poll_read` reads its results and the plugin never votes. `plan_invite` and `commit_invite` add one
+  options, a raw question of at most 255 UTF-16 code units and raw options of at most 100 each, anonymous unless asked
+  otherwise, with no agent line; `poll_read` reads its results and the plugin never votes. `plan_invite` and `commit_invite` add one
   person to one existing group or supergroup, never to a channel and never a bot, and the plugin never creates, joins or
   leaves a group.
 - **Scheduled messages and polls are read as they stand.** `scheduled_list` takes a chat and answers its whole schedule
@@ -202,10 +202,11 @@ Every method, source, action and bus event the manifest declares.
   and never copies the message's text into the plan. `plan_schedule` checks an `at` with a time zone that is at least
   one minute and at most 365 days ahead; the commit refuses a planned time under 30 seconds away, and the scheduled
   message carries the agent line as a sent message does. `plan_schedule_cancel` reads the chat's queue and accepts only
-  the account's own scheduled messages. `plan_poll` requires 2 to 10 different trimmed options, a question of at most
-  255 characters and options of at most 100, is anonymous unless asked otherwise, allows optional multiple answers, and
-  creates a poll with no agent line. `plan_invite` adds one person to one existing group or supergroup, never to a
-  channel, never a bot and never this account's own user; a group with `canInvite: false` is `PERMISSION_DENIED`. The
+  the account's own scheduled messages. `plan_poll` checks that the raw question is at most 255 UTF-16 code units and
+  the 2 to 10 raw options are at most 100 each, trims them to non-blank text, refuses options with equal comparison
+  keys, is anonymous unless asked otherwise, allows optional multiple answers, and creates a poll with no agent line.
+  `plan_invite` adds one person to one existing group or supergroup, never to a channel, never a bot and never this
+  account's own user; a group the account cannot invite to is `PERMISSION_DENIED`. The
   plugin never votes in a poll and never creates, joins or leaves a group.
 - **Commits confirm, reread and nudge.** Every commit takes only `{ planId }`, checks that the stored plan has its own
   shape, refuses a Read-only account again, checks that the signed-in user id matches the plan's, and writes once.

@@ -10,6 +10,7 @@ import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
 import { POLL_INPUT, POLL_OUTPUT, POLL_PLAN_ANSWER } from "../../src/handlers/poll.ts"
 import { manifest } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
+import type { TelegramPort } from "../../src/provider/port.ts"
 import { badPoll, cannotPoll, mustWait } from "../../src/provider/telegram.ts"
 import { DEFAULT_SENT_DATE, fakeTelegram, PERSONAL, PERSONAL_USER, pollCalls, sends, WORK, type FakeAccountData, type TelegramCall } from "../support/fake.ts"
 import { recordingBus, run, runtimeFor } from "../support/handlers.ts"
@@ -227,11 +228,16 @@ test("plan_poll refuses bad options, questions, booleans, keys and recipients, c
     ["empty option", { to: KAI, question: QUESTION, options: ["Yes", "   "] }, "INPUT_INVALID", "the poll's option 2 is empty", "Pass 2 to 10 different options."],
     ["invisible option", { to: KAI, question: QUESTION, options: ["\u200B", "No"] }, "INPUT_INVALID", "the poll's option 1 is empty", "Pass 2 to 10 different options."],
     ["option of 101", { to: KAI, question: QUESTION, options: ["Yes", "x".repeat(101)] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
+    ["option of 101 with a leading space", { to: KAI, question: QUESTION, options: ["Yes", ` ${"x".repeat(100)}`] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
     ["question of 256", { to: KAI, question: "q".repeat(256), options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and Telegram keeps 255", "Shorten the question, then plan it again."],
+    ["question of 256 with a leading space", { to: KAI, question: ` ${"q".repeat(255)}`, options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and Telegram keeps 255", "Shorten the question, then plan it again."],
     ["empty question", { to: KAI, question: "   ", options: OPTIONS }, "INPUT_INVALID", "the poll's question is empty", "Pass the poll's question."],
     ["invisible question", { to: KAI, question: "\u200B", options: OPTIONS }, "INPUT_INVALID", "the poll's question is empty", "Pass the poll's question."],
     ["two equal options", { to: KAI, question: QUESTION, options: ["Yes", "Yes"] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
     ["two options equal after trim", { to: KAI, question: QUESTION, options: ["Yes", "  Yes  "] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
+    ["two options equal after an invisible character", { to: KAI, question: QUESTION, options: ["Yes", "Yes\u200B"] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
+    ["two options equal after Unicode normalisation", { to: KAI, question: QUESTION, options: ["caf\u00e9", "cafe\u0301"] }, "INPUT_INVALID", 'the options "caf\u00e9" appears twice', "Pass 2 to 10 different options."],
+    ["two options equal after whitespace collapse", { to: KAI, question: QUESTION, options: ["a  b", "a b"] }, "INPUT_INVALID", 'the options "a b" appears twice', "Pass 2 to 10 different options."],
     ["options not an array", { to: KAI, question: QUESTION, options: "Yes, No" }, "INPUT_INVALID", '"options" must be an array', "Pass only the input the method's schema describes."],
     ["number among options", { to: KAI, question: QUESTION, options: ["Yes", 2] }, "INPUT_INVALID", '"options[1]" must be text', "Pass only the input the method's schema describes."],
     ["multiple as a string", { to: KAI, question: QUESTION, options: OPTIONS, multiple: "yes" }, "INPUT_INVALID", '"multiple" must be true or false', "Pass only the input the method's schema describes."],
@@ -281,6 +287,14 @@ test("plan_poll accepts exactly 2 and 10 options, a question of 255 and an optio
   const tenOptions = Array.from({ length: 10 }, (_, index) => `Option ${index + 1}`)
   const ten = await previewPoll(runtime, { to: KAI, question: QUESTION, options: tenOptions })
   assert.deepEqual((ten["output"] as Answer)["options"], tenOptions)
+  assert.equal(pollCalls(fake).length, 0)
+})
+
+test("plan_poll accepts two options that differ only by case", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const accepted = await previewPoll(runtime, { to: KAI, question: QUESTION, options: ["Yes", "yes"] })
+  assert.deepEqual((accepted["output"] as Answer)["options"], ["Yes", "yes"])
   assert.equal(pollCalls(fake).length, 0)
 })
 
@@ -356,6 +370,49 @@ test("a poll carries no agent line with attribution on or off, and the port call
   }
 })
 
+test("commit_poll answers when the port returns a bad date or id, calls createPoll once and still emits changed", async () => {
+  const wantEvents = [
+    { event: "changed", data: { capability: "telegram.chats", account: "personal", reason: "poll" } },
+    { event: "changed", data: { capability: "telegram.direct", account: "personal", reason: "poll" } },
+  ]
+  for (const date of [Number.NaN, 1e20, "1800000000"] as readonly unknown[]) {
+    const base = fakeTelegram()
+    const port: TelegramPort = {
+      ...base,
+      async createPoll(alias, input, signal) {
+        const sent = await base.createPoll(alias, input, signal)
+        return { id: sent.id, date: date as number }
+      },
+    }
+    const runtime = runtimeFor(undefined, { provider: port })
+    const planned = await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS })
+    const { bus, emitted } = recordingBus()
+    const receipt = await commitPoll(runtime, planned, "personal", bus)
+    assert.equal("sent_at" in receipt, false, String(date))
+    assert.equal(receipt["message_id"], 12, String(date))
+    assert.equal(pollCalls(base).length, 1, String(date))
+    assert.deepEqual(emitted, wantEvents, String(date))
+  }
+  for (const id of [0, -1, 1.5, 2147483648, "12"] as readonly unknown[]) {
+    const base = fakeTelegram()
+    const port: TelegramPort = {
+      ...base,
+      async createPoll(alias, input, signal) {
+        const sent = await base.createPoll(alias, input, signal)
+        return { id: id as number, date: sent.date }
+      },
+    }
+    const runtime = runtimeFor(undefined, { provider: port })
+    const planned = await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS })
+    const { bus, emitted } = recordingBus()
+    const receipt = await commitPoll(runtime, planned, "personal", bus)
+    assert.equal("message_id" in receipt, false, String(id))
+    assert.equal(receipt["sent_at"], SENT_AT, String(id))
+    assert.equal(pollCalls(base).length, 1, String(id))
+    assert.deepEqual(emitted, wantEvents, String(id))
+  }
+})
+
 test("commit_poll emits changed with reason poll for a group, both capabilities for a private chat and nothing when the write fails", async () => {
   {
     const fake = fakeTelegram()
@@ -406,9 +463,18 @@ test("commit_poll refuses a stored plan that is missing, another action's plan o
     ["one option", { ...planned, output: { ...output, options: ["Only"] } }],
     ["eleven options", { ...planned, output: { ...output, options: Array.from({ length: 11 }, (_, index) => `Option ${index + 1}`) } }],
     ["equal options", { ...planned, output: { ...output, options: ["Yes", "Yes"] } }],
+    ["an invisible option", { ...planned, output: { ...output, options: ["Yes", "\u200B"] } }],
+    ["an option with surrounding spaces", { ...planned, output: { ...output, options: [" Yes ", "No"] } }],
+    ["an option with a leading space", { ...planned, output: { ...output, options: ["Yes", " Yes"] } }],
+    ["options equal after an invisible character", { ...planned, output: { ...output, options: ["Yes", "Yes\u200B"] } }],
+    ["options equal after Unicode normalisation", { ...planned, output: { ...output, options: ["caf\u00e9", "cafe\u0301"] } }],
+    ["options equal after whitespace collapse", { ...planned, output: { ...output, options: ["a  b", "a b"] } }],
     ["a blank option", { ...planned, output: { ...output, options: ["Yes", "   "] } }],
     ["a too long option", { ...planned, output: { ...output, options: ["Yes", "x".repeat(101)] } }],
     ["a blank question", { ...planned, output: { ...output, question: "   " } }],
+    ["an invisible question", { ...planned, output: { ...output, question: "\u200B" } }],
+    ["a question with a leading space", { ...planned, output: { ...output, question: ` ${QUESTION}` } }],
+    ["a question with a trailing space", { ...planned, output: { ...output, question: `${QUESTION} ` } }],
     ["a too long question", { ...planned, output: { ...output, question: "q".repeat(256) } }],
     ["a non-boolean multiple", { ...planned, output: { ...output, multiple: "yes" } }],
     ["a non-boolean anonymous", { ...planned, output: { ...output, anonymous: "no" } }],

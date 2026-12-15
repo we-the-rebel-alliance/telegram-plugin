@@ -159,6 +159,25 @@ test("poll_read leaves out voters and total_voters when Telegram hides the resul
   assert.equal("voters" in (options[1] ?? {}), false)
 })
 
+test("poll_read leaves out voters and total_voters that are not non-negative integers", async () => {
+  for (const bad of [-1, 1.5, Number.NaN]) {
+    const poll: TelegramPoll = {
+      ...OPEN_POLL,
+      options: [
+        { text: "Tuesday", voters: bad },
+        { text: "Thursday", voters: 3 },
+      ],
+      totalVoters: bad,
+    }
+    const { runtime } = seededRuntime(withPolls(PERSONAL, { [KAI]: { 2: poll } }))
+    const answer = await readPoll(runtime, { chat: KAI, message: 2 })
+    assert.equal("total_voters" in answer, false, String(bad))
+    const options = answer["options"] as ReadonlyArray<Record<string, unknown>>
+    assert.equal("voters" in (options[0] ?? {}), false, String(bad))
+    assert.equal(options[1]?.["voters"], 3, String(bad))
+  }
+})
+
 test("poll_read answers a closed poll and a quiz with their flags", async () => {
   const { runtime } = seededRuntime()
   const closed = await readPoll(runtime, { chat: KAI, message: 10 })

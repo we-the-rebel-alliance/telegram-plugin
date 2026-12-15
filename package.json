@@ -1514,7 +1514,7 @@
               "title": "Question",
               "minLength": 1,
               "maxLength": 255,
-              "description": "The poll's question, exactly as it will be shown."
+              "description": "The poll's question: at most 255 UTF-16 code units as passed, sent trimmed and non-blank."
             },
             "options": {
               "type": "array",
@@ -1526,7 +1526,7 @@
                 "minLength": 1,
                 "maxLength": 100
               },
-              "description": "The answers people choose from, in order. 2 to 10, all different."
+              "description": "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units as passed, sent trimmed and non-blank, and all different."
             },
             "multiple": {
               "type": "boolean",

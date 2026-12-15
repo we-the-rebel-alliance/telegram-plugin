@@ -21,7 +21,7 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
 import { partyOf, resolveRecipient } from "./recipients.ts"
-import { canonicalSendAt, CHAT_ID, hasExactKeys, isRecord, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
+import { canonicalSendAt, CHAT_ID, hasExactKeys, isRecord, isoTextOf, MAX_MESSAGE_ID, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.schedule"
@@ -296,13 +296,17 @@ export function commitScheduleHandler(runtime: HandlerRuntime): MethodHandler {
         call.signal,
       )
       await changedFor(call, plan.chat_id, user.id, "schedule")
+      const scheduledId =
+        typeof sent.id === "number" && Number.isInteger(sent.id) && sent.id >= 1 && sent.id <= MAX_MESSAGE_ID
+          ? sent.id
+          : undefined
       return {
         account: call.account,
         chat_id: plan.chat_id,
         chat: plan.chat,
         text: plan.text,
-        send_at: new Date(sent.sendAt * 1000).toISOString(),
-        scheduled_id: sent.id,
+        send_at: isoTextOf(sent.sendAt) ?? plan.send_at,
+        ...(scheduledId === undefined ? {} : { scheduled_id: scheduledId }),
         trust: "untrusted" as const,
       }
     },

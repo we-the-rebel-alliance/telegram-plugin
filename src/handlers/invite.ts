@@ -20,10 +20,11 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
 import { partyOf, resolveTarget } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, ownerOf, PARTY, refuseInput, USER_ID } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, ownerOf, PARTY, refuseInput } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.invite"
+const CANONICAL_USER_ID = /^[1-9]\d{0,19}$/
 const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const OUTPUT_KEYS = ["account", "chat_id", "chat", "user_id", "user", "trust"]
 
@@ -115,12 +116,12 @@ function planned(
     typeof chat !== "string" ||
     chat.length > 200 ||
     typeof userId !== "string" ||
-    !USER_ID.test(userId) ||
+    !CANONICAL_USER_ID.test(userId) ||
     userId === SERVICE_CHAT_ID ||
     typeof userName !== "string" ||
     userName.length > 200 ||
     typeof user !== "string" ||
-    !USER_ID.test(user) ||
+    !CANONICAL_USER_ID.test(user) ||
     userId === user
   ) {
     throw refuse()

@@ -122,14 +122,16 @@ reads the queue again; a gone entry is `INPUT_INVALID`, a changed one is `PLAN_I
 `PERMISSION_DENIED`.
 
 Polls: `plan_poll` takes `to`, `question`, `options`, and optional `multiple` (default false) and `anonymous` (default
-true). The question is at most 255 characters and `options` has 2 to 10 different trimmed strings of at most 100
-characters each. A poll carries no agent line. `commit_poll` creates it once and answers `message_id` and `sent_at`.
+true). The raw question is at most 255 UTF-16 code units and the raw `options` are 2 to 10 strings of at most 100 code
+units each; the trimmed text must be non-blank, and options that match after Unicode NFC, invisible-character removal,
+whitespace collapse and trim are duplicates. A poll carries no agent line. `commit_poll` creates it once and answers
+`message_id` and `sent_at`.
 `poll_read` takes `chat` and `message` and answers the question, each option with its `voters` when Telegram gives
 them, `total_voters` when given, and `closed`, `multiple`, `anonymous` and `quiz`. When Telegram hides the results,
 `voters` and `total_voters` are left out. The plugin never votes in a poll and has no vote method.
 
 Invites: `plan_invite` takes `chat` and `user`. Both are chat ids or `@usernames` from `chats_list`, never a title or
-name. The chat must be one existing group or supergroup, never a channel, and a group with `canInvite: false` is
+name. The chat must be one existing group or supergroup, never a channel, and a group the account cannot invite to is
 `PERMISSION_DENIED`. The user must be another person, never this account's own user, a bot, a group or a channel.
 `commit_invite` reads the group again and adds the one person once. The plugin never creates, joins or leaves a group.
 
@@ -253,7 +255,8 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   `PERMISSION_DENIED`. It cancels it once, asks at every access level, emits `changed` with `reason: "schedule_cancel"`
   and answers `cancelled: true`.
 - `tools.telegram.plan_poll` previews one poll. Pass `to` (a chat id or `@username`, never a title), `question` (at
-  most 255 characters), `options` (2 to 10 different strings of at most 100 characters each), and optional `multiple`
+  most 255 UTF-16 code units), `options` (2 to 10 strings of at most 100 code units each, all different after Unicode
+  NFC, invisible-character removal, whitespace collapse and trim), and optional `multiple`
   (default false) and `anonymous` (default true). It answers a `planId`, the account, chat, question, options,
   `multiple`, `anonymous`, reach, changes and cost, and writes nothing. A poll carries no agent line.
 - `tools.telegram.commit_poll` commits a `plan_poll` with `{ planId }` alone. It creates the poll once, asks at every
@@ -264,7 +267,7 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   when Telegram hides the results. It never votes, never closes the poll and marks nothing read.
 - `tools.telegram.plan_invite` previews adding one person to one existing group. Pass `chat` (a group id or `@username`,
   never a title, and never a channel) and `user` (a user id or `@username`, never a name, and never this account, a bot
-  or a group). A group with `canInvite: false` is `PERMISSION_DENIED`. It answers a `planId`, the account, group id and
+  or a group). A group the account cannot invite to is `PERMISSION_DENIED`. It answers a `planId`, the account, group id and
   title, user id and name, reach (the person then the group), changes and cost, and invites nobody.
 - `tools.telegram.commit_invite` commits a `plan_invite` with `{ planId }` alone. It reads the group again and refuses a
   gone chat, a chat no longer a group or supergroup, or a group that no longer allows invites. It adds the person once,

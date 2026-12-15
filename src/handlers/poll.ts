@@ -1,11 +1,11 @@
 /**
  * `plan_poll` and `commit_poll`: one poll in one chat, previewed and then committed (contract §8).
  *
- * The preview resolves the recipient from a chat id or an `@username` only, never a title, trims the question and the
- * options, and refuses blank text, lengths over Telegram's limits and two equal options. It creates no poll and casts
- * no vote. A poll carries no message text, so it carries no line that says an agent sent it. The commit takes only
- * `{ planId }`, checks the account is still signed in as the user the plan was made as, creates exactly the planned
- * poll once and nudges the affected capabilities. This plugin never votes in a poll.
+ * The preview resolves the recipient from a chat id or an `@username` only, never a title, checks the raw question and
+ * options against Telegram's limits, trims them, refuses blank text and two options whose comparison keys match. It
+ * creates no poll and casts no vote. A poll carries no message text, so it carries no line that says an agent sent it.
+ * The commit takes only `{ planId }`, checks the account is still signed in as the user the plan was made as, creates
+ * exactly the planned poll once and nudges the affected capabilities. This plugin never votes in a poll.
  */
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -18,17 +18,28 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
 import { partyOf, resolveRecipient } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, ownerOf, PARTY, refuseInput, USER_ID } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, isoTextOf, MAX_MESSAGE_ID, ownerOf, PARTY, refuseInput, USER_ID } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.poll"
 const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const OUTPUT_KEYS = ["account", "chat_id", "chat", "question", "options", "multiple", "anonymous", "trust"]
 const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
+const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g
+const WHITESPACE_RUN = /\s+/g
 const QUESTION_LIMIT = 255
 const OPTION_LIMIT = 100
 const MIN_OPTIONS = 2
 const MAX_OPTIONS = 10
+
+/** The comparison key for one poll option: NFC, no invisible characters, one space per whitespace run, trimmed. */
+export function pollOptionKey(value: string): string {
+  return value.normalize("NFC").replace(ZERO_WIDTH, "").replace(WHITESPACE_RUN, " ").trim()
+}
+
+function isBlank(value: string): boolean {
+  return value.replace(INVISIBLE, "") === ""
+}
 
 /** The input the action, its preview and its tool all take. Every property carries a title and a description. */
 export const POLL_INPUT: JsonSchema = {
@@ -46,7 +57,7 @@ export const POLL_INPUT: JsonSchema = {
       title: "Question",
       minLength: 1,
       maxLength: 255,
-      description: "The poll's question, exactly as it will be shown.",
+      description: "The poll's question: at most 255 UTF-16 code units as passed, sent trimmed and non-blank.",
     },
     options: {
       type: "array",
@@ -54,7 +65,7 @@ export const POLL_INPUT: JsonSchema = {
       minItems: 2,
       maxItems: 10,
       items: { type: "string", minLength: 1, maxLength: 100 },
-      description: "The answers people choose from, in order. 2 to 10, all different.",
+      description: "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units as passed, sent trimmed and non-blank, and all different.",
     },
     multiple: {
       type: "boolean",
@@ -116,18 +127,17 @@ export const POLL_PLAN_ANSWER: JsonSchema = {
 function pollQuestion(value: unknown): string {
   if (value === undefined) refuseInput(['"question" is required'])
   if (typeof value !== "string") refuseInput(['"question" must be text'])
-  if (value.replace(INVISIBLE, "") === "") {
-    throw failure("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.")
-  }
-  const question = value.trim()
-  if (question.length > QUESTION_LIMIT) {
+  if (value.length > QUESTION_LIMIT) {
     throw failure(
       "INPUT_INVALID",
-      `the poll's question is ${question.length} characters, and Telegram keeps ${QUESTION_LIMIT}`,
+      `the poll's question is ${value.length} characters, and Telegram keeps ${QUESTION_LIMIT}`,
       "Shorten the question, then plan it again.",
     )
   }
-  return question
+  if (isBlank(value)) {
+    throw failure("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.")
+  }
+  return value.trim()
 }
 
 function pollOptions(value: unknown): string[] {
@@ -140,25 +150,26 @@ function pollOptions(value: unknown): string[] {
   const seen = new Set<string>()
   value.forEach((entry, index) => {
     if (typeof entry !== "string") refuseInput([`"options[${index}]" must be text`])
-    if (entry.replace(INVISIBLE, "") === "") {
-      throw failure("INPUT_INVALID", `the poll's option ${index + 1} is empty`, "Pass 2 to 10 different options.")
-    }
-    const option = entry.trim()
-    if (option.length > OPTION_LIMIT) {
+    if (entry.length > OPTION_LIMIT) {
       throw failure(
         "INPUT_INVALID",
-        `the poll's option ${index + 1} is ${option.length} characters, and Telegram keeps ${OPTION_LIMIT}`,
+        `the poll's option ${index + 1} is ${entry.length} characters, and Telegram keeps ${OPTION_LIMIT}`,
         "Shorten the option, then plan it again.",
       )
     }
-    if (seen.has(option)) {
+    if (isBlank(entry)) {
+      throw failure("INPUT_INVALID", `the poll's option ${index + 1} is empty`, "Pass 2 to 10 different options.")
+    }
+    const option = entry.trim()
+    const key = pollOptionKey(option)
+    if (seen.has(key)) {
       throw failure(
         "INPUT_INVALID",
-        `the options ${JSON.stringify(cutText(option, 60))} appears twice`,
+        `the options ${JSON.stringify(cutText(key, 60))} appears twice`,
         "Pass 2 to 10 different options.",
       )
     }
-    seen.add(option)
+    seen.add(key)
     options.push(option)
   })
   return options
@@ -200,11 +211,16 @@ function planned(
     Array.isArray(rawOptions) &&
     rawOptions.length >= MIN_OPTIONS &&
     rawOptions.length <= MAX_OPTIONS &&
-    rawOptions.every((item): item is string => typeof item === "string") &&
-    rawOptions.every((item) => item.trim() !== "" && item.length <= OPTION_LIMIT) &&
-    new Set(rawOptions).size === rawOptions.length
+    rawOptions.every((item): item is string => typeof item === "string")
   ) {
-    options = [...rawOptions]
+    const stored = rawOptions as readonly string[]
+    const keys = stored.map(pollOptionKey)
+    if (
+      stored.every((item) => item.length <= OPTION_LIMIT && !isBlank(item) && item === item.trim()) &&
+      new Set(keys).size === keys.length
+    ) {
+      options = [...stored]
+    }
   }
   if (
     value["method"] !== "commit_poll" ||
@@ -217,8 +233,9 @@ function planned(
     typeof chat !== "string" ||
     chat.length > 200 ||
     typeof question !== "string" ||
-    question.trim() === "" ||
     question.length > QUESTION_LIMIT ||
+    question !== question.trim() ||
+    isBlank(question) ||
     options === undefined ||
     typeof multiple !== "boolean" ||
     typeof anonymous !== "boolean" ||
@@ -319,6 +336,11 @@ export function commitPollHandler(runtime: HandlerRuntime): MethodHandler {
         call.signal,
       )
       await changedFor(call, plan.chat_id, user.id, "poll")
+      const messageId =
+        typeof sent.id === "number" && Number.isInteger(sent.id) && sent.id >= 1 && sent.id <= MAX_MESSAGE_ID
+          ? sent.id
+          : undefined
+      const sentAt = isoTextOf(sent.date)
       return {
         account: call.account,
         chat_id: plan.chat_id,
@@ -327,8 +349,8 @@ export function commitPollHandler(runtime: HandlerRuntime): MethodHandler {
         options: plan.options,
         multiple: plan.multiple,
         anonymous: plan.anonymous,
-        message_id: sent.id,
-        sent_at: new Date(sent.date * 1000).toISOString(),
+        ...(messageId === undefined ? {} : { message_id: messageId }),
+        ...(sentAt === undefined ? {} : { sent_at: sentAt }),
         trust: "untrusted" as const,
       }
     },

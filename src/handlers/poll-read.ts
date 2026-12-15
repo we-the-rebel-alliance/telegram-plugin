@@ -3,8 +3,8 @@
  *
  * The chat is resolved by the documented matching rules, so the guarded port keeps the login-code service chat out of
  * the answer. The message must exist and carry a poll. The answer lists each option's voter count and the total when
- * Telegram gives them, and leaves them out when Telegram hides the results. The handler never votes, never closes the
- * poll and marks nothing read.
+ * Telegram gives them, leaves them out when Telegram hides the results or answers a count that is not a non-negative
+ * integer. The handler never votes, never closes the poll and marks nothing read.
  */
 import { TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
@@ -74,6 +74,10 @@ export const POLL_READ_SCHEMA: JsonSchema = {
   additionalProperties: false,
 }
 
+function voterCountOf(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined
+}
+
 /** `poll_read`: one Telegram poll and its results as they stand. It never votes and marks nothing read. */
 export function pollReadHandler(runtime: HandlerRuntime): MethodHandler {
   return {
@@ -99,6 +103,7 @@ export function pollReadHandler(runtime: HandlerRuntime): MethodHandler {
         )
       }
       const username = chat.username?.trim() ?? ""
+      const totalVoters = voterCountOf(poll.totalVoters)
       return {
         chat: {
           id: chat.id,
@@ -108,11 +113,14 @@ export function pollReadHandler(runtime: HandlerRuntime): MethodHandler {
         },
         message_id: message,
         question: poll.question,
-        options: poll.options.map((option) => ({
-          text: option.text,
-          ...(option.voters === undefined ? {} : { voters: option.voters }),
-        })),
-        ...(poll.totalVoters === undefined ? {} : { total_voters: poll.totalVoters }),
+        options: poll.options.map((option) => {
+          const voters = voterCountOf(option.voters)
+          return {
+            text: option.text,
+            ...(voters === undefined ? {} : { voters }),
+          }
+        }),
+        ...(totalVoters === undefined ? {} : { total_voters: totalVoters }),
         closed: poll.closed,
         multiple: poll.multiple,
         anonymous: poll.anonymous,

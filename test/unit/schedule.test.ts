@@ -10,6 +10,7 @@ import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
 import { SCHEDULE_INPUT, SCHEDULE_OUTPUT, SCHEDULE_PLAN_ANSWER } from "../../src/handlers/schedule.ts"
 import { manifest } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID, withLoginCodeGuard } from "../../src/provider/guard.ts"
+import type { TelegramPort } from "../../src/provider/port.ts"
 import { badScheduleTime, mustWait, noChat, scheduleFull } from "../../src/provider/telegram.ts"
 import { fakeTelegram, PERSONAL, PERSONAL_USER, queueOf, schedules, sends, WORK, type FakeAccountData, type TelegramCall } from "../support/fake.ts"
 import { recordingBus, run, runtimeFor } from "../support/handlers.ts"
@@ -503,6 +504,49 @@ test("commit_schedule checks the 30 second edge against a clock that is not on a
   const receipt = await commitSchedule(stillOk, planned, "personal")
   assert.equal(receipt["scheduled_id"], 1)
   assert.equal(schedules(fake).length, 1)
+})
+
+test("commit_schedule answers when the port returns a bad sendAt or id, calls schedule once and still emits changed", async () => {
+  const wantEvents = [
+    { event: "changed", data: { capability: "telegram.chats", account: "personal", reason: "schedule" } },
+    { event: "changed", data: { capability: "telegram.direct", account: "personal", reason: "schedule" } },
+  ]
+  for (const sendAt of [Number.NaN, 1e20, "1800000000", -1] as readonly unknown[]) {
+    const base = fakeTelegram()
+    const port: TelegramPort = {
+      ...base,
+      async schedule(alias, input, signal) {
+        const sent = await base.schedule(alias, input, signal)
+        return { id: sent.id, sendAt: sendAt as number }
+      },
+    }
+    const runtime = runtimeFor(undefined, { provider: port, now: () => NOW })
+    const planned = await previewSchedule(runtime, { to: KAI, text: TEXT, at: AT })
+    const { bus, emitted } = recordingBus()
+    const receipt = await commitSchedule(runtime, planned, "personal", bus)
+    assert.equal(receipt["send_at"], SEND_AT, String(sendAt))
+    assert.equal(receipt["scheduled_id"], 1, String(sendAt))
+    assert.equal(schedules(base).length, 1, String(sendAt))
+    assert.deepEqual(emitted, wantEvents, String(sendAt))
+  }
+  for (const id of [0, -1, 1.5, 2147483648, "1"] as readonly unknown[]) {
+    const base = fakeTelegram()
+    const port: TelegramPort = {
+      ...base,
+      async schedule(alias, input, signal) {
+        const sent = await base.schedule(alias, input, signal)
+        return { id: id as number, sendAt: sent.sendAt }
+      },
+    }
+    const runtime = runtimeFor(undefined, { provider: port, now: () => NOW })
+    const planned = await previewSchedule(runtime, { to: KAI, text: TEXT, at: AT })
+    const { bus, emitted } = recordingBus()
+    const receipt = await commitSchedule(runtime, planned, "personal", bus)
+    assert.equal("scheduled_id" in receipt, false, String(id))
+    assert.equal(receipt["send_at"], SEND_AT, String(id))
+    assert.equal(schedules(base).length, 1, String(id))
+    assert.deepEqual(emitted, wantEvents, String(id))
+  }
 })
 
 test("commit_schedule emits changed with reason schedule for a group and both capabilities for a private chat, and nothing when the write fails", async () => {

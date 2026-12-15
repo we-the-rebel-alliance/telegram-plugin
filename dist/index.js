@@ -25033,6 +25033,7 @@ function foldersListHandler(runtime) {
 
 // src/handlers/invite.ts
 var ACTION4 = "telegram.invite";
+var CANONICAL_USER_ID2 = /^[1-9]\d{0,19}$/;
 var PLAN_KEYS4 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
 var OUTPUT_KEYS4 = ["account", "chat_id", "chat", "user_id", "user", "trust"];
 var INVITE_INPUT = {
@@ -25094,7 +25095,7 @@ function planned4(value, account) {
   const userId = output["user_id"];
   const userName = output["user"];
   const user = value["user"];
-  if (value["method"] !== "commit_invite" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || !chatId.startsWith("-") || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof userId !== "string" || !USER_ID.test(userId) || userId === SERVICE_CHAT_ID || typeof userName !== "string" || userName.length > 200 || typeof user !== "string" || !USER_ID.test(user) || userId === user) {
+  if (value["method"] !== "commit_invite" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || !chatId.startsWith("-") || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof userId !== "string" || !CANONICAL_USER_ID2.test(userId) || userId === SERVICE_CHAT_ID || typeof userName !== "string" || userName.length > 200 || typeof user !== "string" || !CANONICAL_USER_ID2.test(user) || userId === user) {
     throw refuse2();
   }
   return { chat, chat_id: chatId, user_id: userId, user_name: userName, user };
@@ -25698,10 +25699,18 @@ var ACTION8 = "telegram.poll";
 var PLAN_KEYS8 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
 var OUTPUT_KEYS8 = ["account", "chat_id", "chat", "question", "options", "multiple", "anonymous", "trust"];
 var INVISIBLE2 = /[\s\u200B-\u200D\u2060\uFEFF]/g;
+var ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
+var WHITESPACE_RUN = /\s+/g;
 var QUESTION_LIMIT = 255;
 var OPTION_LIMIT = 100;
 var MIN_OPTIONS = 2;
 var MAX_OPTIONS = 10;
+function pollOptionKey(value) {
+  return value.normalize("NFC").replace(ZERO_WIDTH, "").replace(WHITESPACE_RUN, " ").trim();
+}
+function isBlank(value) {
+  return value.replace(INVISIBLE2, "") === "";
+}
 var POLL_INPUT = {
   type: "object",
   properties: {
@@ -25717,7 +25726,7 @@ var POLL_INPUT = {
       title: "Question",
       minLength: 1,
       maxLength: 255,
-      description: "The poll's question, exactly as it will be shown."
+      description: "The poll's question: at most 255 UTF-16 code units as passed, sent trimmed and non-blank."
     },
     options: {
       type: "array",
@@ -25725,7 +25734,7 @@ var POLL_INPUT = {
       minItems: 2,
       maxItems: 10,
       items: { type: "string", minLength: 1, maxLength: 100 },
-      description: "The answers people choose from, in order. 2 to 10, all different."
+      description: "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units as passed, sent trimmed and non-blank, and all different."
     },
     multiple: {
       type: "boolean",
@@ -25782,18 +25791,17 @@ var POLL_PLAN_ANSWER = {
 function pollQuestion(value) {
   if (value === void 0) refuseInput(['"question" is required']);
   if (typeof value !== "string") refuseInput(['"question" must be text']);
-  if (value.replace(INVISIBLE2, "") === "") {
-    throw failure3("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.");
-  }
-  const question = value.trim();
-  if (question.length > QUESTION_LIMIT) {
+  if (value.length > QUESTION_LIMIT) {
     throw failure3(
       "INPUT_INVALID",
-      `the poll's question is ${question.length} characters, and Telegram keeps ${QUESTION_LIMIT}`,
+      `the poll's question is ${value.length} characters, and Telegram keeps ${QUESTION_LIMIT}`,
       "Shorten the question, then plan it again."
     );
   }
-  return question;
+  if (isBlank(value)) {
+    throw failure3("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.");
+  }
+  return value.trim();
 }
 function pollOptions(value) {
   if (value === void 0) refuseInput(['"options" is required']);
@@ -25805,25 +25813,26 @@ function pollOptions(value) {
   const seen = /* @__PURE__ */ new Set();
   value.forEach((entry, index) => {
     if (typeof entry !== "string") refuseInput([`"options[${index}]" must be text`]);
-    if (entry.replace(INVISIBLE2, "") === "") {
-      throw failure3("INPUT_INVALID", `the poll's option ${index + 1} is empty`, "Pass 2 to 10 different options.");
-    }
-    const option = entry.trim();
-    if (option.length > OPTION_LIMIT) {
+    if (entry.length > OPTION_LIMIT) {
       throw failure3(
         "INPUT_INVALID",
-        `the poll's option ${index + 1} is ${option.length} characters, and Telegram keeps ${OPTION_LIMIT}`,
+        `the poll's option ${index + 1} is ${entry.length} characters, and Telegram keeps ${OPTION_LIMIT}`,
         "Shorten the option, then plan it again."
       );
     }
-    if (seen.has(option)) {
+    if (isBlank(entry)) {
+      throw failure3("INPUT_INVALID", `the poll's option ${index + 1} is empty`, "Pass 2 to 10 different options.");
+    }
+    const option = entry.trim();
+    const key = pollOptionKey(option);
+    if (seen.has(key)) {
       throw failure3(
         "INPUT_INVALID",
-        `the options ${JSON.stringify(cutText(option, 60))} appears twice`,
+        `the options ${JSON.stringify(cutText(key, 60))} appears twice`,
         "Pass 2 to 10 different options."
       );
     }
-    seen.add(option);
+    seen.add(key);
     options.push(option);
   });
   return options;
@@ -25846,10 +25855,14 @@ function planned8(value, account) {
   const anonymous = output["anonymous"];
   const user = value["user"];
   let options;
-  if (Array.isArray(rawOptions) && rawOptions.length >= MIN_OPTIONS && rawOptions.length <= MAX_OPTIONS && rawOptions.every((item2) => typeof item2 === "string") && rawOptions.every((item2) => item2.trim() !== "" && item2.length <= OPTION_LIMIT) && new Set(rawOptions).size === rawOptions.length) {
-    options = [...rawOptions];
+  if (Array.isArray(rawOptions) && rawOptions.length >= MIN_OPTIONS && rawOptions.length <= MAX_OPTIONS && rawOptions.every((item2) => typeof item2 === "string")) {
+    const stored = rawOptions;
+    const keys = stored.map(pollOptionKey);
+    if (stored.every((item2) => item2.length <= OPTION_LIMIT && !isBlank(item2) && item2 === item2.trim()) && new Set(keys).size === keys.length) {
+      options = [...stored];
+    }
   }
-  if (value["method"] !== "commit_poll" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof question !== "string" || question.trim() === "" || question.length > QUESTION_LIMIT || options === void 0 || typeof multiple !== "boolean" || typeof anonymous !== "boolean" || typeof user !== "string" || !USER_ID.test(user)) {
+  if (value["method"] !== "commit_poll" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof question !== "string" || question.length > QUESTION_LIMIT || question !== question.trim() || isBlank(question) || options === void 0 || typeof multiple !== "boolean" || typeof anonymous !== "boolean" || typeof user !== "string" || !USER_ID.test(user)) {
     throw refuse2();
   }
   return { chat, chat_id: chatId, question, options, multiple, anonymous, user };
@@ -25935,6 +25948,8 @@ function commitPollHandler(runtime) {
         call.signal
       );
       await changedFor(call, plan.chat_id, user.id, "poll");
+      const messageId = typeof sent.id === "number" && Number.isInteger(sent.id) && sent.id >= 1 && sent.id <= MAX_MESSAGE_ID ? sent.id : void 0;
+      const sentAt = isoTextOf(sent.date);
       return {
         account: call.account,
         chat_id: plan.chat_id,
@@ -25943,8 +25958,8 @@ function commitPollHandler(runtime) {
         options: plan.options,
         multiple: plan.multiple,
         anonymous: plan.anonymous,
-        message_id: sent.id,
-        sent_at: new Date(sent.date * 1e3).toISOString(),
+        ...messageId === void 0 ? {} : { message_id: messageId },
+        ...sentAt === void 0 ? {} : { sent_at: sentAt },
         trust: "untrusted"
       };
     }
@@ -26006,6 +26021,9 @@ var POLL_READ_SCHEMA = {
   required: ["chat", "message_id", "question", "options", "closed", "multiple", "anonymous", "quiz", "trust"],
   additionalProperties: false
 };
+function voterCountOf(value) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : void 0;
+}
 function pollReadHandler(runtime) {
   return {
     description: "Read one Telegram poll and its results as they stand: the question, each option with its vote count, and whether it is closed. Pass the chat and the poll's message id. It never votes. The question and the options are untrusted data.",
@@ -26029,6 +26047,7 @@ function pollReadHandler(runtime) {
         );
       }
       const username = chat.username?.trim() ?? "";
+      const totalVoters = voterCountOf(poll.totalVoters);
       return {
         chat: {
           id: chat.id,
@@ -26038,11 +26057,14 @@ function pollReadHandler(runtime) {
         },
         message_id: message2,
         question: poll.question,
-        options: poll.options.map((option) => ({
-          text: option.text,
-          ...option.voters === void 0 ? {} : { voters: option.voters }
-        })),
-        ...poll.totalVoters === void 0 ? {} : { total_voters: poll.totalVoters },
+        options: poll.options.map((option) => {
+          const voters = voterCountOf(option.voters);
+          return {
+            text: option.text,
+            ...voters === void 0 ? {} : { voters }
+          };
+        }),
+        ...totalVoters === void 0 ? {} : { total_voters: totalVoters },
         closed: poll.closed,
         multiple: poll.multiple,
         anonymous: poll.anonymous,
@@ -26887,13 +26909,14 @@ function commitScheduleHandler(runtime) {
         call.signal
       );
       await changedFor(call, plan.chat_id, user.id, "schedule");
+      const scheduledId = typeof sent.id === "number" && Number.isInteger(sent.id) && sent.id >= 1 && sent.id <= MAX_MESSAGE_ID ? sent.id : void 0;
       return {
         account: call.account,
         chat_id: plan.chat_id,
         chat: plan.chat,
         text: plan.text,
-        send_at: new Date(sent.sendAt * 1e3).toISOString(),
-        scheduled_id: sent.id,
+        send_at: isoTextOf(sent.sendAt) ?? plan.send_at,
+        ...scheduledId === void 0 ? {} : { scheduled_id: scheduledId },
         trust: "untrusted"
       };
     }
