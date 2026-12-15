@@ -48,7 +48,7 @@ import type {
   TelegramSender,
   TelegramUser,
 } from "../../src/provider/port.ts"
-import { needsSignIn, noChat } from "../../src/provider/telegram.ts"
+import { badOffset, needsSignIn, noChat } from "../../src/provider/telegram.ts"
 
 /** The synthetic user behind the `personal` account. */
 export const PERSONAL_USER: TelegramUser = { id: "1000001", name: "Ana Example", username: "anaexample" }
@@ -72,6 +72,8 @@ const SAM_TWO: TelegramSender = { id: "2000103", name: "Sam Example", username: 
 const REMINDER_BOT: TelegramSender = { id: "3000202", name: "Reminder Bot", username: "reminder_example_bot" }
 const SERVICE: TelegramSender = { id: "777000", name: "Service Notices", username: "service_notices" }
 const PRIYA: TelegramSender = { id: "2100101", name: "Priya Example", username: "priyaexample" }
+/** A group sender with no private chat with the personal account. */
+const MORGAN: TelegramSender = { id: "2000105", name: "Morgan Example" }
 
 interface MessageExtra {
   readonly out?: boolean
@@ -157,7 +159,7 @@ export const PERSONAL: FakeAccountData = {
     chat(SAM_ONE_CHAT, "user", "Sam Example", 0, 0, 1795006800, { username: "sam_one" }),
     chat(SAM_TWO_CHAT, "user", "Sam Example", 0, 0, 1795010400, { username: "sam_two" }),
     chat(LEE_CHAT, "user", "Lee Example", 0, 0, 1795014000, { username: "lee_example" }),
-    chat(DESIGN_SUPERGROUP, "supergroup", "Project Alpha Design", 1, 1, 1795165200, { username: "alpha_design", members: 12 }),
+    chat(DESIGN_SUPERGROUP, "supergroup", "Project Alpha Design", 1, 1, 1795166100, { username: "alpha_design", members: 12 }),
     chat(FORUM_SUPERGROUP, "supergroup", "Design Forum", 0, 0, 1795078800, { username: "design_forum", members: 20, forum: true }),
     chat(DISCUSSION_GROUP, "supergroup", "Release Notes Discussion", 1, 0, 1795093200, { username: "release_notes_chat", members: 15 }),
     chat(CHANNEL, "channel", "Release Notes", 0, 0, 1795089600, { username: "release_notes", members: 120 }),
@@ -185,6 +187,7 @@ export const PERSONAL: FakeAccountData = {
       message(DESIGN_SUPERGROUP, 2, 1795083000, LEE, "I added the layout notes.", { replyToId: 1, threadId: 1 }),
       message(DESIGN_SUPERGROUP, 3, 1795083600, ANA, "Looks good to me.", { out: true, replyToId: 1, threadId: 1 }),
       message(DESIGN_SUPERGROUP, 4, 1795165200, KAI, "Ana, can you confirm the design code?", { mentioned: true }),
+      message(DESIGN_SUPERGROUP, 5, 1795166100, MORGAN, "The rollout checklist is ready."),
     ],
     [FORUM_SUPERGROUP]: [
       message(FORUM_SUPERGROUP, 10, 1795075200, KAI, "Topic created: Colour palette."),
@@ -267,7 +270,7 @@ function pageToken(offset: number): string {
 function offsetOf(token: string | undefined): number {
   if (token === undefined) return 0
   const match = /^v1:(\d+)$/.exec(token)
-  if (match === null) throw new Error("the fake received a page token it did not issue")
+  if (match === null) throw badOffset()
   return Number(match[1])
 }
 

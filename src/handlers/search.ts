@@ -49,10 +49,12 @@ export function searchHandler(runtime: HandlerRuntime): MethodHandler {
     async run(input, call) {
       const data = inputObject(input, "search")
       checkKeys(data, ["query", "chat", "from", "since", "until", "limit", "cursor"], "search")
-      if (data["query"] === undefined) refuseInput(['"query" is required'])
-      if (typeof data["query"] !== "string") refuseInput(['"query" must be text'])
-      const query = data["query"].trim()
-      if (query.length < 1 || query.length > 256) refuseInput(['"query" must be 1 to 256 characters after trim'])
+      const rawQuery = data.query
+      if (rawQuery === undefined) refuseInput(['"query" is required'])
+      if (typeof rawQuery !== "string") refuseInput(['"query" must be text'])
+      if (rawQuery.length > 256) refuseInput(['"query" must be 1 to 256 characters after trim'])
+      const query = rawQuery.trim()
+      if (query.length < 1) refuseInput(['"query" must be 1 to 256 characters after trim'])
       const chatReference = optionalText(data, "chat")
       if (chatReference !== undefined && (chatReference.length < 1 || chatReference.length > 200)) {
         refuseInput(['"chat" must be 1 to 200 characters'])

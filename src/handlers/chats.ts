@@ -22,15 +22,16 @@
  *      `Pass one of these chat ids instead of the title.`
  *
  * The handlers always use the guarded port, so the login-code service chat can never match. A sender reference is
- * `me`, a numeric user id or an `@username`; a title is refused.
+ * `me`, a positive numeric user id passed to the port unchanged, or an `@username` resolved with `port.chat`; a title
+ * and a negative id are refused.
  */
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { TelegramChat, TelegramPort } from "../provider/port.ts"
 import { noChat } from "../provider/telegram.ts"
+import { cutText } from "./inputs.ts"
 
 const NUMERIC_ID = /^-?\d+$/
 const USERNAME = /^[A-Za-z0-9_]{1,32}$/
-const NUMERIC_USER_ID = /^\d+$/
 
 function normalized(value: string): string {
   return value.normalize("NFC").toLowerCase()
@@ -47,7 +48,7 @@ function refuseEmptyReference(): never {
 function refuseBadUsername(reference: string): never {
   throw new SourceError({
     code: "INPUT_INVALID",
-    what: `"${reference}" is not a username`,
+    what: `${JSON.stringify(cutText(reference, 60))} is not a username`,
     next: "Pass 1 to 32 letters, digits or underscores after @, or a chat id from chats_list.",
   })
 }
@@ -55,7 +56,7 @@ function refuseBadUsername(reference: string): never {
 function refuseNoUsername(username: string): never {
   throw new SourceError({
     code: "INPUT_INVALID",
-    what: `no chat has the username @${username}`,
+    what: `no chat has the username @${cutText(username, 60)}`,
     next: "Run chats_list and pass a chat id or @username from it.",
   })
 }
@@ -63,11 +64,11 @@ function refuseNoUsername(username: string): never {
 function refuseAmbiguous(reference: string, matches: readonly TelegramChat[]): never {
   const candidates = matches
     .slice(0, 8)
-    .map((chat) => `${JSON.stringify(chat.title.slice(0, 60))} (${chat.id})`)
+    .map((chat) => `${JSON.stringify(cutText(chat.title, 60))} (${cutText(chat.id, 60)})`)
     .join(", ")
   throw new SourceError({
     code: "INPUT_INVALID",
-    what: `${JSON.stringify(reference)} matches ${matches.length} chats: ${candidates}`,
+    what: `${JSON.stringify(cutText(reference, 60))} matches ${matches.length} chats: ${candidates}`,
     next: "Pass one of these chat ids instead of the title.",
   })
 }
@@ -96,10 +97,15 @@ export async function resolveChat(port: TelegramPort, alias: string, reference: 
     return chat
   }
   const chats: TelegramChat[] = []
+  const seen = new Set<string>()
   let offset: string | undefined
   for (let page = 0; page < 5; page += 1) {
     const answer = await port.chats(alias, { limit: 100, ...(offset === undefined ? {} : { offset }) }, signal)
-    chats.push(...answer.chats)
+    for (const chat of answer.chats) {
+      if (seen.has(chat.id)) continue
+      seen.add(chat.id)
+      chats.push(chat)
+    }
     if (answer.next === undefined) break
     offset = answer.next
   }
@@ -112,7 +118,7 @@ export async function resolveChat(port: TelegramPort, alias: string, reference: 
   if (partial.length > 1) refuseAmbiguous(ref, partial)
   throw new SourceError({
     code: "INPUT_INVALID",
-    what: `no chat matches ${JSON.stringify(ref)} among the newest ${chats.length} chats`,
+    what: `no chat matches ${JSON.stringify(cutText(ref, 60))} among the newest ${chats.length} chats`,
     next: "Run chats_list and pass a chat id or @username from it.",
   })
 }
@@ -132,22 +138,18 @@ export async function resolveSender(port: TelegramPort, alias: string, reference
   if (ref.toLowerCase() === "me") return (await port.user(alias, signal)).id
   if (ref.startsWith("@")) {
     const username = ref.slice(1)
-    if (!USERNAME.test(username)) refuseSender(`"${ref}" is not a username`)
+    if (!USERNAME.test(username)) refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a username`)
     const lower = username.toLowerCase()
     const chat = await port.chat(alias, { username: lower }, signal)
-    if (chat === undefined) refuseSender(`no chat has the username @${lower}`)
+    if (chat === undefined) refuseSender(`no chat has the username @${cutText(lower, 60)}`)
     if (chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel") {
-      refuseSender(`@${lower} is not a person or a bot`)
+      refuseSender(`@${cutText(lower, 60)} is not a person or a bot`)
     }
     return chat.id
   }
-  if (NUMERIC_USER_ID.test(ref)) {
-    const chat = await port.chat(alias, { id: ref }, signal)
-    if (chat === undefined) refuseSender(`no chat has the id ${ref}`)
-    if (chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel") {
-      refuseSender(`${ref} is not a user id`)
-    }
-    return chat.id
+  if (/^-?\d+$/.test(ref)) {
+    if (ref.startsWith("-")) refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a user id`)
+    return ref
   }
-  refuseSender(`${JSON.stringify(ref)} is not a sender`)
+  refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a sender`)
 }

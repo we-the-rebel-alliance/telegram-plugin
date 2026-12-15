@@ -7,6 +7,7 @@
  */
 import { accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import { cutText } from "../cut.ts"
 import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramPort, TelegramUser } from "./port.ts"
 
 /** The refusal for an alias that has no session, on the integration the person signs in to. */
@@ -23,8 +24,17 @@ export function needsSignIn(alias: string): SourceError {
 export function noChat(chat: string): SourceError {
   return new SourceError({
     code: "INPUT_INVALID",
-    what: `no chat has the id ${chat}`,
+    what: `no chat has the id ${cutText(chat, 60)}`,
     next: "Run chats_list and pass a chat id from it.",
+  })
+}
+
+/** The refusal for a page offset the port did not issue, in the contract's one form. */
+export function badOffset(): SourceError {
+  return new SourceError({
+    code: "CURSOR_INVALID",
+    what: "the cursor does not name a page of this read",
+    next: "Read again without a cursor.",
   })
 }
 

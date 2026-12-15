@@ -45,6 +45,7 @@ says so.
   `register(..., { telemetry: { version } })`.
 - `src/accounts.ts`, `src/grants.ts`, `src/manifest.ts`, `src/skills.ts`: integration accounts, grant verifier, manifest
   and skills.
+- `src/cut.ts`: the text cut helper that bounds caller values echoed in refusals.
 - `src/provider/`: `port.ts` (the plain-data Telegram port), `telegram.ts` (`createTelegram`, which refuses every alias
   with `NEEDS_SIGN_IN` until sign-in arrives, and `noChat`) and `guard.ts` (the login-code guard,
   `withLoginCodeGuard` and `SERVICE_CHAT_ID`).

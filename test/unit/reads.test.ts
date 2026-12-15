@@ -4,10 +4,12 @@ import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
 import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
+import { resolveChat } from "../../src/handlers/chats.ts"
 import { CHATS_LIST_SCHEMA } from "../../src/handlers/chats-list.ts"
 import { FOLDERS_LIST_SCHEMA } from "../../src/handlers/folders-list.ts"
+import { cursorBinding, cursorFor, inputDigest } from "../../src/handlers/inputs.ts"
 import { SEARCH_SCHEMA } from "../../src/handlers/search.ts"
-import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
+import { SERVICE_CHAT_ID, withLoginCodeGuard } from "../../src/provider/guard.ts"
 import type { TelegramPort } from "../../src/provider/port.ts"
 import { fakeTelegram, PERSONAL, SERVICE_TEXT, SHARED_WORD, WORK } from "../support/fake.ts"
 import { run, runtimeFor, type Method } from "../support/handlers.ts"
@@ -303,6 +305,60 @@ test("a cursor from personal is CURSOR_INVALID for work", async () => {
   }
 })
 
+test("a cursor whose inner page token the port did not issue is CURSOR_INVALID", async () => {
+  const runtime = runtimeForFake()
+  const chatsBinding = cursorBinding("telegram", "chats_list", "personal")
+  const chatsCursor = cursorFor(chatsBinding, { next: "not-a-page", digest: inputDigest({}) })
+  const chatsError = await refusalOf(() => run(runtime, "chats_list", { cursor: chatsCursor }, "personal"))
+  assert.equal(chatsError.code, "CURSOR_INVALID")
+  assert.equal(chatsError.what, "the cursor does not name a page of this read")
+  assert.equal(chatsError.next, "Read again without a cursor.")
+
+  const query = "prototype"
+  const searchBinding = cursorBinding("telegram", "search", "personal")
+  const searchCursor = cursorFor(searchBinding, { next: "not-a-page", digest: inputDigest({ query }) })
+  const searchError = await refusalOf(() => run(runtime, "search", { query, cursor: searchCursor }, "personal"))
+  assert.equal(searchError.code, "CURSOR_INVALID")
+  assert.equal(searchError.what, "the cursor does not name a page of this read")
+  assert.equal(searchError.next, "Read again without a cursor.")
+})
+
+test("chat_read refuses a cursor whose last id is not a positive integer", async () => {
+  const runtime = runtimeForFake()
+  const binding = cursorBinding("telegram", "chat_read", "personal")
+  const digest = inputDigest({ chat: KAI.id })
+  for (const lastId of [0, -1, 1.5, "1", null]) {
+    const cursor = cursorFor(binding, { lastId, digest })
+    const error = await refusalOf(() => run(runtime, "chat_read", { chat: KAI.id, cursor }, "personal"))
+    assert.equal(error.code, "CURSOR_INVALID", String(lastId))
+    assert.equal(error.next, "Read again without a cursor.", String(lastId))
+  }
+})
+
+test("chats_list skips an empty guarded page and answers one chat per page at limit 1", async () => {
+  for (const alias of ["personal", "work"] as const) {
+    const runtime = runtimeForFake()
+    const seen: string[] = []
+    let cursor: string | undefined
+    for (let page = 0; page < 30; page += 1) {
+      const answer = answerOf(await run(runtime, "chats_list", { limit: 1, ...(cursor === undefined ? {} : { cursor }) }, alias)) as PagedAnswer
+      validates(CHATS_LIST_SCHEMA, answer)
+      const options = answer.options ?? []
+      assert.equal(options.length, 1, `${alias} page ${page}`)
+      seen.push(String(options[0]?.["id"]))
+      cursor = answer.next
+      if (cursor === undefined) break
+    }
+    const data = alias === "personal" ? PERSONAL : WORK
+    const expected = data.chats
+      .filter((chat) => chat.id !== SERVICE_CHAT_ID)
+      .sort((left, right) => (right.lastMessageAt ?? -1) - (left.lastMessageAt ?? -1) || left.id.localeCompare(right.id))
+      .map((chat) => chat.id)
+    assert.deepEqual(seen, expected, alias)
+    assert.equal(new Set(seen).size, seen.length, alias)
+  }
+})
+
 test("a cursor reused with another chat, query or method is CURSOR_INVALID", async () => {
   const runtime = runtimeForFake()
   const chatCursor = answerOf(await run(runtime, "chat_read", { chat: KAI.id, limit: 1 }, "personal"))["next"]
@@ -354,6 +410,37 @@ test("since after until and a malformed date are INPUT_INVALID", async () => {
   assert.equal(impossible.code, "INPUT_INVALID")
 })
 
+test("impossible dates are INPUT_INVALID and a leap day is accepted", async () => {
+  const runtime = runtimeForFake()
+  for (const value of ["2026-02-30", "2026-11-31", "2026-11-20T24:00:00Z"]) {
+    const error = await refusalOf(() => run(runtime, "chat_read", { chat: KAI.id, since: value }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", value)
+  }
+  const leap = answerOf(await run(runtime, "chat_read", { chat: KAI.id, since: "2028-02-29", until: "2028-02-29" }, "personal"))
+  assert.deepEqual(leap["messages"], [])
+  validates(CHAT_READ_SCHEMA, leap)
+})
+
+test("since and until are compared before rounding to seconds", async () => {
+  const runtime = runtimeForFake()
+  const accepted = answerOf(
+    await run(runtime, "chat_read", { chat: KAI.id, limit: 100, since: "2026-11-20T08:00:00.100Z", until: "2026-11-20T08:00:00.900Z" }, "personal"),
+  ) as PagedAnswer
+  assert.deepEqual(accepted.messages, [])
+  validates(CHAT_READ_SCHEMA, accepted)
+  const reversed = await refusalOf(() =>
+    run(runtime, "chat_read", { chat: KAI.id, since: "2026-11-20T08:00:00.900Z", until: "2026-11-20T08:00:00.100Z" }, "personal"),
+  )
+  assert.equal(reversed.code, "INPUT_INVALID")
+  const included = answerOf(
+    await run(runtime, "chat_read", { chat: KAI.id, limit: 100, since: "2026-11-20T08:00:00.000Z", until: "2026-11-20T08:00:00.999Z" }, "personal"),
+  ) as PagedAnswer
+  assert.deepEqual(
+    (included.messages ?? []).map((message) => message["id"]),
+    [10],
+  )
+})
+
 test("from filters a group chat by me, @username or numeric id and refuses a title", async () => {
   const runtime = runtimeForFake()
   const mine = answerOf(await run(runtime, "chat_read", { chat: DESIGN.id, limit: 100, from: "ME" }, "personal"))
@@ -377,6 +464,29 @@ test("from filters a group chat by me, @username or numeric id and refuses a tit
   }
 })
 
+test("from takes a numeric group sender with no private chat unchanged and refuses a negative id", async () => {
+  const runtime = runtimeForFake()
+  const MORGAN_ID = "2000105"
+  const chat = answerOf(await run(runtime, "chat_read", { chat: DESIGN.id, limit: 100, from: MORGAN_ID }, "personal"))
+  assert.deepEqual(
+    (chat["messages"] as ReadonlyArray<Record<string, unknown>>).map((message) => message["id"]),
+    [5],
+  )
+  const search = answerOf(
+    await run(runtime, "search", { chat: DESIGN.id, query: "rollout", from: MORGAN_ID, limit: 100 }, "personal"),
+  ) as PagedAnswer
+  assert.deepEqual(
+    (search.messages ?? []).map((message) => message["id"]),
+    [5],
+  )
+  const negative = await refusalOf(() => run(runtime, "chat_read", { chat: DESIGN.id, from: "-2000105" }, "personal"))
+  assert.equal(negative.code, "INPUT_INVALID")
+  for (const username of ["@alpha_design", "@release_notes"]) {
+    const error = await refusalOf(() => run(runtime, "chat_read", { chat: DESIGN.id, from: username }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", username)
+  }
+})
+
 test("search filters a group by sender inside a chat", async () => {
   const answer = answerOf(
     await run(runtimeForFake(), "search", { chat: DESIGN.id, query: SHARED_WORD, from: "@kaiexample", limit: 100 }, "personal"),
@@ -394,6 +504,37 @@ test("search refuses from without chat before calling the port", async () => {
   assert.equal(error.what, "search across every chat cannot filter by sender")
   assert.equal(error.next, "Pass chat with from.")
   assert.deepEqual(fake.calls, [])
+})
+
+test("search refuses a raw query longer than 256 characters and a blank query", async () => {
+  const runtime = runtimeForFake()
+  for (const query of ["a".repeat(257), ` ${"a".repeat(256)}`]) {
+    const error = await refusalOf(() => run(runtime, "search", { query }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID")
+  }
+  const blank = await refusalOf(() => run(runtime, "search", { query: "   " }, "personal"))
+  assert.equal(blank.code, "INPUT_INVALID")
+})
+
+test("refusals cut echoed caller values to 60 characters", async () => {
+  const long = "x".repeat(5000)
+  const runtime = runtimeForFake()
+  const source = await refusalOf(() => run(runtime, "chats_list", { source: long }, "personal"))
+  assert.equal(source.code, "SOURCE_UNKNOWN")
+  assert.ok(source.message.length < 400, `source refusal was ${source.message.length} characters`)
+  const probe = await refusalOf(() => run(runtime, "probe", { source: long }, "personal"))
+  assert.equal(probe.code, "INPUT_INVALID")
+  assert.ok(probe.message.length < 400, `probe source refusal was ${probe.message.length} characters`)
+  const from = await refusalOf(() => run(runtime, "chat_read", { chat: KAI.id, from: long }, "personal"))
+  assert.equal(from.code, "INPUT_INVALID")
+  assert.ok(from.message.length < 400, `from refusal was ${from.message.length} characters`)
+  const port = withLoginCodeGuard(fakeTelegram())
+  const chat = await refusalOf(() => resolveChat(port, "personal", "9".repeat(5000)))
+  assert.equal(chat.code, "INPUT_INVALID")
+  assert.ok(chat.message.length < 400, `chat refusal was ${chat.message.length} characters`)
+  const title = await refusalOf(() => resolveChat(port, "personal", long))
+  assert.equal(title.code, "INPUT_INVALID")
+  assert.ok(title.message.length < 400, `title refusal was ${title.message.length} characters`)
 })
 
 test("an ambiguous chat title is refused with its candidates", async () => {

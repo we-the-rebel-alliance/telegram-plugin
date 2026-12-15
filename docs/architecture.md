@@ -34,9 +34,10 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
 `src/provider/port.ts` is the one interface the handlers know. It answers plain data with no phone number: the signed-in
 user, chats by recency, one chat, a chat's history and newer messages, one message, search, a thread, mentions and
 folders. It has no method that marks anything read and no method that fetches a file's bytes. `src/provider/telegram.ts`
-exports `createTelegram`, the port the plugin runs with, and `noChat` for a chat id the account cannot see. It has no
-sign-in yet, so every method refuses every alias with `NEEDS_SIGN_IN` and a next step that names the alias's
-integration. The sign-in change adds the real adapter and the one Telegram client library at this boundary.
+exports `createTelegram`, the port the plugin runs with, `noChat` for a chat id the account cannot see, and
+`badOffset` for a page offset the port did not issue. It has no sign-in yet, so every method refuses every alias with
+`NEEDS_SIGN_IN` and a next step that names the alias's integration. The sign-in change adds the real adapter and the one
+Telegram client library at this boundary.
 
 `src/provider/guard.ts` exports `withLoginCodeGuard`, which wraps any port and drops Telegram's service chat from every
 list, read, search, mention and plan path, with no option to turn it off. It is idempotent. `handlersFor` wraps
@@ -50,11 +51,13 @@ itself does not hide the service chat; the guard does. Reads never change its da
 
 ## Reads
 
-`chats_list` and `folders_list` read options only. `chat_read` matches a chat by id, `@username`, `me` or title under
-the documented matching rules, then asks for `limit + 1` messages to learn whether an older page exists. `search`
-searches one chat or all chats. Every content read shapes messages with `messageOf` in `src/handlers/messages.ts`, marks
-the answer `trust: "untrusted"`, and reports files as metadata only. Paged reads bind their cursors to the plugin,
-method, account and a digest of the other inputs. No read marks a chat read.
+`chats_list` and `folders_list` read options only. `chats_list` reads on across an empty guarded page while the port
+gives a `next`, up to five calls. `chat_read` matches a chat by id, `@username`, `me` or title under the documented
+matching rules, then asks for `limit + 1` messages to learn whether an older page exists. A sender filter takes `me`, a
+positive numeric user id passed to the port unchanged, or an `@username` resolved with `port.chat`. `search` searches
+one chat or all chats. Every content read shapes messages with `messageOf` in `src/handlers/messages.ts`, marks the
+answer `trust: "untrusted"`, and reports files as metadata only. Paged reads bind their cursors to the plugin, method,
+account and a digest of the other inputs. No read marks a chat read.
 
 ## OpenCode APIs
 

@@ -70,6 +70,22 @@ test("resolveChat matches a title without case", async () => {
   assert.deepEqual(await resolveChat(guarded(), ALIAS, "kai example"), byTitle("Kai Example"))
 })
 
+test("resolveChat matches a title that differs only by Unicode normal form", async () => {
+  const nfd = "Cafe\u0301 Example"
+  const nfc = "Caf\u00e9 Example"
+  const titled = (title: string): TelegramChat => ({ id: "2000998", kind: "user", title, unread: 0, mentions: 0 })
+  const nfdChat = titled(nfd)
+  const nfcChat = titled(nfc)
+  const portWith = (chat: TelegramChat): TelegramPort => ({
+    ...fakeTelegram(),
+    async chats() {
+      return { chats: [chat] }
+    },
+  })
+  assert.deepEqual(await resolveChat(portWith(nfdChat), ALIAS, nfc), nfdChat)
+  assert.deepEqual(await resolveChat(portWith(nfcChat), ALIAS, nfd), nfcChat)
+})
+
 test("resolveChat prefers an exact title over a partial match", async () => {
   assert.deepEqual(await resolveChat(guarded(), ALIAS, "project alpha"), byTitle("Project Alpha"))
 })
@@ -95,6 +111,46 @@ test("resolveChat refuses two equal titles as ambiguous with the candidates", as
   assert.ok(error.what.includes('"Sam Example" (2000102)'), error.what)
   assert.ok(error.what.includes('"Sam Example" (2000103)'), error.what)
   assert.equal(error.next, "Pass one of these chat ids instead of the title.")
+})
+
+test("resolveChat keeps the first chat of each id across pages", async () => {
+  const repeated: TelegramChat = { id: "2000997", kind: "user", title: "Repeated Title", unread: 0, mentions: 0 }
+  const offsets: string[] = []
+  const port: TelegramPort = {
+    ...fakeTelegram(),
+    async chats(_alias, input) {
+      offsets.push(input.offset ?? "first")
+      if (input.offset === undefined) return { chats: [repeated], next: "second" }
+      return { chats: [repeated] }
+    },
+  }
+  assert.deepEqual(await resolveChat(port, ALIAS, "Repeated Title"), repeated)
+  assert.deepEqual(offsets, ["first", "second"])
+})
+
+test("resolveChat stops the title scan after 5 pages of 100", async () => {
+  const chats: TelegramChat[] = Array.from({ length: 600 }, (_, index) => ({
+    id: String(4000 + index),
+    kind: "group",
+    title: index === 500 ? "Hidden On Page Six" : `Chat ${index + 1}`,
+    unread: 0,
+    mentions: 0,
+  }))
+  let calls = 0
+  const port: TelegramPort = {
+    ...fakeTelegram(),
+    async chats(_alias, input) {
+      calls += 1
+      const start = input.offset === undefined ? 0 : Number(input.offset)
+      const slice = chats.slice(start, start + input.limit)
+      const next = start + slice.length < chats.length ? String(start + slice.length) : undefined
+      return { chats: slice, ...(next === undefined ? {} : { next }) }
+    },
+  }
+  const error = await refusalOf(() => resolveChat(port, ALIAS, "Hidden On Page Six"))
+  assert.equal(error.code, "INPUT_INVALID")
+  assert.equal(error.what, 'no chat matches "Hidden On Page Six" among the newest 500 chats')
+  assert.equal(calls, 5)
 })
 
 test("resolveChat refuses a title that matches nothing and names the newest count", async () => {

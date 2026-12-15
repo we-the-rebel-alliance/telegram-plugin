@@ -96,7 +96,7 @@ export interface TelegramFolder {
 export interface TelegramPort {
   /** Who the alias's session is signed in as. Refuses with NEEDS_SIGN_IN when the alias has no session. It reads no content. */
   user(alias: string, signal?: AbortSignal): Promise<TelegramUser>
-  /** The account's chats by recency, newest activity first. `offset` is the previous page's `next`. Refuses with NEEDS_SIGN_IN when the alias has no session. */
+  /** The account's chats by recency, newest activity first. `offset` is the previous page's `next`; an `offset` the port did not issue rejects with `badOffset()` (CURSOR_INVALID). Refuses with NEEDS_SIGN_IN when the alias has no session. */
   chats(alias: string, input: { readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly chats: readonly TelegramChat[]; readonly next?: string }>
   /** One chat by id or by username (lower case, no `@`); undefined when the account cannot see one. Refuses with NEEDS_SIGN_IN when the alias has no session. */
   chat(alias: string, ref: { readonly id: string } | { readonly username: string }, signal?: AbortSignal): Promise<TelegramChat | undefined>
@@ -106,11 +106,11 @@ export interface TelegramPort {
   newer(alias: string, input: { readonly chat: string; readonly limit: number; readonly afterId?: number; readonly since?: number }, signal?: AbortSignal): Promise<readonly TelegramMessage[]>
   /** One message, or undefined when the chat has none with that id. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
   message(alias: string, input: { readonly chat: string; readonly id: number }, signal?: AbortSignal): Promise<TelegramMessage | undefined>
-  /** Search, newest first: inside `chat`, or across every chat without one. `fromId` needs `chat`. `offset` is the previous page's `next`. Refuses with NEEDS_SIGN_IN when the alias has no session. */
+  /** Search, newest first: inside `chat`, or across every chat without one. `fromId` needs `chat`. `offset` is the previous page's `next`; an `offset` the port did not issue rejects with `badOffset()` (CURSOR_INVALID). Refuses with NEEDS_SIGN_IN when the alias has no session. */
   search(alias: string, input: { readonly query: string; readonly chat?: string; readonly fromId?: string; readonly since?: number; readonly until?: number; readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }>
   /** The replies under one top message (a reply thread, a forum topic, or a channel post's comments, which carry the discussion group's chat id), newest first. `beforeId` is strict. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
   thread(alias: string, input: { readonly chat: string; readonly rootId: number; readonly limit: number; readonly beforeId?: number }, signal?: AbortSignal): Promise<readonly TelegramMessage[]>
-  /** The messages that mention the signed-in user, across chats, newest first, with `date >= since`. Refuses with NEEDS_SIGN_IN when the alias has no session. */
+  /** The messages that mention the signed-in user, across chats, newest first, with `date >= since`. `offset` is the previous page's `next`; an `offset` the port did not issue rejects with `badOffset()` (CURSOR_INVALID). Refuses with NEEDS_SIGN_IN when the alias has no session. */
   mentions(alias: string, input: { readonly since: number; readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }>
   /** The account's folders. Refuses with NEEDS_SIGN_IN when the alias has no session. */
   folders(alias: string, signal?: AbortSignal): Promise<readonly TelegramFolder[]>

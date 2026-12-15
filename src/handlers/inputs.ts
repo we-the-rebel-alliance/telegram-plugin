@@ -2,7 +2,10 @@
 import { createHash } from "node:crypto"
 import { decodeBoundCursor, encodeBoundCursor, type CursorBinding } from "@we-the-rebel-alliance/plugin-contract/cursor"
 import { SINCE_PATTERN, SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import { cutText } from "../cut.ts"
 import { refuseInput } from "./shared.ts"
+
+export { cutText }
 
 /** An input object with keys this module has already checked. */
 export type Input = Readonly<Record<string, unknown>>
@@ -16,7 +19,7 @@ export function inputObject(input: unknown, method: string): Input {
 /** Refuse every key the method does not declare. */
 export function checkKeys(input: Input, allowed: readonly string[], method: string): void {
   const extra = Object.keys(input).filter((key) => !allowed.includes(key))
-  if (extra.length > 0) refuseInput(extra.map((key) => `"${key}" is not an input of ${method}`))
+  if (extra.length > 0) refuseInput(extra.map((key) => `"${cutText(key, 60)}" is not an input of ${method}`))
 }
 
 /** Check a required text field and its length. */
@@ -53,31 +56,67 @@ export function textOf(value: string | undefined): string | undefined {
   return trimmed === "" ? undefined : trimmed
 }
 
-/** Cut a text to at most `max` characters. */
-export function cutText(value: string, max: number): string {
-  return value.length <= max ? value : value.slice(0, max)
+/** An ISO date-time value as its exact instant and its rounded Unix seconds. */
+const ISO_VALUE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|([+-])(\d{2}):(\d{2})))?$/
+
+function refuseInvalidDate(key: "since" | "until"): never {
+  refuseInput([`"${key}" is not a real date`])
+}
+
+/** Parse one time bound, refusing an impossible calendar day or time. */
+function parseTime(raw: string, key: "since" | "until"): { readonly ns: bigint; readonly seconds: number } {
+  if (!SINCE_PATTERN.test(raw)) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`])
+  const match = ISO_VALUE.exec(raw)
+  if (match === null) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`])
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = match[4] === undefined ? 0 : Number(match[4])
+  const minute = match[5] === undefined ? 0 : Number(match[5])
+  const second = match[6] === undefined ? 0 : Number(match[6])
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) refuseInvalidDate(key)
+  let offsetMinutes = 0
+  if (match[8] !== undefined && match[8] !== "Z") {
+    const offsetHour = Number(match[9])
+    const offsetMinute = Number(match[10])
+    if (offsetHour > 23 || offsetMinute > 59) refuseInvalidDate(key)
+    offsetMinutes = (match[8] === "+" ? 1 : -1) * (offsetHour * 60 + offsetMinute)
+  }
+  const date = new Date(0)
+  date.setUTCFullYear(year, month - 1, day)
+  date.setUTCHours(hour, minute, second, 0)
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day ||
+    date.getUTCHours() !== hour ||
+    date.getUTCMinutes() !== minute ||
+    date.getUTCSeconds() !== second
+  ) {
+    refuseInvalidDate(key)
+  }
+  const fraction = BigInt((match[7] ?? "").padEnd(9, "0") || "0")
+  const baseMs = date.getTime() - offsetMinutes * 60_000
+  let ns = BigInt(baseMs) * 1_000_000n + fraction
+  if (raw.length === 10 && key === "until") ns += 86_399_999_999_999n
+  const seconds = key === "since" ? Number((ns + 999_999_999n) / 1_000_000_000n) : Number(ns / 1_000_000_000n)
+  return { ns, seconds }
 }
 
 /** A time bound parsed to inclusive Unix seconds. A bare date is the start of the day for since and the end for until. */
 export function timeWindow(input: Input): { readonly since?: number; readonly until?: number } {
-  const parse = (key: "since" | "until"): number | undefined => {
+  const parse = (key: "since" | "until"): { readonly ns: bigint; readonly seconds: number } | undefined => {
     const raw = optionalText(input, key)
-    if (raw === undefined) return undefined
-    if (!SINCE_PATTERN.test(raw)) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`])
-    const bare = raw.length === 10
-    const ms = Date.parse(bare ? `${raw}T00:00:00Z` : raw)
-    if (!Number.isFinite(ms)) refuseInput([`"${key}" is not a real date`])
-    if (bare) return Math.floor(ms / 1000) + (key === "until" ? 86399 : 0)
-    return key === "since" ? Math.ceil(ms / 1000) : Math.floor(ms / 1000)
+    return raw === undefined ? undefined : parseTime(raw, key)
   }
   const since = parse("since")
   const until = parse("until")
-  if (since !== undefined && until !== undefined && since > until) {
+  if (since !== undefined && until !== undefined && since.ns > until.ns) {
     refuseInput(['"since" is after "until"'])
   }
   return {
-    ...(since === undefined ? {} : { since }),
-    ...(until === undefined ? {} : { until }),
+    ...(since === undefined ? {} : { since: since.seconds }),
+    ...(until === undefined ? {} : { until: until.seconds }),
   }
 }
 
@@ -87,7 +126,7 @@ export function checkChatsSource(value: string | undefined, method: string): voi
   if (value !== "chats") {
     throw new SourceError({
       code: "SOURCE_UNKNOWN",
-      what: `"${value}" is not a source of ${method}`,
+      what: `"${cutText(value, 60)}" is not a source of ${method}`,
       next: 'Omit source, or pass "chats".',
     })
   }

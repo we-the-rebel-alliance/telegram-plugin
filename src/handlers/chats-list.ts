@@ -87,11 +87,19 @@ export function chatsListHandler(runtime: HandlerRuntime): MethodHandler {
       const digest = inputDigest({})
       if (state !== undefined) checkDigest(state, digest)
       const offset = state === undefined ? undefined : stateNext(state)
-      const page = await runtime.provider.chats(call.account, { limit, ...(offset === undefined ? {} : { offset }) }, call.signal)
-      const options = page.chats.map(optionOf)
+      let options: Array<Record<string, unknown>> = []
+      let portNext: string | undefined
+      let nextOffset = offset
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const page = await runtime.provider.chats(call.account, { limit, ...(nextOffset === undefined ? {} : { offset: nextOffset }) }, call.signal)
+        options = page.chats.map(optionOf)
+        portNext = page.next
+        if (options.length > 0 || portNext === undefined) break
+        nextOffset = portNext
+      }
       return {
         options,
-        ...(page.next === undefined ? {} : { next: cursorFor(binding, { next: page.next, digest }) }),
+        ...(portNext === undefined ? {} : { next: cursorFor(binding, { next: portNext, digest }) }),
         trust: TRUST,
       }
     },

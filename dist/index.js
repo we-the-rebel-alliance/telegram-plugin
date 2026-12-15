@@ -22402,6 +22402,11 @@ function grantWiring(context, audience, scope2 = globalThis, options = {}) {
   };
 }
 
+// src/cut.ts
+function cutText(value, max) {
+  return value.length <= max ? value : value.slice(0, max);
+}
+
 // src/provider/telegram.ts
 function needsSignIn(alias) {
   const integration = accountName("telegram", alias);
@@ -22414,7 +22419,7 @@ function needsSignIn(alias) {
 function noChat(chat) {
   return new SourceError({
     code: "INPUT_INVALID",
-    what: `no chat has the id ${chat}`,
+    what: `no chat has the id ${cutText(chat, 60)}`,
     next: "Run chats_list and pass a chat id from it."
   });
 }
@@ -22528,12 +22533,12 @@ function refuseInput(problems) {
 function checkEmptyInput(input) {
   if (typeof input !== "object" || input === null || Array.isArray(input)) refuseInput(["the input must be an object"]);
   const keys = Object.keys(input);
-  if (keys.length > 0) refuseInput(keys.map((key) => `"${key}" is not an input of this method`));
+  if (keys.length > 0) refuseInput(keys.map((key) => `"${cutText(key, 60)}" is not an input of this method`));
 }
 function refuseSource(plugin2, source2) {
   throw new SourceError({
     code: "SOURCE_UNKNOWN",
-    what: `${source2} is not a source of ${plugin2}`,
+    what: `${cutText(source2, 60)} is not a source of ${plugin2}`,
     next: "Omit source: this plugin has no source yet."
   });
 }
@@ -22594,118 +22599,6 @@ function accountsHandler(runtime) {
   };
 }
 
-// src/handlers/chats.ts
-var NUMERIC_ID = /^-?\d+$/;
-var USERNAME = /^[A-Za-z0-9_]{1,32}$/;
-var NUMERIC_USER_ID = /^\d+$/;
-function normalized(value) {
-  return value.normalize("NFC").toLowerCase();
-}
-function refuseEmptyReference() {
-  throw new SourceError({
-    code: "INPUT_INVALID",
-    what: "the chat reference is empty",
-    next: "Pass a chat id, @username or title from chats_list."
-  });
-}
-function refuseBadUsername(reference) {
-  throw new SourceError({
-    code: "INPUT_INVALID",
-    what: `"${reference}" is not a username`,
-    next: "Pass 1 to 32 letters, digits or underscores after @, or a chat id from chats_list."
-  });
-}
-function refuseNoUsername(username) {
-  throw new SourceError({
-    code: "INPUT_INVALID",
-    what: `no chat has the username @${username}`,
-    next: "Run chats_list and pass a chat id or @username from it."
-  });
-}
-function refuseAmbiguous(reference, matches2) {
-  const candidates = matches2.slice(0, 8).map((chat) => `${JSON.stringify(chat.title.slice(0, 60))} (${chat.id})`).join(", ");
-  throw new SourceError({
-    code: "INPUT_INVALID",
-    what: `${JSON.stringify(reference)} matches ${matches2.length} chats: ${candidates}`,
-    next: "Pass one of these chat ids instead of the title."
-  });
-}
-async function resolveChat(port, alias, reference, signal) {
-  const ref = reference.trim();
-  if (ref === "") refuseEmptyReference();
-  if (ref.toLowerCase() === "me") {
-    const user = await port.user(alias, signal);
-    const chat = await port.chat(alias, { id: user.id }, signal);
-    if (chat === void 0) throw noChat(user.id);
-    return chat;
-  }
-  if (NUMERIC_ID.test(ref)) {
-    const chat = await port.chat(alias, { id: ref }, signal);
-    if (chat === void 0) throw noChat(ref);
-    return chat;
-  }
-  if (ref.startsWith("@")) {
-    const username = ref.slice(1);
-    if (!USERNAME.test(username)) refuseBadUsername(ref);
-    const lower = username.toLowerCase();
-    const chat = await port.chat(alias, { username: lower }, signal);
-    if (chat === void 0) refuseNoUsername(lower);
-    return chat;
-  }
-  const chats = [];
-  let offset;
-  for (let page = 0; page < 5; page += 1) {
-    const answer = await port.chats(alias, { limit: 100, ...offset === void 0 ? {} : { offset } }, signal);
-    chats.push(...answer.chats);
-    if (answer.next === void 0) break;
-    offset = answer.next;
-  }
-  const wanted = normalized(ref);
-  const exact = chats.filter((chat) => normalized(chat.title) === wanted);
-  if (exact.length === 1) return exact[0];
-  if (exact.length > 1) refuseAmbiguous(ref, exact);
-  const partial2 = chats.filter((chat) => normalized(chat.title).includes(wanted));
-  if (partial2.length === 1) return partial2[0];
-  if (partial2.length > 1) refuseAmbiguous(ref, partial2);
-  throw new SourceError({
-    code: "INPUT_INVALID",
-    what: `no chat matches ${JSON.stringify(ref)} among the newest ${chats.length} chats`,
-    next: "Run chats_list and pass a chat id or @username from it."
-  });
-}
-function refuseSender(what) {
-  throw new SourceError({
-    code: "INPUT_INVALID",
-    what,
-    next: "Pass me, a numeric user id or an @username of a sender."
-  });
-}
-async function resolveSender(port, alias, reference, signal) {
-  const ref = reference.trim();
-  if (ref === "") refuseSender("the sender reference is empty");
-  if (ref.toLowerCase() === "me") return (await port.user(alias, signal)).id;
-  if (ref.startsWith("@")) {
-    const username = ref.slice(1);
-    if (!USERNAME.test(username)) refuseSender(`"${ref}" is not a username`);
-    const lower = username.toLowerCase();
-    const chat = await port.chat(alias, { username: lower }, signal);
-    if (chat === void 0) refuseSender(`no chat has the username @${lower}`);
-    if (chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel") {
-      refuseSender(`@${lower} is not a person or a bot`);
-    }
-    return chat.id;
-  }
-  if (NUMERIC_USER_ID.test(ref)) {
-    const chat = await port.chat(alias, { id: ref }, signal);
-    if (chat === void 0) refuseSender(`no chat has the id ${ref}`);
-    if (chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel") {
-      refuseSender(`${ref} is not a user id`);
-    }
-    return chat.id;
-  }
-  refuseSender(`${JSON.stringify(ref)} is not a sender`);
-}
-
 // src/handlers/inputs.ts
 import { createHash as createHash5 } from "node:crypto";
 function inputObject(input, method) {
@@ -22714,7 +22607,7 @@ function inputObject(input, method) {
 }
 function checkKeys(input, allowed, method) {
   const extra = Object.keys(input).filter((key) => !allowed.includes(key));
-  if (extra.length > 0) refuseInput(extra.map((key) => `"${key}" is not an input of ${method}`));
+  if (extra.length > 0) refuseInput(extra.map((key) => `"${cutText(key, 60)}" is not an input of ${method}`));
 }
 function requiredText(input, key, min, max) {
   const value = input[key];
@@ -22737,28 +22630,54 @@ function optionalInteger(input, key, min, max, fallback) {
   }
   return value;
 }
-function cutText(value, max) {
-  return value.length <= max ? value : value.slice(0, max);
+var ISO_VALUE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|([+-])(\d{2}):(\d{2})))?$/;
+function refuseInvalidDate(key) {
+  refuseInput([`"${key}" is not a real date`]);
+}
+function parseTime(raw, key) {
+  if (!SINCE_PATTERN.test(raw)) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`]);
+  const match = ISO_VALUE.exec(raw);
+  if (match === null) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`]);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = match[4] === void 0 ? 0 : Number(match[4]);
+  const minute = match[5] === void 0 ? 0 : Number(match[5]);
+  const second = match[6] === void 0 ? 0 : Number(match[6]);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) refuseInvalidDate(key);
+  let offsetMinutes = 0;
+  if (match[8] !== void 0 && match[8] !== "Z") {
+    const offsetHour = Number(match[9]);
+    const offsetMinute = Number(match[10]);
+    if (offsetHour > 23 || offsetMinute > 59) refuseInvalidDate(key);
+    offsetMinutes = (match[8] === "+" ? 1 : -1) * (offsetHour * 60 + offsetMinute);
+  }
+  const date5 = /* @__PURE__ */ new Date(0);
+  date5.setUTCFullYear(year, month - 1, day);
+  date5.setUTCHours(hour, minute, second, 0);
+  if (date5.getUTCFullYear() !== year || date5.getUTCMonth() !== month - 1 || date5.getUTCDate() !== day || date5.getUTCHours() !== hour || date5.getUTCMinutes() !== minute || date5.getUTCSeconds() !== second) {
+    refuseInvalidDate(key);
+  }
+  const fraction = BigInt((match[7] ?? "").padEnd(9, "0") || "0");
+  const baseMs = date5.getTime() - offsetMinutes * 6e4;
+  let ns = BigInt(baseMs) * 1000000n + fraction;
+  if (raw.length === 10 && key === "until") ns += 86399999999999n;
+  const seconds = key === "since" ? Number((ns + 999999999n) / 1000000000n) : Number(ns / 1000000000n);
+  return { ns, seconds };
 }
 function timeWindow(input) {
   const parse4 = (key) => {
     const raw = optionalText(input, key);
-    if (raw === void 0) return void 0;
-    if (!SINCE_PATTERN.test(raw)) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`]);
-    const bare = raw.length === 10;
-    const ms = Date.parse(bare ? `${raw}T00:00:00Z` : raw);
-    if (!Number.isFinite(ms)) refuseInput([`"${key}" is not a real date`]);
-    if (bare) return Math.floor(ms / 1e3) + (key === "until" ? 86399 : 0);
-    return key === "since" ? Math.ceil(ms / 1e3) : Math.floor(ms / 1e3);
+    return raw === void 0 ? void 0 : parseTime(raw, key);
   };
   const since = parse4("since");
   const until = parse4("until");
-  if (since !== void 0 && until !== void 0 && since > until) {
+  if (since !== void 0 && until !== void 0 && since.ns > until.ns) {
     refuseInput(['"since" is after "until"']);
   }
   return {
-    ...since === void 0 ? {} : { since },
-    ...until === void 0 ? {} : { until }
+    ...since === void 0 ? {} : { since: since.seconds },
+    ...until === void 0 ? {} : { until: until.seconds }
   };
 }
 function checkChatsSource(value, method) {
@@ -22766,7 +22685,7 @@ function checkChatsSource(value, method) {
   if (value !== "chats") {
     throw new SourceError({
       code: "SOURCE_UNKNOWN",
-      what: `"${value}" is not a source of ${method}`,
+      what: `"${cutText(value, 60)}" is not a source of ${method}`,
       next: 'Omit source, or pass "chats".'
     });
   }
@@ -22814,6 +22733,118 @@ function stateLastId(state) {
   const value = state.lastId;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1) throw cursorInvalid("the cursor has no last message id");
   return value;
+}
+
+// src/handlers/chats.ts
+var NUMERIC_ID = /^-?\d+$/;
+var USERNAME = /^[A-Za-z0-9_]{1,32}$/;
+function normalized(value) {
+  return value.normalize("NFC").toLowerCase();
+}
+function refuseEmptyReference() {
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what: "the chat reference is empty",
+    next: "Pass a chat id, @username or title from chats_list."
+  });
+}
+function refuseBadUsername(reference) {
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what: `${JSON.stringify(cutText(reference, 60))} is not a username`,
+    next: "Pass 1 to 32 letters, digits or underscores after @, or a chat id from chats_list."
+  });
+}
+function refuseNoUsername(username) {
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what: `no chat has the username @${cutText(username, 60)}`,
+    next: "Run chats_list and pass a chat id or @username from it."
+  });
+}
+function refuseAmbiguous(reference, matches2) {
+  const candidates = matches2.slice(0, 8).map((chat) => `${JSON.stringify(cutText(chat.title, 60))} (${cutText(chat.id, 60)})`).join(", ");
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what: `${JSON.stringify(cutText(reference, 60))} matches ${matches2.length} chats: ${candidates}`,
+    next: "Pass one of these chat ids instead of the title."
+  });
+}
+async function resolveChat(port, alias, reference, signal) {
+  const ref = reference.trim();
+  if (ref === "") refuseEmptyReference();
+  if (ref.toLowerCase() === "me") {
+    const user = await port.user(alias, signal);
+    const chat = await port.chat(alias, { id: user.id }, signal);
+    if (chat === void 0) throw noChat(user.id);
+    return chat;
+  }
+  if (NUMERIC_ID.test(ref)) {
+    const chat = await port.chat(alias, { id: ref }, signal);
+    if (chat === void 0) throw noChat(ref);
+    return chat;
+  }
+  if (ref.startsWith("@")) {
+    const username = ref.slice(1);
+    if (!USERNAME.test(username)) refuseBadUsername(ref);
+    const lower = username.toLowerCase();
+    const chat = await port.chat(alias, { username: lower }, signal);
+    if (chat === void 0) refuseNoUsername(lower);
+    return chat;
+  }
+  const chats = [];
+  const seen = /* @__PURE__ */ new Set();
+  let offset;
+  for (let page = 0; page < 5; page += 1) {
+    const answer = await port.chats(alias, { limit: 100, ...offset === void 0 ? {} : { offset } }, signal);
+    for (const chat of answer.chats) {
+      if (seen.has(chat.id)) continue;
+      seen.add(chat.id);
+      chats.push(chat);
+    }
+    if (answer.next === void 0) break;
+    offset = answer.next;
+  }
+  const wanted = normalized(ref);
+  const exact = chats.filter((chat) => normalized(chat.title) === wanted);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) refuseAmbiguous(ref, exact);
+  const partial2 = chats.filter((chat) => normalized(chat.title).includes(wanted));
+  if (partial2.length === 1) return partial2[0];
+  if (partial2.length > 1) refuseAmbiguous(ref, partial2);
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what: `no chat matches ${JSON.stringify(cutText(ref, 60))} among the newest ${chats.length} chats`,
+    next: "Run chats_list and pass a chat id or @username from it."
+  });
+}
+function refuseSender(what) {
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what,
+    next: "Pass me, a numeric user id or an @username of a sender."
+  });
+}
+async function resolveSender(port, alias, reference, signal) {
+  const ref = reference.trim();
+  if (ref === "") refuseSender("the sender reference is empty");
+  if (ref.toLowerCase() === "me") return (await port.user(alias, signal)).id;
+  if (ref.startsWith("@")) {
+    const username = ref.slice(1);
+    if (!USERNAME.test(username)) refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a username`);
+    const lower = username.toLowerCase();
+    const chat = await port.chat(alias, { username: lower }, signal);
+    if (chat === void 0) refuseSender(`no chat has the username @${cutText(lower, 60)}`);
+    if (chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel") {
+      refuseSender(`@${cutText(lower, 60)} is not a person or a bot`);
+    }
+    return chat.id;
+  }
+  if (/^-?\d+$/.test(ref)) {
+    if (ref.startsWith("-")) refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a user id`);
+    return ref;
+  }
+  refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a sender`);
 }
 
 // src/handlers/messages.ts
@@ -23058,11 +23089,19 @@ function chatsListHandler(runtime) {
       const digest = inputDigest({});
       if (state !== void 0) checkDigest(state, digest);
       const offset = state === void 0 ? void 0 : stateNext(state);
-      const page = await runtime.provider.chats(call.account, { limit, ...offset === void 0 ? {} : { offset } }, call.signal);
-      const options = page.chats.map(optionOf);
+      let options = [];
+      let portNext;
+      let nextOffset = offset;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const page = await runtime.provider.chats(call.account, { limit, ...nextOffset === void 0 ? {} : { offset: nextOffset } }, call.signal);
+        options = page.chats.map(optionOf);
+        portNext = page.next;
+        if (options.length > 0 || portNext === void 0) break;
+        nextOffset = portNext;
+      }
       return {
         options,
-        ...page.next === void 0 ? {} : { next: cursorFor(binding, { next: page.next, digest }) },
+        ...portNext === void 0 ? {} : { next: cursorFor(binding, { next: portNext, digest }) },
         trust: TRUST
       };
     }
@@ -23134,7 +23173,7 @@ function probeHandler(runtime) {
       const parsed = parseProbeInput(input);
       if (!parsed.ok) refuseInput(parsed.problems);
       const extra = Object.keys(input).filter((key) => key !== "source");
-      if (extra.length > 0) refuseInput(extra.map((key) => `"${key}" is not an input of probe`));
+      if (extra.length > 0) refuseInput(extra.map((key) => `"${cutText(key, 60)}" is not an input of probe`));
       if (parsed.value.source !== void 0) refuseSource(runtime.manifest.plugin.name, parsed.value.source);
       const user = await runtime.provider.user(call.account, call.signal);
       return { account: call.account, owner: ownerOf(user), trust: TRUST };
@@ -23175,10 +23214,12 @@ function searchHandler(runtime) {
     async run(input, call) {
       const data = inputObject(input, "search");
       checkKeys(data, ["query", "chat", "from", "since", "until", "limit", "cursor"], "search");
-      if (data["query"] === void 0) refuseInput(['"query" is required']);
-      if (typeof data["query"] !== "string") refuseInput(['"query" must be text']);
-      const query = data["query"].trim();
-      if (query.length < 1 || query.length > 256) refuseInput(['"query" must be 1 to 256 characters after trim']);
+      const rawQuery = data.query;
+      if (rawQuery === void 0) refuseInput(['"query" is required']);
+      if (typeof rawQuery !== "string") refuseInput(['"query" must be text']);
+      if (rawQuery.length > 256) refuseInput(['"query" must be 1 to 256 characters after trim']);
+      const query = rawQuery.trim();
+      if (query.length < 1) refuseInput(['"query" must be 1 to 256 characters after trim']);
       const chatReference = optionalText(data, "chat");
       if (chatReference !== void 0 && (chatReference.length < 1 || chatReference.length > 200)) {
         refuseInput(['"chat" must be 1 to 200 characters']);
