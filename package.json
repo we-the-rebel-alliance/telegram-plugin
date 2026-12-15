@@ -1526,7 +1526,7 @@
                 "minLength": 1,
                 "maxLength": 100
               },
-              "description": "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units after cleaning, sent trimmed and non-blank, and all different. Line breaks and repeated spaces in a question or an option become one space."
+              "description": "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units as passed, then cleaned, non-blank and all different. Line breaks and repeated spaces in a question or an option become one space."
             },
             "multiple": {
               "type": "boolean",

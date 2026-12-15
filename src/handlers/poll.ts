@@ -1,12 +1,13 @@
 /**
  * `plan_poll` and `commit_poll`: one poll in one chat, previewed and then committed (contract §8).
  *
- * The preview resolves the recipient from a chat id or an `@username` only, never a title, checks the raw question and
- * options against Telegram's limits, trims them, refuses blank text and two options whose comparison keys match. The
- * question ends with the line that says an agent sent it, after one space, unless the account turned that line off, and
- * the whole must fit 255 characters. Options never carry the line. It creates no poll and casts no vote. The commit
- * takes only `{ planId }`, checks the account is still signed in as the user the plan was made as, creates exactly the
- * planned poll once and nudges the affected capabilities. This plugin never votes in a poll.
+ * The preview resolves the recipient from a chat id or an `@username` only, never a title. It checks the raw question
+ * and each raw option against the 255 and 100 UTF-16 code unit limits, cleans them to one line each, and refuses text
+ * that shows nothing and two options whose comparison keys match. The question ends with the line that says an agent
+ * sent it, after one space, unless the account turned that line off, and the whole must fit 255 characters. Options
+ * never carry the line. It creates no poll and casts no vote. The commit takes only `{ planId }`, checks the account is
+ * still signed in as the user the plan was made as, creates exactly the planned poll once and nudges the affected
+ * capabilities. This plugin never votes in a poll.
  */
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -26,9 +27,9 @@ import { CHAT_ID, hasExactKeys, isRecord, isoTextOf, MAX_MESSAGE_ID, ownerOf, PA
 const ACTION = "telegram.poll"
 const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const OUTPUT_KEYS = ["account", "chat_id", "chat", "question", "options", "multiple", "anonymous", "trust"]
-const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
 const POLL_INVISIBLE = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g
-const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g
+const HIDDEN_TEXT = /[\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]/gu
+const INVISIBLE_TEXT = /[\p{Default_Ignorable_Code_Point}\p{Cc}\u2800\s]/gu
 const WHITESPACE_RUN = /\s+/g
 const DIRECTION_CONTROL = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
 const QUESTION_LIMIT = 255
@@ -36,13 +37,18 @@ const OPTION_LIMIT = 100
 const MIN_OPTIONS = 2
 const MAX_OPTIONS = 10
 
-/** The comparison key for one poll option: no invisible characters, NFC, one space per whitespace run, trimmed. */
-export function pollOptionKey(value: string): string {
-  return value.replace(ZERO_WIDTH, "").normalize("NFC").replace(WHITESPACE_RUN, " ").trim()
+/**
+ * The visible characters of poll text: every default-ignorable code point, control character, U+2800 and whitespace
+ * removed. It decides only whether a question or option is blank, whether a question is only the agent line, and
+ * whether two options duplicate each other; the text that is previewed and posted stays unchanged.
+ */
+export function visibleText(text: string): string {
+  return text.replace(INVISIBLE_TEXT, "")
 }
 
-function isBlank(value: string): boolean {
-  return value.replace(INVISIBLE, "") === ""
+/** The comparison key for one poll option: no hidden characters, NFC, one space per whitespace run, trimmed. */
+export function pollOptionKey(value: string): string {
+  return value.replace(HIDDEN_TEXT, "").normalize("NFC").replace(WHITESPACE_RUN, " ").trim()
 }
 
 /**
@@ -52,6 +58,11 @@ function isBlank(value: string): boolean {
  */
 export function cleanQuestion(value: string): string {
   return value.replace(POLL_INVISIBLE, "").replace(WHITESPACE_RUN, " ").trim()
+}
+
+function blankQuestion(question: string): boolean {
+  const shown = visibleText(question)
+  return shown === "" || shown === visibleText(AGENT_LINE)
 }
 
 function refuseDirectionControl(): never {
@@ -86,7 +97,7 @@ export const POLL_INPUT: JsonSchema = {
       minItems: 2,
       maxItems: 10,
       items: { type: "string", minLength: 1, maxLength: 100 },
-      description: "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units after cleaning, sent trimmed and non-blank, and all different. Line breaks and repeated spaces in a question or an option become one space.",
+      description: "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units as passed, then cleaned, non-blank and all different. Line breaks and repeated spaces in a question or an option become one space.",
     },
     multiple: {
       type: "boolean",
@@ -157,7 +168,7 @@ function questionInput(value: unknown): string {
     )
   }
   const question = cleanQuestion(value)
-  if (question === "" || question === AGENT_LINE) {
+  if (blankQuestion(question)) {
     throw failure("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.")
   }
   return question
@@ -173,17 +184,17 @@ function pollOptions(value: unknown): string[] {
   const seen = new Set<string>()
   value.forEach((entry, index) => {
     if (typeof entry !== "string") refuseInput([`"options[${index}]" must be text`])
-    if (DIRECTION_CONTROL.test(entry)) refuseDirectionControl()
-    const option = cleanQuestion(entry)
-    if (option === "") {
-      throw failure("INPUT_INVALID", `the poll's option ${index + 1} is empty`, "Pass 2 to 10 different options.")
-    }
-    if (option.length > OPTION_LIMIT) {
+    if (entry.length > OPTION_LIMIT) {
       throw failure(
         "INPUT_INVALID",
-        `the poll's option ${index + 1} is ${option.length} characters, and Telegram keeps ${OPTION_LIMIT}`,
+        `the poll's option ${index + 1} is ${entry.length} characters, and Telegram keeps ${OPTION_LIMIT}`,
         "Shorten the option, then plan it again.",
       )
+    }
+    if (DIRECTION_CONTROL.test(entry)) refuseDirectionControl()
+    const option = cleanQuestion(entry)
+    if (visibleText(option) === "") {
+      throw failure("INPUT_INVALID", `the poll's option ${index + 1} is empty`, "Pass 2 to 10 different options.")
     }
     const key = pollOptionKey(option)
     if (seen.has(key)) {
@@ -244,7 +255,7 @@ function planned(
         (item) =>
           item.length <= OPTION_LIMIT &&
           item === cleanQuestion(item) &&
-          item !== "" &&
+          visibleText(item) !== "" &&
           !DIRECTION_CONTROL.test(item),
       ) &&
       new Set(keys).size === keys.length
@@ -266,7 +277,7 @@ function planned(
     DIRECTION_CONTROL.test(question) ||
     question.length > QUESTION_LIMIT ||
     question !== cleanQuestion(question) ||
-    isBlank(question) ||
+    blankQuestion(question) ||
     options === undefined ||
     typeof multiple !== "boolean" ||
     typeof anonymous !== "boolean" ||

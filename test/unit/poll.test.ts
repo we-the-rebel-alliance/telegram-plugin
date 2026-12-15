@@ -231,7 +231,10 @@ test("plan_poll refuses bad options, questions, booleans, keys and recipients, c
     ["empty option", { to: KAI, question: QUESTION, options: ["Yes", "   "] }, "INPUT_INVALID", "the poll's option 2 is empty", "Pass 2 to 10 different options."],
     ["invisible option", { to: KAI, question: QUESTION, options: ["\u200B", "No"] }, "INPUT_INVALID", "the poll's option 1 is empty", "Pass 2 to 10 different options."],
     ["option of 101", { to: KAI, question: QUESTION, options: ["Yes", "x".repeat(101)] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
-    ["option of 101 after cleaning", { to: KAI, question: QUESTION, options: ["Yes", `  ${"x".repeat(101)}`] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
+    ["option of 101 after cleaning", { to: KAI, question: QUESTION, options: ["Yes", `  ${"x".repeat(99)}`] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
+    ["blank-looking option", { to: KAI, question: QUESTION, options: ["\u3164", "No"] }, "INPUT_INVALID", "the poll's option 1 is empty", "Pass 2 to 10 different options."],
+    ["options equal after a variation selector", { to: KAI, question: QUESTION, options: ["Yes", "Yes\uFE0F"] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
+    ["options equal after a grapheme joiner", { to: KAI, question: QUESTION, options: ["Yes", "Y\u034Fes"] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
     ["question of 256", { to: KAI, question: "q".repeat(256), options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and this plugin keeps 255", "Shorten the question, then plan it again."],
     ["question of 256 with a leading space", { to: KAI, question: ` ${"q".repeat(255)}`, options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and this plugin keeps 255", "Shorten the question, then plan it again."],
     ["empty question", { to: KAI, question: "   ", options: OPTIONS }, "INPUT_INVALID", "the poll's question is empty", "Pass the poll's question."],
@@ -462,6 +465,36 @@ test("a poll question that is only the agent line is refused as empty with attri
     assert.equal(error.next, "Pass the poll's question.")
     assert.equal(pollCalls(fake).length, 0)
   }
+})
+
+test("blank-looking poll questions are refused as empty", async () => {
+  for (const question of ["\u3164", "\u2800", "\u{E0020}", `\u3164 ${AGENT_LINE}`]) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const error = await refusalOf(() => run(runtime, "plan_poll", { to: KAI, question, options: OPTIONS }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", JSON.stringify(question))
+    assert.equal(error.what, "the poll's question is empty", JSON.stringify(question))
+    assert.equal(error.next, "Pass the poll's question.", JSON.stringify(question))
+    assert.equal(pollCalls(fake).length, 0, JSON.stringify(question))
+  }
+})
+
+test("a poll question keeps a variation selector inside emoji", async () => {
+  const question = "Lunch \u2764\uFE0F?"
+  const expected = `${question} ${AGENT_LINE}`
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const planned = await previewPoll(runtime, { to: KAI, question, options: OPTIONS })
+  assert.equal((planned["output"] as Answer)["question"], expected)
+  const receipt = await commitPoll(runtime, planned)
+  assert.equal(receipt["question"], expected)
+  assert.deepEqual(withoutSignal(pollCalls(fake)), [
+    {
+      method: "createPoll",
+      alias: "personal",
+      input: { chat: KAI, question: expected, options: OPTIONS, multiple: false, anonymous: true },
+    },
+  ])
 })
 
 test("plan_poll refuses a question or an option that holds a text direction control character", async () => {
@@ -779,6 +812,8 @@ test("commit_poll refuses a stored plan that is missing, another action's plan o
     ["an option with a direction control", { ...planned, output: { ...output, options: ["Yes\u2066", "No"] } }],
     ["a question with a newline", { ...planned, output: { ...output, question: "Lunch?\nToday" } }],
     ["an option with a zero-width space", { ...planned, output: { ...output, options: ["Yes\u200B", "No"] } }],
+    ["a blank-looking question", { ...planned, output: { ...output, question: "\u3164" } }],
+    ["options equal after a variation selector", { ...planned, output: { ...output, options: ["Yes", "Yes\uFE0F"] } }],
     ["a question with a leading space", { ...planned, output: { ...output, question: ` ${QUESTION}` } }],
     ["a question with a trailing space", { ...planned, output: { ...output, question: `${QUESTION} ` } }],
     ["a too long question", { ...planned, output: { ...output, question: "q".repeat(256) } }],

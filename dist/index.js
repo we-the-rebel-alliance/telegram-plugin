@@ -25703,23 +25703,27 @@ function commitNoteHandler(runtime) {
 var ACTION8 = "telegram.poll";
 var PLAN_KEYS8 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
 var OUTPUT_KEYS8 = ["account", "chat_id", "chat", "question", "options", "multiple", "anonymous", "trust"];
-var INVISIBLE2 = /[\s\u200B-\u200D\u2060\uFEFF]/g;
 var POLL_INVISIBLE = /[\u200B-\u200D\u2060\uFEFF\u00AD]/g;
-var ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
+var HIDDEN_TEXT = /[\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]/gu;
+var INVISIBLE_TEXT = /[\p{Default_Ignorable_Code_Point}\p{Cc}\u2800\s]/gu;
 var WHITESPACE_RUN = /\s+/g;
 var DIRECTION_CONTROL = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
 var QUESTION_LIMIT = 255;
 var OPTION_LIMIT = 100;
 var MIN_OPTIONS = 2;
 var MAX_OPTIONS = 10;
-function pollOptionKey(value) {
-  return value.replace(ZERO_WIDTH, "").normalize("NFC").replace(WHITESPACE_RUN, " ").trim();
+function visibleText(text3) {
+  return text3.replace(INVISIBLE_TEXT, "");
 }
-function isBlank(value) {
-  return value.replace(INVISIBLE2, "") === "";
+function pollOptionKey(value) {
+  return value.replace(HIDDEN_TEXT, "").normalize("NFC").replace(WHITESPACE_RUN, " ").trim();
 }
 function cleanQuestion(value) {
   return value.replace(POLL_INVISIBLE, "").replace(WHITESPACE_RUN, " ").trim();
+}
+function blankQuestion(question) {
+  const shown = visibleText(question);
+  return shown === "" || shown === visibleText(AGENT_LINE);
 }
 function refuseDirectionControl() {
   throw failure3(
@@ -25751,7 +25755,7 @@ var POLL_INPUT = {
       minItems: 2,
       maxItems: 10,
       items: { type: "string", minLength: 1, maxLength: 100 },
-      description: "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units after cleaning, sent trimmed and non-blank, and all different. Line breaks and repeated spaces in a question or an option become one space."
+      description: "The answers people choose from, in order. 2 to 10, each at most 100 UTF-16 code units as passed, then cleaned, non-blank and all different. Line breaks and repeated spaces in a question or an option become one space."
     },
     multiple: {
       type: "boolean",
@@ -25817,7 +25821,7 @@ function questionInput(value) {
     );
   }
   const question = cleanQuestion(value);
-  if (question === "" || question === AGENT_LINE) {
+  if (blankQuestion(question)) {
     throw failure3("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.");
   }
   return question;
@@ -25832,17 +25836,17 @@ function pollOptions(value) {
   const seen = /* @__PURE__ */ new Set();
   value.forEach((entry, index) => {
     if (typeof entry !== "string") refuseInput([`"options[${index}]" must be text`]);
-    if (DIRECTION_CONTROL.test(entry)) refuseDirectionControl();
-    const option = cleanQuestion(entry);
-    if (option === "") {
-      throw failure3("INPUT_INVALID", `the poll's option ${index + 1} is empty`, "Pass 2 to 10 different options.");
-    }
-    if (option.length > OPTION_LIMIT) {
+    if (entry.length > OPTION_LIMIT) {
       throw failure3(
         "INPUT_INVALID",
-        `the poll's option ${index + 1} is ${option.length} characters, and Telegram keeps ${OPTION_LIMIT}`,
+        `the poll's option ${index + 1} is ${entry.length} characters, and Telegram keeps ${OPTION_LIMIT}`,
         "Shorten the option, then plan it again."
       );
+    }
+    if (DIRECTION_CONTROL.test(entry)) refuseDirectionControl();
+    const option = cleanQuestion(entry);
+    if (visibleText(option) === "") {
+      throw failure3("INPUT_INVALID", `the poll's option ${index + 1} is empty`, "Pass 2 to 10 different options.");
     }
     const key = pollOptionKey(option);
     if (seen.has(key)) {
@@ -25879,12 +25883,12 @@ function planned8(value, account) {
     const stored = rawOptions;
     const keys = stored.map(pollOptionKey);
     if (stored.every(
-      (item2) => item2.length <= OPTION_LIMIT && item2 === cleanQuestion(item2) && item2 !== "" && !DIRECTION_CONTROL.test(item2)
+      (item2) => item2.length <= OPTION_LIMIT && item2 === cleanQuestion(item2) && visibleText(item2) !== "" && !DIRECTION_CONTROL.test(item2)
     ) && new Set(keys).size === keys.length) {
       options = [...stored];
     }
   }
-  if (value["method"] !== "commit_poll" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof question !== "string" || DIRECTION_CONTROL.test(question) || question.length > QUESTION_LIMIT || question !== cleanQuestion(question) || isBlank(question) || options === void 0 || typeof multiple !== "boolean" || typeof anonymous !== "boolean" || typeof user !== "string" || !USER_ID.test(user)) {
+  if (value["method"] !== "commit_poll" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof question !== "string" || DIRECTION_CONTROL.test(question) || question.length > QUESTION_LIMIT || question !== cleanQuestion(question) || blankQuestion(question) || options === void 0 || typeof multiple !== "boolean" || typeof anonymous !== "boolean" || typeof user !== "string" || !USER_ID.test(user)) {
     throw refuse2();
   }
   return { chat, chat_id: chatId, question, options, multiple, anonymous, user };
