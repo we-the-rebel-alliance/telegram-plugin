@@ -91,7 +91,8 @@ message again at commit. `plan_mark_read` and `commit_mark_read` mark a chat rea
 preview. `plan_draft` and `commit_draft` save one draft and send nothing. `plan_note` and `commit_note` write a note to
 the account's own Saved Messages. `plan_react` and `commit_react` set one standard emoji as the account's own reaction,
 replacing any earlier one, or remove it with `remove: true`. `plan_schedule` and `commit_schedule` schedule one text
-message at an `at` with a time zone, at least one minute and at most 365 days ahead; the commit refuses a time under 30
+message at an `at` with seconds and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365
+days ahead; the commit refuses a time under 30
 seconds away, and the message carries the agent line as a sent message does. `scheduled_list` lists one chat's own queue
 with scheduled ids that are not message ids, and `plan_schedule_cancel` and `commit_schedule_cancel` cancel only the
 account's own scheduled messages. `plan_poll` and `commit_poll` create a poll with 2 to 10 different options, a question

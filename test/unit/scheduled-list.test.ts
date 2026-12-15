@@ -133,6 +133,27 @@ test("scheduled_list answers three out of order entries soonest first with its w
   })
 })
 
+test("scheduled_list sorts by the floored send second then the id", async () => {
+  const queue = [
+    entry(1, 1_800_000_200.9, "Fraction later."),
+    entry(2, 1_800_000_200.1, "Fraction earlier."),
+  ]
+  const port: TelegramPort = {
+    ...fakeTelegram(),
+    async scheduled() {
+      return queue
+    },
+  }
+  const runtime = runtimeFor(undefined, { provider: port })
+  const answer = await list(runtime, { chat: KAI })
+  const scheduled = answer["scheduled"] as ReadonlyArray<Record<string, unknown>>
+  assert.deepEqual(
+    scheduled.map((item) => item["id"]),
+    [1, 2],
+  )
+  assert.equal(scheduled[0]?.["send_at"], new Date(1_800_000_200_000).toISOString())
+})
+
 test("scheduled_list floors a fractional port time and refuses a time a date cannot hold", async () => {
   const port: TelegramPort = {
     ...fakeTelegram(),

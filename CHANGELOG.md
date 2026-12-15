@@ -53,8 +53,9 @@ draft, note, react, schedule, cancel a scheduled message, create a poll and invi
   level and emit `changed` with their own reason. Plans last 15 minutes and commit once. A Read-only account refuses
   every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per action. On `RATE_LIMITED`, the
   refusal carries the wait and the plugin never retries.
-- **Scheduled messages, polls and invites:** `telegram.schedule` schedules one text message at a time with a time zone
-  at least one minute and at most 365 days ahead, and its commit refuses a planned time under 30 seconds away; a
+- **Scheduled messages, polls and invites:** `telegram.schedule` schedules one text message at a time with seconds and a
+  time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead, and its commit refuses a
+  planned time under 30 seconds away; a
   scheduled message carries the agent line as a sent message does. `scheduled_list` lists a chat's own queue, and
   `telegram.schedule-cancel` cancels only the account's own scheduled messages. `telegram.poll` creates a poll with 2 to
   10 different options, a question of at most 255 characters and options of at most 100, anonymous unless asked

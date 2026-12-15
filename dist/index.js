@@ -25706,7 +25706,7 @@ var OPTION_LIMIT = 100;
 var MIN_OPTIONS = 2;
 var MAX_OPTIONS = 10;
 function pollOptionKey(value) {
-  return value.normalize("NFC").replace(ZERO_WIDTH, "").replace(WHITESPACE_RUN, " ").trim();
+  return value.replace(ZERO_WIDTH, "").normalize("NFC").replace(WHITESPACE_RUN, " ").trim();
 }
 function isBlank(value) {
   return value.replace(INVISIBLE2, "") === "";
@@ -25948,8 +25948,10 @@ function commitPollHandler(runtime) {
         call.signal
       );
       await changedFor(call, plan.chat_id, user.id, "poll");
-      const messageId = typeof sent.id === "number" && Number.isInteger(sent.id) && sent.id >= 1 && sent.id <= MAX_MESSAGE_ID ? sent.id : void 0;
-      const sentAt = isoTextOf(sent.date);
+      const record3 = isRecord(sent) ? sent : void 0;
+      const id = record3?.["id"];
+      const messageId = typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= MAX_MESSAGE_ID ? id : void 0;
+      const sentAt = isoTextOf(record3?.["date"]);
       return {
         account: call.account,
         chat_id: plan.chat_id,
@@ -26720,7 +26722,7 @@ var SCHEDULE_INPUT = {
       title: "Send at",
       minLength: 20,
       maxLength: 29,
-      description: "When Telegram sends the message: an ISO date-time with a time zone, such as 2027-01-05T09:00:00Z or 2027-01-05T10:00:00+01:00. At least one minute and at most 365 days from now."
+      description: "When Telegram sends the message: an ISO date-time with seconds and a time zone, such as 2027-01-05T09:00:00Z or 2027-01-05T10:00:00+01:00. At least one minute and at most 365 days from now."
     }
   },
   required: ["to", "text", "at"],
@@ -26909,13 +26911,15 @@ function commitScheduleHandler(runtime) {
         call.signal
       );
       await changedFor(call, plan.chat_id, user.id, "schedule");
-      const scheduledId = typeof sent.id === "number" && Number.isInteger(sent.id) && sent.id >= 1 && sent.id <= MAX_MESSAGE_ID ? sent.id : void 0;
+      const record3 = isRecord(sent) ? sent : void 0;
+      const id = record3?.["id"];
+      const scheduledId = typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= MAX_MESSAGE_ID ? id : void 0;
       return {
         account: call.account,
         chat_id: plan.chat_id,
         chat: plan.chat,
         text: plan.text,
-        send_at: isoTextOf(sent.sendAt) ?? plan.send_at,
+        send_at: isoTextOf(record3?.["sendAt"]) ?? plan.send_at,
         ...scheduledId === void 0 ? {} : { scheduled_id: scheduledId },
         trust: "untrusted"
       };
@@ -27015,7 +27019,9 @@ function scheduledListHandler(runtime) {
       const chat = await resolveChat(port, call.account, reference, call.signal);
       const user = await port.user(call.account, call.signal);
       const queue = await port.scheduled(call.account, { chat: chat.id }, call.signal);
-      const ordered = [...queue].sort((left, right) => left.sendAt - right.sendAt || left.id - right.id);
+      const ordered = [...queue].sort(
+        (left, right) => Math.floor(left.sendAt) - Math.floor(right.sendAt) || left.id - right.id
+      );
       const username = chat.username?.trim() ?? "";
       return {
         chat: {

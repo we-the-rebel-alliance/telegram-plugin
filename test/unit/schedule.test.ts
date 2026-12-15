@@ -298,30 +298,24 @@ test("plan_schedule bounds both edges against a clock that is not on a whole sec
   {
     const fake = fakeTelegram()
     const runtime = fixedRuntime(fake, NOW + 500)
-    const at = new Date(NOW + 60_000).toISOString()
+    const at = new Date(NOW + 60_900).toISOString()
+    const floored = new Date(NOW + 60_000).toISOString()
     const error = await refusalOf(() => run(runtime, "plan_schedule", { to: KAI, text: TEXT, at }, "personal"))
     assert.equal(error.code, "INPUT_INVALID")
-    assert.equal(error.what, `the time ${at} is less than one minute from now`)
+    assert.equal(error.what, `the time ${floored} is less than one minute from now`)
     assert.equal(error.next, "Pass a later time, or send the message now with plan_send.")
     const acceptedAt = new Date(NOW + 61_000).toISOString()
     const accepted = await previewSchedule(runtime, { to: KAI, text: TEXT, at: acceptedAt }, "personal")
     assert.equal((accepted["output"] as Answer)["send_at"], acceptedAt)
-    const fractional = await previewSchedule(runtime, { to: KAI, text: TEXT, at: new Date(NOW + 61_900).toISOString() }, "personal")
-    assert.equal((fractional["output"] as Answer)["send_at"], acceptedAt)
     assert.equal(schedules(fake).length, 0)
   }
   {
     const fake = fakeTelegram()
     const runtime = fixedRuntime(fake, NOW + 500)
     const exactly = new Date(NOW + 365 * 86_400_000).toISOString()
-    const accepted = await previewSchedule(runtime, { to: KAI, text: TEXT, at: exactly }, "personal")
+    const at = new Date(NOW + 365 * 86_400_000 + 900).toISOString()
+    const accepted = await previewSchedule(runtime, { to: KAI, text: TEXT, at }, "personal")
     assert.equal((accepted["output"] as Answer)["send_at"], exactly)
-    const fractionAccepted = await previewSchedule(
-      runtime,
-      { to: KAI, text: TEXT, at: new Date(NOW + 365 * 86_400_000 + 900).toISOString() },
-      "personal",
-    )
-    assert.equal((fractionAccepted["output"] as Answer)["send_at"], exactly)
     const over = new Date(NOW + 365 * 86_400_000 + 1000).toISOString()
     const error = await refusalOf(() => run(runtime, "plan_schedule", { to: KAI, text: TEXT, at: over }, "personal"))
     assert.equal(error.code, "INPUT_INVALID")
@@ -490,7 +484,9 @@ test("commit_schedule refuses a planned time that is now less than 30 seconds aw
 test("commit_schedule checks the 30 second edge against a clock that is not on a whole second", async () => {
   const fake = fakeTelegram()
   const plannedRuntime = fixedRuntime(fake)
-  const planned = await previewSchedule(plannedRuntime, { to: KAI, text: TEXT, at: AT }, "personal")
+  const at = new Date(SEND_AT_MS + 900).toISOString()
+  const planned = await previewSchedule(plannedRuntime, { to: KAI, text: TEXT, at }, "personal")
+  assert.equal((planned["output"] as Answer)["send_at"], SEND_AT, "the planned time is floored to whole seconds")
   const sendAtSec = SEND_AT_SECONDS
   const tooNear = fixedRuntime(fake, (sendAtSec - 30) * 1000 + 500)
   const error = await refusalOf(() => commitSchedule(tooNear, planned, "personal"))
@@ -546,6 +542,34 @@ test("commit_schedule answers when the port returns a bad sendAt or id, calls sc
     assert.equal(receipt["send_at"], SEND_AT, String(id))
     assert.equal(schedules(base).length, 1, String(id))
     assert.deepEqual(emitted, wantEvents, String(id))
+  }
+})
+
+test("commit_schedule answers when the port resolves undefined or null after the write", async () => {
+  const wantEvents = [
+    { event: "changed", data: { capability: "telegram.chats", account: "personal", reason: "schedule" } },
+    { event: "changed", data: { capability: "telegram.direct", account: "personal", reason: "schedule" } },
+  ]
+  for (const empty of [undefined, null] as readonly unknown[]) {
+    const base = fakeTelegram()
+    let calls = 0
+    const port: TelegramPort = {
+      ...base,
+      async schedule(alias, input, signal) {
+        calls += 1
+        await base.schedule(alias, input, signal)
+        return empty as { id: number; sendAt: number }
+      },
+    }
+    const runtime = runtimeFor(undefined, { provider: port, now: () => NOW })
+    const planned = await previewSchedule(runtime, { to: KAI, text: TEXT, at: AT })
+    const { bus, emitted } = recordingBus()
+    const receipt = await commitSchedule(runtime, planned, "personal", bus)
+    assert.equal(calls, 1, String(empty))
+    assert.equal(schedules(base).length, 1, String(empty))
+    assert.equal("scheduled_id" in receipt, false, String(empty))
+    assert.equal(receipt["send_at"], SEND_AT, String(empty))
+    assert.deepEqual(emitted, wantEvents, String(empty))
   }
 })
 

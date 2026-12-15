@@ -32,9 +32,9 @@ const OPTION_LIMIT = 100
 const MIN_OPTIONS = 2
 const MAX_OPTIONS = 10
 
-/** The comparison key for one poll option: NFC, no invisible characters, one space per whitespace run, trimmed. */
+/** The comparison key for one poll option: no invisible characters, NFC, one space per whitespace run, trimmed. */
 export function pollOptionKey(value: string): string {
-  return value.normalize("NFC").replace(ZERO_WIDTH, "").replace(WHITESPACE_RUN, " ").trim()
+  return value.replace(ZERO_WIDTH, "").normalize("NFC").replace(WHITESPACE_RUN, " ").trim()
 }
 
 function isBlank(value: string): boolean {
@@ -324,7 +324,7 @@ export function commitPollHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan the poll again from the account that should send it.",
         )
       }
-      const sent = await port.createPoll(
+      const sent: unknown = await port.createPoll(
         call.account,
         {
           chat: plan.chat_id,
@@ -336,11 +336,11 @@ export function commitPollHandler(runtime: HandlerRuntime): MethodHandler {
         call.signal,
       )
       await changedFor(call, plan.chat_id, user.id, "poll")
+      const record = isRecord(sent) ? sent : undefined
+      const id = record?.["id"]
       const messageId =
-        typeof sent.id === "number" && Number.isInteger(sent.id) && sent.id >= 1 && sent.id <= MAX_MESSAGE_ID
-          ? sent.id
-          : undefined
-      const sentAt = isoTextOf(sent.date)
+        typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= MAX_MESSAGE_ID ? id : undefined
+      const sentAt = isoTextOf(record?.["date"])
       return {
         account: call.account,
         chat_id: plan.chat_id,

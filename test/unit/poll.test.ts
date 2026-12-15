@@ -237,6 +237,7 @@ test("plan_poll refuses bad options, questions, booleans, keys and recipients, c
     ["two options equal after trim", { to: KAI, question: QUESTION, options: ["Yes", "  Yes  "] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
     ["two options equal after an invisible character", { to: KAI, question: QUESTION, options: ["Yes", "Yes\u200B"] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
     ["two options equal after Unicode normalisation", { to: KAI, question: QUESTION, options: ["caf\u00e9", "cafe\u0301"] }, "INPUT_INVALID", 'the options "caf\u00e9" appears twice', "Pass 2 to 10 different options."],
+    ["two options equal after an invisible character before a combining mark", { to: KAI, question: QUESTION, options: ["\u00e9", "e\u200B\u0301"] }, "INPUT_INVALID", 'the options "\u00e9" appears twice', "Pass 2 to 10 different options."],
     ["two options equal after whitespace collapse", { to: KAI, question: QUESTION, options: ["a  b", "a b"] }, "INPUT_INVALID", 'the options "a b" appears twice', "Pass 2 to 10 different options."],
     ["options not an array", { to: KAI, question: QUESTION, options: "Yes, No" }, "INPUT_INVALID", '"options" must be an array', "Pass only the input the method's schema describes."],
     ["number among options", { to: KAI, question: QUESTION, options: ["Yes", 2] }, "INPUT_INVALID", '"options[1]" must be text', "Pass only the input the method's schema describes."],
@@ -413,6 +414,34 @@ test("commit_poll answers when the port returns a bad date or id, calls createPo
   }
 })
 
+test("commit_poll answers when the port resolves undefined or null after the write", async () => {
+  const wantEvents = [
+    { event: "changed", data: { capability: "telegram.chats", account: "personal", reason: "poll" } },
+    { event: "changed", data: { capability: "telegram.direct", account: "personal", reason: "poll" } },
+  ]
+  for (const empty of [undefined, null] as readonly unknown[]) {
+    const base = fakeTelegram()
+    let calls = 0
+    const port: TelegramPort = {
+      ...base,
+      async createPoll(alias, input, signal) {
+        calls += 1
+        await base.createPoll(alias, input, signal)
+        return empty as { id: number; date: number }
+      },
+    }
+    const runtime = runtimeFor(undefined, { provider: port })
+    const planned = await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS })
+    const { bus, emitted } = recordingBus()
+    const receipt = await commitPoll(runtime, planned, "personal", bus)
+    assert.equal(calls, 1, String(empty))
+    assert.equal(pollCalls(base).length, 1, String(empty))
+    assert.equal("message_id" in receipt, false, String(empty))
+    assert.equal("sent_at" in receipt, false, String(empty))
+    assert.deepEqual(emitted, wantEvents, String(empty))
+  }
+})
+
 test("commit_poll emits changed with reason poll for a group, both capabilities for a private chat and nothing when the write fails", async () => {
   {
     const fake = fakeTelegram()
@@ -468,6 +497,7 @@ test("commit_poll refuses a stored plan that is missing, another action's plan o
     ["an option with a leading space", { ...planned, output: { ...output, options: ["Yes", " Yes"] } }],
     ["options equal after an invisible character", { ...planned, output: { ...output, options: ["Yes", "Yes\u200B"] } }],
     ["options equal after Unicode normalisation", { ...planned, output: { ...output, options: ["caf\u00e9", "cafe\u0301"] } }],
+    ["options equal after an invisible character before a combining mark", { ...planned, output: { ...output, options: ["\u00e9", "e\u200B\u0301"] } }],
     ["options equal after whitespace collapse", { ...planned, output: { ...output, options: ["a  b", "a b"] } }],
     ["a blank option", { ...planned, output: { ...output, options: ["Yes", "   "] } }],
     ["a too long option", { ...planned, output: { ...output, options: ["Yes", "x".repeat(101)] } }],

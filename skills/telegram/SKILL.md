@@ -113,8 +113,9 @@ sends it from Telegram. A note goes only to the signed-in user's own Saved Messa
 one standard emoji and replaces any reaction the account had on that message; pass `remove: true` with no emoji to
 remove it. A message may be anyone's for a reaction.
 
-Scheduled messages: `plan_schedule` takes `to`, `text` and `at`. `at` must be an ISO date-time with a time zone, at
-least one minute and at most 365 days ahead; `commit_schedule` refuses a planned time less than 30 seconds away. A
+Scheduled messages: `plan_schedule` takes `to`, `text` and `at`. `at` must be an ISO date-time with seconds and a time
+zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead; `commit_schedule` refuses a
+planned time less than 30 seconds away. A
 scheduled message carries the agent line as a sent message does. Each chat has its own schedule queue and id sequence,
 and scheduled ids are not message ids. `scheduled_list` takes one chat and lists its whole queue soonest first.
 `plan_schedule_cancel` and `commit_schedule_cancel` cancel only the account's own scheduled messages, and the commit
@@ -238,7 +239,8 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   `@username`, title or `me`. The ids are scheduled ids for `plan_schedule_cancel`, not message ids; each chat has its
   own queue. It writes nothing and marks nothing read.
 - `tools.telegram.plan_schedule` previews scheduling one text message. Pass `to` (a chat id or `@username`, never a
-  title), `text` and `at` (an ISO date-time with a time zone, at least one minute and at most 365 days ahead). The text
+  title), `text` and `at` (an ISO date-time with seconds and a time zone, such as `2027-01-05T09:00:00Z`, at least one
+  minute and at most 365 days ahead). The text
   ends with the agent line unless the account turned `attribution` off. It answers a `planId`, the account, chat, exact
   text, UTC `send_at`, reach, changes and cost, and writes nothing.
 - `tools.telegram.commit_schedule` commits a `plan_schedule` with `{ planId }` alone. It refuses a planned time less
@@ -304,7 +306,8 @@ draft, a note or a poll never carries it.
 - `INPUT_INVALID`: pass only the input the method's schema describes, including a chat id or `@username` that is not a
   title, a message id the chat has, a non-empty text of at most 4096 characters, one standard emoji for a reaction with
   either `emoji` or `remove: true`, a valid scope with canonical folder ids from `folders_list`, a scheduled time with
-  a time zone from one minute to 365 days ahead, a poll with 2 to 10 different options and a question of at most 255
+  seconds and a time zone, such as `2027-01-05T09:00:00Z`, from one minute to 365 days ahead, a poll with 2 to 10
+  different options and a question of at most 255
   characters and options of at most 100, an existing group and another person for an invite, or a message that carries
   a poll.
 - `CURSOR_INVALID`: read again without a cursor, with `since` to start again.

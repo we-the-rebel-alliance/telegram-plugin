@@ -38,8 +38,9 @@ None. The plugin declares no code of its own, so every failure it answers is one
 `INPUT_INVALID` covers a malformed scope and folder ids that are not canonical decimal strings from `folders_list`.
 It also refuses a chat with no message to mark read, a message carrying a file for edit, a new text equal to the
 message's current text, a reaction that is not one standard emoji and Telegram's own refusal of a reaction it does not
-accept in a chat. It refuses a scheduled time without a time zone, outside one minute to 365 days, or too near at
-commit; a poll with fewer than 2 or more than 10 different options, a question over 255 characters or an option over
+accept in a chat. It refuses a scheduled time that is not an ISO date-time with seconds and a time zone, such as
+`2027-01-05T09:00:00Z`, outside one minute to 365 days, or too near at commit; a poll with fewer than 2 or more than
+10 different options, a question over 255 characters or an option over
 100; an invite to a non-group, of this account or of a bot, or for a user who is already a member; and a message that
 carries no poll. `CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED`
 refuses `direct_list` and `mentions_list` until a rule allows them, refuses a `thread_read` whose scope does not hold

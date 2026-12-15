@@ -54,7 +54,7 @@ export const SCHEDULE_INPUT: JsonSchema = {
       title: "Send at",
       minLength: 20,
       maxLength: 29,
-      description: "When Telegram sends the message: an ISO date-time with a time zone, such as 2027-01-05T09:00:00Z or 2027-01-05T10:00:00+01:00. At least one minute and at most 365 days from now.",
+      description: "When Telegram sends the message: an ISO date-time with seconds and a time zone, such as 2027-01-05T09:00:00Z or 2027-01-05T10:00:00+01:00. At least one minute and at most 365 days from now.",
     },
   },
   required: ["to", "text", "at"],
@@ -290,22 +290,22 @@ export function commitScheduleHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan the scheduled message again with a later time.",
         )
       }
-      const sent = await port.schedule(
+      const sent: unknown = await port.schedule(
         call.account,
         { chat: plan.chat_id, text: plan.text, sendAt: sendAtSec },
         call.signal,
       )
       await changedFor(call, plan.chat_id, user.id, "schedule")
+      const record = isRecord(sent) ? sent : undefined
+      const id = record?.["id"]
       const scheduledId =
-        typeof sent.id === "number" && Number.isInteger(sent.id) && sent.id >= 1 && sent.id <= MAX_MESSAGE_ID
-          ? sent.id
-          : undefined
+        typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= MAX_MESSAGE_ID ? id : undefined
       return {
         account: call.account,
         chat_id: plan.chat_id,
         chat: plan.chat,
         text: plan.text,
-        send_at: isoTextOf(sent.sendAt) ?? plan.send_at,
+        send_at: isoTextOf(record?.["sendAt"]) ?? plan.send_at,
         ...(scheduledId === undefined ? {} : { scheduled_id: scheduledId }),
         trust: "untrusted" as const,
       }

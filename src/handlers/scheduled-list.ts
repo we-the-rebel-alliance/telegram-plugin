@@ -115,7 +115,9 @@ export function scheduledListHandler(runtime: HandlerRuntime): MethodHandler {
       const chat = await resolveChat(port, call.account, reference, call.signal)
       const user = await port.user(call.account, call.signal)
       const queue = await port.scheduled(call.account, { chat: chat.id }, call.signal)
-      const ordered = [...queue].sort((left, right) => left.sendAt - right.sendAt || left.id - right.id)
+      const ordered = [...queue].sort(
+        (left, right) => Math.floor(left.sendAt) - Math.floor(right.sendAt) || left.id - right.id,
+      )
       const username = chat.username?.trim() ?? ""
       return {
         chat: {

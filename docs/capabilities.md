@@ -135,8 +135,9 @@ Every method, source, action and bus event the manifest declares.
   are ordered by date, numeric chat id and message id. The cursor keeps that position rather than a list of ids, and a
   mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions, so
   more than 500 mentions in the window is `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
-- **Scheduled messages, polls and invites are previewed and committed.** `plan_schedule` needs an `at` with a time zone,
-  at least one minute and at most 365 days ahead; the commit refuses a planned time under 30 seconds away, and a
+- **Scheduled messages, polls and invites are previewed and committed.** `plan_schedule` needs an `at` with seconds
+  and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead; the commit refuses a
+  planned time under 30 seconds away, and a
   scheduled message carries the agent line as a sent message does. `plan_schedule_cancel` and `commit_schedule_cancel`
   cancel only the account's own scheduled messages. `plan_poll` and `commit_poll` create a poll with 2 to 10 different
   options, a raw question of at most 255 UTF-16 code units and raw options of at most 100 each, anonymous unless asked
@@ -199,8 +200,9 @@ Every method, source, action and bus event the manifest declares.
   later messages stay unread, and mentions stay as they were. `plan_draft` refuses Saved Messages and a chat with
   `canSend: false`. `plan_note` goes only to the account's own Saved Messages and reads no chat. `plan_react` accepts
   one standard emoji or `remove: true`, never both or neither, allows Saved Messages and a chat with `canSend: false`,
-  and never copies the message's text into the plan. `plan_schedule` checks an `at` with a time zone that is at least
-  one minute and at most 365 days ahead; the commit refuses a planned time under 30 seconds away, and the scheduled
+  and never copies the message's text into the plan. `plan_schedule` checks an `at` with seconds and a time zone, such
+  as `2027-01-05T09:00:00Z`, that is at least one minute and at most 365 days ahead; the commit refuses a planned time
+  under 30 seconds away, and the scheduled
   message carries the agent line as a sent message does. `plan_schedule_cancel` reads the chat's queue and accepts only
   the account's own scheduled messages. `plan_poll` checks that the raw question is at most 255 UTF-16 code units and
   the 2 to 10 raw options are at most 100 each, trims them to non-blank text, refuses options with equal comparison

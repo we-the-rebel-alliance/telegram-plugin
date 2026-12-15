@@ -181,8 +181,9 @@ the message's own top message, and copies none of the replied message's text int
 `plan_delete` read the message through `ownMessage` in `src/handlers/own.ts` and accept it only when `out` is true and
 the sender is the signed-in user; a message carrying a file is refused for edit. `plan_mark_read` reads the newest
 message and pins its id and the chat's unread count. `plan_react` validates one standard emoji or a removal, reads the
-message and copies no text. `plan_schedule` parses `at` with a time zone and requires it to be at least one minute and
-at most 365 days ahead; a scheduled message gets the agent line, and `commit_schedule` refuses a planned time under 30
+message and copies no text. `plan_schedule` parses `at`, which needs seconds and a time zone, such as
+`2027-01-05T09:00:00Z`, and requires it to be at least one minute and at most 365 days ahead; a scheduled message gets
+the agent line, and `commit_schedule` refuses a planned time under 30
 seconds away. `plan_schedule_cancel` reads the chat's queue through `ownScheduled` in `src/handlers/own.ts` and accepts
 only the account's own scheduled message. `plan_poll` checks that the raw question is at most 255 UTF-16 code units and
 the 2 to 10 raw options are at most 100 each, trims them to non-blank text, refuses options with equal comparison keys,

@@ -99,8 +99,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   `edit` or `delete`. A plan lasts 15 minutes and commits once. A Read-only account refuses every plan and commit, and
   `status` lists one shortfall per action. On `RATE_LIMITED`, the plugin reports the wait and never retries.
 - **Schedules a message, lists a chat's queue and cancels one.** `plan_schedule` and `commit_schedule` schedule one text
-  message for a future time. Its `at` needs a time zone, at least one minute and at most 365 days ahead, and the commit
-  refuses a planned time under 30 seconds away. A scheduled message carries the agent line as a sent message does. Each
+  message for a future time. Its `at` needs seconds and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute
+  and at most 365 days ahead, and the commit refuses a planned time under 30 seconds away. A scheduled message carries the agent line as a sent message does. Each
   chat keeps its own schedule queue and the scheduled ids are not message ids; `scheduled_list` lists one chat's queue
   soonest first. `plan_schedule_cancel` and `commit_schedule_cancel` cancel only the account's own scheduled messages, and
   the commit reads the queue again. These actions emit `changed` with reason `schedule` or `schedule_cancel`.
