@@ -42,6 +42,7 @@ Every method, source, action and bus event the manifest declares.
 | `plan_poll` | read | optional | `account.read`, `chats.list` |
 | `commit_poll` | send | optional | `account.read`, `polls.create` |
 | `poll_read` | read | optional | `account.read`, `chats.list`, `messages.read`, `polls.read` |
+| `file_read` | export | optional | `account.read`, `chats.list`, `messages.read`, `files.read` |
 | `plan_invite` | read | optional | `account.read`, `chats.list` |
 | `commit_invite` | write | optional | `account.read`, `chats.list`, `members.invite` |
 
@@ -234,9 +235,10 @@ Every method, source, action and bus event the manifest declares.
   invite also refuses the service user or a non-canonical user id. Its guarded `newer` reads on from the last raw
   message id when a full page lost service messages, so a short answer still means no more. The handler table wraps the
   provider before it builds any handler.
-- **The provider is a plain-data port.** `src/provider/port.ts` carries the reads, `send`, `edit`, `remove`,
-  `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`,
-  `folderChats` and `watch`. It has no member that votes, creates a chat, joins a chat or leaves a chat.
+- **The provider is a plain-data port.** `src/provider/port.ts` carries the reads, `download`, `send`, `edit`,
+  `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`,
+  `invite`, `folderChats` and `watch`. `download` fetches one file's bytes up to a limit and never retries. It has no
+  member that votes, creates a chat, joins a chat or leaves a chat.
   `createTelegram` in `src/provider/telegram.ts` has no
   sign-in yet, so every method refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration. The tests
   and the conformance fixture use the fake port with two synthetic accounts; see [architecture](architecture.md).

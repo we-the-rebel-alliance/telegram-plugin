@@ -93,6 +93,8 @@ test("the manifest declares the three sources field by field in order", () => {
   assert.equal(manifest.methods.events_list?.effect, undefined)
   assert.equal(manifest.methods.direct_list?.effect, "deny")
   assert.equal(manifest.methods.mentions_list?.effect, "deny")
+  assert.equal(manifest.methods.file_read?.effect, "deny")
+  assert.equal(manifest.methods.file_read?.class, "export")
 })
 
 test("each source's method answers under the source name its input names", async () => {
@@ -110,11 +112,11 @@ test("each source's method answers under the source name its input names", async
   }
 })
 
-test("direct_list and mentions_list evaluate to deny at every level and a later allow rule allows only one", () => {
+test("direct_list, mentions_list and file_read evaluate to deny at every level and a later allow rule allows only one", () => {
   const aliases = ["work", "personal"]
   for (const level of ["all", "ask-changes", "read-only"] as const) {
     const rules = rulesFor(manifest, level, aliases)
-    for (const denied of ["telegram.direct_list", "telegram.mentions_list"]) {
+    for (const denied of ["telegram.direct_list", "telegram.mentions_list", "telegram.file_read"]) {
       assert.equal(evaluate(rules, denied, "*"), "deny", `${level} ${denied}`)
       const allowed = [...rules, { action: denied, resource: "*", effect: "allow" as const }]
       assert.equal(evaluate(allowed, denied, "*"), "allow", `${level} ${denied} allowed`)

@@ -5,9 +5,10 @@ What this repository is for, what it is not for, what it publishes, what it cons
 asks every repository to state the same five lines; this page is the full version.
 
 - **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares accounts through
-  one OpenCode integration per alias, a plain-data Telegram port with a fake behind it, thirty-seven methods: thirteen
-  reads (`status`, `accounts_list`, `probe` and the ten content reads `chats_list`, `folders_list`, `chat_read`,
-  `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list` and `poll_read`) and the
+  one OpenCode integration per alias, a plain-data Telegram port with a fake behind it, thirty-eight methods: fourteen
+  reads (`status`, `accounts_list`, `probe` and the eleven content reads `chats_list`, `folders_list`, `chat_read`,
+  `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`,
+  with `file_read` class `export` and `effect: "deny"`) and the
   twelve action pairs (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`,
   `plan_delete`, `commit_delete`, `plan_mark_read`, `commit_mark_read`, `plan_draft`, `commit_draft`, `plan_note`,
   `commit_note`, `plan_react`, `commit_react`, `plan_schedule`, `commit_schedule`, `plan_schedule_cancel`,

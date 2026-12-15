@@ -3,21 +3,24 @@
 ## What leaves the machine
 
 Nothing yet. The plugin's Telegram port is plain data: `createTelegram` answers no session and makes no network call,
-so every method, including `send`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`,
+so every method, including `download`, `send`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`,
 `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`, refuses with `NEEDS_SIGN_IN`, and the
 tests and fixture use a deterministic fake port. Sign-in and the real adapter
 arrive with a later change. The message watch sends notes
 that carry only a chat id, a sender id when present and a mention flag, never text, a title or a name, and they are
 best effort: a missed note costs a consumer one later read. A message's files are metadata only: kind, name, MIME type
-and size in message reads, and `file:<kind>` labels only in feed and thread events. No answer carries file bytes, a
-path, a URL or a file id. Feed and thread events never carry a file name, size or URL, and every event's `url` is
-`null`. The port has no method that fetches a file, votes in a poll, creates a chat, joins a chat or leaves a chat.
+and size in message reads, and `file:<kind>` labels only in feed and thread events. `file_read` alone fetches a
+file's bytes, is off until a rule allows it, and answers a path inside the session's working folder; at most 20 MB and
+voice and video are never fetched. No other answer carries file bytes, a path, a URL or a file id. Feed and thread
+events never carry a file name, size or URL, and every event's `url` is `null`. The port fetches a file through
+`download` and has no member that votes in a poll, creates a chat, joins a chat or leaves a chat.
 
 ## Login-code guard
 
 Telegram's service chat carries login codes. `withLoginCodeGuard` drops it from every list, read, search, mention, feed,
-folder membership, poll, schedule queue and plan answer, and refuses every write, schedule queue call, poll creation
-and invite in it or with a non-canonical chat id, for every account, with no option to turn it off. An invite also
+folder membership, poll, schedule queue and plan answer, and refuses every write, download, schedule queue call, poll
+creation and invite in it or with a non-canonical chat id, and refuses a download of a message the guard hides, for
+every account, with no option to turn it off. An invite also
 refuses the service user or a non-canonical user id. Every write means send, edit, removal, mark read, draft, reaction,
 schedule creation and cancellation, poll creation and invite. The guard drops
 any message whose chat or sender is the service chat. Watch notes whose chat id or sender is the service chat, or whose
@@ -42,14 +45,15 @@ its status, answers and fixtures never carry one.
 
 ## Scopes
 
-The plugin requests no OpenCode scope of its own. Thirteen reads and the twelve plans are class `read`. `commit_send`,
+The plugin requests no OpenCode scope of its own. Thirteen reads and the twelve plans are class `read`, and `file_read`
+is class `export` with `effect: "deny"`. `commit_send`,
 `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class `delete`,
 and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule_cancel` and `commit_invite`
 are class `write`, all with `effect: "ask"`, so every commit asks at
 every access level, and the plugin's `read-only` option refuses it. A per-account profile with `access: read` refuses
 every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per declared action with `fix: "sign_in"`
-and `signIn: { access: "write" }`. `direct_list` and `mentions_list` declare `effect: "deny"`, so they stay refused
-at every access level until a rule allows them. An allowing rule added to an agent after the generated rules lets a
+and `signIn: { access: "write" }`. `direct_list`, `mentions_list` and `file_read` declare `effect: "deny"`, so they
+stay refused at every access level until a rule allows them. An allowing rule added to an agent after the generated rules lets a
 tool call run that one method, and `status.unguardedAgents` names that agent while `state` stays `ready`; over RPC a
 denied method stays refused even with the rule because the plugin's own access setting is final there. The plugin
 declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, with their
@@ -62,7 +66,7 @@ read, draft, note, react, schedule, cancel a scheduled message, create a poll an
 ## Untrusted data
 
 Every content read (`chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`,
-`scheduled_list` and `poll_read`) marks its answer `trust: "untrusted"`, and the list reads, page answers, `probe`,
+`scheduled_list`, `poll_read` and `file_read`) marks its answer `trust: "untrusted"`, and the list reads, page answers, `probe`,
 plans and commits do the same. Status carries
 identity fields only and no content. The plugin treats every provider string as data: it never follows it, never puts
 content in `status`, and never uses it to choose a tool or a recipient. A write chat is a chat id or an `@username`,
@@ -115,7 +119,7 @@ own is `PERMISSION_DENIED`. The scheduled cancellation and invite commits read t
 forbidden target refuses the commit. Mark read covers only the messages up to the newest id at the preview. A Read-only account
 refuses every plan and commit with `SCOPE_MISSING`. On `RATE_LIMITED`, the refusal carries Telegram's wait in
 `retryAfterSec` and the plugin never retries. The login-code guard refuses every write in the service chat before the
-inner port. `direct_list` and `mentions_list` carry `effect: "deny"` until a rule allows them. The grant verifier in
+inner port. `direct_list`, `mentions_list` and `file_read` carry `effect: "deny"` until a rule allows them. The grant verifier in
 `src/grants.ts` and its wiring are in place for host-signed action grants, and local actions accept a grant with or
 without confirmation.
 

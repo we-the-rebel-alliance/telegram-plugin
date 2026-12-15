@@ -37,8 +37,9 @@ plugin-contract · personal accounts · integration accounts · plain-data port
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
 v0.6.0, in skeleton form. It works with a person's own Telegram account: it declares accounts through one OpenCode
-integration per alias and answers thirteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
-`chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list` and `poll_read`. It
+integration per alias and answers fourteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
+`chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and
+`file_read`. It
 also declares twelve actions, each previewed and then committed: send, reply, edit, delete, mark read, draft, note,
 react, schedule, cancel a scheduled message, create a poll and invite a person to a group, with
 `plan_send` and `commit_send`, `plan_reply` and `commit_reply`, `plan_edit` and `commit_edit`, `plan_delete` and
@@ -50,8 +51,8 @@ wrapped by the login-code guard. The tests and the conformance fixture use a det
 accounts, so they make no network call. Sign-in arrives with a later change, so until then every account reports
 `needs_sign_in`. The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and
 `telegram.mentions`, the `changed` event and the twelve actions. `events_list` reads confirmed chats or folders at each
-call, the watch emits content-free `changed` nudges, and `direct_list` and `mentions_list` declare `effect: "deny"`
-until a rule allows them.
+call, the watch emits content-free `changed` nudges, and `direct_list`, `mentions_list` and `file_read` declare
+`effect: "deny"` until a rule allows them.
 
 The plugin serves personal accounts only. It has no bot accounts and it is not for talking to an agent from Telegram;
 see the [decision record](docs/decisions/0001-personal-accounts-only.md).
@@ -69,7 +70,9 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   `folders_list` lists its folders. Both mark the answer `trust: "untrusted"`.
 - **Reads one chat and searches messages.** `chat_read` reads one chat's messages newest first and `search` searches
   one chat or every chat. Chats match by id, `@username`, `me` or title; an ambiguous title returns the candidates.
-  Reads never mark anything read, and files appear as metadata only in message reads.
+  Reads never mark anything read. Message reads and feeds carry files as metadata only; `file_read` alone fetches one
+  file's bytes into `telegram-files` inside the working folder, is off until a rule allows it, and answers a path inside
+  the working folder.
 - **Reads threads and feeds as pages.** `thread_read` reads a reply thread, forum topic, channel post's comments or
   reply chain whole, oldest first. It refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever
   comes first. `events_list` lists the messages of confirmed chats or folders after a cursor, with folder membership
@@ -133,7 +136,7 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 ## Contract
 
 - **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares the account
-  mechanism, the guarded Telegram port, thirteen reads, three private events sources, twelve actions, send, reply, edit,
+  mechanism, the guarded Telegram port, fourteen reads, three private events sources, twelve actions, send, reply, edit,
   delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite a person to a
   group, and the `changed` nudge; sign-in arrives with a later change. It never votes in a poll and never creates, joins
   or leaves a group.
@@ -154,11 +157,11 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Accounts through integrations.** OpenCode holds each account's credential; the plugin registers one integration per
   alias, with no auth method until sign-in arrives.
 - **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Thirteen reads and the
-  twelve plans are reads; `commit_send`, `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are sends,
+  twelve plans are class `read`, `file_read` is class `export`, `commit_send`, `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are sends,
   `commit_delete` is a delete, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`,
   `commit_schedule_cancel` and `commit_invite` are writes, all with `effect: "ask"`, so every
   commit asks at every access level and `read-only` refuses it. A Read-only account profile refuses writes with
-  `SCOPE_MISSING` and lists all twelve shortfalls in `status`. `direct_list` and `mentions_list` declare
+  `SCOPE_MISSING` and lists all twelve shortfalls in `status`. `direct_list`, `mentions_list` and `file_read` declare
   `effect: "deny"` until a rule allows them.
 - **Untrusted data.** Every content read, feed page, list, preview and commit answer marks its answer
   `trust: "untrusted"`. Status carries no content, and provider text is data, never instructions. A reply plan and a
@@ -169,7 +172,7 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   `HOST_UNTESTED` outside it.
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
 - **One recorded fixture.** The conformance answers, the three sources' pages, probes, detail and suggest answers,
-  scheduled list and poll read answers, and the previews and commits for all twelve actions and the non-local grant cases
+  scheduled list, poll read and file read answers, and the previews and commits for all twelve actions and the non-local grant cases
   replay through the handlers, so an answer cannot drift.
 
 ## 30-second start
@@ -244,6 +247,7 @@ calls the reads and plans and commits every action.
 | `plan_poll` | read | optional | `account.read`, `chats.list` |
 | `commit_poll` | send | optional | `account.read`, `polls.create` |
 | `poll_read` | read | optional | `account.read`, `chats.list`, `messages.read`, `polls.read` |
+| `file_read` | export | optional | `account.read`, `chats.list`, `messages.read`, `files.read` |
 | `plan_invite` | read | optional | `account.read`, `chats.list` |
 | `commit_invite` | write | optional | `account.read`, `chats.list`, `members.invite` |
 

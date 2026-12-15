@@ -159,6 +159,16 @@
  *   joins that thread: https://core.telegram.org/api/threads.
  * - Refusals for a reply include `REPLY_MESSAGE_ID_INVALID`, `TOPIC_CLOSED` and `TOPIC_DELETED`:
  *   https://core.telegram.org/method/messages.sendMessage.
+ * - "Any file can be downloaded by calling upload.getFile." It takes a location, `offset` ("Number of bytes to be
+ *   skipped") and `limit` ("Number of bytes to be returned"), so a client fetches a file in parts and can stop early.
+ *   Listed refusals: `FILE_REFERENCE_EXPIRED`, `LOCATION_INVALID`, `OFFSET_INVALID`, `LIMIT_INVALID` and
+ *   `FLOOD_PREMIUM_WAIT_%d` ("Please wait %d seconds before repeating the action"):
+ *   https://core.telegram.org/method/upload.getFile and https://core.telegram.org/api/files
+ * - A `document` carries `size`, `mime_type`, `dc_id` and `attributes`: https://core.telegram.org/constructor/document.
+ *   A photo has no size of its own; it has `sizes`, and each `photoSize` has `w`, `h` and `size`:
+ *   https://core.telegram.org/api/files
+ * - The pages do not say that a declared size is always present or always equal to the bytes served, so the plugin
+ *   checks the declared size first and counts the bytes it receives as well.
  */
 import type {
   ChatKind,
@@ -184,8 +194,10 @@ import {
   cannotInvite,
   cannotPoll,
   cannotWrite,
+  fileTooLarge,
   needsSignIn,
   noChat,
+  noFile,
   noMessage,
   noScheduled,
 } from "../../src/provider/telegram.ts"
@@ -280,6 +292,8 @@ export interface FakeAccountData {
   readonly scheduled?: Readonly<Record<string, readonly TelegramScheduled[]>>
   /** Polls seeded by chat id and then message id. */
   readonly polls?: Readonly<Record<string, Readonly<Record<number, TelegramPoll>>>>
+  /** File bytes seeded by chat id, then message id, then file index. */
+  readonly fileBytes?: Readonly<Record<string, Readonly<Record<number, readonly Uint8Array[]>>>>
   /** The user ids in each group chat, by chat id. */
   readonly memberIds?: Readonly<Record<string, readonly string[]>>
   /** User ids whose privacy settings refuse an add. */
@@ -431,6 +445,8 @@ export interface FakeTelegramOptions {
   readonly pollFailures?: Readonly<Record<string, Error>>
   /** A failure for one alias, thrown from its invite before anything changes. */
   readonly inviteFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its download before any bytes are answered. */
+  readonly downloadFailures?: Readonly<Record<string, Error>>
   /** Chat ids whose administrators allow no reactions; setting one there is refused. */
   readonly noReactions?: readonly string[]
   /** Chat ids that refuse a poll; creating one there is refused. */
@@ -520,6 +536,7 @@ interface CopyData {
   scheduled: Record<string, TelegramScheduled[]>
   scheduledSeqs: Record<string, number>
   polls: Record<string, Record<number, TelegramPoll>>
+  fileBytes: Record<string, Record<number, readonly Uint8Array[]>>
   memberIds: Record<string, readonly string[]>
   privateUsers: readonly string[]
 }
@@ -568,6 +585,14 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     }
     const memberIds: Record<string, readonly string[]> = {}
     for (const [chatId, ids] of Object.entries(source.memberIds ?? {})) memberIds[chatId] = [...ids]
+    const fileBytes: Record<string, Record<number, readonly Uint8Array[]>> = {}
+    for (const [chatId, byMessage] of Object.entries(source.fileBytes ?? {})) {
+      const copied: Record<number, readonly Uint8Array[]> = {}
+      for (const [messageId, files] of Object.entries(byMessage)) {
+        copied[Number(messageId)] = files.map((bytes) => new Uint8Array(bytes))
+      }
+      fileBytes[chatId] = copied
+    }
     const copy: CopyData = {
       user: source.user,
       chats: [...source.chats],
@@ -580,6 +605,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       scheduled,
       scheduledSeqs,
       polls,
+      fileBytes,
       memberIds,
       privateUsers: source.privateUsers === undefined ? [] : [...source.privateUsers],
     }
@@ -763,6 +789,21 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       record("message", alias, signal, input)
       const data = accountOf(alias)
       return chatMessages(data, input.chat).find((entry) => entry.id === input.id)
+    },
+    async download(alias, input, signal) {
+      record("download", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const downloadFailure = options.downloadFailures?.[alias]
+      if (downloadFailure !== undefined) throw downloadFailure
+      const data = accountOf(alias)
+      if (!data.chats.some((entry) => entry.id === input.chat)) throw noChat(input.chat)
+      const found = (data.messages[input.chat] ?? []).find((entry) => entry.id === input.id)
+      if (found === undefined) throw noMessage(input.chat, input.id)
+      if (found.files[input.index] === undefined) throw noFile(input.chat, input.id, input.index)
+      const bytes = data.fileBytes[input.chat]?.[input.id]?.[input.index]
+      if (bytes === undefined) throw noFile(input.chat, input.id, input.index)
+      if (bytes.length > input.maxBytes) throw fileTooLarge(input.maxBytes)
+      return new Uint8Array(bytes)
     },
     async search(alias, input, signal) {
       record("search", alias, signal, input)
@@ -1119,6 +1160,11 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
 /** The `send` calls the fake received, in order, for a test that asserts what was sent. */
 export function sends(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
   return fake.calls.filter((call) => call.method === "send")
+}
+
+/** The `download` calls the fake received, in order, for a test that asserts what was downloaded. */
+export function downloads(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "download")
 }
 
 /** The `edit` calls the fake received, in order, for a test that asserts what was edited. */

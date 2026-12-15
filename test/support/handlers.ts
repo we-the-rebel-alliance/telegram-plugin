@@ -117,6 +117,7 @@ export type Method =
   | "plan_poll"
   | "commit_poll"
   | "poll_read"
+  | "file_read"
   | "plan_invite"
   | "commit_invite"
 

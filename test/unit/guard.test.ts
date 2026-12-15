@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { SERVICE_CHAT_ID, withLoginCodeGuard } from "../../src/provider/guard.ts"
 import type { TelegramMessage, TelegramPort, TelegramScheduled } from "../../src/provider/port.ts"
-import { noChat } from "../../src/provider/telegram.ts"
+import { noChat, noMessage } from "../../src/provider/telegram.ts"
 import { fakeTelegram, PERSONAL, PERSONAL_USER, SERVICE_TEXT, SHARED_WORD } from "../support/fake.ts"
 import { run, runtimeFor } from "../support/handlers.ts"
 
@@ -286,6 +286,7 @@ test("the guard refuses a non-canonical chat id on edit, remove, markRead, saveD
       ["markRead", (port: TelegramPort) => port.markRead(ALIAS, { chat, maxId: 1 })],
       ["saveDraft", (port: TelegramPort) => port.saveDraft(ALIAS, { chat, text: "Hello" })],
       ["react", (port: TelegramPort) => port.react(ALIAS, { chat, id: 1, emoji: "👍" })],
+      ["download", (port: TelegramPort) => port.download(ALIAS, { chat, id: 1, index: 0, maxBytes: 1024 })],
       ["schedule", (port: TelegramPort) => port.schedule(ALIAS, { chat, text: "Hello", sendAt: 1_800_000_000 })],
       ["scheduled", (port: TelegramPort) => port.scheduled(ALIAS, { chat })],
       ["cancelScheduled", (port: TelegramPort) => port.cancelScheduled(ALIAS, { chat, id: 1 })],
@@ -334,6 +335,7 @@ test("the guard refuses the service chat id exactly as it refuses an unknown cha
     ["markRead", (port) => port.markRead(ALIAS, { chat: SERVICE_CHAT_ID, maxId: 1 })],
     ["saveDraft", (port) => port.saveDraft(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello" })],
     ["react", (port) => port.react(ALIAS, { chat: SERVICE_CHAT_ID, id: 1, emoji: "👍" })],
+    ["download", (port) => port.download(ALIAS, { chat: SERVICE_CHAT_ID, id: serviceMessage().id, index: 0, maxBytes: 1024 })],
     ["schedule", (port) => port.schedule(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello", sendAt: 1_800_000_000 })],
     ["scheduled", (port) => port.scheduled(ALIAS, { chat: SERVICE_CHAT_ID })],
     ["cancelScheduled", (port) => port.cancelScheduled(ALIAS, { chat: SERVICE_CHAT_ID, id: 1 })],
@@ -437,6 +439,51 @@ test("the guard drops a schedule queue entry for the service chat or from the se
     [1],
   )
   assert.equal(JSON.stringify(answer).includes("Service"), false)
+})
+
+test("the guard refuses download for a hidden service-sender message without calling the inner download", async () => {
+  const base = fakeTelegram()
+  const clean = PERSONAL.messages["2000101"]?.[0]
+  assert.ok(clean !== undefined)
+  const hidden: TelegramMessage = {
+    ...clean,
+    chatId: "2000101",
+    from: { id: SERVICE_CHAT_ID, name: "Service Notices" },
+    files: [{ kind: "document", name: "notes.txt" }],
+  }
+  const port: TelegramPort = {
+    ...base,
+    async message() {
+      return hidden
+    },
+  }
+  const guarded = withLoginCodeGuard(port)
+  const error = await refusalOf(() =>
+    guarded.download(ALIAS, { chat: "2000101", id: hidden.id, index: 0, maxBytes: 1024 }),
+  )
+  const expected = noMessage("2000101", hidden.id)
+  assert.equal(error.code, expected.code)
+  assert.equal(error.what, expected.what)
+  assert.equal(error.next, expected.next)
+  assert.equal(base.calls.filter((call) => call.method === "download").length, 0)
+
+  const reached: string[] = []
+  const visible: TelegramMessage = { ...clean, chatId: "2000101", files: [{ kind: "document", name: "notes.txt" }] }
+  const visiblePort: TelegramPort = {
+    ...fakeTelegram(),
+    async message() {
+      return visible
+    },
+    async download(_alias, input) {
+      reached.push(`${input.chat}:${input.id}:${input.index}`)
+      return new Uint8Array([1])
+    },
+  }
+  assert.deepEqual(
+    await withLoginCodeGuard(visiblePort).download(ALIAS, { chat: "2000101", id: visible.id, index: 0, maxBytes: 1024 }),
+    new Uint8Array([1]),
+  )
+  assert.deepEqual(reached, ["2000101:2:0"])
 })
 
 test("the guard drops a service-attributed message even in another chat", async () => {

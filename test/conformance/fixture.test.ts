@@ -1,5 +1,8 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { verifyGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
@@ -7,6 +10,7 @@ import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outpu
 import { DELETE_OUTPUT } from "../../src/handlers/delete.ts"
 import { DRAFT_OUTPUT } from "../../src/handlers/draft.ts"
 import { EDIT_OUTPUT } from "../../src/handlers/edit.ts"
+import { FILE_READ_SCHEMA } from "../../src/handlers/file-read.ts"
 import { INVITE_OUTPUT } from "../../src/handlers/invite.ts"
 import { MARK_READ_OUTPUT } from "../../src/handlers/mark-read.ts"
 import { NOTE_OUTPUT } from "../../src/handlers/note.ts"
@@ -20,7 +24,7 @@ import { SCHEDULED_LIST_SCHEMA } from "../../src/handlers/scheduled-list.ts"
 import { SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
-import { cancels, draftOf, drafts, edits, fakeTelegram, inviteCalls, markReads, memberIdsOf, ownReaction, pollCalls, queueOf, reactionCalls, removals, schedules, sends, WORK, WORK_USER, type FakeAccountData } from "../support/fake.ts"
+import { cancels, downloads, draftOf, drafts, edits, fakeTelegram, inviteCalls, markReads, memberIdsOf, ownReaction, pollCalls, queueOf, reactionCalls, removals, schedules, sends, WORK, WORK_USER, type FakeAccountData } from "../support/fake.ts"
 import { FIXTURE_NOW, recordingBus, run, runtimeFor, type Method } from "../support/handlers.ts"
 
 interface RecordedGrantCase {
@@ -84,6 +88,11 @@ interface Fixture {
     readonly input: Readonly<Record<string, unknown>>
     readonly answer: Record<string, unknown>
   }
+  readonly file_read?: {
+    readonly account: string
+    readonly input: Readonly<Record<string, unknown>>
+    readonly answer: Record<string, unknown>
+  }
   readonly probe_refusal: { readonly account: string; readonly refuses: string }
   readonly events: { readonly emitted: readonly string[]; readonly status: unknown }
   readonly sources?: Readonly<Record<string, RecordedSource>>
@@ -99,6 +108,39 @@ interface Fixture {
 const fixture = JSON.parse(readFileSync(new URL("../../fixtures/conformance.json", import.meta.url), "utf8")) as Fixture
 const runtime = runtimeFor()
 const WORK_SCHEDULED_CHAT = "-1000000700000001"
+const FILE_CHAT = "1001"
+const FILE_BYTES = new TextEncoder().encode("invented notes\n")
+const WORK_FILE: FakeAccountData = {
+  ...WORK,
+  chats: [
+    ...WORK.chats,
+    {
+      id: FILE_CHAT,
+      kind: "user",
+      title: "File Notes",
+      username: "filenotes",
+      unread: 0,
+      mentions: 0,
+      lastMessageAt: 1795000000,
+    },
+  ],
+  messages: {
+    ...WORK.messages,
+    [FILE_CHAT]: [
+      {
+        chatId: FILE_CHAT,
+        id: 2,
+        date: 1795000000,
+        out: false,
+        from: { id: "2000101", name: "Kai Example" },
+        text: "Notes attached.",
+        mentioned: false,
+        files: [{ kind: "document", name: "notes.txt", mime: "text/plain", size: FILE_BYTES.length }],
+      },
+    ],
+  },
+  fileBytes: { [FILE_CHAT]: { 2: [FILE_BYTES] } },
+}
 const WORK_SCHEDULED: FakeAccountData = {
   ...WORK,
   scheduled: {
@@ -973,6 +1015,28 @@ test("the recorded poll_read answer replays through poll_read", async () => {
   assert.ok(compiled.check !== undefined)
   const checked = compiled.check(answer)
   assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+})
+
+test("the recorded file_read answer replays through file_read", async () => {
+  const recorded = fixture.file_read
+  assert.ok(recorded !== undefined, "the fixture records no file_read answer")
+  const folder = await mkdtemp(join(tmpdir(), "tg-fixture-"))
+  try {
+    const fake = fakeTelegram({ data: { work: WORK_FILE } })
+    const replayRuntime = runtimeFor(undefined, { provider: fake, workingFolder: folder })
+    const answer = (await run(replayRuntime, "file_read", recorded.input, recorded.account)) as Record<string, unknown>
+    assert.deepEqual(answer, recorded.answer)
+    assert.equal(String(answer["path"]).startsWith("telegram-files/"), true)
+    assert.equal(String(answer["path"]).includes(folder), false)
+    const compiled = inlineOutputSchema(FILE_READ_SCHEMA)
+    assert.equal(compiled.problem, undefined, compiled.problem)
+    assert.ok(compiled.check !== undefined)
+    const checked = compiled.check(answer)
+    assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+    assert.equal(downloads(fake).length, 1)
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
 })
 
 test("the recorded invite preview replays through plan_invite, which invites nobody", async () => {

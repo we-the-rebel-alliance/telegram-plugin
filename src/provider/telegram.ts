@@ -56,6 +56,24 @@ export function noMessage(chat: string, id: number): SourceError {
   })
 }
 
+/** The refusal for a message that carries no file at a position, in the contract's one form. */
+export function noFile(chat: string, id: number, index: number): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `the message ${id} in the chat ${cutText(chat, 60)} has no file ${index}`,
+    next: "Read the message and pass the position of one of its files, counted from 0.",
+  })
+}
+
+/** The refusal for a file larger than the fetch limit, in the contract's one form. */
+export function fileTooLarge(limit: number): SourceError {
+  return new SourceError({
+    code: "TOO_LARGE",
+    what: `the file is larger than ${limit} bytes`,
+    next: "Tell the person; they can open it in Telegram themselves.",
+  })
+}
+
 /** The refusal for a message Telegram does not let the signed-in user change, in the contract's one form. */
 export function cannotChange(chat: string, id: number): SourceError {
   return new SourceError({
@@ -184,6 +202,9 @@ export function createTelegram(): TelegramPort {
       throw needsSignIn(alias)
     },
     async message(alias: string): Promise<TelegramMessage | undefined> {
+      throw needsSignIn(alias)
+    },
+    async download(alias: string): Promise<Uint8Array> {
       throw needsSignIn(alias)
     },
     async search(alias: string): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }> {

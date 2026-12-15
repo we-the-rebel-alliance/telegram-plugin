@@ -40,7 +40,7 @@ export interface TelegramChat {
 /** The kind of a file on a message, as metadata only. */
 export type FileKind = "photo" | "document" | "audio" | "voice" | "video" | "video_note" | "sticker" | "animation"
 
-/** A file on a message, as metadata only. The port has no way to fetch a file's bytes. */
+/** A file on a message, as metadata only. A message never carries a file's bytes; `download` is the only port member that answers them. */
 export interface TelegramFile {
   /** The file's kind. */
   readonly kind: FileKind
@@ -62,7 +62,7 @@ export interface TelegramSender {
   readonly username?: string
 }
 
-/** One message of a chat, as plain data. It never carries a file's bytes. */
+/** One message of a chat, as plain data. It never carries a file's bytes; `download` is the only port member that answers them. */
 export interface TelegramMessage {
   /** The signed decimal chat id the message belongs to. */
   readonly chatId: string
@@ -167,6 +167,18 @@ export interface TelegramPort {
   newer(alias: string, input: { readonly chat: string; readonly limit: number; readonly afterId?: number; readonly since?: number }, signal?: AbortSignal): Promise<readonly TelegramMessage[]>
   /** One message, or undefined when the chat has none with that id. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
   message(alias: string, input: { readonly chat: string; readonly id: number }, signal?: AbortSignal): Promise<TelegramMessage | undefined>
+  /**
+   * Fetches the bytes of one file of one message as a copy. `index` is the file's position in the message's `files`. It
+   * never answers more than `maxBytes` bytes and never a part of a larger file: a file with more bytes is refused with
+   * TOO_LARGE as soon as the port knows. It never retries. Refuses with NEEDS_SIGN_IN when the alias has no session,
+   * INPUT_INVALID for a chat it cannot see, a message the chat does not have and a message with no file at that index,
+   * TOO_LARGE for a file over `maxBytes`, and RATE_LIMITED with `retryAfterSec`.
+   */
+  download(
+    alias: string,
+    input: { readonly chat: string; readonly id: number; readonly index: number; readonly maxBytes: number },
+    signal?: AbortSignal,
+  ): Promise<Uint8Array>
   /** Search, newest first: inside `chat`, or across every chat without one. `fromId` needs `chat`. `offset` is the previous page's `next`; an `offset` the port did not issue rejects with `badOffset()` (CURSOR_INVALID). Refuses with NEEDS_SIGN_IN when the alias has no session. */
   search(alias: string, input: { readonly query: string; readonly chat?: string; readonly fromId?: string; readonly since?: number; readonly until?: number; readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }>
   /** The replies under one top message (a reply thread, a forum topic, or a channel post's comments, which carry the discussion group's chat id), newest first. `beforeId` is strict. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */

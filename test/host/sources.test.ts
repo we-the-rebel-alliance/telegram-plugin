@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { test } from "node:test"
-import { fakeTelegram } from "../support/fake.ts"
+import { downloads, fakeTelegram, WORK, type FakeAccountData } from "../support/fake.ts"
 import { FIXTURE_NOW, runtimeFor } from "../support/handlers.ts"
 import { registered } from "../support/register.ts"
 import { manualTiming } from "../support/timing.ts"
@@ -8,6 +11,23 @@ import { manualTiming } from "../support/timing.ts"
 const SINCE = "2026-11-18T00:00:00Z"
 const WORK_SUPERGROUP = "-1000000700000001"
 const WORK_FOLDER = "1"
+const WORK_FILE_CHAT = "2100101"
+const WORK_FILE_BYTES = new TextEncoder().encode("invented work notes\n")
+const WORK_WITH_FILE: FakeAccountData = {
+  ...WORK,
+  messages: {
+    ...WORK.messages,
+    [WORK_FILE_CHAT]: (WORK.messages[WORK_FILE_CHAT] ?? []).map((entry) =>
+      entry.id === 2
+        ? {
+            ...entry,
+            files: [{ kind: "document" as const, name: "work-notes.txt", mime: "text/plain", size: WORK_FILE_BYTES.length }],
+          }
+        : entry,
+    ),
+  },
+  fileBytes: { [WORK_FILE_CHAT]: { 2: [WORK_FILE_BYTES] } },
+}
 
 type Page = Record<string, unknown> & {
   readonly source: string
@@ -87,6 +107,57 @@ test("the tool door and RPC refuse a denied source at every access level, before
       } finally {
         await plugin.dispose()
       }
+    }
+  }
+})
+
+test("file_read is denied without an allowing rule and fetches one file after a later allow rule", async () => {
+  for (const level of ["all", "ask-changes", "read-only"] as const) {
+    const folder = await mkdtemp(join(tmpdir(), "tg-files-"))
+    const fake = fakeTelegram({ data: { work: WORK_WITH_FILE } })
+    const plugin = await registered(runtimeFor(undefined, { provider: fake, workingFolder: folder }), { access: level })
+    try {
+      await assert.rejects(
+        () => plugin.call("file_read", { account: "nobodyhere", chat: WORK_FILE_CHAT, message: 2 }),
+        (error: unknown) => {
+          assert.ok(error instanceof Error)
+          assert.match(error.message, /^ACCOUNT_UNKNOWN:/, `${level} unknown alias`)
+          return true
+        },
+      )
+      await assert.rejects(
+        () => plugin.call("file_read", { chat: WORK_FILE_CHAT, message: 2 }),
+        (error: unknown) => {
+          assert.ok(error instanceof Error)
+          assert.match(error.message, /^ACCOUNT_REQUIRED:/, `${level} missing account`)
+          return true
+        },
+      )
+      await assert.rejects(
+        () => plugin.call("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 }),
+        (error: unknown) => {
+          assert.ok(error instanceof Error)
+          assert.match(error.message, /^PERMISSION_DENIED:/, `${level} denied`)
+          return true
+        },
+      )
+      assert.equal(downloads(fake).length, 0, `${level} denied download`)
+
+      plugin.addAgentRule({ action: "telegram.file_read", resource: "*", effect: "allow" })
+      const answer = (await plugin.call("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 })) as Record<
+        string,
+        unknown
+      >
+      assert.equal(answer["path"], `telegram-files/${WORK_FILE_CHAT}-2-0-work-notes.txt`, `${level} path`)
+      assert.equal(downloads(fake).length, 1, `${level} one download`)
+      assert.deepEqual(
+        new Uint8Array(await readFile(join(folder, String(answer["path"])))),
+        WORK_FILE_BYTES,
+        `${level} bytes`,
+      )
+    } finally {
+      await plugin.dispose()
+      await rm(folder, { recursive: true, force: true })
     }
   }
 })

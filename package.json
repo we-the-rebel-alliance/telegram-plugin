@@ -440,6 +440,17 @@
           "polls.read"
         ]
       },
+      "file_read": {
+        "class": "export",
+        "accounts": "optional",
+        "effect": "deny",
+        "operations": [
+          "account.read",
+          "chats.list",
+          "messages.read",
+          "files.read"
+        ]
+      },
       "plan_invite": {
         "class": "read",
         "accounts": "optional",

@@ -53,7 +53,8 @@ reply chain whole, oldest first. `events_list` lists the messages of `scope.chat
 confirming a channel does not confirm its linked discussion group. `direct_list` lists the private chats both ways
 with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in user. The three list
 feeds page with `limit` and `cursor`; `thread_read` has no pages and refuses a thread whole when it is over 65,536 bytes
-or over 500 replies, whichever comes first. `direct_list` and `mentions_list` stay denied until a rule allows them. A
+or over 500 replies, whichever comes first. `direct_list`, `mentions_list` and `file_read` stay denied until a rule
+allows them. A
 folder scope reads each chat in ascending message id order and merges by effective date, the running maximum of the
 dates so far in that chat's read, while events keep their real dates. It reads at most 100 active chats since the
 cursor, holds back messages whose effective date is in the current second with every later message of that chat, and
@@ -65,8 +66,9 @@ actions, send, reply, edit, delete, mark read, draft, note, react, schedule, can
 and invite a person to a group, and the `changed` bus event. A `changed` event is a nudge to read again with reason `message`
 and carries no content; the watch opens after the first successful port call for an alias and notes are best effort. The
 login-code service chat is never listed, read, searched, mentioned, fed or watched, and every write in it is refused.
-Reads never mark anything read. Files appear as metadata only in message reads, and as `file:<kind>` labels only in feed
-and thread events.
+Reads never mark anything read. Message reads and feeds carry files as metadata only, as `file:<kind>` labels in feed
+and thread events; `file_read` alone fetches one file's bytes into `telegram-files` inside the working folder, is off
+until a rule allows it, and answers a path inside the working folder.
 
 ## 6. Send, reply and change messages
 

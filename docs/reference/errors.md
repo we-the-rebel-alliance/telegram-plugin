@@ -42,13 +42,15 @@ accept in a chat. It refuses a scheduled time that is not an ISO date-time with 
 `2027-01-05T09:00:00Z`, outside one minute to 365 days, or too near at commit; a poll with fewer than 2 or more than
 10 different options, a question plus the agent line over 255 characters or an option over
 100; an invite to a non-group, of this account or of a bot, or for a user who is already a member; and a message that
-carries no poll. `CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED`
-refuses `direct_list` and `mentions_list` until a rule allows them, refuses a `thread_read` whose scope does not hold
+carries no poll. It also refuses a file position a message does not have and a voice or video file for `file_read`.
+`CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED`
+refuses `direct_list`, `mentions_list` and `file_read` until a rule allows them, refuses a `thread_read` whose scope does not hold
 every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
 scheduled message that is not the account's own, refuses a poll in a chat that forbids it, and refuses an invite the
 account cannot send or the user's privacy settings refuse. `TOO_LARGE` covers a
 folder scope with more than 100 chats active since the cursor, more than 50 private chats or five chat pages for
-`direct_list`, more than 500 mentions for `mentions_list`, and a thread over 500 replies or 65,536 bytes.
+`direct_list`, more than 500 mentions for `mentions_list`, a thread over 500 replies or 65,536 bytes, and a file over
+20 MB for `file_read`.
 `SOURCE_UNKNOWN` covers an unknown `source` on a feed method or `probe`.
 
 ## Writes and waits

@@ -14,8 +14,8 @@ group with a preview and a commit. Each account is signed in through its own Ope
 integration, named `telegram` for `default` and `telegram-<alias>` for others. The plugin is not for talking to an agent
 from Telegram, and it has no bot accounts.
 
-The plugin has thirty-seven methods: `status`, `accounts_list`, `probe`, ten more reads (`chats_list`, `folders_list`,
-`chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list` and `poll_read`),
+The plugin has thirty-eight methods: `status`, `accounts_list`, `probe`, eleven more reads (`chats_list`, `folders_list`,
+`chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`),
 and the twelve action pairs
 (`plan_send` and `commit_send`, `plan_reply` and `commit_reply`, `plan_edit` and `commit_edit`, `plan_delete` and
 `commit_delete`, `plan_mark_read` and `commit_mark_read`, `plan_draft` and `commit_draft`, `plan_note` and
@@ -32,7 +32,8 @@ poll creation, schedule queue call and invite in it or with a non-canonical chat
 that off. An invite also refuses the service user. Read methods never mark a chat read, so unread counts
 stay true; only `commit_mark_read` marks a chat read, up to the message id pinned at its preview and without changing
 unread mentions. A message's files appear as metadata only: kind, name, MIME type and size in message reads, and as
-`file:<kind>` labels only in feed and thread events.
+`file:<kind>` labels only in feed and thread events. `file_read` alone fetches one file's bytes, is off until a rule
+allows it, and answers a path inside the working folder; at most 20 MB, and voice and video are never fetched.
 
 ## Pick an account
 
@@ -40,7 +41,7 @@ The plugin serves one account per alias in the `accounts` option, such as `perso
 `account` on `tools.telegram.probe`, `tools.telegram.chats_list`, `tools.telegram.folders_list`,
 `tools.telegram.chat_read`, `tools.telegram.search`, `tools.telegram.thread_read`, `tools.telegram.events_list`,
 `tools.telegram.direct_list`, `tools.telegram.mentions_list`, `tools.telegram.scheduled_list`,
-`tools.telegram.poll_read`, `tools.telegram.plan_send`, `tools.telegram.plan_reply`,
+`tools.telegram.poll_read`, `tools.telegram.file_read`, `tools.telegram.plan_send`, `tools.telegram.plan_reply`,
 `tools.telegram.plan_edit`, `tools.telegram.plan_delete`, `tools.telegram.plan_mark_read`, `tools.telegram.plan_draft`,
 `tools.telegram.plan_note`, `tools.telegram.plan_react`, `tools.telegram.plan_schedule`,
 `tools.telegram.plan_schedule_cancel`, `tools.telegram.plan_poll` and `tools.telegram.plan_invite`; a call that names
@@ -69,9 +70,9 @@ keeps a 60 second floor behind the clock so a message that becomes visible late 
 mentions since the cursor, is too large. Feed cursors belong to one account and scope; a cursor from another account,
 source or scope is refused with `CURSOR_INVALID`.
 
-`direct_list` and `mentions_list` are off until a rule allows them. An allowing rule added to an agent after the
-generated rules lets a tool call run, `status.unguardedAgents` names that agent while `state` stays `ready`, and over
-RPC a denied method stays refused even with the rule because the plugin's own access setting is final there.
+`direct_list`, `mentions_list` and `file_read` are off until a rule allows them. An allowing rule added to an agent
+after the generated rules lets a tool call run, `status.unguardedAgents` names that agent while `state` stays `ready`,
+and over RPC a denied method stays refused even with the rule because the plugin's own access setting is final there.
 
 A `changed` event is a nudge to read again and carries only `capability`, `account` and `reason`. A new message emits
 `reason: "message"` for `telegram.chats`, for `telegram.direct` when the chat is private, and for `telegram.mentions`
@@ -287,12 +288,13 @@ bound to the plugin, source, account and scope; a cursor from another account, m
 
 ## Access
 
-Thirteen reads and the twelve plans are class `read`, so `access` at every level runs them. `commit_send`,
+Thirteen reads and the twelve plans are class `read`, and `file_read` is class `export`, so `access` at every level
+runs them except where a method declares `effect: "deny"`. `commit_send`,
 `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class
 `delete`, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule_cancel` and
 `commit_invite` are class `write`, all with `effect: "ask"`, so every commit asks at every access
 level, even a local action: under `all` and `ask-changes` it asks first, and under `read-only` the plugin refuses it.
-`direct_list` and `mentions_list` also declare `effect: "deny"` until a rule allows them. The three sources are private
+`direct_list`, `mentions_list` and `file_read` also declare `effect: "deny"` until a rule allows them. The three sources are private
 events feeds; `telegram.chats` declares the scope keys `chats` and `folders`, while `telegram.direct` and
 `telegram.mentions` take no scope. The account profiles carry `access` (`read` or `write`, default `write`) and
 `attribution` (default `true`). A `read` account is Read-only and refuses every plan and commit with `SCOPE_MISSING`;

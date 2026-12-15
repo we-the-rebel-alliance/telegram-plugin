@@ -8,9 +8,9 @@
 | Accounts | `src/accounts.ts` | one OpenCode integration per alias, through the contract's `accounts` module |
 | Manifest | `src/manifest.ts` | reads `package.json` `capabilities` and checks it with the contract's validator |
 | Skills | `src/skills.ts` | reads every `skills/<name>/SKILL.md`, parses its YAML frontmatter (including `>` and `|` block scalars), checks it and registers it with `ctx.skill.transform` |
-| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `schedule.ts`, `schedule-cancel.ts` and `scheduled-list.ts` hold the scheduled message handlers, and `poll.ts`, `poll-read.ts` and `invite.ts` hold the poll and invite handlers; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape and thread keys, `events.ts` builds feed events, page cursors and total-order positions, `scope.ts` parses and resolves the shared `chats` and `folders` scope keys, `folder-feed.ts` reads folder scopes, `inputs.ts` holds input and cursor checks, `access.ts` enforces the Read-only rule and builds shortfalls, `attribution.ts` adds the agent line, `recipients.ts` resolves write recipients and labels parties, `own.ts` checks own messages and scheduled messages and emits changed nudges, and `capabilities.ts` names the changed capabilities |
+| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `schedule.ts`, `schedule-cancel.ts` and `scheduled-list.ts` hold the scheduled message handlers, `poll.ts`, `poll-read.ts` and `invite.ts` hold the poll and invite handlers, `file-read.ts` holds the file read and `folder.ts` the working folder path rules; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape, file metadata and thread keys, `events.ts` builds feed events, page cursors and total-order positions, `scope.ts` parses and resolves the shared `chats` and `folders` scope keys, `folder-feed.ts` reads folder scopes, `inputs.ts` holds input and cursor checks, `access.ts` enforces the Read-only rule and builds shortfalls, `attribution.ts` adds the agent line, `recipients.ts` resolves write recipients and labels parties, `own.ts` checks own messages and scheduled messages and emits changed nudges, and `capabilities.ts` names the changed capabilities |
 | Nudges | `src/nudges.ts` | turns guarded message watch notes into coalesced `changed` nudges on the late-bound bus |
-| Provider | `src/provider/port.ts`, `src/provider/telegram.ts`, `src/provider/guard.ts` | the plain-data Telegram port, including `send`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`; `createTelegram`, which refuses every method with `NEEDS_SIGN_IN` until sign-in arrives, and its `noChat`, `noMessage`, `cannotWrite`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember` and `mustWait` refusals; and `withLoginCodeGuard`, which drops the login-code service chat from every answer, folder membership, poll, schedule queue and watch note, and refuses every write, poll creation, schedule queue call and invite to it or with a non-canonical chat id, and an invite of the service user, with no option to turn it off |
+| Provider | `src/provider/port.ts`, `src/provider/telegram.ts`, `src/provider/guard.ts` | the plain-data Telegram port, including `download`, `send`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`; `createTelegram`, which refuses every method with `NEEDS_SIGN_IN` until sign-in arrives, and its `noChat`, `noMessage`, `noFile`, `fileTooLarge`, `cannotWrite`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember` and `mustWait` refusals; and `withLoginCodeGuard`, which drops the login-code service chat from every answer, folder membership, poll, schedule queue and watch note, refuses a download of a message the guard hides, and refuses every write, download, poll creation, schedule queue call and invite to it or with a non-canonical chat id, and an invite of the service user, with no option to turn it off |
 
 The entry is deliberately thin. `assertHost` refuses a host outside the manifest's range before anything registers.
 `register` from the contract wires doors 1 to 3: one agent tool per method in the `telegram` namespace, the same tools
@@ -37,8 +37,9 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
 
 `src/provider/port.ts` is the one interface the handlers know. It answers plain data with no phone number: the signed-in
 user, chats by recency, one chat, a chat's history and newer messages, one message, search, a thread, mentions,
-folders, the chats one folder shows at the call, a watch of new-message notes, `send`, `edit`, `remove`, `markRead`,
-`saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll` and `invite`. `send` sends one text
+folders, the chats one folder shows at the call, a watch of new-message notes, `download`, `send`, `edit`, `remove`, `markRead`,
+`saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll` and `invite`. `download` answers one
+file's bytes as a copy, at most `maxBytes`, and never answers a part of a larger file; `send` sends one text
 message to one chat, optionally with a reply target and forum topic, and answers its id and time in Unix seconds; `edit`
 replaces one message's text and answers the edit time; `remove` deletes one message; `markRead` marks messages up to a
 maximum id as read and says nothing about mentions; `saveDraft` replaces one chat's draft and sends nothing; `react`
@@ -48,40 +49,45 @@ queue and answers its scheduled id and send time; `scheduled` answers one chat's
 `poll` answers one message's poll and results as they stand, without voters or totals when Telegram hides them; and
 `invite` adds one user to one existing group. The port has no member that votes, creates a chat, joins a chat or leaves
 a chat. A note carries only chat id, sender id when present and whether
-the message mentions the signed-in user; it has no text, title or name by type. The port has no method that fetches a
-file's bytes. `src/provider/telegram.ts` exports `createTelegram`, the port the plugin runs with, `noChat` for a chat id
-the account cannot see, `noMessage` for a message a chat does not have, `badOffset` for a page offset the port did not
-issue, `cannotWrite` for a chat the user may not write in, `cannotChange` for a message the user may not change,
-`badReaction` for a reaction Telegram does not accept in a chat, `noScheduled` for a scheduled id a queue does not have,
-`badScheduleTime` for a time Telegram does not accept, `scheduleFull` for a full schedule queue, `cannotCancel` for a
-scheduled message the user may not cancel, `cannotPoll` for a chat that refuses a poll, `badPoll` for a question or
-options Telegram does not accept, `cannotInvite` for a chat the user may not add members to, `cannotBeInvited` for a
-user whose privacy settings refuse the add, `alreadyMember` for a user already in the group, and `mustWait` for a wait
-Telegram asked for. It has no sign-in yet, so every
-method, including `send`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`,
-`createPoll`, `poll`, `invite`, `folderChats` and `watch`, refuses every alias with `NEEDS_SIGN_IN` and a next step that
-names the alias's integration.
+the message mentions the signed-in user; it has no text, title or name by type. `download` is the only member that
+answers a file's bytes; a message still carries only metadata. `src/provider/telegram.ts` exports `createTelegram`, the
+port the plugin runs with, `noChat` for a chat id the account cannot see, `noMessage` for a message a chat does not
+have, `noFile` for a file position a message does not have, `fileTooLarge` for a file over the fetch limit, `badOffset`
+for a page offset the port did not issue, `cannotWrite` for a chat the user may not write in, `cannotChange` for a
+message the user may not change, `badReaction` for a reaction Telegram does not accept in a chat, `noScheduled` for a
+scheduled id a queue does not have, `badScheduleTime` for a time Telegram does not accept, `scheduleFull` for a full
+schedule queue, `cannotCancel` for a scheduled message the user may not cancel, `cannotPoll` for a chat that refuses a
+poll, `badPoll` for a question or options Telegram does not accept, `cannotInvite` for a chat the user may not add
+members to, `cannotBeInvited` for a user whose privacy settings refuse the add, `alreadyMember` for a user already in
+the group, and `mustWait` for a wait Telegram asked for. It has no sign-in yet, so every
+method, including `download`, `send`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`,
+`cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`, refuses every alias with `NEEDS_SIGN_IN`
+and a next step that names the alias's integration.
 The sign-in change adds the real adapter and the one Telegram client library at this boundary.
 
 `src/provider/guard.ts` exports `withLoginCodeGuard`, which wraps any port and drops Telegram's service chat from every
 list, read, search, mention, folder, poll and schedule queue path and from folder membership, drops watch notes whose
-chat or sender is the service chat or whose chat id is not canonical, and refuses every write, poll creation, schedule
-queue call and invite whose chat is the service chat or is not a canonical id, with no option to turn it off. An invite
-also refuses the service user or a non-canonical user id. It is idempotent. `handlersFor` wraps `runtime.provider` before building
+chat or sender is the service chat or whose chat id is not canonical, and refuses every write, download, poll creation,
+schedule queue call and invite whose chat is the service chat or is not a canonical id, with no option to turn it off. An
+invite also refuses the service user or a non-canonical user id, and a download also refuses a hidden message such as
+one from the service user. It is idempotent. `handlersFor` wraps `runtime.provider` before building
 any handler, so no handler holds an unguarded port. The guard rejects the service chat id like an unknown chat, drops
 any message whose chat or sender is the service chat, and refuses a send, edit, removal, mark read, draft, reaction,
-schedule, scheduled queue read or cancellation, poll creation, poll read or invite in the service chat before the inner
-port is called. Its guarded `newer` keeps the port's promise that fewer than `limit`
+schedule, scheduled queue read or cancellation, poll creation, poll read, download or invite in the service chat before
+the inner port is called. Its guarded `newer` keeps the port's promise that fewer than `limit`
 messages means no more: when a full raw page lost service messages, it reads on from the last raw message id until it
 holds `limit` visible messages or the port answers fewer than it was asked for.
 
 The tests and the conformance fixture answer the same port with `test/support/fake.ts`: two synthetic accounts,
 `personal` and `work`, with fixed users, invented chats, messages, files, folders and folder membership, and no phone
 number. A test can give an alias no session, make a read fail with another error, make any write fail with another
-error, give a chat no allowed reactions with `noReactions` or no polls with `noPolls`, seed polls, member ids and
-private users, change folder membership with `setFolderChats`, or make a message arrive with `arrive`. The fake records
-every call it received. The fake itself does not hide the service chat; the guard does. Reads never change its data, so
-unread counts stay true, and each chat's `lastMessageAt` comes from its newest message. Writes change a per-instance
+error, make a download fail with `downloadFailures`, give a chat no allowed reactions with `noReactions` or no polls with
+`noPolls`, seed polls, file bytes, member ids and private users, change folder membership with `setFolderChats`, or make
+a message arrive with `arrive`. The fake records every call it received. The fake itself does not hide the service
+chat; the guard does. Reads never change its data, so unread counts stay true, and each chat's `lastMessageAt` comes
+from its newest message. A download answers a copy of the seeded bytes for one file index, refuses an unknown chat or
+message, a missing file index, bytes over `maxBytes` and a planted `downloadFailures` error, and records the call.
+Writes change a per-instance
 copy: a send appends a message and tells watchers one note; an edit replaces a message's text and records `editedAt`; a
 removal takes the message out; a mark read sets the chat's unread count from messages above the maximum id that are not
 outgoing and leaves mentions alone; a draft replaces the chat's one draft; a reaction sets, replaces or clears the
@@ -90,8 +96,8 @@ one entry to that chat's own queue with its own id sequence; a cancellation remo
 creation appends an empty-text message and stores the poll with zero voters; and an invite adds one user id to the
 group's member list and raises its member count when it has one. `arrive` appends a message and tells each listener
 one note; `watch` records the call, keeps the listener and returns a stop function that removes it and is recorded too.
-The helpers `sends`, `edits`, `removals`, `markReads`, `drafts`, `reactionCalls`, `schedules`, `cancels`, `pollCalls`
-and `inviteCalls` read the recorded calls, and `draftOf`, `ownReaction`, `queueOf` and `memberIdsOf` read the
+The helpers `downloads`, `sends`, `edits`, `removals`, `markReads`, `drafts`, `reactionCalls`, `schedules`, `cancels`,
+`pollCalls` and `inviteCalls` read the recorded calls, and `draftOf`, `ownReaction`, `queueOf` and `memberIdsOf` read the
 per-instance state.
 
 ## Reads
@@ -101,10 +107,13 @@ gives a `next`, up to five calls. `chat_read` matches a chat by id, `@username`,
 matching rules, then asks for `limit + 1` messages to learn whether an older page exists. A sender filter takes `me`, a
 positive numeric user id passed to the port unchanged, or an `@username` resolved with `port.chat`. `search` searches
 one chat or all chats. Every content read shapes messages with `messageOf` in `src/handlers/messages.ts`, marks the
-answer `trust: "untrusted"`, and reports files as metadata only. Paged reads bind their cursors to the plugin, method,
-account and a digest of the other inputs. No read marks a chat read. `scheduled_list` reads one chat's whole schedule
-queue soonest first, with scheduled ids that are not message ids. `poll_read` reads one message's poll and results as
-they stand, leaving voters and totals out when Telegram hides them, and never votes or closes the poll.
+answer `trust: "untrusted"`, and message reads and feeds report files as metadata only. Paged reads bind their cursors
+to the plugin, method, account and a digest of the other inputs. No read marks a chat read. `scheduled_list` reads one
+chat's whole schedule queue soonest first, with scheduled ids that are not message ids. `poll_read` reads one message's
+poll and results as they stand, leaving voters and totals out when Telegram hides them, and never votes or closes the
+poll. `file_read` fetches one file of one message into `telegram-files` in the working folder, refuses voice and video
+and a declared size over 20 MB, never replaces an existing file or follows a link, and answers a relative path inside
+the working folder; it is off until a rule allows it.
 
 The four feed reads answer contract pages with `messageEvent` and `eventsListResult` from the contract's events module.
 Every page names the plugin, the account, the owner, `asOf` from the clock and the scope when the call named one. A
@@ -228,7 +237,9 @@ declared action for a Read-only account, in manifest order.
 The plugin keeps no content cache and no credential. Every read asks the port at the call, and every cursor belongs to
 the caller; folder membership is resolved at each call and never stored. `register` keeps each live plan for 15 minutes
 in its per-instance plan store; a completed plan keeps its first answer for replay. `status` reads each alias from the
-Telegram port on demand and never reads content. Reads never mark anything read, and no answer carries file bytes.
+Telegram port on demand and never reads content. Reads never mark anything read, message reads and feeds carry files as
+metadata only, and `file_read` alone fetches one file's bytes into the working folder and answers a relative path inside
+it.
 `setup` fills the watch's bus reference after `register` returns and disposes the watch and registration through the
 shared wiring in a `finally` around the skills dispose; `status` takes the agents from `call.unguardedAgents()`.
 

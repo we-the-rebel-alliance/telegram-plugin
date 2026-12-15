@@ -24,7 +24,8 @@ The options and their defaults, generated from `capabilities.options`.
 ```
 
 - `access` is the ceiling. `all` runs every method, `ask-changes` asks before a non-read and `read-only` refuses one.
-  Thirteen reads and the twelve plans are class `read`, so every level runs them. `commit_send`, `commit_reply`,
+  Thirteen reads and the twelve plans are class `read`, so every level runs them; `file_read` is class `export` and
+  declares `effect: "deny"` until a rule allows it. `commit_send`, `commit_reply`,
   `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class `delete`, and
   `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule_cancel` and `commit_invite` are
   class `write`, all with `effect: "ask"`, so every commit asks at every access level, even a local action: under `all`

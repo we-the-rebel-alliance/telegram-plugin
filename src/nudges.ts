@@ -193,6 +193,11 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
           used(alias, port)
           return result
         },
+        async download(alias, input, signal) {
+          const result = await port.download(alias, input, signal)
+          used(alias, port)
+          return result
+        },
         async search(alias, input, signal) {
           const result = await port.search(alias, input, signal)
           used(alias, port)

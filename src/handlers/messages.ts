@@ -1,6 +1,6 @@
 /** The message answer shape every content read shares, and the thread key helpers. */
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import type { FileKind, TelegramMessage } from "../provider/port.ts"
+import type { FileKind, TelegramFile, TelegramMessage } from "../provider/port.ts"
 
 const FILE_KINDS: readonly FileKind[] = ["photo", "document", "audio", "voice", "video", "video_note", "sticker", "animation"]
 
@@ -69,21 +69,24 @@ function optionalText(value: string | undefined): string | undefined {
   return trimmed === "" ? undefined : trimmed
 }
 
+/** One file's metadata in the answer shape every content read uses. It never carries bytes or a path. */
+export function fileMetadataOf(file: TelegramFile): Record<string, unknown> {
+  const fileName = optionalText(file.name)
+  const mime = optionalText(file.mime)
+  return {
+    kind: file.kind,
+    ...(fileName === undefined ? {} : { name: fileName }),
+    ...(mime === undefined ? {} : { mime }),
+    ...(file.size === undefined ? {} : { size: file.size }),
+  }
+}
+
 /** One message in the answer shape every content read uses. */
 export function messageOf(message: TelegramMessage): Record<string, unknown> {
   const name = optionalText(message.from?.name)
   const username = optionalText(message.from?.username)
   const topId = message.threadId ?? (message.replies !== undefined && message.replies > 0 ? message.id : undefined)
-  const files = message.files.map((file) => {
-    const fileName = optionalText(file.name)
-    const mime = optionalText(file.mime)
-    return {
-      kind: file.kind,
-      ...(fileName === undefined ? {} : { name: fileName }),
-      ...(mime === undefined ? {} : { mime }),
-      ...(file.size === undefined ? {} : { size: file.size }),
-    }
-  })
+  const files = message.files.map(fileMetadataOf)
   return {
     id: message.id,
     chat: message.chatId,

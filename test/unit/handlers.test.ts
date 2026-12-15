@@ -318,6 +318,7 @@ test("malformed input is refused with INPUT_INVALID for every method", async () 
     "plan_poll",
     "commit_poll",
     "poll_read",
+    "file_read",
     "plan_invite",
     "commit_invite",
   ] as const) {

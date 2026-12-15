@@ -49,6 +49,7 @@ test("every port method refuses with NEEDS_SIGN_IN in the contract form", async 
     ["history", () => telegram.history("work", { chat: "1", limit: 1 })],
     ["newer", () => telegram.newer("work", { chat: "1", limit: 1 })],
     ["message", () => telegram.message("work", { chat: "1", id: 1 })],
+    ["download", () => telegram.download("work", { chat: "1", id: 1, index: 0, maxBytes: 1024 })],
     ["search", () => telegram.search("work", { query: "code", limit: 1 })],
     ["thread", () => telegram.thread("work", { chat: "1", rootId: 1, limit: 1 })],
     ["mentions", () => telegram.mentions("work", { since: 0, limit: 1 })],
