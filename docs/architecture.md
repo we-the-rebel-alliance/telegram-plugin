@@ -122,8 +122,9 @@ successful call tries again; an alias never used, or signed out, is never watche
 guarded note, selects `telegram.chats`, adds `telegram.direct` when the chat id does not start with `-` and adds
 `telegram.mentions` when `mentioned` is true, and coalesces per alias and capability. The first note arms a 2000
 millisecond timer; a note arriving less than 1000 milliseconds before it fires marks the key again, so the timer emits
-once and arms one more 1000 millisecond timer. Timers are unref'd, an emit that answers `ok: false`, throws or rejects
-is ignored, and a listener never throws into the port. `wireTelegram` binds the bus after `register` returns, so a nudge
+once and arms one more 1000 millisecond timer. Timers do not keep the process alive. An emit that answers `ok: false`,
+throws or rejects is ignored, and a listener never throws into the port. `wireTelegram` binds the bus after `register`
+returns, so a nudge
 whose timer fires before binding is dropped. `WiredTelegram.dispose` stops the nudges first and then the registration,
 and the entry calls it in a `finally` around the skills dispose; disposing stops every watch once, clears every timer
 and emits nothing afterwards. A watch is not restarted after a session ends, which belongs with sign-in, and `status`

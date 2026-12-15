@@ -14,8 +14,9 @@ and `plan_reply` are class `read`, so they run at all three levels except where 
 `commit_send` and `commit_reply` are class `send` with `effect: "ask"`, so under `all` and `ask-changes` they ask first
 and under `read-only` they are refused. A Read-only account profile also refuses every plan and commit with
 `SCOPE_MISSING`. `direct_list` and `mentions_list` declare `effect: "deny"` until a rule allows them. An allowing rule
-added to an agent after the generated rules lets a tool call run that one method; an RPC call to a denied method stays
-refused because the plugin's own access setting is final there.
+added to an agent after the generated rules lets a tool call run that one method, and `status.unguardedAgents` names
+that agent while `state` stays `ready`; over RPC a denied method stays refused even with the rule because the plugin's
+own access setting is final there.
 
 The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`.
 `telegram.chats` is read by `events_list` and declares the scope keys `chats` and `folders`, so `events_list` and

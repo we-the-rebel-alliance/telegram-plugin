@@ -7,6 +7,7 @@ import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outpu
 import { REPLY_OUTPUT } from "../../src/handlers/reply.ts"
 import { SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName } from "../../src/manifest.ts"
+import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
 import { fakeTelegram, sends } from "../support/fake.ts"
 import { FIXTURE_NOW, recordingBus, run, runtimeFor, type Method } from "../support/handlers.ts"
 
@@ -29,6 +30,11 @@ interface RecordedPageCase {
 interface RecordedDetail {
   readonly id: string
   readonly event: Record<string, unknown>
+  readonly input: {
+    readonly account: string
+    readonly scope?: Record<string, unknown>
+    readonly fields: { readonly thread: string }
+  }
   readonly answer: Record<string, unknown>
 }
 
@@ -115,17 +121,39 @@ const isUnixSecondsPath = (path: string): boolean =>
   /^fixture\.grants\.cases\[\d+\]\.token\[payload\]\.(?:iat|exp)$/.test(path)
 const isCursorPath = (path: string): boolean =>
   /^fixture\.sources\.[A-Za-z0-9_.]+\.(?:cases\[\d+\]\.(?:input|answer)\.cursor|details\[\d+\]\.answer\.cursor)$/.test(path)
+const isCursorBindingPath = (path: string): boolean => /\.cursor\[decoded\]\.b$/.test(path)
+const isCursorTimePath = (path: string): boolean => /\.cursor\[decoded\]\.t$/.test(path)
+const isCursorMessageIdPath = (path: string): boolean =>
+  /\.cursor\[decoded\]\.(?:i|m)$/.test(path) || /\.cursor\[decoded\]\.c\.[^.]+$/.test(path)
 const isEventHashPath = (path: string): boolean =>
   /^fixture\.sources\.[A-Za-z0-9_.]+\.(?:cases\[\d+\]\.answer|details\[\d+\]\.answer)\.events\[\d+\]\.hash$/.test(path)
 const CURSOR_TOKEN = /^[A-Za-z0-9_-]{1,1024}$/
+const CURSOR_BINDING_HASH = /^[0-9a-f]{16}$/
 const EVENT_HASH = /^sha256:[0-9a-f]{64}$/
+const MAX_CURSOR_MESSAGE_ID = 2_147_483_647
+const SERVICE_CHAT_NUMBER = Number(SERVICE_CHAT_ID)
+const SERVICE_CHAT_TOKEN = new RegExp(`(?:^|[^0-9])${SERVICE_CHAT_ID}(?:[^0-9]|$)`)
+const encodeCursorValue = (value: unknown): string => Buffer.from(JSON.stringify(value), "utf8").toString("base64url")
 
 const isUnixSeconds = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= UNIX_SECONDS_MIN && value <= UNIX_SECONDS_MAX
+const isCursorMessageId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 1 && value <= MAX_CURSOR_MESSAGE_ID
+const holdsServiceChat = (value: string): boolean => SERVICE_CHAT_TOKEN.test(value)
 
 function decodeGrantPart(part: string): Record<string, unknown> | undefined {
   try {
     const value = JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as unknown
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Decode the readable JSON inside a bound cursor, whatever binding it claims. */
+function decodeCursorPayload(token: string): Record<string, unknown> | undefined {
+  try {
+    const value = JSON.parse(Buffer.from(token, "base64url").toString("utf8")) as unknown
     return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
   } catch {
     return undefined
@@ -198,17 +226,36 @@ export function fixtureSafetyFindings(value: unknown): string[] {
       if (isUnixSeconds(entry)) return
       findings.push(`${path} is not a plausible Unix time in seconds`)
     } else if (isCursorPath(path)) {
-      if (typeof entry === "string" && CURSOR_TOKEN.test(entry)) return
+      if (typeof entry === "string" && CURSOR_TOKEN.test(entry)) {
+        const decoded = decodeCursorPayload(entry)
+        if (decoded === undefined) {
+          findings.push(`${path} does not hold a decodable cursor`)
+          return
+        }
+        visit(decoded, `${path}[decoded]`)
+        return
+      }
       findings.push(`${path} is not a cursor token`)
+    } else if (isCursorBindingPath(path)) {
+      if (typeof entry === "string" && CURSOR_BINDING_HASH.test(entry)) return
+      findings.push(`${path} is not a cursor binding hash`)
+    } else if (isCursorTimePath(path)) {
+      if (isUnixSeconds(entry) || isCursorMessageId(entry)) return
+      findings.push(`${path} is not a cursor time`)
+    } else if (isCursorMessageIdPath(path)) {
+      if (isCursorMessageId(entry)) return
+      findings.push(`${path} is not a cursor message id`)
     } else if (isEventHashPath(path)) {
       if (typeof entry === "string" && EVENT_HASH.test(entry)) return
       findings.push(`${path} is not an event hash`)
     }
     if (typeof entry === "number") {
+      if (Math.abs(entry) === SERVICE_CHAT_NUMBER) findings.push(`${path} is the service chat id`)
       if (String(Math.abs(entry)).replace(/[^0-9]/g, "").length >= 7) findings.push(`${path} is a number of 7 or more digits`)
       return
     }
     if (typeof entry === "string") {
+      if (holdsServiceChat(entry)) findings.push(`${path} holds the service chat id`)
       if (Object.hasOwn(ALLOWED_VALUES, entry)) return
       const iso = /\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g
       const withoutDates = entry.replace(iso, " ")
@@ -228,6 +275,7 @@ export function fixtureSafetyFindings(value: unknown): string[] {
     if (typeof entry === "object" && entry !== null) {
       for (const [key, child] of Object.entries(entry)) {
         const childPath = `${path}.${key}`
+        if (holdsServiceChat(key)) findings.push(`${path} has the service chat id as a key`)
         const normalized = key.replace(/[_-]/g, "").toLowerCase()
         if (FORBIDDEN_KEYS.has(normalized) && !allowedAtPath(childPath, child)) {
           findings.push(`${childPath} is a phone, session, registration or secret field`)
@@ -394,6 +442,15 @@ async function refusalOf(action: () => Promise<unknown>): Promise<SourceError> {
   assert.fail("expected a refusal")
 }
 
+function recordedCaseExpectation(expectation: unknown, label: string): "page" {
+  switch (expectation) {
+    case "page":
+      return "page"
+    default:
+      assert.fail(`${label} records the unknown expectation ${JSON.stringify(expectation)}`)
+  }
+}
+
 test("the recorded source pages, probes, details and suggest replay through the handlers", async () => {
   const recordedSources = fixture.sources
   assert.ok(recordedSources !== undefined, "the fixture records no sources")
@@ -408,6 +465,8 @@ test("the recorded source pages, probes, details and suggest replay through the 
     assert.ok(recorded.cases.length > 0, `${source.id} records no page`)
     let sawEvent = false
     for (const item of recorded.cases as readonly RecordedPageCase[]) {
+      const expectation = recordedCaseExpectation(item.expect, `${source.id}: ${item.name}`)
+      assert.equal(expectation, "page")
       const { account = "work", ...input } = item.input
       const answer = (await run(sourceRuntime, source.method as Method, input, String(account))) as Record<string, unknown>
       assert.deepEqual(answer, item.answer, `${source.id}: ${item.name}`)
@@ -426,17 +485,25 @@ test("the recorded source pages, probes, details and suggest replay through the 
       assert.equal(declared, true, `${source.id} records undeclared detail ${detail.id}`)
       const thread = detail.event["thread"]
       assert.equal(typeof thread, "string", `${detail.id} has no thread field`)
-      const account = typeof detail.answer["account"] === "string" ? detail.answer["account"] : "work"
+      assert.equal(detail.input.fields.thread, thread, `${detail.id} records another thread field`)
+      assert.ok(
+        detail.input.scope !== undefined && Object.keys(detail.input.scope).length > 0,
+        `${detail.id} records no scope`,
+      )
+      const { account, scope, fields } = detail.input
+      assert.equal(typeof account, "string", `${detail.id} records no account`)
       assert.deepEqual(
-        await run(sourceRuntime, "thread_read", { fields: { thread } }, account),
+        await run(sourceRuntime, "thread_read", { scope, fields }, account),
         detail.answer,
         detail.id,
       )
     }
     if (source.scope?.suggest !== undefined) {
+      const suggestMethod = source.scope.suggest.method
+      assert.equal(typeof suggestMethod, "string", `${source.id} suggest records no method`)
       assert.ok(recorded.suggest?.answer !== undefined, `${source.id} records no suggest answer`)
       assert.deepEqual(
-        await run(sourceRuntime, "chats_list", { limit: 64 }, "work"),
+        await run(sourceRuntime, suggestMethod as Method, { limit: 64 }, "work"),
         recorded.suggest.answer,
         `${source.id} suggest`,
       )
@@ -575,6 +642,31 @@ test("the fixture safety scan reports each planted shape", () => {
     ["token key", { token: "" }],
     ["snake_case two step password key", { two_step_password: "" }],
     ["camelCase two step password key", { twoStepPassword: "" }],
+    ["service chat id as a chat id", { id: SERVICE_CHAT_ID }],
+    ["service chat id as an event id prefix", { external_id: `${SERVICE_CHAT_ID}:11` }],
+    ["service chat id as a label", { labels: [`chat:${SERVICE_CHAT_ID}`] }],
+    ["service chat id as an actor id", { actors: [{ id: `telegram:${SERVICE_CHAT_ID}` }] }],
+    ["service chat id as an option id", { options: [{ id: SERVICE_CHAT_ID }] }],
+    [
+      "service chat id and secrets inside a cursor",
+      {
+        sources: {
+          "telegram.chats": {
+            cases: [
+              {
+                input: {
+                  cursor: encodeCursorValue({ c: SERVICE_CHAT_ID, phone, session: "a-session-value" }),
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
+    [
+      "undecodable cursor",
+      { sources: { "telegram.chats": { cases: [{ input: { cursor: "not-json" } }] } } },
+    ],
   ]
   for (const [name, value] of planted) {
     assert.ok(fixtureSafetyFindings(value).length > 0, `${name} was not reported`)
@@ -585,6 +677,28 @@ test("the fixture safety scan reports each planted shape", () => {
     ["an ISO date-time with an offset", { at: "2026-12-15T10:30:00.000+01:00" }],
     ["a dotted date and time in prose", { text: "Meet at 10.30 on 15.12.2026" }],
     ["a hyphenated message id", { id: "msg-12-34-56-78" }],
+    [
+      "a recorded cursor with a Unix time and a known synthetic chat",
+      {
+        sources: {
+          "telegram.chats": {
+            cases: [
+              {
+                input: {
+                  cursor: encodeCursorValue({
+                    v: 2,
+                    s: "chats",
+                    b: "102ba552bdf2fa7f",
+                    t: 1794960000,
+                    c: { "-1000000700000001": 1 },
+                  }),
+                },
+              },
+            ],
+          },
+        },
+      },
+    ],
   ]
   for (const [name, value] of honest) {
     assert.deepEqual(fixtureSafetyFindings(value), [], `${name} was reported`)

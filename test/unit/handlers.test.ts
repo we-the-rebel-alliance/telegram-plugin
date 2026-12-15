@@ -265,6 +265,7 @@ test("probe refuses any source, and refuses it before reading the port", async (
     const fake = fakeTelegram()
     const error = await refusalOf(() => run(runtimeFor(undefined, { provider: fake }), "probe", { source }, "work"))
     assert.equal(error.code, "SOURCE_UNKNOWN", source)
+    assert.equal(error.next, 'Pass "chats", "direct" or "mentions", or omit source to read the owner only.')
     assert.deepEqual(fake.calls, [])
   }
 })

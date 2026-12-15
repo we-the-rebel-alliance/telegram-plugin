@@ -131,8 +131,8 @@ Every method, source, action and bus event the manifest declares.
   user, never text, a title or a name. A new message emits `changed` with reason `message` for `telegram.chats`, also
   for `telegram.direct` on a private chat and `telegram.mentions` when mentioned. Per alias and capability a two second
   window coalesces notes, a note in its last second arms one more 1000 millisecond window, emits are at most once a
-  second, timers are unref'd, failures are ignored, and dispose stops every watch and clears every timer. The event
-  carries only capability, account and reason, and is bound to the bus after `register` returns.
+  second, timers do not keep the process alive, failures are ignored, and dispose stops every watch and clears every
+  timer. The event carries only capability, account and reason, and is bound to the bus after `register` returns.
 - **Writes are previewed, then committed.** `plan_send` and `plan_reply` take an optional account, write nothing and
   answer a `planId`, the account, the chat, the exact text, who it reaches, changes, cost and trust. The text ends with
   `Sent by an agent on my behalf.` unless the account's profile sets `attribution: false`. A recipient is a chat id or

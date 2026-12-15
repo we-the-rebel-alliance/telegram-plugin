@@ -42,8 +42,9 @@ The plugin requests no OpenCode scope of its own. Eleven reads and the two plans
 `SCOPE_MISSING`, and `status` lists one shortfall per declared action with `fix: "sign_in"` and
 `signIn: { access: "write" }`. `direct_list` and `mentions_list` declare `effect: "deny"`, so they stay refused at
 every access level until a rule allows them. An allowing rule added to an agent after the generated rules lets a tool
-call run that one method; an RPC call to a denied method stays refused because the plugin's own access setting is final
-there. The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`,
+call run that one method, and `status.unguardedAgents` names that agent while `state` stays `ready`; over RPC a denied
+method stays refused even with the rule because the plugin's own access setting is final there. The plugin declares
+three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`,
 with their operations; `events_list` and `thread_read` also assert `folders.list` because a folder scope reads folder
 membership. `telegram.chats` declares the scope keys `chats` and `folders`; its `scope.suggest` names `chats_list` and
 lists chats only, while folder ids come from `folders_list`. The plugin also declares two actions, send and reply, and

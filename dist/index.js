@@ -22926,7 +22926,7 @@ function refuseSource(plugin2, source2) {
   throw new SourceError({
     code: "SOURCE_UNKNOWN",
     what: `${cutText(source2, 60)} is not a source of ${plugin2}`,
-    next: "Omit source: this plugin has no source yet."
+    next: 'Pass "chats", "direct" or "mentions", or omit source to read the owner only.'
   });
 }
 function ownerOf(user) {

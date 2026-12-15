@@ -56,8 +56,8 @@ mentions since the cursor, is too large. Feed cursors belong to one account and 
 source or scope is refused with `CURSOR_INVALID`.
 
 `direct_list` and `mentions_list` are off until a rule allows them. An allowing rule added to an agent after the
-generated rules lets a tool call run; an RPC call to a denied method stays refused because the plugin's own access
-setting is final there.
+generated rules lets a tool call run, `status.unguardedAgents` names that agent while `state` stays `ready`, and over
+RPC a denied method stays refused even with the rule because the plugin's own access setting is final there.
 
 A `changed` event is a nudge to read again and carries only `capability`, `account` and `reason`. A new message emits
 `reason: "message"` for `telegram.chats`, for `telegram.direct` when the chat is private, and for `telegram.mentions`

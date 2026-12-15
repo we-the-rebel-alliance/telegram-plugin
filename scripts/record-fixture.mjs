@@ -59,19 +59,25 @@ const mentionsPage = await run(sourcesRuntime, "mentions_list", { since }, accou
 const sourceProbe = async (source) => ({ answer: await run(sourcesRuntime, "probe", { source }, account) })
 const suggest = { answer: await run(sourcesRuntime, "chats_list", { limit: 64 }, account) }
 
+const designScope = { chats: [designSupergroup] }
 const personalEvents = await run(
   sourcesRuntime,
   "events_list",
-  { scope: { chats: [designSupergroup] }, since, limit: 100 },
+  { scope: designScope, since, limit: 100 },
   "personal",
 )
 const threadEvent = personalEvents.events.find((event) => typeof event.thread === "string")
 if (threadEvent === undefined) throw new Error("the fixture found no event with a thread field")
+const threadInput = {
+  account: "personal",
+  scope: designScope,
+  fields: { thread: threadEvent.thread },
+}
 const threadAnswer = await run(
   sourcesRuntime,
   "thread_read",
-  { fields: { thread: threadEvent.thread } },
-  "personal",
+  { scope: threadInput.scope, fields: threadInput.fields },
+  threadInput.account,
 )
 
 let cursorCode = "UNKNOWN"
@@ -118,6 +124,7 @@ const sources = {
       {
         id: "telegram.chats.thread",
         event: { thread: threadEvent.thread },
+        input: threadInput,
         answer: threadAnswer,
       },
     ],

@@ -335,6 +335,17 @@
           "event": {
             "thread": "telegram-thread:-1000000500000001:1"
           },
+          "input": {
+            "account": "personal",
+            "scope": {
+              "chats": [
+                "-1000000500000001"
+              ]
+            },
+            "fields": {
+              "thread": "telegram-thread:-1000000500000001:1"
+            }
+          },
           "answer": {
             "source": "chats",
             "account": "personal",
@@ -417,6 +428,11 @@
             "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMudGhyZWFkIiwiYiI6ImI1YWNmNzVjY2YzOTQ1YmUiLCJ0IjoxfQ",
             "more": false,
             "trust": "untrusted",
+            "scope": {
+              "chats": [
+                "-1000000500000001"
+              ]
+            },
             "plugin": "@we-the-rebel-alliance/telegram-plugin",
             "asOf": "2026-12-02T12:00:00.000Z"
           }
