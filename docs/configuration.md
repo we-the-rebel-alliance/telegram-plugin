@@ -16,15 +16,16 @@ The options and their defaults, generated from `capabilities.options`.
 {
   "access": "ask-changes",
   "accounts": {
-    "work": { "region": "eu" },
-    "personal": { "region": "us" }
+    "work": { "access": "write", "attribution": true },
+    "personal": { "access": "read", "attribution": false }
   },
   "allowUntestedHost": false
 }
 ```
 
 - `access` is the ceiling. `all` runs every method, `ask-changes` asks before a non-read and `read-only` refuses one.
-- `accounts` is one profile per alias. A profile's `region` is a placeholder the fake provider ignores; a real plugin
-  declares the fields its vendor needs.
+  Every method declared now is a read, so every level runs all three.
+- `accounts` is one profile per alias. A profile has `access` (`read` or `write`, default `write`) and `attribution`
+  (default `true`). Sign-in and writes arrive with later changes; the fields are validated now.
 - `allowUntestedHost` starts the plugin outside `>=2.4.5 <2.6.0`. Leave it `false`: the plugin refuses an untested host
   with `HOST_UNTESTED` and a next step.

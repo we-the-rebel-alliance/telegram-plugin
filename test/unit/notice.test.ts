@@ -71,7 +71,7 @@ function inputContains(inputs: readonly string[], marker: string): boolean {
   })
 }
 
-/** The packages the template's bundle inlines: the metafile's inputs, plus a bundled package's own prebundled notices. */
+/** The packages the plugin's bundle inlines: the metafile's inputs, plus a bundled package's own prebundled notices. */
 async function bundledPackages(): Promise<Bundled[]> {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { readonly name: string; readonly version: string }
   const result = await build(bundleOptions({ root, pkg, write: false, metafile: true }))

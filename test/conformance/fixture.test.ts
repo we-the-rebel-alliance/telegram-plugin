@@ -1,147 +1,200 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
-import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
-import { findSource } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import { acceptAnswer } from "@we-the-rebel-alliance/plugin-contract/read"
-import { manifest, packageName, sourceId } from "../../src/manifest.ts"
-import { recordingBus, run, runtimeFor } from "../support/handlers.ts"
-
-interface RecordedCase {
-  readonly name: string
-  readonly input: Readonly<Record<string, unknown>>
-  readonly expect?: unknown
-  readonly answer?: unknown
-  readonly refuses?: string
-}
+import { manifest, packageName } from "../../src/manifest.ts"
+import { fakeTelegram } from "../support/fake.ts"
+import { run, runtimeFor } from "../support/handlers.ts"
 
 interface Fixture {
   readonly plugin: string
   readonly namespace: string
-  readonly accounts: { readonly real: boolean; readonly aliases: readonly string[] }
-  readonly sources: Record<string, { readonly cases: readonly RecordedCase[]; readonly probe: { readonly input: Readonly<Record<string, unknown>>; readonly answer: unknown }; readonly suggest: { readonly input: Readonly<Record<string, unknown>>; readonly answer: unknown } }>
+  readonly accounts: {
+    readonly real: boolean
+    readonly aliases: readonly string[]
+    readonly required: { readonly method: string; readonly code: string }
+    readonly unknown: { readonly method: string; readonly account: string; readonly code: string }
+  }
+  readonly probe: Readonly<Record<string, unknown>>
+  readonly accounts_list: { readonly accounts: readonly unknown[]; readonly trust: string }
+  readonly probe_refusal: { readonly account: string; readonly refuses: string }
   readonly events: { readonly emitted: readonly string[]; readonly status: unknown }
-  readonly actions?: ReadonlyArray<{ readonly id: string; readonly preview?: { readonly answer?: unknown }; readonly commit?: { readonly answer?: unknown } }>
-  readonly rpc?: { readonly inputs?: Readonly<Record<string, Readonly<Record<string, unknown>>>> }
 }
 
 const fixture = JSON.parse(readFileSync(new URL("../../fixtures/conformance.json", import.meta.url), "utf8")) as Fixture
 const runtime = runtimeFor()
-const source = findSource(manifest, sourceId)
-const recorded = fixture.sources[sourceId]
-if (source === undefined) throw new Error(`the manifest declares no ${sourceId} source`)
-if (recorded === undefined) throw new Error(`fixtures/conformance.json records no ${sourceId} source`)
 
-/** The input a handler sees: register removes the account selector. */
-function answerOf(value: unknown): Record<string, unknown> {
-  assert.ok(typeof value === "object" && value !== null)
-  return value as Record<string, unknown>
+/** Values the fixture may hold by exact value, with the reason each is legitimate. */
+const ALLOWED_VALUES: Readonly<Record<string, string>> = {
+  "1000001": "the personal account's synthetic Telegram user id",
+  "1000002": "the work account's synthetic Telegram user id",
+  "telegram:1000001": "the personal account's synthetic owner id",
+  "telegram:1000002": "the work account's synthetic owner id",
 }
 
-function withoutAccount(input: Readonly<Record<string, unknown>>): { readonly account: string; readonly input: Record<string, unknown> } {
-  const { account, ...rest } = input
-  return { account: typeof account === "string" ? account : "work", input: rest }
+/** Paths the fixture may hold a long value at, with the reason each is legitimate. */
+const ALLOWED_PATHS: Readonly<Record<string, string>> = {
+  "fixture.accounts.required.code": "the conformance fixture's error code name",
+  "fixture.accounts.unknown.code": "the conformance fixture's error code name",
 }
 
-test("the fixture was recorded for this package and names the real two-account run", () => {
+const FORBIDDEN_KEYS = new Set([
+  "phone",
+  "phonenumber",
+  "session",
+  "sessionstring",
+  "sessionid",
+  "apiid",
+  "apihash",
+  "authkey",
+  "registration",
+  "registrationid",
+  "password",
+  "twosteppassword",
+  "logincode",
+  "otp",
+  "secret",
+  "token",
+  "code",
+])
+
+/**
+ * Every safety problem in a recorded fixture: a phone shape, a long hex run, an opaque word, a number of 7 or more
+ * digits, or a phone, session, registration or secret key name. Values and paths may be allowed only by the named
+ * allow lists above.
+ */
+export function fixtureSafetyFindings(value: unknown): string[] {
+  const findings: string[] = []
+  const visit = (entry: unknown, path: string): void => {
+    if (typeof entry === "number") {
+      if (String(Math.abs(entry)).replace(/[^0-9]/g, "").length >= 7) findings.push(`${path} is a number of 7 or more digits`)
+      return
+    }
+    if (typeof entry === "string") {
+      if (Object.hasOwn(ALLOWED_VALUES, entry) || Object.hasOwn(ALLOWED_PATHS, path)) return
+      const iso = /\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g
+      const withoutDates = entry.replace(iso, " ")
+      const plusJoined = withoutDates.replace(/\+(?=\d)[\d\s\-.()[\]]*/g, (run) => run.replace(/[\s\-.()[\]]+/g, ""))
+      if (/\+\d{7,}/.test(plusJoined) || /\d{8,}/.test(withoutDates)) findings.push(`${path} holds a phone shape`)
+      else if (/\d{7,}/.test(withoutDates)) findings.push(`${path} holds a run of 7 or more digits`)
+      if (/[0-9a-fA-F]{32,}/.test(entry)) findings.push(`${path} holds a hex run of 32 or more`)
+      if (/[A-Za-z0-9+/=_-]{40,}/.test(entry)) findings.push(`${path} holds an opaque word of 40 or more`)
+      return
+    }
+    if (Array.isArray(entry)) {
+      entry.forEach((item, index) => {
+        visit(item, `${path}[${index}]`)
+      })
+      return
+    }
+    if (typeof entry === "object" && entry !== null) {
+      for (const [key, child] of Object.entries(entry)) {
+        const childPath = `${path}.${key}`
+        const normalized = key.replace(/[_-]/g, "").toLowerCase()
+        if (FORBIDDEN_KEYS.has(normalized) && !Object.hasOwn(ALLOWED_PATHS, childPath)) {
+          findings.push(`${childPath} is a phone, session, registration or secret field`)
+        }
+        visit(child, childPath)
+      }
+    }
+  }
+  visit(value, "fixture")
+  return findings
+}
+
+test("the fixture was recorded for this package and names two accounts", () => {
   assert.equal(fixture.plugin, packageName)
   assert.equal(fixture.namespace, manifest.plugin.summary)
   assert.equal(fixture.accounts.real, true)
   assert.deepEqual(fixture.accounts.aliases, ["work", "personal"])
+  assert.deepEqual(fixture.accounts.required, { method: "probe", code: "ACCOUNT_REQUIRED" })
+  assert.deepEqual(fixture.accounts.unknown, { method: "probe", account: "nobodyhere", code: "ACCOUNT_UNKNOWN" })
 })
 
-test("every recorded page is what the handlers answer today", async () => {
-  for (const item of recorded.cases) {
-    const { account, input } = withoutAccount(item.input)
-    if (item.refuses !== undefined) {
-      await assert.rejects(
-        () => run(runtime, "events_list", input, account),
-        (error: unknown) => error instanceof SourceError && error.message === item.refuses,
-        item.name,
-      )
-      continue
-    }
-    const answer = await run(runtime, "events_list", input, account)
-    assert.deepEqual(answer, item.answer, item.name)
-    const accepted = acceptAnswer(source, account, answer)
-    if (!accepted.ok) throw new Error(`${item.name}: ${accepted.failure.message}`)
-  }
-})
-
-test("the tie cases page two messages at one time, and their union is exactly both", () => {
-  const answerOfCase = (name: string): ReadonlyArray<{ readonly external_id: string }> => {
-    const item = recorded.cases.find((candidate) => candidate.name === name)
-    assert.ok(item !== undefined && typeof item.answer === "object" && item.answer !== null, name)
-    return (item.answer as { readonly events: ReadonlyArray<{ readonly external_id: string }> }).events
-  }
-  const first = answerOfCase("one event at a time, the first of a tie")
-  const second = answerOfCase("the cursor after the first of a tie lists the second")
-  assert.deepEqual(first.map((event) => event.external_id), ["m-work-tie-a"])
-  assert.deepEqual(second.map((event) => event.external_id), ["m-work-tie-b"])
-  const ids = [...first, ...second].map((event) => event.external_id)
-  assert.deepEqual(ids, ["m-work-tie-a", "m-work-tie-b"])
-  assert.equal(new Set(ids).size, ids.length)
-})
-
-test("the recorded probe and suggest answers are what the handlers answer today", async () => {
-  const probe = withoutAccount(recorded.probe.input)
-  assert.deepEqual(await run(runtime, "probe", probe.input, probe.account), recorded.probe.answer)
-  const suggest = withoutAccount(recorded.suggest.input)
-  assert.deepEqual(await run(runtime, "list_channels", suggest.input, suggest.account), recorded.suggest.answer)
-})
-
-test("the recorded status is what the status handler answers today", async () => {
+test("the recorded status, accounts_list and probe answers are what the handlers answer today", async () => {
   assert.deepEqual(await run(runtime, "status", {}), fixture.events.status)
+  assert.deepEqual(await run(runtime, "accounts_list", {}), fixture.accounts_list)
+  assert.equal(fixture.accounts_list.trust, "untrusted")
+  for (const alias of fixture.accounts.aliases) {
+    assert.deepEqual(await run(runtime, "probe", {}, alias), fixture.probe[alias], alias)
+  }
 })
 
-test("the recorded preview replays through plan_send, which writes nothing", async () => {
-  const action = fixture.actions?.find((item) => item.id === "example.messages.send")
-  assert.ok(action !== undefined, "fixtures/conformance.json records no example.messages.send action")
-  const recorded = action.preview?.answer
-  assert.ok(recorded !== undefined, "the action records no preview")
-  // The preview's fields sit at the top level of plan_send's answer; planId and method are the register's.
-  const plan = answerOf(recorded)
-  const sendInput = withoutAccount(fixture.rpc?.inputs?.plan_send ?? {})
-  const preview = answerOf(await run(runtime, "plan_send", sendInput.input, sendInput.account))
-  assert.deepEqual(preview.output, plan.output, "the preview's output drifted from the recording")
-  assert.deepEqual(preview.reaches, plan.reaches, "the preview's reaches drifted from the recording")
-  assert.deepEqual(preview.changes, plan.changes, "the preview's changes drifted from the recording")
-  assert.equal(preview.cost, plan.cost, "the preview's cost drifted from the recording")
-  assert.equal(preview.trust, "untrusted")
-  // The preview answered no message id, and wrote nothing: the page is what the feed held before it.
-  assert.equal((answerOf(preview.output))["message_id"], undefined)
-  const page = answerOf(await run(runtime, "events_list", { source: "messages", since: "2026-11-01T00:00:00.000Z" }, "work"))
-  assert.equal((page.events as readonly unknown[]).length, 5)
+test("the recorded probe refusal is what the handler answers today", async () => {
+  assert.equal(fixture.probe_refusal.account, "work")
+  const signedOut = runtimeFor(undefined, { provider: fakeTelegram({ signedOut: [fixture.probe_refusal.account] }) })
+  let message: string | undefined
+  try {
+    await run(signedOut, "probe", {}, fixture.probe_refusal.account)
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error)
+  }
+  assert.equal(message, fixture.probe_refusal.refuses)
 })
 
-test("the recorded commit replays through send_message against the preview's plan, and answers { output, trust }", async () => {
-  const action = fixture.actions?.find((item) => item.id === "example.messages.send")
-  assert.ok(action !== undefined)
-  const recorded = action.commit?.answer
-  assert.ok(recorded !== undefined, "the action records no commit")
-  const expected = answerOf(recorded)
-  // The commit reads the plan the preview answers; a fresh provider makes the plan and the posted message in one run.
-  const sendInput = withoutAccount(fixture.rpc?.inputs?.plan_send ?? {})
-  const plan = answerOf(await run(runtime, "plan_send", sendInput.input, sendInput.account))
-  const emitted: Array<{ readonly event: string; readonly data: unknown }> = []
-  const posted = answerOf(await run(runtime, "send_message", { planId: "plan_replay" }, "work", { ok: true, agents: [] }, { plan, bus: recordingBus(emitted) }))
-  // The pair `act` checks: the action's output, and trust.
-  assert.deepEqual(Object.keys(posted).sort(), ["output", "trust"])
-  assert.equal(posted.trust, "untrusted")
-  const output = answerOf(posted.output)
-  const recordedOutput = answerOf(expected.output)
-  assert.equal(output.account, recordedOutput.account)
-  assert.equal(output.channel, recordedOutput.channel)
-  assert.equal(output.text, recordedOutput.text)
-  // The recorded commit's message id is the first the fake provider created; a fresh run creates the same one.
-  assert.equal(output.message_id, recordedOutput.message_id)
-  assert.equal(output.trust, "untrusted")
-  assert.match(String(output.message_id), /\S/)
-  assert.deepEqual(emitted, [{ event: "changed", data: { capability: "example.messages", account: "work", reason: "send_message" } }])
-  const page = answerOf(await run(runtime, "events_list", { source: "messages", since: "2026-11-01T00:00:00.000Z" }, "work"))
-  assert.ok((page.events as ReadonlyArray<{ readonly external_id: string }>).some((event) => event.external_id === output.message_id))
+test("the fixture declares no bus event", () => {
+  assert.deepEqual(fixture.events.emitted, [])
+  assert.deepEqual(manifest.events, {})
 })
 
-test("the fixture declares the changed event and no other", () => {
-  assert.deepEqual(fixture.events?.emitted, ["changed"])
+test("the fixture holds nothing shaped like a phone number, a session or a registration value", () => {
+  const data = JSON.parse(readFileSync(new URL("../../fixtures/conformance.json", import.meta.url), "utf8")) as unknown
+  assert.deepEqual(fixtureSafetyFindings(data), [])
+})
+
+test("the fixture safety scan reports each planted shape", () => {
+  const country = ["+", "44"].join("")
+  const phone = [country, "7700", "900", "123"].join(" ")
+  const compact = phone.replaceAll(" ", "")
+  const bare = compact.slice(1)
+  const hexWord = ["0123456789abcdef", "0123456789abcdef"].join("")
+  const opaque = ["abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij"].join("")
+  const seven = ["123", "4567"].join("")
+  const ten = ["12345", "67890"].join("")
+  const planted: ReadonlyArray<readonly [string, unknown]> = [
+    ["label with a spaced phone", { label: `Bo Example ${phone}` }],
+    ["label with a bracketed phone", { label: [country, "(7700)", "[900]", "123"].join(" ") }],
+    ["label with a compact phone", { label: `Bo Example ${compact}` }],
+    ["spaced phone inside a sentence", { text: `Please call Bo on ${phone} before noon` }],
+    ["bare ten-digit run inside a sentence", { text: `Reference ${ten} is ready` }],
+    ["bare phone string", { label: bare }],
+    ["hex run", { value: hexWord }],
+    ["seven-digit number", { value: Number(seven) }],
+    ["numeric phone", { value: Number(bare) }],
+    ["seven-digit string", { value: seven }],
+    ["opaque word", { value: opaque }],
+    ["phone at the removed public key path", { grants: { publicKey: phone } }],
+    ["snake_case phone key", { phone_number: "" }],
+    ["camelCase phone key", { phoneNumber: "" }],
+    ["session key", { session: "" }],
+    ["snake_case api id key", { api_id: "" }],
+    ["camelCase api id key", { apiId: "" }],
+    ["snake_case api hash key", { api_hash: "" }],
+    ["camelCase api hash key", { apiHash: "" }],
+    ["snake_case auth key", { auth_key: "" }],
+    ["camelCase auth key", { authKey: "" }],
+    ["registration key", { registration: "" }],
+    ["password key", { password: "" }],
+    ["code key", { code: "" }],
+    ["snake_case login code key", { login_code: "" }],
+    ["camelCase login code key", { loginCode: "" }],
+    ["otp key", { otp: "" }],
+    ["secret key", { secret: "" }],
+    ["token key", { token: "" }],
+    ["snake_case two step password key", { two_step_password: "" }],
+    ["camelCase two step password key", { twoStepPassword: "" }],
+  ]
+  for (const [name, value] of planted) {
+    assert.ok(fixtureSafetyFindings(value).length > 0, `${name} was not reported`)
+  }
+  const honest: ReadonlyArray<readonly [string, unknown]> = [
+    ["an ISO date", { at: "2026-12-15" }],
+    ["an ISO date-time with Z", { at: "2026-12-15T10:30:00Z" }],
+    ["an ISO date-time with an offset", { at: "2026-12-15T10:30:00.000+01:00" }],
+    ["a dotted date and time in prose", { text: "Meet at 10.30 on 15.12.2026" }],
+    ["a hyphenated message id", { id: "msg-12-34-56-78" }],
+  ]
+  for (const [name, value] of honest) {
+    assert.deepEqual(fixtureSafetyFindings(value), [], `${name} was reported`)
+  }
+  assert.deepEqual(fixtureSafetyFindings({ label: "Telegram registration", count: 3 }), [])
 })

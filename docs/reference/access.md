@@ -8,17 +8,19 @@
 | `ask-changes` | yes | asks the person first |
 | `read-only` | yes | no |
 
-Example has one write, `send_message`, and it declares `effect: "ask"`. That narrows every level: under `all` and under
-`ask-changes` the person confirms the plan before the commit runs, and under `read-only` the commit is refused with
-`PERMISSION_DENIED`. Every read runs at all three levels.
+Every method declared now is a read: `status`, `accounts_list` and `probe`. They run at all three levels. The plugin
+declares no write yet.
 
-## How the write asks
+## Account profiles
 
-A write is a planning read and a commit. `plan_send` previews `output`, `reaches`, `changes`, `cost` and `trust`.
-`send_message` receives that stored plan as `call.plan` and writes only what the preview showed. Under `ask-changes` the
-person confirms the plan; under `read-only` the call is refused.
+Each account profile carries two fields:
+
+- `access` is `read` or `write`, default `write`. It records the person's choice for the account; sign-in and writes
+  arrive with later changes.
+- `attribution` is a boolean, default `true`. It will say in each message the plugin sends through the account that an
+  agent sent it.
 
 ## Permissions
 
-The plugin declares no OpenCode scope of its own. The vendor's MCP OAuth scopes are the provider's, and `probe` reports
-the scopes the sign-in holds, so a person can tell a read-only sign-in from a wider one.
+The plugin declares no OpenCode scope of its own. Its methods assert the operation `account.read` on the resource
+`<alias>:account.read`, and their permission actions are `telegram.<method>`.

@@ -9,11 +9,11 @@
 import { Plugin } from "@opencode/plugin"
 import { accountsOf, createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { assertHost, register } from "@we-the-rebel-alliance/plugin-contract/register"
-import { registerMcpAccounts } from "./accounts.ts"
+import { registerTelegramAccounts } from "./accounts.ts"
 import { grantWiring } from "./grants.ts"
 import { handlersFor } from "./handlers/index.ts"
-import { manifest, maxBytes, packageName, version } from "./manifest.ts"
-import { createProvider } from "./provider/client.ts"
+import { manifest, packageName, version } from "./manifest.ts"
+import { createTelegram } from "./provider/telegram.ts"
 import { readSkills, registerSkills } from "./skills.ts"
 
 export default Plugin.define({
@@ -27,17 +27,15 @@ export default Plugin.define({
     const plan = accountsOf(manifest, options)
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`)
 
-    // The vendor's MCP server holds the credentials: one server per alias, named <plugin> or <plugin>-<alias>.
-    const accountRegistration = await registerMcpAccounts(context, manifest, options)
+    // The plugin holds each account's credential: one integration per alias, named <plugin> or <plugin>-<alias>.
+    const accountRegistration = await registerTelegramAccounts(context, manifest, options)
 
     const handlers = handlersFor({
       manifest,
       version,
       hostVersion: context.app.version,
       accounts: plan.value.accounts,
-      maxBytes,
-      provider: createProvider({ plugin: manifest.plugin.name, package: packageName }),
-      clock: Date.now,
+      provider: createTelegram(),
       problems: accountRegistration.problems,
       accountTelemetry: createAccountTelemetry(manifest, { version }),
     })

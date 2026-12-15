@@ -124,14 +124,6 @@ test("every suite under test/ is named on the testing page, and in AGENTS.md", (
   }
 })
 
-test("the events guide describes the page the handlers answer", () => {
-  const guide = read("docs/guides/read-messages.md")
-  // The contract answers a read failure as `failed` and a permanent refusal as `refused`; the fake provider never
-  // fails a read, so the field it fills is `refused`, and the guide may not call a refusal a failure.
-  assert.match(guide, /`refused`/, "docs/guides/read-messages.md does not name the page's refused list")
-  assert.doesNotMatch(guide, /refuses it into `failed`/, "docs/guides/read-messages.md puts a refusal in failed[]")
-})
-
 test("the errors page says what the generated errors table says", () => {
   const generated = /<!-- generated:errors -->([\s\S]*?)<!-- \/generated:errors -->/.exec(read("README.md"))?.[1] ?? ""
   const rows = (block: string): Map<string, string> =>
@@ -143,4 +135,10 @@ test("the errors page says what the generated errors table says", () => {
     assert.equal(page.get(code), meaning, `docs/reference/errors.md's ${code} does not say what the contract's table says`)
   }
   assert.equal(page.size, table.size, "docs/reference/errors.md names a code the contract's table does not")
+})
+
+test("the quick start shows the accounts_list answer with its untrusted mark", () => {
+  const page = read("docs/getting-started/quick-start.md")
+  assert.ok(page.includes('{ accounts: [{ account, userId, user?, username? }], trust: "untrusted" }'))
+  assert.ok(page.includes('{ "accounts": [], "trust": "untrusted" }'))
 })

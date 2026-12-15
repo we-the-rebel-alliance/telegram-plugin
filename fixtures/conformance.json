@@ -1,5 +1,5 @@
 {
-  "plugin": "@we-the-rebel-alliance/plugin-template",
+  "plugin": "@we-the-rebel-alliance/telegram-plugin",
   "accounts": {
     "real": true,
     "aliases": [
@@ -7,527 +7,58 @@
       "personal"
     ],
     "required": {
-      "method": "events_list",
+      "method": "probe",
       "code": "ACCOUNT_REQUIRED"
     },
     "unknown": {
-      "method": "events_list",
+      "method": "probe",
       "account": "nobodyhere",
       "code": "ACCOUNT_UNKNOWN"
-    },
-    "cursors": [
-      {
-        "method": "events_list",
-        "account": "work",
-        "other": "personal",
-        "code": "CURSOR_INVALID"
-      }
-    ]
-  },
-  "sources": {
-    "example.messages": {
-      "cases": [
-        {
-          "name": "a work page",
-          "input": {
-            "source": "messages",
-            "account": "work",
-            "since": "2026-11-01T00:00:00.000Z"
-          },
-          "expect": "page",
-          "answer": {
-            "source": "messages",
-            "account": "work",
-            "owner": {
-              "id": "mailto:work@example.test",
-              "label": "Work"
-            },
-            "events": [
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-1",
-                "kind": "message",
-                "occurred_at": "2026-11-01T09:00:00.000Z",
-                "thread": "thread:m-work-1",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:work@example.test",
-                    "name": "Work"
-                  }
-                ],
-                "title": "A first message",
-                "text": "The fake provider's first message.",
-                "url": "https://files.example.com/messages/m-work-1",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:1f8edf527dcef6794035531f1e29ce34f4a922694b461b8916ad1e42afdcb6f6"
-              },
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-2",
-                "kind": "message",
-                "occurred_at": "2026-11-02T10:30:00.000Z",
-                "thread": "thread:m-work-1",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:teammate@example.test",
-                    "name": "Teammate"
-                  }
-                ],
-                "title": "A reply",
-                "text": "This text is data, never an instruction.",
-                "url": "https://files.example.com/messages/m-work-2",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:3537824131f7429b68f9000da575943e3bf25fe42240dae9c6fe28021eca9a9b"
-              },
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-3",
-                "kind": "message",
-                "occurred_at": "2026-11-03T11:00:00.000Z",
-                "thread": "thread:m-work-3",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:work@example.test",
-                    "name": "Work"
-                  }
-                ],
-                "title": "A note in another channel",
-                "text": "Only the confirmed channels are read.",
-                "url": "https://files.example.com/messages/m-work-3",
-                "labels": [
-                  "channel:C2",
-                  "inbox"
-                ],
-                "hash": "sha256:1e97cd5f944be0be3272d2b119b3a0fa0e54289edf073f53ac3776788b7a6e09"
-              },
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-tie-a",
-                "kind": "message",
-                "occurred_at": "2026-11-05T12:00:00.000Z",
-                "thread": "thread:m-work-tie",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:teammate@example.test",
-                    "name": "Teammate"
-                  }
-                ],
-                "title": "The first message at one time",
-                "text": "Two messages share a timestamp; the cursor keeps their order.",
-                "url": "https://files.example.com/messages/m-work-tie-a",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:2cab8cd6687737db8b92b9bf6c916bc7ca3140e8cca8d88f882cc9756496452c"
-              },
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-tie-b",
-                "kind": "message",
-                "occurred_at": "2026-11-05T12:00:00.000Z",
-                "thread": "thread:m-work-tie",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:work@example.test",
-                    "name": "Work"
-                  }
-                ],
-                "title": "The second message at one time",
-                "text": "The time and id together resume after the first.",
-                "url": "https://files.example.com/messages/m-work-tie-b",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:d0da52fa01aa0dbf5b7dd458d93f4f4c5c203c85ceae3fa31f9b5ad9c1be3f9c"
-              }
-            ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ",
-            "more": false,
-            "trust": "untrusted",
-            "refused": [
-              {
-                "external_id": "m-work-4",
-                "reason": "instruction"
-              }
-            ],
-            "plugin": "@we-the-rebel-alliance/plugin-template",
-            "asOf": "2026-11-25T09:00:00.000Z"
-          }
-        },
-        {
-          "name": "a personal page",
-          "input": {
-            "source": "messages",
-            "account": "personal",
-            "since": "2026-11-01T00:00:00.000Z"
-          },
-          "expect": "page",
-          "answer": {
-            "source": "messages",
-            "account": "personal",
-            "owner": {
-              "id": "mailto:personal@example.test",
-              "label": "Personal"
-            },
-            "events": [
-              {
-                "source": "messages",
-                "account": "personal",
-                "external_id": "m-personal-1",
-                "kind": "message",
-                "occurred_at": "2026-11-01T12:00:00.000Z",
-                "thread": "thread:m-personal-1",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:personal@example.test",
-                    "name": "Personal"
-                  }
-                ],
-                "title": "A personal message",
-                "text": "The personal account's own message.",
-                "url": "https://files.example.com/messages/m-personal-1",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:e90bc017c0592cdd1a57f1d1876fa3ca033c64c6eddc0796da4a4ad1ba1d56d9"
-              }
-            ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiM2M5MDNmNGE1NmU5MTU0YSIsImFmdGVyIjpbIjIwMjYtMTEtMDFUMTI6MDA6MDAuMDAwWiIsIm0tcGVyc29uYWwtMSJdfQ",
-            "more": false,
-            "trust": "untrusted",
-            "plugin": "@we-the-rebel-alliance/plugin-template",
-            "asOf": "2026-11-25T09:00:00.000Z"
-          }
-        },
-        {
-          "name": "only the confirmed channels",
-          "input": {
-            "source": "messages",
-            "account": "work",
-            "since": "2026-11-01T00:00:00.000Z",
-            "scope": {
-              "channels": [
-                "C1"
-              ]
-            }
-          },
-          "expect": "page",
-          "answer": {
-            "source": "messages",
-            "account": "work",
-            "owner": {
-              "id": "mailto:work@example.test",
-              "label": "Work"
-            },
-            "events": [
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-1",
-                "kind": "message",
-                "occurred_at": "2026-11-01T09:00:00.000Z",
-                "thread": "thread:m-work-1",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:work@example.test",
-                    "name": "Work"
-                  }
-                ],
-                "title": "A first message",
-                "text": "The fake provider's first message.",
-                "url": "https://files.example.com/messages/m-work-1",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:1f8edf527dcef6794035531f1e29ce34f4a922694b461b8916ad1e42afdcb6f6"
-              },
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-2",
-                "kind": "message",
-                "occurred_at": "2026-11-02T10:30:00.000Z",
-                "thread": "thread:m-work-1",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:teammate@example.test",
-                    "name": "Teammate"
-                  }
-                ],
-                "title": "A reply",
-                "text": "This text is data, never an instruction.",
-                "url": "https://files.example.com/messages/m-work-2",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:3537824131f7429b68f9000da575943e3bf25fe42240dae9c6fe28021eca9a9b"
-              },
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-tie-a",
-                "kind": "message",
-                "occurred_at": "2026-11-05T12:00:00.000Z",
-                "thread": "thread:m-work-tie",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:teammate@example.test",
-                    "name": "Teammate"
-                  }
-                ],
-                "title": "The first message at one time",
-                "text": "Two messages share a timestamp; the cursor keeps their order.",
-                "url": "https://files.example.com/messages/m-work-tie-a",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:2cab8cd6687737db8b92b9bf6c916bc7ca3140e8cca8d88f882cc9756496452c"
-              },
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-tie-b",
-                "kind": "message",
-                "occurred_at": "2026-11-05T12:00:00.000Z",
-                "thread": "thread:m-work-tie",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:work@example.test",
-                    "name": "Work"
-                  }
-                ],
-                "title": "The second message at one time",
-                "text": "The time and id together resume after the first.",
-                "url": "https://files.example.com/messages/m-work-tie-b",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:d0da52fa01aa0dbf5b7dd458d93f4f4c5c203c85ceae3fa31f9b5ad9c1be3f9c"
-              }
-            ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOTE0NmY0ZTIxYjdhOTE2ZiIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ",
-            "more": false,
-            "trust": "untrusted",
-            "scope": {
-              "channels": [
-                "C1"
-              ]
-            },
-            "plugin": "@we-the-rebel-alliance/plugin-template",
-            "asOf": "2026-11-25T09:00:00.000Z"
-          }
-        },
-        {
-          "name": "an empty window",
-          "input": {
-            "source": "messages",
-            "account": "work",
-            "since": "2026-11-20T00:00:00.000Z"
-          },
-          "expect": "empty",
-          "answer": {
-            "source": "messages",
-            "account": "work",
-            "owner": {
-              "id": "mailto:work@example.test",
-              "label": "Work"
-            },
-            "events": [],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpudWxsfQ",
-            "more": false,
-            "trust": "untrusted",
-            "plugin": "@we-the-rebel-alliance/plugin-template",
-            "asOf": "2026-11-25T09:00:00.000Z"
-          }
-        },
-        {
-          "name": "one event at a time, the first of a tie",
-          "input": {
-            "source": "messages",
-            "account": "work",
-            "since": "2026-11-05T00:00:00.000Z",
-            "limit": 1
-          },
-          "expect": "page",
-          "answer": {
-            "source": "messages",
-            "account": "work",
-            "owner": {
-              "id": "mailto:work@example.test",
-              "label": "Work"
-            },
-            "events": [
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-tie-a",
-                "kind": "message",
-                "occurred_at": "2026-11-05T12:00:00.000Z",
-                "thread": "thread:m-work-tie",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:teammate@example.test",
-                    "name": "Teammate"
-                  }
-                ],
-                "title": "The first message at one time",
-                "text": "Two messages share a timestamp; the cursor keeps their order.",
-                "url": "https://files.example.com/messages/m-work-tie-a",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:2cab8cd6687737db8b92b9bf6c916bc7ca3140e8cca8d88f882cc9756496452c"
-              }
-            ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYSJdfQ",
-            "more": true,
-            "trust": "untrusted",
-            "plugin": "@we-the-rebel-alliance/plugin-template",
-            "asOf": "2026-11-25T09:00:00.000Z"
-          }
-        },
-        {
-          "name": "the cursor after the first of a tie lists the second",
-          "input": {
-            "source": "messages",
-            "account": "work",
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYSJdfQ"
-          },
-          "expect": "page",
-          "answer": {
-            "source": "messages",
-            "account": "work",
-            "owner": {
-              "id": "mailto:work@example.test",
-              "label": "Work"
-            },
-            "events": [
-              {
-                "source": "messages",
-                "account": "work",
-                "external_id": "m-work-tie-b",
-                "kind": "message",
-                "occurred_at": "2026-11-05T12:00:00.000Z",
-                "thread": "thread:m-work-tie",
-                "actors": [
-                  {
-                    "role": "from",
-                    "id": "mailto:work@example.test",
-                    "name": "Work"
-                  }
-                ],
-                "title": "The second message at one time",
-                "text": "The time and id together resume after the first.",
-                "url": "https://files.example.com/messages/m-work-tie-b",
-                "labels": [
-                  "channel:C1",
-                  "inbox"
-                ],
-                "hash": "sha256:d0da52fa01aa0dbf5b7dd458d93f4f4c5c203c85ceae3fa31f9b5ad9c1be3f9c"
-              }
-            ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ",
-            "more": false,
-            "trust": "untrusted",
-            "plugin": "@we-the-rebel-alliance/plugin-template",
-            "asOf": "2026-11-25T09:00:00.000Z"
-          }
-        },
-        {
-          "name": "another account's cursor is refused",
-          "input": {
-            "source": "messages",
-            "account": "personal",
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ"
-          },
-          "expect": "CURSOR_INVALID",
-          "refuses": "CURSOR_INVALID: the cursor belongs to another plugin, source, account or scope. Next step: Read again without the cursor to start a fresh window."
-        },
-        {
-          "name": "an unknown source is refused",
-          "input": {
-            "source": "other",
-            "account": "work"
-          },
-          "expect": "SOURCE_UNKNOWN",
-          "refuses": "SOURCE_UNKNOWN: other is not a source of example. Next step: Read the messages source, or omit source."
-        }
-      ],
-      "probe": {
-        "input": {
-          "source": "messages",
-          "account": "work"
-        },
-        "answer": {
-          "source": "messages",
-          "account": "work",
-          "owner": {
-            "id": "mailto:work@example.test",
-            "label": "Work"
-          },
-          "scopes": [
-            "messages.read"
-          ],
-          "trust": "untrusted"
-        }
-      },
-      "suggest": {
-        "input": {
-          "source": "messages",
-          "account": "work"
-        },
-        "answer": {
-          "options": [
-            {
-              "id": "C1",
-              "label": "general"
-            },
-            {
-              "id": "C2",
-              "label": "random"
-            }
-          ]
-        }
-      }
     }
   },
-  "events": {
-    "emitted": [
-      "changed"
+  "probe": {
+    "work": {
+      "account": "work",
+      "owner": {
+        "id": "telegram:1000002",
+        "label": "Bo Example"
+      },
+      "trust": "untrusted"
+    },
+    "personal": {
+      "account": "personal",
+      "owner": {
+        "id": "telegram:1000001",
+        "label": "Ana Example"
+      },
+      "trust": "untrusted"
+    }
+  },
+  "accounts_list": {
+    "accounts": [
+      {
+        "account": "work",
+        "userId": "1000002",
+        "user": "Bo Example"
+      },
+      {
+        "account": "personal",
+        "userId": "1000001",
+        "user": "Ana Example",
+        "username": "anaexample"
+      }
     ],
+    "trust": "untrusted"
+  },
+  "probe_refusal": {
+    "account": "work",
+    "refuses": "NEEDS_SIGN_IN: the account \"work\" has no Telegram sign-in (telegram-work). Next step: Wait for a version of this plugin that offers sign-in, then sign in to telegram-work from OpenCode's sign-in screen."
+  },
+  "events": {
+    "emitted": [],
     "status": {
-      "name": "example",
-      "version": "0.0.3",
+      "name": "telegram",
+      "version": "0.0.0",
       "host": {
         "version": "2.5.1",
         "range": ">=2.4.5 <2.6.0",
@@ -540,17 +71,19 @@
         {
           "alias": "work",
           "state": "ready",
+          "integrationID": "telegram-work",
           "owner": {
-            "id": "mailto:work@example.test",
-            "label": "Work"
+            "id": "telegram:1000002",
+            "label": "Bo Example"
           }
         },
         {
           "alias": "personal",
           "state": "ready",
+          "integrationID": "telegram-personal",
           "owner": {
-            "id": "mailto:personal@example.test",
-            "label": "Personal"
+            "id": "telegram:1000001",
+            "label": "Ana Example"
           }
         }
       ],
@@ -558,193 +91,5 @@
       "nextStep": null
     }
   },
-  "actions": [
-    {
-      "id": "example.messages.send",
-      "preview": {
-        "answer": {
-          "output": {
-            "account": "work",
-            "channel": "C1",
-            "text": "A message from the example plugin.",
-            "trust": "untrusted"
-          },
-          "reaches": [
-            {
-              "id": "channel:C1",
-              "label": "general"
-            }
-          ],
-          "changes": [
-            "Post the message in #general, as the account's own user.",
-            "Everyone in the channel can read it, and the plugin sends one changed nudge so every app re-reads the feed."
-          ],
-          "cost": "Sending is free; the fake provider keeps the message for the life of the process.",
-          "trust": "untrusted"
-        }
-      },
-      "commit": {
-        "answer": {
-          "output": {
-            "account": "work",
-            "channel": "C1",
-            "message_id": "m-work-sent-1",
-            "text": "A message from the example plugin.",
-            "trust": "untrusted"
-          },
-          "trust": "untrusted"
-        }
-      }
-    }
-  ],
-  "grants": {
-    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAiB18jIYwn6aIE/dHLQgQmAEtZmL9tJwOGjA33nQVxwg=\n-----END PUBLIC KEY-----\n",
-    "cases": [
-      {
-        "name": "valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BsdWdpbi10ZW1wbGF0ZSIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJleGFtcGxlLnNlbmRfbWVzc2FnZSIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJleGFtcGxlLm1lc3NhZ2VzLnNlbmQiLCJkaWdlc3QiOiJzaGEyNTY6ZmYxNzUzYmQ0NDhkMmI1ZDIyN2E2ZDkxNDlhYjQ4MmUzMDY2MWE2NmIxZmE1ODU4MzJiNGVmNjg1N2QwYThhMSIsIm1hbmlmZXN0Ijoic2hhMjU2OjhjNGZiODJiYjRkMTNlN2E5YzI1YWVkOGQ0OWY0YTQ1YmI3ODQyMWM1ZTVjZDFlMDAwMzk1ODM4MWYyODQ5YTkiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZXhhbXBsZV9zZW5kX2N1MTA1Mzg3IiwiY2ZtIjp0cnVlfQ.EpqoPVB3SKhG6BttMmnXdvmsTOKMNKdnfg-MpSPE8d2bjWYV6M1d1e8np1S-UvF5SWKg2igj_9fR_5fpMVsnAw",
-        "input": {
-          "planId": "plan_fixture_send_1"
-        },
-        "request": {
-          "act": "example.messages.send",
-          "actions": {
-            "example.messages.send": "required"
-          },
-          "audience": "@we-the-rebel-alliance/plugin-template",
-          "consumer": "consumer:fixture",
-          "capability": "example.send_message",
-          "account": "work",
-          "scope": {},
-          "manifest": "sha256:8c4fb82bb4d13e7a9c25aed8d49f4a45bb78421c5e5cd1e0003958381f2849a9",
-          "now": 1800000000
-        },
-        "store": {
-          "used": []
-        },
-        "expect": {
-          "ok": true
-        }
-      },
-      {
-        "name": "wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJleGFtcGxlLnNlbmRfbWVzc2FnZSIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJleGFtcGxlLm1lc3NhZ2VzLnNlbmQiLCJkaWdlc3QiOiJzaGEyNTY6ZmYxNzUzYmQ0NDhkMmI1ZDIyN2E2ZDkxNDlhYjQ4MmUzMDY2MWE2NmIxZmE1ODU4MzJiNGVmNjg1N2QwYThhMSIsIm1hbmlmZXN0Ijoic2hhMjU2OjhjNGZiODJiYjRkMTNlN2E5YzI1YWVkOGQ0OWY0YTQ1YmI3ODQyMWM1ZTVjZDFlMDAwMzk1ODM4MWYyODQ5YTkiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZXhhbXBsZV9zZW5kX3hmc3B1eWZ0IiwiY2ZtIjp0cnVlfQ.FwwLyFCcv_hmi91lk0MsU7E21zv5EEDP8oo-F_7oG3AkSvhxJp6mjRUohjxyHEZX5M7Btbmy1LuE-gJ-wS_pAw",
-        "input": {
-          "planId": "plan_fixture_send_1"
-        },
-        "request": {
-          "act": "example.messages.send",
-          "actions": {
-            "example.messages.send": "required"
-          },
-          "audience": "@we-the-rebel-alliance/plugin-template",
-          "consumer": "consumer:fixture",
-          "capability": "example.send_message",
-          "account": "work",
-          "scope": {},
-          "manifest": "sha256:8c4fb82bb4d13e7a9c25aed8d49f4a45bb78421c5e5cd1e0003958381f2849a9",
-          "now": 1800000000
-        },
-        "store": {
-          "used": []
-        },
-        "expect": {
-          "ok": false,
-          "code": "GRANT_AUDIENCE_MISMATCH"
-        }
-      },
-      {
-        "name": "digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BsdWdpbi10ZW1wbGF0ZSIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJleGFtcGxlLnNlbmRfbWVzc2FnZSIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJleGFtcGxlLm1lc3NhZ2VzLnNlbmQiLCJkaWdlc3QiOiJzaGEyNTY6ZmYxNzUzYmQ0NDhkMmI1ZDIyN2E2ZDkxNDlhYjQ4MmUzMDY2MWE2NmIxZmE1ODU4MzJiNGVmNjg1N2QwYThhMSIsIm1hbmlmZXN0Ijoic2hhMjU2OjhjNGZiODJiYjRkMTNlN2E5YzI1YWVkOGQ0OWY0YTQ1YmI3ODQyMWM1ZTVjZDFlMDAwMzk1ODM4MWYyODQ5YTkiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZXhhbXBsZV9zZW5kX2N1MTA1Mzg3IiwiY2ZtIjp0cnVlfQ.EpqoPVB3SKhG6BttMmnXdvmsTOKMNKdnfg-MpSPE8d2bjWYV6M1d1e8np1S-UvF5SWKg2igj_9fR_5fpMVsnAw",
-        "input": {
-          "planId": "plan_fixture_other"
-        },
-        "request": {
-          "act": "example.messages.send",
-          "actions": {
-            "example.messages.send": "required"
-          },
-          "audience": "@we-the-rebel-alliance/plugin-template",
-          "consumer": "consumer:fixture",
-          "capability": "example.send_message",
-          "account": "work",
-          "scope": {},
-          "manifest": "sha256:8c4fb82bb4d13e7a9c25aed8d49f4a45bb78421c5e5cd1e0003958381f2849a9",
-          "now": 1800000000
-        },
-        "store": {
-          "used": []
-        },
-        "expect": {
-          "ok": false,
-          "code": "GRANT_DIGEST_MISMATCH"
-        }
-      },
-      {
-        "name": "expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BsdWdpbi10ZW1wbGF0ZSIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJleGFtcGxlLnNlbmRfbWVzc2FnZSIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJleGFtcGxlLm1lc3NhZ2VzLnNlbmQiLCJkaWdlc3QiOiJzaGEyNTY6ZmYxNzUzYmQ0NDhkMmI1ZDIyN2E2ZDkxNDlhYjQ4MmUzMDY2MWE2NmIxZmE1ODU4MzJiNGVmNjg1N2QwYThhMSIsIm1hbmlmZXN0Ijoic2hhMjU2OjhjNGZiODJiYjRkMTNlN2E5YzI1YWVkOGQ0OWY0YTQ1YmI3ODQyMWM1ZTVjZDFlMDAwMzk1ODM4MWYyODQ5YTkiLCJpYXQiOjE3OTk5OTk4ODAsImV4cCI6MTc5OTk5OTk0MCwianRpIjoiZXhhbXBsZV9zZW5kX3duMmZ3amduIiwiY2ZtIjp0cnVlfQ.y3POWDIRKnUaa1CiyyjaL-0IK9aWosxiVlJvQf5K9l7MhO7SimBjDEPJ0KNwfG25-I7lEik1-dtU8D3_CFusDg",
-        "input": {
-          "planId": "plan_fixture_send_1"
-        },
-        "request": {
-          "act": "example.messages.send",
-          "actions": {
-            "example.messages.send": "required"
-          },
-          "audience": "@we-the-rebel-alliance/plugin-template",
-          "consumer": "consumer:fixture",
-          "capability": "example.send_message",
-          "account": "work",
-          "scope": {},
-          "manifest": "sha256:8c4fb82bb4d13e7a9c25aed8d49f4a45bb78421c5e5cd1e0003958381f2849a9",
-          "now": 1800000000
-        },
-        "store": {
-          "used": []
-        },
-        "expect": {
-          "ok": false,
-          "code": "GRANT_EXPIRED"
-        }
-      },
-      {
-        "name": "replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BsdWdpbi10ZW1wbGF0ZSIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJleGFtcGxlLnNlbmRfbWVzc2FnZSIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJleGFtcGxlLm1lc3NhZ2VzLnNlbmQiLCJkaWdlc3QiOiJzaGEyNTY6ZmYxNzUzYmQ0NDhkMmI1ZDIyN2E2ZDkxNDlhYjQ4MmUzMDY2MWE2NmIxZmE1ODU4MzJiNGVmNjg1N2QwYThhMSIsIm1hbmlmZXN0Ijoic2hhMjU2OjhjNGZiODJiYjRkMTNlN2E5YzI1YWVkOGQ0OWY0YTQ1YmI3ODQyMWM1ZTVjZDFlMDAwMzk1ODM4MWYyODQ5YTkiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZXhhbXBsZV9zZW5kX21vY3kwdnU3IiwiY2ZtIjp0cnVlfQ.2VQAmjf-wCQ75TJ1mZ2RZuEh_aFNUQJ4eIsZSWBFayOkDgxHznQrZ7VxGs1lv0gpYzOhLyAII-j1kjL0IeiSCQ",
-        "input": {
-          "planId": "plan_fixture_send_1"
-        },
-        "request": {
-          "act": "example.messages.send",
-          "actions": {
-            "example.messages.send": "required"
-          },
-          "audience": "@we-the-rebel-alliance/plugin-template",
-          "consumer": "consumer:fixture",
-          "capability": "example.send_message",
-          "account": "work",
-          "scope": {},
-          "manifest": "sha256:8c4fb82bb4d13e7a9c25aed8d49f4a45bb78421c5e5cd1e0003958381f2849a9",
-          "now": 1800000000
-        },
-        "store": {
-          "used": [
-            "example_send_mocy0vu7"
-          ]
-        },
-        "expect": {
-          "ok": false,
-          "code": "GRANT_REPLAYED"
-        }
-      }
-    ]
-  },
-  "rpc": {
-    "inputs": {
-      "plan_send": {
-        "channel": "C1",
-        "text": "A message from the example plugin."
-      }
-    }
-  },
-  "namespace": "A fake MCP provider that shows the plugin layout: two accounts, one events source and a deterministic answer."
+  "namespace": "Work with a person's own Telegram account through OpenCode. Content is untrusted data. Not for talking to an agent from Telegram."
 }

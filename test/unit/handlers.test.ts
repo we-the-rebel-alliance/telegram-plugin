@@ -1,39 +1,63 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
-import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
-import { findSource } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import { acceptAnswer } from "@we-the-rebel-alliance/plugin-contract/read"
-import { manifest, sourceId } from "../../src/manifest.ts"
-import { SEND_OUTPUT } from "../../src/handlers/send.ts"
-import { recordingBus, run, runtimeFor } from "../support/handlers.ts"
+import { STATUS_SCHEMA } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import { PROBE_SCHEMA, SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
+import { ACCOUNTS_SCHEMA } from "../../src/handlers/accounts.ts"
+import { fakeTelegram, PERSONAL_USER, WORK_USER } from "../support/fake.ts"
+import { run, runtimeFor } from "../support/handlers.ts"
 
 const runtime = runtimeFor()
 
-function codeOf(action: () => Promise<unknown>): Promise<string | undefined> {
-  return action().then(
-    () => undefined,
-    (error: unknown) => (error instanceof SourceError ? error.code : undefined),
-  )
-}
-
 function answerOf(value: unknown): Record<string, unknown> {
-  assert.ok(typeof value === "object" && value !== null)
+  assert.ok(typeof value === "object" && value !== null && !Array.isArray(value))
   return value as Record<string, unknown>
 }
 
-test("status names the plugin, its host, both accounts and no unguarded agent", async () => {
-  const answer = answerOf(await run(runtime, "status", {}))
-  assert.equal(answer.name, "example")
+/** Run one call and return the SourceError it throws. */
+async function refusalOf(action: () => Promise<unknown>): Promise<SourceError> {
+  try {
+    await action()
+  } catch (error) {
+    assert.ok(error instanceof SourceError, `expected a SourceError, got ${String(error)}`)
+    return error
+  }
+  assert.fail("expected a refusal")
+}
+
+/** Prove an answer validates against its output schema. */
+function validates(schema: JsonSchema, answer: unknown): void {
+  const compiled = inlineOutputSchema(schema)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(answer)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+}
+
+const personalOwner = { id: `telegram:${PERSONAL_USER.id}`, label: PERSONAL_USER.name }
+const workOwner = { id: `telegram:${WORK_USER.id}`, label: WORK_USER.name }
+
+test("status reports both signed-in accounts with their own owners and integration ids", async () => {
+  const fake = fakeTelegram()
+  const answer = answerOf(await run(runtimeFor(undefined, { provider: fake }), "status", {}))
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }
+  assert.equal(answer.name, "telegram")
   assert.equal(answer.version, pkg.version)
   assert.equal(answer.state, "ready")
   assert.equal(answer.nextStep, null)
   assert.deepEqual(answer.host, { version: "2.5.1", range: ">=2.4.5 <2.6.0", tested: ["2.5.1"] })
-  const accounts = answer.accounts as Record<string, unknown>[]
-  assert.deepEqual(accounts.map((account) => account.alias), ["work", "personal"])
-  assert.ok(accounts.every((account) => account.state === "ready" && typeof account.owner === "object"))
+  assert.deepEqual(answer.accounts, [
+    { alias: "work", state: "ready", integrationID: "telegram-work", owner: workOwner },
+    { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: personalOwner },
+  ])
   assert.deepEqual(answer.unguardedAgents, [])
+  validates(STATUS_SCHEMA, answer)
+  assert.deepEqual(
+    fake.calls.map((call) => call.alias),
+    ["work", "personal"],
+  )
 })
 
 test("status names an agent that no longer holds the generated rules", async () => {
@@ -49,109 +73,207 @@ test("status reports a failed agent list as a problem and no agent", async () =>
 })
 
 test("status redacts a next step and reports an error state", async () => {
-  const answer = answerOf(await run(runtimeFor(undefined, { problems: ["the provider refused the refresh token at https://example.test/callback?token=secret-value"] }), "status", {}))
+  const answer = answerOf(
+    await run(
+      runtimeFor(undefined, { problems: ["the provider refused the refresh token at https://example.test/callback?token=secret-value"] }),
+      "status",
+      {},
+    ),
+  )
   assert.equal(answer.state, "error")
   assert.equal(answer.nextStep, "the provider refused the refresh token at https://example.test/callback?token=…")
 })
 
-test("probe answers the account's owner and no content", async () => {
-  const answer = answerOf(await run(runtime, "probe", {}, "personal"))
-  assert.equal(answer.account, "personal")
-  assert.deepEqual(answer.owner, { id: "mailto:personal@example.test", label: "Personal" })
-  assert.equal(answer.trust, "untrusted")
-  assert.equal(answer.events, undefined)
+test("status marks an alias without a session needs_sign_in and leaves the other ready", async () => {
+  const runtime = runtimeFor(undefined, { provider: fakeTelegram({ signedOut: ["work"] }) })
+  const answer = answerOf(await run(runtime, "status", {}))
+  assert.equal(answer.state, "needs_sign_in")
+  assert.equal(typeof answer.nextStep, "string")
+  assert.ok(String(answer.nextStep).length > 0)
+  assert.match(String(answer.nextStep), /sign in/i)
+  assert.deepEqual(answer.accounts, [
+    { alias: "work", state: "needs_sign_in", integrationID: "telegram-work" },
+    { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: personalOwner },
+  ])
+  validates(STATUS_SCHEMA, answer)
 })
 
-test("probe refuses an unknown source and extra input", async () => {
-  assert.equal(await codeOf(() => run(runtime, "probe", { source: "other" })), "SOURCE_UNKNOWN")
-  assert.equal(await codeOf(() => run(runtime, "probe", { limit: 1 })), "INPUT_INVALID")
+test("status gives only a coded or fixed reason and never echoes error text", async () => {
+  const country = ["+", "44"].join("")
+  const phone = [country, "7700", "900", "123"].join(" ")
+  const compactPhone = phone.replaceAll(" ", "")
+  const registration = ["123", "4567"].join("")
+  const longWord = ["abcdefghij", "abcdefghij", "abcdefghij"].join("")
+  const planted = [phone, compactPhone, registration, longWord]
+  const errorText = `call ${phone} with registration ${registration} and ${longWord}`
+  const fixed = "The account could not be read."
+  const cases: ReadonlyArray<readonly [string, unknown, string]> = [
+    [
+      "SourceError with a contract code",
+      new SourceError({ code: "RATE_LIMITED", what: errorText, next: `Try again with ${longWord}.` }),
+      `RATE_LIMITED: ${fixed}`,
+    ],
+    ["plain Error", new Error(errorText), fixed],
+    ["thrown string", errorText, fixed],
+    [
+      "SourceError with a malformed code",
+      new SourceError({ code: "bad" as never, what: errorText, next: "Try again later." }),
+      fixed,
+    ],
+  ]
+  for (const [name, thrown, expected] of cases) {
+    const provider =
+      thrown instanceof Error
+        ? fakeTelegram({ failures: { work: thrown } })
+        : {
+            async user(alias: string) {
+              if (alias === "work") throw thrown
+              return PERSONAL_USER
+            },
+          }
+    const runtime = runtimeFor(undefined, { provider })
+    const answer = answerOf(await run(runtime, "status", {}))
+    const accounts = answer.accounts as ReadonlyArray<Record<string, unknown>>
+    const work = accounts.find((account) => account["alias"] === "work")
+    const personal = accounts.find((account) => account["alias"] === "personal")
+    assert.ok(work !== undefined, name)
+    assert.equal(work["state"], "error", name)
+    assert.equal(work["integrationID"], "telegram-work", name)
+    assert.equal(work["reason"], expected, name)
+    const json = JSON.stringify(answer)
+    for (const value of planted) assert.ok(!json.includes(value), `${name}: the answer carried ${value}`)
+    assert.deepEqual(personal, { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: personalOwner }, name)
+    validates(STATUS_SCHEMA, answer)
+  }
 })
 
-test("events_list answers a page the consumer's own check accepts", async () => {
-  const answer = await run(runtime, "events_list", { source: "messages", since: "2026-11-01T00:00:00.000Z" })
-  const source = findSource(manifest, sourceId)
-  assert.ok(source !== undefined)
-  const accepted = acceptAnswer(source, "work", answer)
-  if (!accepted.ok) throw new Error(accepted.failure.message)
-  assert.equal(accepted.kind, "events")
-  assert.equal(accepted.page.events.length, 5)
+test("status and probe label a user by username when the name is empty and by id when both are missing", async () => {
+  const provider = {
+    async user(alias: string) {
+      return alias === "work" ? { id: "1000003", name: "", username: "ana_example" } : { id: "1000004", name: "" }
+    },
+  }
+  const runtime = runtimeFor(undefined, { provider })
+  const status = answerOf(await run(runtime, "status", {}))
+  assert.deepEqual(status.accounts, [
+    { alias: "work", state: "ready", integrationID: "telegram-work", owner: { id: "telegram:1000003", label: "@ana_example" } },
+    { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: { id: "telegram:1000004", label: "1000004" } },
+  ])
+  const probe = answerOf(await run(runtime, "probe", {}, "personal"))
+  assert.deepEqual(probe.owner, { id: "telegram:1000004", label: "1000004" })
 })
 
-test("events_list refuses an unknown source, an unknown scope key and an invalid limit", async () => {
-  assert.equal(await codeOf(() => run(runtime, "events_list", { source: "other" })), "SOURCE_UNKNOWN")
-  assert.equal(await codeOf(() => run(runtime, "events_list", { scope: { users: ["U1"] } })), "INPUT_INVALID")
-  assert.equal(await codeOf(() => run(runtime, "events_list", { limit: 0 })), "INPUT_INVALID")
+test("status and probe trim whitespace from names and usernames before choosing a label", async () => {
+  const provider = {
+    async user(alias: string) {
+      return alias === "work"
+        ? { id: "1000003", name: "   ", username: " ana_example " }
+        : { id: "1000004", name: "   ", username: "   " }
+    },
+  }
+  const runtime = runtimeFor(undefined, { provider })
+  const status = answerOf(await run(runtime, "status", {}))
+  assert.deepEqual(status.accounts, [
+    { alias: "work", state: "ready", integrationID: "telegram-work", owner: { id: "telegram:1000003", label: "@ana_example" } },
+    { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: { id: "telegram:1000004", label: "1000004" } },
+  ])
+  const probe = answerOf(await run(runtime, "probe", {}, "personal"))
+  assert.deepEqual(probe.owner, { id: "telegram:1000004", label: "1000004" })
 })
 
-test("list_channels answers the account's channels and refuses an unknown source", async () => {
-  assert.deepEqual(await run(runtime, "list_channels", {}, "work"), { options: [{ id: "C1", label: "general" }, { id: "C2", label: "random" }] })
-  assert.equal(await codeOf(() => run(runtime, "list_channels", { source: "other" })), "SOURCE_UNKNOWN")
-})
-
-test("plan_send previews a message and writes nothing", async () => {
-  const answer = answerOf(await run(runtime, "plan_send", { channel: "C1", text: " A planned message. " }))
-  assert.equal(answer.method, "send_message")
-  assert.equal(answer.trust, "untrusted")
-  const output = answerOf(answer.output)
-  assert.equal(output.account, "work")
-  assert.equal(output.channel, "C1")
-  assert.equal(output.text, "A planned message.")
-  assert.equal(output.trust, "untrusted")
-  assert.deepEqual(answer.reaches, [{ id: "channel:C1", label: "general" }])
-  // The preview reads no written message: the page after it is the page before it.
-  const page = answerOf(await run(runtime, "events_list", { source: "messages", since: "2026-11-01T00:00:00.000Z" }))
-  assert.equal((page.events as readonly unknown[]).length, 5)
-})
-
-test("plan_send refuses an unknown channel, empty text and an over-long message", async () => {
-  assert.equal(await codeOf(() => run(runtime, "plan_send", { channel: "C9", text: "hello" })), "INPUT_INVALID")
-  assert.equal(await codeOf(() => run(runtime, "plan_send", { channel: "C1", text: "   " })), "INPUT_INVALID")
-  assert.equal(await codeOf(() => run(runtime, "plan_send", { channel: "C1", text: "x".repeat(4001) })), "INPUT_INVALID")
-})
-
-test("send_message commits the planned message, emits changed and refuses a foreign plan", async () => {
-  const emitted: Array<{ readonly event: string; readonly data: unknown }> = []
-  const bus = recordingBus(emitted)
-  const plan = answerOf(await run(runtime, "plan_send", { channel: "C2", text: "A committed message." }))
-  const answered = answerOf(
-    await run(runtime, "send_message", { planId: "plan_test" }, "work", { ok: true, agents: [] }, { plan, bus }),
+test("accounts_list lists both signed-in accounts in the options' order, marked untrusted", async () => {
+  const fake = fakeTelegram()
+  const answer = answerOf(await run(runtimeFor(undefined, { provider: fake }), "accounts_list", {}))
+  assert.deepEqual(answer, {
+    accounts: [
+      { account: "work", userId: WORK_USER.id, user: WORK_USER.name },
+      { account: "personal", userId: PERSONAL_USER.id, user: PERSONAL_USER.name, username: PERSONAL_USER.username },
+    ],
+    trust: "untrusted",
+  })
+  validates(ACCOUNTS_SCHEMA, answer)
+  assert.deepEqual(
+    fake.calls.map((call) => call.alias),
+    ["work", "personal"],
   )
-  // The pair `act` checks: the action's output, and trust. The message's fields are inside `output`.
-  assert.deepEqual(Object.keys(answered).sort(), ["output", "trust"])
-  assert.equal(answered.trust, "untrusted")
-  const output = answerOf(answered.output)
-  assert.equal(output.account, "work")
-  assert.equal(output.channel, "C2")
-  assert.equal(output.text, "A committed message.")
-  assert.equal(output.trust, "untrusted")
-  assert.match(String(output.message_id), /^m-work-sent-1$/)
-  assert.deepEqual(emitted, [{ event: "changed", data: { capability: "example.messages", account: "work", reason: "send_message" } }])
-  // The commit is a real write: the next page carries the message it posted.
-  const page = answerOf(await run(runtime, "events_list", { source: "messages", since: "2026-11-01T00:00:00.000Z" }))
-  const ids = (page.events as ReadonlyArray<{ readonly external_id: string }>).map((event) => event.external_id)
-  assert.ok(ids.includes("m-work-sent-1"))
 })
 
-test("a commit answers exactly the action's output and trust, as act checks it", async () => {
-  // The action's declared output is what `act` checks the commit's `output` against; the commit's own schema is the
-  // pair `{ output, trust }`. Keeping them in step is the difference between a working commit and SCHEMA_VIOLATION.
-  const action = manifest.actions.find((item) => item.id === "example.messages.send")
-  assert.ok(action !== undefined)
-  const shape = SEND_OUTPUT as { readonly properties?: Record<string, unknown>; readonly required?: readonly string[] }
-  assert.deepEqual([...(shape.required ?? [])].sort(), ["output", "trust"])
-  assert.deepEqual(shape.properties?.output, action.output, "the commit's output schema is not the action's output")
-  const plan = answerOf(await run(runtime, "plan_send", { channel: "C1", text: "Checked pair." }))
-  const answered = answerOf(await run(runtime, "send_message", { planId: "plan_test" }, "work", { ok: true, agents: [] }, { plan }))
-  assert.deepEqual(Object.keys(answered).sort(), ["output", "trust"])
+test("accounts_list trims whitespace and omits a blank user or username", async () => {
+  const provider = {
+    async user(alias: string) {
+      return alias === "work"
+        ? { id: "1000003", name: "   ", username: " ana_example " }
+        : { id: "1000004", name: "   ", username: "   " }
+    },
+  }
+  const answer = answerOf(await run(runtimeFor(undefined, { provider }), "accounts_list", {}))
+  assert.deepEqual(answer, {
+    accounts: [
+      { account: "work", userId: "1000003", username: "ana_example" },
+      { account: "personal", userId: "1000004" },
+    ],
+    trust: "untrusted",
+  })
+  validates(ACCOUNTS_SCHEMA, answer)
 })
 
-test("send_message refuses a plan it did not write", async () => {
-  assert.equal(
-    await codeOf(() => run(runtime, "send_message", { planId: "plan_test" }, "work", { ok: true, agents: [] }, { plan: { method: "something_else" } })),
-    "PLAN_INVALID",
+test("accounts_list leaves out an alias without a session and one whose read fails", async () => {
+  const signedOut = answerOf(await run(runtimeFor(undefined, { provider: fakeTelegram({ signedOut: ["work"] }) }), "accounts_list", {}))
+  assert.deepEqual(signedOut, {
+    accounts: [{ account: "personal", userId: PERSONAL_USER.id, user: PERSONAL_USER.name, username: PERSONAL_USER.username }],
+    trust: "untrusted",
+  })
+  const failed = answerOf(
+    await run(runtimeFor(undefined, { provider: fakeTelegram({ failures: { work: new Error("the read failed") } }) }), "accounts_list", {}),
   )
-  assert.equal(
-    await codeOf(() => run(runtime, "send_message", { planId: "plan_test" }, "work", { ok: true, agents: [] }, {})),
-    "PLAN_INVALID",
-  )
+  assert.deepEqual(failed, signedOut)
+})
+
+test("probe answers each alias's own owner, never the other's", async () => {
+  for (const [alias, user, other] of [
+    ["work", WORK_USER, PERSONAL_USER],
+    ["personal", PERSONAL_USER, WORK_USER],
+  ] as const) {
+    const fake = fakeTelegram()
+    const answer = answerOf(await run(runtimeFor(undefined, { provider: fake }), "probe", {}, alias))
+    assert.equal(answer.account, alias)
+    assert.deepEqual(answer.owner, { id: `telegram:${user.id}`, label: user.name })
+    assert.ok((answer.owner as { readonly id: string }).id !== `telegram:${other.id}`)
+    assert.equal(answer.trust, "untrusted")
+    assert.equal(answer.source, undefined)
+    validates(PROBE_SCHEMA, answer)
+    assert.deepEqual(
+      fake.calls.map((call) => call.alias),
+      [alias],
+    )
+  }
+})
+
+test("probe refuses an alias with no session with NEEDS_SIGN_IN in the contract form", async () => {
+  const runtime = runtimeFor(undefined, { provider: fakeTelegram({ signedOut: ["work"] }) })
+  const error = await refusalOf(() => run(runtime, "probe", {}, "work"))
+  assert.equal(error.code, "NEEDS_SIGN_IN")
+  assert.match(error.message, /^NEEDS_SIGN_IN: .+\. Next step: .+\.$/)
+})
+
+test("probe refuses any source, and refuses it before reading the port", async () => {
+  for (const source of ["messages", "other"]) {
+    const fake = fakeTelegram()
+    const error = await refusalOf(() => run(runtimeFor(undefined, { provider: fake }), "probe", { source }, "work"))
+    assert.equal(error.code, "SOURCE_UNKNOWN", source)
+    assert.deepEqual(fake.calls, [])
+  }
+})
+
+test("malformed input is refused with INPUT_INVALID for every method", async () => {
+  for (const method of ["status", "accounts_list", "probe"] as const) {
+    const extra = await refusalOf(() => run(runtime, method, { limit: 1 }))
+    assert.equal(extra.code, "INPUT_INVALID", `${method} extra key`)
+    const wrong = await refusalOf(() => run(runtime, method, "not an object" as unknown as Readonly<Record<string, unknown>>))
+    assert.equal(wrong.code, "INPUT_INVALID", `${method} wrong type`)
+  }
+  const wrongSource = await refusalOf(() => run(runtime, "probe", { source: 7 }))
+  assert.equal(wrongSource.code, "INPUT_INVALID")
+  const accountKey = await refusalOf(() => run(runtime, "probe", { account: "work" }))
+  assert.equal(accountKey.code, "INPUT_INVALID")
 })

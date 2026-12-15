@@ -1,68 +1,60 @@
 /**
- * The plugin entry point, driven whole: `Plugin.define`'s `setup` from `src/index.ts` registers a grant verifier.
+ * The plugin entry point, driven whole: `Plugin.define`'s `setup` from `src/index.ts` registers every method through
+ * the contract's `register`, resolves accounts, and reaches the Telegram port.
  *
- * The other tests build a context and call `register` themselves, which proves the handlers but not the wiring. This
- * one calls `setup`, exactly as OpenCode does, with a host that publishes its action key and keeps durable storage, and
- * then drives a preview and a granted commit through `act`. If `setup` stops passing `grantWiring(context, packageName)`
- * to `register`, the commit fails with `GRANT_INVALID` and this test is red.
- *
- * The context stands in for OpenCode's doors: it records the tools, the RPC handlers and the agents, and answers an ask
- * the way the host does. The providers, handlers, manifest, grant wires, plan store, skills and entry point are real.
+ * The context stands in for OpenCode's doors: it records the integrations, skills, tools and RPC handlers, and answers a
+ * call the way the RPC door does. The providers, handlers, manifest, grant wires and entry point are real.
  */
 import assert from "node:assert/strict"
-import { generateKeyPairSync } from "node:crypto"
 import { test } from "node:test"
-import { fileURLToPath } from "node:url"
-import type { AgentLike, PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
-import { act, type ActHost } from "@we-the-rebel-alliance/plugin-contract/act"
-import { signGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
 import { readInstalledManifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { fileURLToPath } from "node:url"
+import type { PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
+import type { AgentLike } from "@we-the-rebel-alliance/plugin-contract/access"
 import plugin from "../../src/index.ts"
-import { ACTION_KEY } from "../../src/grants.ts"
-
-const ACCOUNT = "work"
-const CONSUMER = "consumer:entry-test"
-// The entry point wires the verifier with the real clock, as a host does, so a grant is signed against real time.
-const NOW = Math.floor(Date.now() / 1000)
-const RULES: readonly PermissionRule[] = [{ action: "*", resource: "*", effect: "allow" }]
 
 /** The far end of the doors: what `setup` registered, and a call that answers the way the RPC door does. */
 interface Doors {
   readonly ctx: Record<string, unknown>
-  readonly call: (sessionID: string, method: string, input: unknown, grant?: { readonly grant: string; readonly consumer: string }) => Promise<unknown>
+  readonly integrations: string[]
+  readonly mcpCalls: string[]
+  readonly call: (sessionID: string, method: string, input: unknown) => Promise<unknown>
 }
 
-/** A context whose doors record what `setup` installs, and whose storage is a durable ledger this test can read. */
+/** A context whose doors record what `setup` installs. */
 function doors(): Doors {
+  const integrations: string[] = []
+  const mcpCalls: string[] = []
   const agents: { id: string; permissions: PermissionRule[] }[] = [{ id: "build", permissions: [] }]
-  const sessions = new Map<string, PermissionRule[]>([["ses_test", [...RULES]]])
-  const storage = new Map<string, unknown>()
+  const sessions = new Map<string, PermissionRule[]>([["ses_test", [{ action: "*", resource: "*", effect: "allow" }]]])
   let methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
 
   const context = {
     app: { version: "2.5.1" },
-    options: { accounts: { [ACCOUNT]: {}, personal: {} }, access: "all" },
-    // OpenCode keeps a plugin's durable state here; the grant verifier reads it for its single-use ledger.
-    storage: {
-      async get(key: string) {
-        return storage.get(key)
-      },
-      async set(key: string, value: unknown) {
-        storage.set(key, value)
-      },
-      async remove(key: string) {
-        storage.delete(key)
-      },
-      async scan() {
-        return { entries: [...storage].map(([key, value]) => ({ key, value })) }
+    options: { accounts: { work: {}, personal: {} }, access: "all" },
+    integration: {
+      transform: async (callback: (editor: { update(id: string, change: (integration: { id: string; name: string }) => void): void; method: { update(registration: unknown): void } }) => void) => {
+        callback({
+          update(id, change) {
+            integrations.push(id)
+            change({ id, name: "" })
+          },
+          method: {
+            update() {},
+          },
+        })
+        return { dispose: async () => undefined }
       },
     },
-    integration: { transform: async () => ({ dispose: async () => undefined }) },
-    mcp: { transform: async () => ({ dispose: async () => undefined }) },
+    mcp: {
+      transform: async () => {
+        mcpCalls.push("transform")
+        return { dispose: async () => undefined }
+      },
+    },
     skill: {
       async transform(callback: (editor: { add(skill: unknown): void }) => void) {
-        const added: unknown[] = []
-        callback({ add: (skill) => added.push(skill) })
+        callback({ add: () => undefined })
         return { dispose: async () => undefined }
       },
     },
@@ -135,11 +127,10 @@ function doors(): Doors {
     },
   }
 
-  // The envelope is `{ sessionID, input }`, and a commit adds `{ grant, consumer }` beside them.
-  const call = async (sessionID: string, method: string, input: unknown, grant?: { readonly grant: string; readonly consumer: string }) => {
+  const call = async (sessionID: string, method: string, input: unknown) => {
     const entry = methods[method]
     if (entry === undefined) throw new Error(`setup registered no RPC method ${method}`)
-    const answer = await entry({ sessionID, input: input ?? {}, ...(grant === undefined ? {} : grant) }, {
+    const answer = await entry({ sessionID, input: input ?? {} }, {
       signal: new AbortController().signal,
       error(_type: "failed", message: string, data: { readonly code: string; readonly next: string }) {
         return Object.assign(new Error(message), { data })
@@ -148,7 +139,7 @@ function doors(): Doors {
     if (answer instanceof Error) throw answer
     return answer
   }
-  return { ctx: context as unknown as Record<string, unknown>, call }
+  return { ctx: context as unknown as Record<string, unknown>, integrations, mcpCalls, call }
 }
 
 /** The plugin's own `setup`, as OpenCode calls it. */
@@ -157,82 +148,72 @@ async function setup(context: Record<string, unknown>): Promise<() => Promise<vo
   return dispose as () => Promise<void>
 }
 
-const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version: "0.0.3" })
+const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version: "0.0.0" })
 assert.equal(read.ok, true, read.ok ? "" : read.problems.join("; "))
 if (!read.ok) throw new Error("fixtures")
 const installed = read.value
 
-test("the entry point's setup wires the grant verifier, so act previews and commits through it", async () => {
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519")
-  const published = { kid: "host_test", publicKey: publicKey.export({ type: "spki", format: "pem" }).toString() }
-  Object.defineProperty(globalThis, ACTION_KEY, { value: published, configurable: true, writable: true })
+test("setup registers the integration accounts, starts the plugin and answers status with no session", async () => {
+  const host = doors()
+  const dispose = await setup(host.ctx)
   try {
-    const host = doors()
-    // The real entry point: `Plugin.define({ id, setup })`. Nothing below calls `register` itself.
-    const dispose = await setup(host.ctx)
-    try {
-      let grants = 0
-      const actHost: ActHost = {
-        async openSession() {
-          return { sessionID: "ses_test", close: async () => undefined }
-        },
-        async status() {
-          return host.call("ses_test", "status", {})
-        },
-        async call({ method, sessionID, input, grant, consumer }: { readonly method: string; readonly sessionID: string; readonly input: Readonly<Record<string, unknown>>; readonly grant?: string; readonly consumer?: string }) {
-          return host.call(sessionID, method, input, grant === undefined ? undefined : { grant, consumer: consumer ?? CONSUMER })
-        },
-      }
-      const actId = "example.messages.send"
-      const grant = { consumer: CONSUMER, action: actId, account: ACCOUNT, manifestHash: installed.hash }
+    assert.equal(installed.package, "@we-the-rebel-alliance/telegram-plugin")
+    assert.deepEqual(host.integrations.sort(), ["telegram-personal", "telegram-work"])
+    assert.deepEqual(host.mcpCalls, [], "the plugin must not register an MCP server")
 
-      // 1. The preview, which writes nothing.
-      const preview = await act(actHost, { installed, action: actId, grant, consumer: CONSUMER, phase: "preview", input: { channel: "C1", text: "Through the entry point." } })
-      if (!preview.ok) throw new Error(`the preview was refused: ${preview.failure.message}`)
-      if (preview.phase !== "preview") throw new Error("act answered a commit for a preview")
-      assert.equal(preview.preview.method, "send_message")
-      assert.equal(preview.preview.trust, "untrusted")
-      const planned = preview.preview.output as { readonly text?: string }
-      assert.equal(planned.text, "Through the entry point.")
-
-      // 2. The person confirms, and the commit runs with the grant `setup` gave `register` a verifier to check.
-      grants += 1
-      const grantToken = signGrant({
-        key: privateKey,
-        kid: "host_test",
-        audience: installed.package,
-        consumer: CONSUMER,
-        capability: "example.send_message",
-        account: ACCOUNT,
-        scope: {},
-        act: actId,
-        input: { planId: preview.preview.planId },
-        manifest: installed.hash,
-        iat: NOW,
-        exp: NOW + 60,
-        jti: `entry_send_${grants}`,
-        cfm: true,
-      })
-      const committed = await act(actHost, { installed, action: actId, grant, consumer: CONSUMER, phase: "commit", planId: preview.preview.planId, grantToken })
-      if (!committed.ok) throw new Error(`the commit was refused: ${committed.failure.message}`)
-      if (committed.phase !== "commit") throw new Error("act answered a preview for a commit")
-      assert.equal(committed.result.trust, "untrusted")
-      const output = committed.result.output as { readonly account?: string; readonly text?: string; readonly message_id?: string }
-      assert.equal(output.account, ACCOUNT)
-      assert.equal(output.text, "Through the entry point.")
-      assert.match(String(output.message_id), /\S/)
-
-      // 3. The commit wrote exactly that message, and the next page reads it.
-      const page = (await host.call("ses_test", "events_list", { source: "messages", account: ACCOUNT, since: "2026-11-01T00:00:00.000Z" })) as {
-        readonly events: ReadonlyArray<{ readonly external_id: string; readonly text?: string }>
-      }
-      const written = page.events.filter((event) => event.external_id === output.message_id)
-      assert.equal(written.length, 1, "the commit's message is not in the feed")
-      assert.equal(written[0]?.text, "Through the entry point.")
-    } finally {
-      await dispose()
+    const status = (await host.call("ses_test", "status", {})) as {
+      readonly name: string
+      readonly state: string
+      readonly nextStep: string | null
+      readonly accounts: ReadonlyArray<{ readonly alias: string; readonly state: string; readonly integrationID?: string }>
     }
+    assert.equal(status.name, "telegram")
+    assert.equal(status.state, "needs_sign_in")
+    assert.equal(typeof status.nextStep, "string")
+    assert.deepEqual(status.accounts, [
+      { alias: "work", state: "needs_sign_in", integrationID: "telegram-work" },
+      { alias: "personal", state: "needs_sign_in", integrationID: "telegram-personal" },
+    ])
+
+    const listed = (await host.call("ses_test", "accounts_list", {})) as { readonly accounts: readonly unknown[] }
+    assert.deepEqual(listed.accounts, [])
   } finally {
-    delete (globalThis as Record<PropertyKey, unknown>)[ACTION_KEY]
+    await dispose()
+  }
+})
+
+test("account resolution through the real register: missing and unknown aliases are refused", async () => {
+  const host = doors()
+  const dispose = await setup(host.ctx)
+  try {
+    await assert.rejects(
+      () => host.call("ses_test", "probe", {}),
+      (error: unknown) => {
+        const held = error as { readonly message?: string; readonly data?: { readonly code?: string } }
+        assert.equal(held.data?.code, "ACCOUNT_REQUIRED")
+        assert.match(String(held.message), /work, personal/)
+        return true
+      },
+    )
+    await assert.rejects(
+      () => host.call("ses_test", "probe", { account: "nobodyhere" }),
+      (error: unknown) => {
+        const held = error as { readonly message?: string; readonly data?: { readonly code?: string } }
+        assert.equal(held.data?.code, "ACCOUNT_UNKNOWN")
+        assert.match(String(held.message), /work, personal/)
+        return true
+      },
+    )
+    await assert.rejects(
+      () => host.call("ses_test", "probe", { account: "work" }),
+      (error: unknown) => {
+        const held = error as { readonly message?: string; readonly data?: { readonly code?: string } }
+        assert.equal(held.data?.code, "NEEDS_SIGN_IN")
+        assert.match(String(held.message), /telegram-work/)
+        return true
+      },
+    )
+  } finally {
+    await dispose()
   }
 })

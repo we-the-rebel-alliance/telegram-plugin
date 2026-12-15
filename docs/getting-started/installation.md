@@ -1,14 +1,14 @@
 # Installation
 
-Example is an OpenCode plugin with no runtime dependency: the committed `dist/index.js` carries the contract, so an
+Telegram is an OpenCode plugin with no runtime dependency: the committed `dist/index.js` carries the contract, so an
 install builds nothing and needs no package from npm.
 
 ## Install
 
-This template is the demonstration: it has no plugin of its own to install. A copy installs from its own release tag:
+This plugin installs from its own release tag:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/<name>-plugin#v<version>
+opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0
 ```
 
 The plugin accepts OpenCode `>=2.4.5 <2.6.0` and was tested on `2.5.1`. Another release is refused with `HOST_UNTESTED`
@@ -19,8 +19,8 @@ and the tested range in its next step; `allowUntestedHost: true` starts it anywa
 To work on the plugin, or to run it before its first tag, clone it, install the development tools and run the gate:
 
 ```sh
-git clone https://github.com/we-the-rebel-alliance/plugin-template
-cd plugin-template
+git clone https://github.com/we-the-rebel-alliance/telegram-plugin
+cd telegram-plugin
 npm ci --ignore-scripts
 npm run check
 ```
@@ -28,10 +28,10 @@ npm run check
 Then add the checkout's commit as a plugin:
 
 ```sh
-opencode plugin add "github:we-the-rebel-alliance/plugin-template#<commit>"
+opencode plugin add "github:we-the-rebel-alliance/telegram-plugin#<commit>"
 ```
 
 ## What the install carries
 
-`npm pack` ships `package.json`, `dist/index.js`, the `example` skill, the icons, `README.md`, `LICENSE` and `NOTICE`.
+`npm pack` ships `package.json`, `dist/index.js`, the `telegram` skill, the icons, `README.md`, `LICENSE` and `NOTICE`.
 `NOTICE` carries the licence of every package inlined into the bundle.

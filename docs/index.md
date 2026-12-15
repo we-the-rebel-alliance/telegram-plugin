@@ -1,24 +1,27 @@
-# Example
+# Telegram
 
 <p class="subtitle">
-A conforming OpenCode plugin: one MCP account mechanism, one events source and a fake provider.
+A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port and three reads.
 </p>
 
-Example is a working OpenCode plugin on plugin-contract v0. It registers one MCP server per account alias, reads that
-alias's messages through the vendor's MCP server, lists the channels a person may confirm, and answers status and probe
-without holding a credential. It sends one message, after a preview a person confirms.
+Telegram is an OpenCode plugin on plugin-contract v0. It works with a person's own Telegram account through one OpenCode
+integration per account alias, and answers three reads: `status`, `accounts_list` and `probe`. It declares no source,
+action or bus event yet.
 
-The provider is a fake: every owner, channel and message is invented and deterministic, so the tests and the recorded
-conformance fixture run with no network and no sign-in. A connector replaces `src/provider/client.ts` with the vendor's
-client and keeps the handlers as they are.
+The provider is a plain-data port in `src/provider/`. The tests and the recorded conformance fixture use a deterministic
+fake port with two synthetic accounts, so they make no network call and carry no phone number. Sign-in arrives with a
+later change; until then the real port refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration.
+
+The plugin serves personal accounts only. It has no bot accounts, and it is not for talking to an agent from Telegram.
+The [decision record](decisions/0001-personal-accounts-only.md) records that rule.
 
 ## Start here
 
 - [Installation](getting-started/installation.md) installs the plugin and starts OpenCode.
-- [Quick start](getting-started/quick-start.md) configures an alias and reads the first page.
-- [Read messages](guides/read-messages.md) pages the feed with a cursor.
-- [Replace the fake provider](guides/replace-the-provider.md) points the plugin at a real vendor.
+- [Quick start](getting-started/quick-start.md) configures aliases and calls the three reads.
+- [Accounts](accounts.md) explains the integration mechanism and how to pick an account.
 - [Capabilities](capabilities.md) lists every method, source, action and bus event.
+- [Decision record](decisions/0001-personal-accounts-only.md) records why the plugin serves personal accounts only.
 
 ## Requirements
 
@@ -27,6 +30,5 @@ client and keeps the handlers as they are.
 
 ## What it is not
 
-Example is not a chat client and not a second account. It reads what the vendor's MCP server already holds for the
-aliases the person signed in to, and it hands back one write: `send_message`, which commits only the message
-`plan_send` previewed.
+Telegram is not a bot gateway, not a chat client and not a second account. It reads no content and sends nothing yet:
+the three methods report the plugin's state and the owners of the aliases the person configures.
