@@ -25,7 +25,7 @@ export interface TelegramChat {
   readonly unread: number
   /** The unread mention count. */
   readonly mentions: number
-  /** The newest message time, in Unix seconds, when the chat has one. */
+  /** The date of the chat's newest message by id, in Unix seconds, when the chat has one. */
   readonly lastMessageAt?: number
   /** The member count, for a group, supergroup or channel when Telegram gives one. */
   readonly members?: number

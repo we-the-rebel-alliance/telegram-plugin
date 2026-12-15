@@ -62,6 +62,8 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
       const visible: TelegramMessage[] = []
       let afterId = input.afterId
       let remaining = input.limit
+      const sinceThreshold = input.afterId === undefined ? input.since : undefined
+      let started = sinceThreshold === undefined
       for (;;) {
         const messages = await port.newer(
           alias,
@@ -76,8 +78,15 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
           },
           signal,
         )
-        visible.push(...messages.filter(visibleMessage))
-        if (visible.length >= input.limit) return visible.slice(0, input.limit)
+        for (const message of messages) {
+          if (!visibleMessage(message)) continue
+          if (!started) {
+            if (sinceThreshold !== undefined && message.date < sinceThreshold) continue
+            started = true
+          }
+          visible.push(message)
+          if (visible.length >= input.limit) return visible.slice(0, input.limit)
+        }
         if (messages.length < remaining) return visible
         const last = messages[messages.length - 1]
         if (last === undefined) return visible

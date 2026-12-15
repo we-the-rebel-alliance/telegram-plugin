@@ -22839,6 +22839,8 @@ function withLoginCodeGuard(port) {
       const visible = [];
       let afterId = input.afterId;
       let remaining = input.limit;
+      const sinceThreshold = input.afterId === void 0 ? input.since : void 0;
+      let started = sinceThreshold === void 0;
       for (; ; ) {
         const messages = await port.newer(
           alias,
@@ -22849,8 +22851,15 @@ function withLoginCodeGuard(port) {
           },
           signal
         );
-        visible.push(...messages.filter(visibleMessage));
-        if (visible.length >= input.limit) return visible.slice(0, input.limit);
+        for (const message2 of messages) {
+          if (!visibleMessage(message2)) continue;
+          if (!started) {
+            if (sinceThreshold !== void 0 && message2.date < sinceThreshold) continue;
+            started = true;
+          }
+          visible.push(message2);
+          if (visible.length >= input.limit) return visible.slice(0, input.limit);
+        }
         if (messages.length < remaining) return visible;
         const last = messages[messages.length - 1];
         if (last === void 0) return visible;
@@ -23615,6 +23624,17 @@ function compareChat(left, right) {
   const b = BigInt(right);
   return a < b ? -1 : a > b ? 1 : 0;
 }
+function effectiveMessages(messages, options = {}) {
+  const kept = [];
+  let floor = options.floor;
+  for (const message2 of messages) {
+    const at = floor === void 0 ? message2.date : Math.max(message2.date, floor);
+    floor = at;
+    if (options.holdBackBefore !== void 0 && at >= options.holdBackBefore) break;
+    kept.push({ message: message2, at });
+  }
+  return kept;
+}
 function compareMessages(left, right) {
   if (left.date !== right.date) return left.date - right.date;
   const chat = compareChat(left.chatId, right.chatId);
@@ -23938,8 +23958,9 @@ async function folderEventsList(runtime, call, request, parsed) {
     verifyChats: true,
     signal: call.signal
   });
+  const ownCursorChat = position.c !== void 0 && position.i !== void 0 ? position.c : void 0;
   const candidates = [...resolved?.chats.values() ?? []].filter(
-    (chat) => chat.lastMessageAt === void 0 || chat.lastMessageAt >= position.t
+    (chat) => chat.id === ownCursorChat || chat.lastMessageAt === void 0 || chat.lastMessageAt >= position.t
   );
   if (candidates.length > MAX_CANDIDATES2) {
     throw new SourceError({
@@ -23951,7 +23972,7 @@ async function folderEventsList(runtime, call, request, parsed) {
   const listed = [];
   let anyFull = false;
   for (const chat of candidates) {
-    const ownChat = position.c !== void 0 && position.i !== void 0 && chat.id === position.c;
+    const ownChat = ownCursorChat !== void 0 && chat.id === ownCursorChat;
     let query;
     if (position.c === void 0 || position.i === void 0) {
       query = { since: position.t };
@@ -23966,14 +23987,10 @@ async function folderEventsList(runtime, call, request, parsed) {
       { chat: chat.id, limit: request.limit + 1, ...query },
       call.signal
     );
-    const eligible = [];
-    let floor = ownChat ? position.t : void 0;
-    for (const message2 of found) {
-      const at = floor === void 0 ? message2.date : Math.max(message2.date, floor);
-      floor = at;
-      if (at >= currentSecond) break;
-      eligible.push({ message: message2, at });
-    }
+    const eligible = effectiveMessages(found, {
+      ...ownChat ? { floor: position.t } : {},
+      holdBackBefore: currentSecond
+    });
     if (found.length > request.limit && eligible.length > 0) anyFull = true;
     for (const item2 of eligible) {
       listed.push({
@@ -24088,17 +24105,18 @@ function eventsListHandler(runtime) {
           call.signal
         );
         if (found.length > request.limit) anyFull = true;
-        for (const message2 of found) {
+        for (const item2 of effectiveMessages(found)) {
           listed.push({
             chatId,
             order,
-            message: message2,
-            event: messageEvent(CHATS_SOURCE, call.account, message2)
+            message: item2.message,
+            event: messageEvent(CHATS_SOURCE, call.account, item2.message),
+            at: item2.at
           });
         }
       }
       listed.sort(
-        (left, right) => left.message.date - right.message.date || left.order - right.order || left.message.id - right.message.id
+        (left, right) => left.at - right.at || left.order - right.order || left.message.id - right.message.id
       );
       const screened = screenEvents(listed.map((item2) => item2.event));
       const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]));

@@ -1545,7 +1545,7 @@ test("events_list keeps the highest consumed id as a chat bound when ids and dat
     { scope: { chats: [C] }, since: TIE_SINCE, limit: 10 },
     "personal",
   )
-  assert.deepEqual(externalIdsOf(first), [`${C}:6`, `${C}:7`, `${C}:5`])
+  assert.deepEqual(externalIdsOf(first), [`${C}:5`, `${C}:6`, `${C}:7`])
   assert.equal(first.more, false)
   const second = await pageOf(
     runtime,
@@ -2207,6 +2207,7 @@ test("folder events_list includes an old-dated higher id in a chat before the cu
       [A]: [
         messageOf(A, 1, T0 + 5, KAI_SENDER, "A one"),
         messageOf(A, 2, T0 - 100, KAI_SENDER, "A old"),
+        messageOf(A, 3, T0, KAI_SENDER, "A three"),
       ],
       [B]: [messageOf(B, 1, T0, KAI_SENDER, "B one")],
     },
@@ -2222,7 +2223,7 @@ test("folder events_list includes an old-dated higher id in a chat before the cu
     { scope: { folders: ["1"] }, cursor, limit: 100 },
     "personal",
   )
-  assert.deepEqual(externalIdsOf(first), [`${A}:1`, `${A}:2`])
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`, `${A}:2`, `${A}:3`])
   assert.equal(first.more, false)
   const old = first.events.find((event) => event["external_id"] === `${A}:2`)
   assert.equal(old?.["occurred_at"], new Date((T0 - 100) * 1000).toISOString())
@@ -2246,6 +2247,7 @@ test("folder events_list merges chats by effective date with real dates interlea
       [A]: [
         messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
         messageOf(A, 2, T0 + 1, KAI_SENDER, "A two"),
+        messageOf(A, 3, T0 + 10, KAI_SENDER, "A three"),
       ],
       [B]: [
         messageOf(B, 1, T0 + 5, KAI_SENDER, "B one"),
@@ -2276,7 +2278,7 @@ test("folder events_list merges chats by effective date with real dates interlea
     if (!answer.more) break
   }
   assert.equal(last?.more, false)
-  assert.deepEqual(seen, [`${B}:1`, `${A}:1`, `${A}:2`, `${B}:2`])
+  assert.deepEqual(seen, [`${B}:1`, `${A}:1`, `${A}:2`, `${A}:3`, `${B}:2`])
   assert.equal(new Set(seen).size, seen.length)
   assert.equal(occurred.get(`${A}:2`), new Date((T0 + 1) * 1000).toISOString())
   assert.equal(occurred.get(`${B}:1`), new Date((T0 + 5) * 1000).toISOString())
@@ -2302,6 +2304,297 @@ test("the fake's newer reads in ascending message id order from the first messag
   assert.deepEqual(afterOne.map((entry) => entry.id), [2, 3])
   const since = await fake.newer("personal", { chat: A, limit: 10, since: T0 + 1 })
   assert.deepEqual(since.map((entry) => entry.id), [2, 3])
+})
+
+test("folder events_list does not repeat a visible message after a hidden since start", async () => {
+  const A = "2005101"
+  const T = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const serviceSender = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Hidden Start", T + 168)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T + 68, KAI_SENDER, "A one"),
+        messageOf(A, 3, T + 168, serviceSender, "Service three"),
+        messageOf(A, 4, T + 96, KAI_SENDER, "A four"),
+      ],
+    },
+    folders: [{ id: 1, title: "Hidden Start" }],
+    folderChats: { 1: [A] },
+  })
+  const fake = providerWith(data)
+  const seen: string[] = []
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (const now of [T + 174, T + 176, T + 179]) {
+    const answer = await pageOf(
+      runtimeWith(fake, now * 1000),
+      "events_list",
+      { scope: { folders: ["1"] }, ...(cursor === undefined ? { since: TIE_SINCE } : { cursor }), limit: 3 },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    assert.equal(JSON.stringify(answer).includes(SERVICE_CHAT_ID), false)
+    cursor = answer.cursor
+    last = answer
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${A}:1`, `${A}:4`])
+  assert.equal(new Set(seen).size, seen.length)
+})
+
+test("folder events_list does not loop between a hidden chat start and the next chat", async () => {
+  const A = "2005201"
+  const B = "2005202"
+  const T = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const serviceSender = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Loop A", T + 40), chatOf(B, "user", "Loop B", T + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T + 40, KAI_SENDER, "A one"),
+        messageOf(A, 2, T + 5, KAI_SENDER, "A two"),
+        messageOf(A, 3, T + 5, KAI_SENDER, "A three"),
+      ],
+      [B]: [
+        messageOf(B, 1, T + 50, serviceSender, "Service one"),
+        messageOf(B, 2, T + 10, KAI_SENDER, "B two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Loop" }],
+    folderChats: { 1: [A, B] },
+  })
+  const base = providerWith(data)
+  const port: TelegramPort = {
+    ...base,
+    async folderChats(alias, input, signal) {
+      const found = await base.folderChats(alias, input, signal)
+      return found?.map(({ lastMessageAt: _last, ...chat }) => chat)
+    },
+  }
+  const runtime = runtimeWith(port, (T + 100) * 1000)
+  const seen: string[] = []
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await pageOf(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, ...(cursor === undefined ? { since: TIE_SINCE } : { cursor }), limit: 1 },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    assert.equal(JSON.stringify(answer).includes(SERVICE_CHAT_ID), false)
+    cursor = answer.cursor
+    last = answer
+    if (!answer.more) break
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${B}:2`, `${A}:1`, `${A}:2`, `${A}:3`])
+  assert.equal(new Set(seen).size, seen.length)
+})
+
+test("chats-only events_list orders an inverted-date chat by id without loss", async () => {
+  const A = "2005203"
+  const T = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Chats Order", T + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T + 5, KAI_SENDER, "A two"),
+      ],
+    },
+  })
+  for (const limit of [1, 2, 100]) {
+    const runtime = runtimeWith(providerWith(data), (T + 30) * 1000)
+    const drained = await drain(runtime, "events_list", { scope: { chats: [A] }, since: TIE_SINCE }, limit, "personal")
+    assert.deepEqual(drained.seen, [`${A}:1`, `${A}:2`], `limit ${limit}`)
+    assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
+    assert.equal(drained.last.more, false, `limit ${limit}`)
+  }
+})
+
+test("the fake reports lastMessageAt from the chat's newest message by id", async () => {
+  const A = "2005204"
+  const T = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Highest Id Date", undefined)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T + 5, KAI_SENDER, "A two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Highest Id Date" }],
+    folderChats: { 1: [A] },
+  })
+  const fake = providerWith(data)
+  const listed = await fake.chats("personal", { limit: 100 })
+  assert.equal(listed.chats.find((chat) => chat.id === A)?.lastMessageAt, T + 5)
+  const folder = await fake.folderChats("personal", { folder: 1 })
+  assert.equal(folder?.[0]?.lastMessageAt, T + 5)
+})
+
+test("folder events_list keeps the cursor's own chat as a candidate when its highest id is old-dated", async () => {
+  const A = "2005205"
+  const T = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Own Candidate", undefined)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T + 5, KAI_SENDER, "A two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Own Candidate" }],
+    folderChats: { 1: [A] },
+  })
+  const base = providerWith(data)
+  const port: TelegramPort = {
+    ...base,
+    async folderChats(alias, input, signal) {
+      const found = await base.folderChats(alias, input, signal)
+      return found?.map((chat) => ({ ...chat, lastMessageAt: T + 5 }))
+    },
+  }
+  const runtime = runtimeWith(port, (T + 30) * 1000)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`])
+  assert.equal(first.more, true)
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${A}:2`])
+  assert.equal(second.more, false)
+})
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state / 4294967296
+  }
+}
+
+function seededInt(random: () => number, min: number, max: number): number {
+  return min + Math.floor(random() * (max - min + 1))
+}
+
+const PROPERTY_T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+const PROPERTY_START = PROPERTY_T0 + 20
+const PROPERTY_NOW = PROPERTY_T0 + 30
+const PROPERTY_FINAL = PROPERTY_T0 + 130
+
+function propertyAccount(seed: number): {
+  readonly data: FakeAccountData
+  readonly chatIds: readonly string[]
+  readonly expected: readonly string[]
+} {
+  const random = seededRandom(seed)
+  const chatCount = 1 + seededInt(random, 0, 2)
+  const chats: TelegramChat[] = []
+  const messages: Record<string, readonly TelegramMessage[]> = {}
+  const chatIds: string[] = []
+  let sharedId = seededInt(random, 1, 3)
+  for (let index = 0; index < chatCount; index += 1) {
+    const own = index === 0 ? false : index === 1 ? true : random() < 0.5
+    const chatId = own ? `-100000080000000${index + 1}` : String(2006100 + index)
+    const kind: TelegramChat["kind"] = own ? "supergroup" : "user"
+    const count = 1 + seededInt(random, 0, 4)
+    const list: TelegramMessage[] = []
+    let ownId = 1 + seededInt(random, 0, 3)
+    for (let position = 0; position < count; position += 1) {
+      let id: number
+      if (own) {
+        ownId += 1 + seededInt(random, 0, 2)
+        id = ownId
+      } else {
+        sharedId += 1 + seededInt(random, 0, 2)
+        id = sharedId
+      }
+      const isFirst = index === 0 && position === 0
+      const isLast = position === count - 1
+      let date = isLast ? PROPERTY_T0 + 100 : PROPERTY_T0 + seededInt(random, -20, 70)
+      if (isFirst && !isLast) date = PROPERTY_T0 + seededInt(random, 25, 70)
+      const hidden = isFirst || random() < 0.25
+      const from: TelegramSender = hidden ? { id: SERVICE_CHAT_ID, name: "Service Notices" } : KAI_SENDER
+      list.push(messageOf(chatId, id, date, from, `seed ${seed} chat ${index} message ${position}`))
+    }
+    chats.push(chatOf(chatId, kind, `Property ${seed} ${index}`, undefined))
+    messages[chatId] = list
+    chatIds.push(chatId)
+  }
+  const expected: string[] = []
+  for (const chatId of chatIds) {
+    const visible = [...(messages[chatId] ?? [])].filter((message) => message.from?.id !== SERVICE_CHAT_ID).sort((left, right) => left.id - right.id)
+    const first = visible.findIndex((message) => message.date >= PROPERTY_START)
+    if (first === -1) continue
+    for (const message of visible.slice(first)) expected.push(`${chatId}:${message.id}`)
+  }
+  return {
+    data: personalWith({
+      chats,
+      messages,
+      folders: [{ id: 1, title: "Property" }],
+      folderChats: { 1: [...chatIds] },
+    }),
+    chatIds,
+    expected,
+  }
+}
+
+async function propertyDrain(scopeKind: "folder" | "chats"): Promise<void> {
+  for (let seed = 1; seed <= 100; seed += 1) {
+    const { data, chatIds, expected } = propertyAccount(seed)
+    const random = seededRandom(seed + 5000)
+    const limit = 1 + seededInt(random, 0, 3)
+    const clockStep = 3 + seededInt(random, 0, 7)
+    let nowSeconds = PROPERTY_NOW
+    const runtime = runtimeFor(undefined, { provider: providerWith(data), now: () => nowSeconds * 1000 })
+    const scope = scopeKind === "folder" ? { folders: ["1"] } : { chats: [...chatIds] }
+    const seen: string[] = []
+    let cursor: string | undefined
+    let last: PagedAnswer | undefined
+    for (let step = 0; step < 200; step += 1) {
+      const answer = await pageOf(
+        runtime,
+        "events_list",
+        {
+          scope,
+          ...(cursor === undefined ? { since: new Date(PROPERTY_START * 1000).toISOString() } : { cursor }),
+          limit,
+        },
+        "personal",
+      )
+      seen.push(...externalIdsOf(answer))
+      assert.equal(JSON.stringify(answer).includes(SERVICE_CHAT_ID), false, `${scopeKind} seed ${seed} leaked the hidden sender`)
+      cursor = answer.cursor
+      last = answer
+      if (nowSeconds >= PROPERTY_FINAL && !answer.more) break
+      if (step === 199) assert.fail(`${scopeKind} seed ${seed} did not end paging`)
+      nowSeconds = Math.min(PROPERTY_FINAL, nowSeconds + clockStep)
+    }
+    assert.equal(last?.more, false, `${scopeKind} seed ${seed} ended with more true`)
+    assert.equal(new Set(seen).size, seen.length, `${scopeKind} seed ${seed} repeated a message`)
+    assert.deepEqual([...seen].sort(), [...expected].sort(), `${scopeKind} seed ${seed}`)
+  }
+}
+
+test("random folder scopes answer every visible message once across stepped clocks", async () => {
+  await propertyDrain("folder")
+})
+
+test("random chats-only scopes answer every visible message once across stepped clocks", async () => {
+  await propertyDrain("chats")
 })
 
 test("events_list keeps a chat's messages dated before the cursor when it advances by id", async () => {

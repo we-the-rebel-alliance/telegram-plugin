@@ -83,15 +83,16 @@ Every method, source, action and bus event the manifest declares.
   starts at `since` or 24 hours before now without a cursor. A folder's chats are resolved at each call and are never
   cached, so a chat that enters the folder is read from the cursor's position on and a chat that leaves is left out;
   confirming a channel does not confirm its linked discussion group. With chats only the cursor keeps the window start
-  and one bound per chat. With a folder each chat is read in ascending message id order: a `since` bound starts at the
-  first message by id dated at or after it, and higher ids follow whatever their dates. Each message gets an effective
-  date, the running maximum of the dates so far in that chat's read, starting from `position.t` for the cursor's own
-  chat and from the first message's own date otherwise. The cursor is a position in the total order of effective date,
-  numeric chat id and message id; effective dates drive the hold-back, the merge and the cursor's `t`, while each event
-  keeps its real `occurred_at`. A message whose effective date is in the current second or later is held back with every
-  later message of that chat, and a drained read keeps a floor 60 seconds behind the clock so a message that becomes
-  visible late is still answered. A future `since` keeps `t` where it is. A message holding a secret is listed in
-  `refused`, not `events`, and the cursor moves past it. `scope.suggest` lists chats, and folder ids come from
+  and one bound per chat, and each chat's run is ordered by the same effective date. With a folder each chat is read in
+  ascending message id order: a `since` bound starts at the first message by id dated at or after it, and higher ids
+  follow whatever their dates. Each message gets an effective date, the running maximum of the dates so far in that
+  chat's read, starting from `position.t` for the cursor's own chat and from the first message's own date otherwise.
+  The cursor is a position in the total order of effective date, numeric chat id and message id; effective dates drive
+  the hold-back, the merge and the cursor's `t`, while each event keeps its real `occurred_at`. A message whose effective
+  date is in the current second or later is held back with every later message of that chat, and a drained read keeps a
+  floor 60 seconds behind the clock so a message that becomes visible late is still answered up to 60 seconds after a
+  read that drained, not in the middle of paging. A future `since` keeps `t` where it is. A message holding a secret is
+  listed in `refused`, not `events`, and the cursor moves past it. `scope.suggest` lists chats, and folder ids come from
   `folders_list`.
 - **`direct_list`** takes an optional account and lists the messages of the private chats of kind `user` and `bot`,
   both ways, oldest first, as a page. It takes no scope and accepts `source: "direct"`. Own messages carry
@@ -110,12 +111,15 @@ Every method, source, action and bus event the manifest declares.
   `folders_list`.
 - **Known limits.** A folder scope reads at most 100 chats that were active since the cursor and refuses with
   `TOO_LARGE` beyond that. A folder scope holds back messages whose effective date is in the current second, and every
-  later message of that chat. A drained folder cursor keeps a 60 second floor behind the clock. `direct_list` and
-  `mentions_list` still refuse with `TOO_LARGE` after a
-  long idle: over 50 private chats in the window, or more than 500 mentions since the cursor. The message watch is
-  best effort, so a consumer still reads on its cadence. `status` and `accounts_list` read every account and so start
-  every account's watch; a watch is not restarted after a session ends, which belongs with sign-in. `scope.suggest`
-  lists chats, and folder ids come from `folders_list`.
+  later message of that chat. A drained folder cursor keeps a 60 second floor behind the clock. The cursor's own chat
+  is always a candidate; any other chat whose newest message by id is dated before the cursor's `t` is skipped, which
+  can pass over a chat whose last message carries an old date behind newer ones from imported history. A message that
+  becomes visible late is caught for up to 60 seconds only after a read that drained, not in the middle of paging.
+  `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats in the
+  window, or more than 500 mentions since the cursor. The message watch is best effort, so a consumer still reads on
+  its cadence. `status` and `accounts_list` read every account and so start every account's watch; a watch is not
+  restarted after a session ends, which belongs with sign-in. `scope.suggest` lists chats, and folder ids come from
+  `folders_list`.
 - **Feed events carry files as labels only.** `messageEvent` builds one contract event per message: the external id is
   `<chat id>:<message id>`, the thread is the thread key when the message has one, labels name the chat, thread
   position, mention and one `file:<kind>` per distinct file kind. No event carries a file name, size, path or URL, and

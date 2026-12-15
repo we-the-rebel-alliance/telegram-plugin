@@ -163,6 +163,32 @@ export function compareChat(left: string, right: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
+/** One message with the effective date its chat's run gives it. */
+export interface EffectiveMessage {
+  readonly message: TelegramMessage
+  readonly at: number
+}
+
+/**
+ * Give messages in port order (ascending message id) their effective dates: the running maximum of the dates so far,
+ * starting from `floor` when given and from the first message's own date otherwise. When `holdBackBefore` is given,
+ * stop before the first message whose effective date is at or after it, leaving that message and every later one out.
+ */
+export function effectiveMessages(
+  messages: readonly TelegramMessage[],
+  options: { readonly floor?: number; readonly holdBackBefore?: number } = {},
+): EffectiveMessage[] {
+  const kept: EffectiveMessage[] = []
+  let floor = options.floor
+  for (const message of messages) {
+    const at = floor === undefined ? message.date : Math.max(message.date, floor)
+    floor = at
+    if (options.holdBackBefore !== undefined && at >= options.holdBackBefore) break
+    kept.push({ message, at })
+  }
+  return kept
+}
+
 /** Compare two messages in the total order: date, numeric chat id, then message id. */
 export function compareMessages(
   left: { readonly date: number; readonly chatId: string; readonly id: number },

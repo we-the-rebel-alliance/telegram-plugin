@@ -154,6 +154,54 @@ test("the guard reads on when a full newer page drops service messages", async (
   }
 })
 
+test("the guard drops hidden and pre-since visible messages from the start of a since read", async () => {
+  const clean = PERSONAL.messages["2000101"]?.[0]
+  assert.ok(clean !== undefined)
+  const kai = { id: "2000101", name: "Kai Example" }
+  const service = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const messages: TelegramMessage[] = [
+    { ...clean, chatId: "2000101", id: 1, date: 100, from: service, text: "Hidden first" },
+    { ...clean, chatId: "2000101", id: 2, date: 90, from: kai, text: "Older visible" },
+    { ...clean, chatId: "2000101", id: 3, date: 110, from: kai, text: "Newer visible" },
+    { ...clean, chatId: "2000101", id: 4, date: 80, from: kai, text: "Older after the start" },
+  ]
+  const calls: Array<{ readonly limit: number; readonly since?: number; readonly afterId?: number }> = []
+  const base = fakeTelegram()
+  const port: TelegramPort = {
+    ...base,
+    async newer(_alias, input) {
+      calls.push({
+        limit: input.limit,
+        ...(input.since === undefined ? {} : { since: input.since }),
+        ...(input.afterId === undefined ? {} : { afterId: input.afterId }),
+      })
+      const ordered = [...messages].sort((left, right) => left.id - right.id)
+      let kept: readonly TelegramMessage[]
+      if (input.afterId !== undefined) {
+        const afterId = input.afterId
+        kept = ordered.filter((entry) => entry.id > afterId)
+      } else if (input.since !== undefined) {
+        const since = input.since
+        const start = ordered.findIndex((entry) => entry.date >= since)
+        kept = start === -1 ? [] : ordered.slice(start)
+      } else {
+        kept = ordered
+      }
+      return kept.slice(0, Math.max(0, input.limit))
+    },
+  }
+  const guarded = withLoginCodeGuard(port)
+  const result = await guarded.newer(ALIAS, { chat: "2000101", limit: 2, since: 95 })
+  assert.deepEqual(
+    result.map((entry) => entry.id),
+    [3, 4],
+  )
+  assert.deepEqual(calls, [
+    { limit: 2, since: 95 },
+    { limit: 2, afterId: 2 },
+  ])
+})
+
 test("the guard drops service chat and service sender notes before the listener", async () => {
   const inner = fakeTelegram()
   const guarded = withLoginCodeGuard(inner)

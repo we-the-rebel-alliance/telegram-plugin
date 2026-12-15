@@ -80,11 +80,13 @@ account and a digest of the other inputs. No read marks a chat read.
 The four feed reads answer contract pages with `messageEvent` and `eventsListResult` from the contract's events module.
 Every page names the plugin, the account, the owner, `asOf` from the clock and the scope when the call named one. A
 message holding a secret is screened out into `refused` and the cursor moves past it. `events_list` with chats only
-reads the chats in `scope.chats`, asking each chat for `limit + 1` messages after its own bound, and orders same-second
-messages by date, scope order and message id. `events_list` with a folder resolves the scope's explicit chats and each
-folder's chats through `folderChats` at every call and never caches membership: a chat that enters is read from the
-cursor position on, a chat that leaves is left out, and two folders that share a chat list it once. Candidates are the
-chats whose `lastMessageAt` is unknown or at or after the cursor's `t`; more than 100 candidates is `TOO_LARGE`.
+reads the chats in `scope.chats`, asking each chat for `limit + 1` messages after its own bound, gives each message
+the same effective date the folder path uses, and orders by effective date, scope order and message id. `events_list`
+with a folder resolves the scope's explicit chats and each folder's chats through `folderChats` at every call and
+never caches membership: a chat that enters is read from the cursor position on, a chat that leaves is left out, and
+two folders that share a chat list it once. The cursor's own chat is always a candidate; any other chat is a candidate
+when its `lastMessageAt` is unknown or at or after the cursor's `t`, so a chat whose last message carries an old date
+behind newer ones can be skipped; more than 100 candidates is `TOO_LARGE`.
 
 The folder path reads every chat in ascending message id order. `afterId` is strict, and a `since` bound starts at the
 first message by id dated at or after the bound, with every higher id following whatever its date. Each message gets
@@ -98,8 +100,9 @@ date, numeric chat id and message id; a page consumes at most `limit` messages c
 is not overtaken and consumed messages stay a prefix by id. A drained cursor keeps a floor 60 seconds behind the clock,
 which tolerates a one-second delivery lag or a locally fast clock while old activity stops counting as a candidate;
 when the position's `t` is below the floor the next state is `{ t: floor }`, otherwise the position is unchanged with
-its chat id and message id, and a future `since` keeps `t` where it is. `scope.suggest` lists chats only, and folder
-ids come from `folders_list`.
+its chat id and message id, and a future `since` keeps `t` where it is. The late-visible grace applies only after a
+read that drained, not in the middle of paging. `scope.suggest` lists chats only, and folder ids come from
+`folders_list`.
 
 `direct_list` finds the private chats of kind `user` and `bot` whose newest message is in the window, reads each one
 both ways, marks own messages with `self: true`, orders messages by the shared private message id and holds back

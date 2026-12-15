@@ -27,6 +27,7 @@ import {
   checkSource,
   cursorFailure,
   decodeCursor,
+  effectiveMessages,
   encodeCursor,
   isMessageId,
   isPlainObject,
@@ -100,8 +101,13 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
         if (found === undefined) throw noChat(chatId)
       }
 
-      const listed: Array<{ readonly chatId: string; readonly order: number; readonly message: TelegramMessage; readonly event: SourceEvent }> =
-        []
+      const listed: Array<{
+        readonly chatId: string
+        readonly order: number
+        readonly message: TelegramMessage
+        readonly event: SourceEvent
+        readonly at: number
+      }> = []
       let anyFull = false
       for (const [order, chatId] of chats.entries()) {
         const bound = bounds.get(chatId)
@@ -115,18 +121,19 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
           call.signal,
         )
         if (found.length > request.limit) anyFull = true
-        for (const message of found) {
+        for (const item of effectiveMessages(found)) {
           listed.push({
             chatId,
             order,
-            message,
-            event: messageEvent(CHATS_SOURCE, call.account, message),
+            message: item.message,
+            event: messageEvent(CHATS_SOURCE, call.account, item.message),
+            at: item.at,
           })
         }
       }
       listed.sort(
         (left, right) =>
-          left.message.date - right.message.date ||
+          left.at - right.at ||
           left.order - right.order ||
           left.message.id - right.message.id,
       )

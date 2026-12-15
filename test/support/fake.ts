@@ -425,11 +425,11 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     return existing ?? copyOf(alias, source)
   }
   const withNewest = (data: FakeAccountData | CopyData, chat: TelegramChat): TelegramChat => {
-    let newest: number | undefined
+    let newest: TelegramMessage | undefined
     for (const entry of data.messages[chat.id] ?? []) {
-      if (newest === undefined || entry.date > newest) newest = entry.date
+      if (newest === undefined || entry.id > newest.id) newest = entry
     }
-    return newest === undefined ? chat : { ...chat, lastMessageAt: newest }
+    return newest === undefined ? chat : { ...chat, lastMessageAt: newest.date }
   }
   const chatsOf = (data: FakeAccountData | CopyData): TelegramChat[] =>
     data.chats

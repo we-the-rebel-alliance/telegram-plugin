@@ -33,6 +33,7 @@ import {
   compareChat,
   compareMessages,
   decodeCursor,
+  effectiveMessages,
   encodeCursor,
   messageEvent,
   pageExtras,
@@ -75,8 +76,10 @@ export async function folderEventsList(
     verifyChats: true,
     signal: call.signal,
   })
+  const ownCursorChat = position.c !== undefined && position.i !== undefined ? position.c : undefined
   const candidates = [...(resolved?.chats.values() ?? [])].filter(
-    (chat) => chat.lastMessageAt === undefined || chat.lastMessageAt >= position.t,
+    (chat) =>
+      chat.id === ownCursorChat || chat.lastMessageAt === undefined || chat.lastMessageAt >= position.t,
   )
   if (candidates.length > MAX_CANDIDATES) {
     throw new SourceError({
@@ -89,7 +92,7 @@ export async function folderEventsList(
   const listed: Array<{ readonly message: TelegramMessage; readonly event: SourceEvent; readonly at: number }> = []
   let anyFull = false
   for (const chat of candidates) {
-    const ownChat = position.c !== undefined && position.i !== undefined && chat.id === position.c
+    const ownChat = ownCursorChat !== undefined && chat.id === ownCursorChat
     let query: { readonly since: number } | { readonly afterId: number }
     if (position.c === undefined || position.i === undefined) {
       query = { since: position.t }
@@ -104,14 +107,10 @@ export async function folderEventsList(
       { chat: chat.id, limit: request.limit + 1, ...query },
       call.signal,
     )
-    const eligible: Array<{ readonly message: TelegramMessage; readonly at: number }> = []
-    let floor = ownChat ? position.t : undefined
-    for (const message of found) {
-      const at = floor === undefined ? message.date : Math.max(message.date, floor)
-      floor = at
-      if (at >= currentSecond) break
-      eligible.push({ message, at })
-    }
+    const eligible = effectiveMessages(found, {
+      ...(ownChat ? { floor: position.t } : {}),
+      holdBackBefore: currentSecond,
+    })
     if (found.length > request.limit && eligible.length > 0) anyFull = true
     for (const item of eligible) {
       listed.push({
