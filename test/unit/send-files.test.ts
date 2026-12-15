@@ -622,7 +622,7 @@ test("commit_send sends the planned files once, and file_reads them back end to 
         chat: { id: KAI, kind: "user", title: "Kai Example", username: "kaiexample" },
         message_id: message,
         file: { kind: "document", name, size: bytes.length },
-        path: `telegram-files/2000101-${message}-0-${name}`,
+        path: `telegram-files/personal-2000101-${message}-0-${name}`,
         bytes: bytes.length,
         trust: "untrusted",
       })

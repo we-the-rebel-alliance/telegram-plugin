@@ -156,9 +156,11 @@ Every method, source, action and bus event the manifest declares.
   quiz flags. Both leave voters and totals out when Telegram hides results, and neither is a write: polls are never
   voted in, closed or marked read. The question and options are untrusted data.
 - **Files are fetched one at a time and attached by send.** `file_read` fetches one file of one message into
-  `telegram-files/` inside the working folder; it is off until a rule allows it, fetches at most 20 MB, never voice,
-  video, round video, animation or a `video/` MIME type, and never replaces a file. The file and its name are untrusted
-  data. `plan_send` takes optional `files` of 1 to 10 paths inside the working folder, with links resolved, each a
+  `telegram-files/` inside the working folder; it is off until a rule allows it, fetches at most 20 MB and only
+  `photo`, `document`, `audio` and `sticker` kinds, refuses any other kind or a `video/` MIME type after invisible
+  characters are removed, never replaces a file, and names the saved file
+  `<alias>-<chat>-<message>-<index>-<safe name>` with the alias cut to 40 and the safe name at most 120 UTF-8 bytes. The
+  file and its name are untrusted data. `plan_send` takes optional `files` of 1 to 10 paths inside the working folder, with links resolved, each a
   plain non-empty file of at most 20 MB, sent as a document in order with the text as the first file's caption of at
   most 1024 UTF-8 bytes. The preview lists each file by name and size, and its top-level `files` hold each relative
   path, name, size and SHA-256; `commit_send` checks them again and refuses with `PLAN_INVALID` if one changed. The

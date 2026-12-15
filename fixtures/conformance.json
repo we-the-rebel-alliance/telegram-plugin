@@ -135,7 +135,7 @@
         "mime": "text/plain",
         "size": 15
       },
-      "path": "telegram-files/1001-2-0-notes.txt",
+      "path": "telegram-files/work-1001-2-0-notes.txt",
       "bytes": 15,
       "trust": "untrusted"
     }
@@ -2138,6 +2138,10 @@
       "plan_invite": {
         "chat": "-1000000700000001",
         "user": "2100101"
+      },
+      "file_read": {
+        "chat": "1001",
+        "message": 2
       }
     }
   },

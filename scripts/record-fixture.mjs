@@ -667,6 +667,7 @@ const fixture = {
       plan_schedule_cancel: cancelInput,
       plan_poll: pollInput,
       plan_invite: inviteInput,
+      file_read: fileReadInput,
     },
   },
   namespace: manifest.plugin.summary,

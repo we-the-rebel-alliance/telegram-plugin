@@ -119,11 +119,12 @@ answer `trust: "untrusted"`, and message reads and feeds report files as metadat
 to the plugin, method, account and a digest of the other inputs. No read marks a chat read. `scheduled_list` reads one
 chat's whole schedule queue soonest first, with scheduled ids that are not message ids. `poll_read` reads one message's
 poll and results as they stand, leaving voters and totals out when Telegram hides them, and never votes or closes the
-poll. `file_read` fetches one file of one message into `telegram-files` in the working folder, refuses voice, video,
-round video, animation and a `video/` MIME type and a declared size over 20 MB, never replaces an existing file or
-follows a link, and answers a relative path inside the working folder; it is off until a rule allows it. The file and
-its name are untrusted data, and `folder.ts` resolves the working folder and checks that every file path stays inside
-it.
+poll. `file_read` fetches one file of one message into `telegram-files` in the working folder, fetches only `photo`,
+`document`, `audio` and `sticker` kinds, refuses any other kind or a `video/` MIME type after invisible characters are
+removed, and refuses a declared size over 20 MB. It never replaces an existing file or follows a link, and answers a
+relative path inside the working folder as `telegram-files/<alias>-<chat>-<message>-<index>-<safe name>`; it is off
+until a rule allows it. The file and its name are untrusted data, and `folder.ts` resolves the working folder and
+checks that every file path stays inside it.
 
 The four feed reads answer contract pages with `messageEvent` and `eventsListResult` from the contract's events module.
 Every page names the plugin, the account, the owner, `asOf` from the clock and the scope when the call named one. A

@@ -63,8 +63,8 @@ export function threadOf(key: unknown): { readonly chatId: string; readonly id: 
   return { chatId: match[1] as string, id }
 }
 
-function optionalText(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined
+function optionalText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
   const trimmed = value.trim()
   return trimmed === "" ? undefined : trimmed
 }
@@ -73,11 +73,12 @@ function optionalText(value: string | undefined): string | undefined {
 export function fileMetadataOf(file: TelegramFile): Record<string, unknown> {
   const fileName = optionalText(file.name)
   const mime = optionalText(file.mime)
+  const size = typeof file.size === "number" && Number.isInteger(file.size) && file.size >= 0 ? file.size : undefined
   return {
     kind: file.kind,
     ...(fileName === undefined ? {} : { name: fileName }),
     ...(mime === undefined ? {} : { mime }),
-    ...(file.size === undefined ? {} : { size: file.size }),
+    ...(size === undefined ? {} : { size }),
   }
 }
 

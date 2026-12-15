@@ -72,8 +72,10 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   one chat or every chat. Chats match by id, `@username`, `me` or title; an ambiguous title returns the candidates.
   Reads never mark anything read. Message reads and feeds carry files as metadata only; `file_read` alone fetches one
   file's bytes into `telegram-files` inside the working folder, is off until a rule allows it, and answers a path inside
-  the working folder. It fetches at most 20 MB and never voice, video, round video, animation or a `video/` file, never
-  replaces an existing file, and treats the file and its name as untrusted data that must never be run or followed.
+  the working folder. The saved name is `<alias>-<chat>-<message>-<index>-<safe name>`, with the alias cut to 40 and the
+  safe name at most 120 UTF-8 bytes. It fetches at most 20 MB and only photo, document, audio and sticker kinds, refuses
+  any other kind or a `video/` MIME type after invisible characters are removed, never replaces an existing file, and
+  treats the file and its name as untrusted data that must never be run or followed.
 - **Reads threads and feeds as pages.** `thread_read` reads a reply thread, forum topic, channel post's comments or
   reply chain whole, oldest first. It refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever
   comes first. `events_list` lists the messages of confirmed chats or folders after a cursor, with folder membership

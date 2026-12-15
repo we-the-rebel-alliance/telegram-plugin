@@ -141,6 +141,12 @@ test("file_read is denied without an allowing rule and fetches one file after a 
           return true
         },
       )
+      const beforeRuleRpc = fake.calls.length
+      await assert.rejects(
+        () => plugin.rpc("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 }),
+        (error: unknown) => isDeniedRpc(error, `${level} rpc before the rule`),
+      )
+      assert.equal(fake.calls.length, beforeRuleRpc, `${level} rpc before the rule calls`)
       assert.equal(downloads(fake).length, 0, `${level} denied download`)
 
       plugin.addAgentRule({ action: "telegram.file_read", resource: "*", effect: "allow" })
@@ -148,13 +154,20 @@ test("file_read is denied without an allowing rule and fetches one file after a 
         string,
         unknown
       >
-      assert.equal(answer["path"], `telegram-files/${WORK_FILE_CHAT}-2-0-work-notes.txt`, `${level} path`)
+      assert.equal(answer["path"], `telegram-files/work-${WORK_FILE_CHAT}-2-0-work-notes.txt`, `${level} path`)
       assert.equal(downloads(fake).length, 1, `${level} one download`)
       assert.deepEqual(
         new Uint8Array(await readFile(join(folder, String(answer["path"])))),
         WORK_FILE_BYTES,
         `${level} bytes`,
       )
+      const beforeRpc = fake.calls.length
+      await assert.rejects(
+        () => plugin.rpc("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 }),
+        (error: unknown) => isDeniedRpc(error, `${level} rpc after the rule`),
+      )
+      assert.equal(fake.calls.length, beforeRpc, `${level} rpc after the rule calls`)
+      assert.equal(downloads(fake).length, 1, `${level} one download after rpc`)
     } finally {
       await plugin.dispose()
       await rm(folder, { recursive: true, force: true })

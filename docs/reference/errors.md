@@ -42,9 +42,10 @@ accept in a chat. It refuses a scheduled time that is not an ISO date-time with 
 `2027-01-05T09:00:00Z`, outside one minute to 365 days, or too near at commit; a poll with fewer than 2 or more than
 10 different options, a question plus the agent line over 255 characters or an option over
 100; an invite to a non-group, of this account or of a bot, or for a user who is already a member; and a message that
-carries no poll. It also refuses a file position a message does not have, a voice, video, round video, animation or
-`video/` file for `file_read`, a path not to a plain non-empty file inside the working folder, a duplicate real file,
-an unsafe file name, a caption over 1024 UTF-8 bytes with files, and an eleventh file on a send.
+carries no poll. It also refuses a file position a message does not have, any kind outside `photo`, `document`,
+`audio` and `sticker` or a `video/` MIME type for `file_read`, a path not to a plain non-empty file inside the working
+folder, a duplicate real file, an unsafe file name, a caption over 1024 UTF-8 bytes with files, and an eleventh file on
+a send.
 `CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED`
 refuses `direct_list`, `mentions_list` and `file_read` until a rule allows them, refuses a `thread_read` whose scope does not hold
 every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a

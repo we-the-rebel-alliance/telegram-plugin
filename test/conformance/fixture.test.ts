@@ -1020,12 +1020,14 @@ test("the recorded poll_read answer replays through poll_read", async () => {
 test("the recorded file_read answer replays through file_read", async () => {
   const recorded = fixture.file_read
   assert.ok(recorded !== undefined, "the fixture records no file_read answer")
+  assert.deepEqual(fixture.rpc?.inputs?.["file_read"], recorded.input)
   const folder = await mkdtemp(join(tmpdir(), "tg-fixture-"))
   try {
     const fake = fakeTelegram({ data: { work: WORK_FILE } })
     const replayRuntime = runtimeFor(undefined, { provider: fake, workingFolder: folder })
     const answer = (await run(replayRuntime, "file_read", recorded.input, recorded.account)) as Record<string, unknown>
     assert.deepEqual(answer, recorded.answer)
+    assert.equal(answer["path"], "telegram-files/work-1001-2-0-notes.txt")
     assert.equal(String(answer["path"]).startsWith("telegram-files/"), true)
     assert.equal(String(answer["path"]).includes(folder), false)
     const compiled = inlineOutputSchema(FILE_READ_SCHEMA)

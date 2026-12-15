@@ -32,7 +32,7 @@ test("every write the plugin owns is the commit of a declared action", () => {
   const missing = Object.entries(manifest.methods)
     .filter(
       ([method, item]) =>
-        !method.startsWith("mcp:") && item.class !== "read" && item.class !== "export" && !commits.has(method),
+        !method.startsWith("mcp:") && method !== "file_read" && item.class !== "read" && !commits.has(method),
     )
     .map(([method]) => method)
   assert.deepEqual(missing, [], `own writes without an action: ${missing.join(", ")}`)

@@ -133,6 +133,7 @@ function seededPersonal(): FakeAccountData {
     kaiMessage(17, 1795162300, [{ kind: "document", name: "movie.mp4", mime: "video/mp4", size: 10 }]),
     kaiMessage(18, 1795162400, [{ kind: "document", name: "spaced.mp4", mime: " Video/MP4 ", size: 10 }]),
     kaiMessage(19, 1795162500, [{ kind: "document", name: "no-size.txt", mime: "text/plain" }]),
+    kaiMessage(20, 1795162600, [{ kind: "document", name: "hidden.mp4", mime: "\u200bvideo/mp4", size: 10 }]),
   ]
   const savedMessages = (PERSONAL.messages[SAVED] ?? []).map((entry) =>
     entry.id === 1
@@ -225,7 +226,7 @@ const KAI_DOC_ANSWER: Answer = {
   chat: { id: KAI, kind: "user", title: "Kai Example", username: "kaiexample" },
   message_id: 2,
   file: { kind: "document", name: "notes.txt", mime: "text/plain", size: NOTES_BYTES.length },
-  path: "telegram-files/2000101-2-0-notes.txt",
+  path: "telegram-files/personal-2000101-2-0-notes.txt",
   bytes: NOTES_BYTES.length,
   trust: "untrusted",
 }
@@ -238,15 +239,17 @@ test("file_read fetches a document into telegram-files and pins the answer, byte
     const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
     const answer = await fetchFile(runtime, { chat: KAI, message: 2 })
     assert.deepEqual(answer, KAI_DOC_ANSWER)
-    const saved = join(work, "telegram-files", "2000101-2-0-notes.txt")
+    const saved = join(work, "telegram-files", "personal-2000101-2-0-notes.txt")
     assert.deepEqual(new Uint8Array(await readFile(saved)), NOTES_BYTES)
     const info = await stat(saved)
     assert.equal(info.mode & 0o077, 0)
+    const folderInfo = await stat(join(work, "telegram-files"))
+    assert.equal(folderInfo.mode & 0o077, 0)
     assert.deepEqual(
       downloads(fake).map((call) => ({ alias: call.alias, input: call.input })),
       [{ alias: "personal", input: { chat: KAI, id: 2, index: 0, maxBytes: 20971520 } }],
     )
-    assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/2000101-2-0-notes.txt"])
+    assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/personal-2000101-2-0-notes.txt"])
   } finally {
     await rm(parent, { recursive: true, force: true })
   }
@@ -258,7 +261,7 @@ test("file_read resolves a chat by id, @username, title and me", async () => {
     chat: { id: SAVED, kind: "self", title: "Saved Messages" },
     message_id: 1,
     file: { kind: "document", name: "saved.txt", mime: "text/plain", size: SAVED_BYTES.length },
-    path: "telegram-files/1000001-1-0-saved.txt",
+    path: "telegram-files/personal-1000001-1-0-saved.txt",
     bytes: SAVED_BYTES.length,
     trust: "untrusted",
   }
@@ -293,11 +296,14 @@ test("file_read fetches the second file of a message when file is 1", async () =
       chat: { id: KAI, kind: "user", title: "Kai Example", username: "kaiexample" },
       message_id: 2,
       file: { kind: "document", name: "second.txt", mime: "text/plain", size: SECOND_BYTES.length },
-      path: "telegram-files/2000101-2-1-second.txt",
+      path: "telegram-files/personal-2000101-2-1-second.txt",
       bytes: SECOND_BYTES.length,
       trust: "untrusted",
     })
-    assert.deepEqual(new Uint8Array(await readFile(join(work, "telegram-files", "2000101-2-1-second.txt"))), SECOND_BYTES)
+    assert.deepEqual(
+      new Uint8Array(await readFile(join(work, "telegram-files", "personal-2000101-2-1-second.txt"))),
+      SECOND_BYTES,
+    )
     assert.deepEqual(
       downloads(fake).map((call) => call.input),
       [{ chat: KAI, id: 2, index: 1, maxBytes: FILE_READ_LIMIT }],
@@ -322,11 +328,11 @@ test("file_read names a photo without a name file.jpg and uses the kind fallback
       chat: { id: KAI, kind: "user", title: "Kai Example", username: "kaiexample" },
       message_id: 8,
       file: { kind: "photo" },
-      path: "telegram-files/2000101-8-0-file.jpg",
+      path: "telegram-files/personal-2000101-8-0-file.jpg",
       bytes: PHOTO_BYTES.length,
       trust: "untrusted",
     })
-    const saved = join(work, "telegram-files", "2000101-8-0-file.jpg")
+    const saved = join(work, "telegram-files", "personal-2000101-8-0-file.jpg")
     assert.deepEqual(new Uint8Array(await readFile(saved)), PHOTO_BYTES)
   } finally {
     await rm(parent, { recursive: true, force: true })
@@ -349,12 +355,12 @@ test("file_read gives a supergroup id the n prefix in the saved name", async () 
       },
       message_id: 4,
       file: { kind: "document", name: "super.txt", mime: "text/plain", size: SUPER_BYTES.length },
-      path: "telegram-files/n1000000500000001-4-0-super.txt",
+      path: "telegram-files/personal-n1000000500000001-4-0-super.txt",
       bytes: SUPER_BYTES.length,
       trust: "untrusted",
     })
     assert.deepEqual(
-      new Uint8Array(await readFile(join(work, "telegram-files", "n1000000500000001-4-0-super.txt"))),
+      new Uint8Array(await readFile(join(work, "telegram-files", "personal-n1000000500000001-4-0-super.txt"))),
       SUPER_BYTES,
     )
   } finally {
@@ -392,12 +398,12 @@ test("file_read accepts a declared size exactly at 20 MB when the bytes served f
       chat: { id: KAI, kind: "user", title: "Kai Example", username: "kaiexample" },
       message_id: 16,
       file: { kind: "document", name: "edge.bin", mime: "application/octet-stream", size: FILE_READ_LIMIT },
-      path: "telegram-files/2000101-16-0-edge.bin",
+      path: "telegram-files/personal-2000101-16-0-edge.bin",
       bytes: NOTES_BYTES.length,
       trust: "untrusted",
     })
     assert.deepEqual(
-      new Uint8Array(await readFile(join(work, "telegram-files", "2000101-16-0-edge.bin"))),
+      new Uint8Array(await readFile(join(work, "telegram-files", "personal-2000101-16-0-edge.bin"))),
       NOTES_BYTES,
     )
   } finally {
@@ -441,6 +447,7 @@ test("file_read refuses a document with a video MIME type and fetches an audio f
     const cases: ReadonlyArray<readonly [number, string]> = [
       [17, "the file is a video (video/mp4), and this plugin never fetches voice or video"],
       [18, "the file is a video (Video/MP4), and this plugin never fetches voice or video"],
+      [20, "the file is a video (video/mp4), and this plugin never fetches voice or video"],
     ]
     for (const [message, what] of cases) {
       const error = await refusalOf(() => run(runtime, "file_read", { chat: KAI, message }, "personal"))
@@ -456,14 +463,108 @@ test("file_read refuses a document with a video MIME type and fetches an audio f
       chat: { id: KAI, kind: "user", title: "Kai Example", username: "kaiexample" },
       message_id: 11,
       file: { kind: "audio", name: "clip.mp3", mime: "audio/mpeg", size: AUDIO_BYTES.length },
-      path: "telegram-files/2000101-11-0-clip.mp3",
+      path: "telegram-files/personal-2000101-11-0-clip.mp3",
       bytes: AUDIO_BYTES.length,
       trust: "untrusted",
     })
-    assert.deepEqual(new Uint8Array(await readFile(join(work, "telegram-files", "2000101-11-0-clip.mp3"))), AUDIO_BYTES)
+    assert.deepEqual(
+      new Uint8Array(await readFile(join(work, "telegram-files", "personal-2000101-11-0-clip.mp3"))),
+      AUDIO_BYTES,
+    )
     assert.equal(downloads(fake).length, 1)
   } finally {
     await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test("file_read refuses any kind outside photo, document, audio and sticker without downloading", async () => {
+  const { parent, work } = await makeWork()
+  try {
+    const base = fakeTelegram({ data: { personal: seededPersonal() } })
+    const port: TelegramPort = {
+      ...base,
+      async message(alias, input, signal) {
+        const found = await base.message(alias, input, signal)
+        if (found !== undefined && found.id === 19) {
+          return {
+            ...found,
+            files: [
+              { kind: "gif" as unknown as TelegramFile["kind"], name: "loop.gif", mime: "image/gif", size: 10 },
+            ],
+          }
+        }
+        return found
+      },
+    }
+    const runtime = runtimeFor(undefined, { provider: port, workingFolder: work })
+    const error = await refusalOf(() => run(runtime, "file_read", { chat: KAI, message: 19 }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID")
+    assert.equal(error.what, "the file is a gif file, and this plugin never fetches voice or video")
+    assert.equal(error.next, "Tell the person; they can play it in Telegram themselves.")
+    assert.deepEqual(downloads(base), [])
+    assert.deepEqual(await entriesUnder(work), [])
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test("file_read builds valid file metadata before writing and omits odd port parts", async () => {
+  const cases: ReadonlyArray<
+    readonly [string, TelegramFile, Readonly<Record<string, unknown>>, string]
+  > = [
+    [
+      "fractional size",
+      { kind: "document", name: "odd.txt", mime: "text/plain", size: 1.5 },
+      { kind: "document", name: "odd.txt", mime: "text/plain" },
+      "odd.txt",
+    ],
+    [
+      "negative size",
+      { kind: "document", name: "odd.txt", mime: "text/plain", size: -1 },
+      { kind: "document", name: "odd.txt", mime: "text/plain" },
+      "odd.txt",
+    ],
+    [
+      "non-string mime",
+      { kind: "document", name: "odd.txt", mime: 5 as unknown as string, size: NOTES_BYTES.length },
+      { kind: "document", name: "odd.txt", size: NOTES_BYTES.length },
+      "odd.txt",
+    ],
+    [
+      "non-string name",
+      { kind: "document", name: 5 as unknown as string, mime: "text/plain", size: NOTES_BYTES.length },
+      { kind: "document", mime: "text/plain", size: NOTES_BYTES.length },
+      "file.bin",
+    ],
+  ]
+  for (const [label, file, expectedFile, safeName] of cases) {
+    const { parent, work } = await makeWork()
+    try {
+      const base = fakeTelegram({ data: { personal: seededPersonal() } })
+      const port: TelegramPort = {
+        ...base,
+        async message(alias, input, signal) {
+          const found = await base.message(alias, input, signal)
+          if (found !== undefined && found.id === 19) return { ...found, files: [file] }
+          return found
+        },
+        async download(alias, input, signal) {
+          if (alias === "personal" && input.chat === KAI && input.id === 19) return NOTES_BYTES
+          return base.download(alias, input, signal)
+        },
+      }
+      const runtime = runtimeFor(undefined, { provider: port, workingFolder: work })
+      const answer = await fetchFile(runtime, { chat: KAI, message: 19 }, "personal")
+      assert.deepEqual(answer["file"], expectedFile, label)
+      assert.equal(answer["path"], `telegram-files/personal-2000101-19-0-${safeName}`, label)
+      assert.deepEqual(
+        new Uint8Array(await readFile(join(work, "telegram-files", `personal-2000101-19-0-${safeName}`))),
+        NOTES_BYTES,
+        label,
+      )
+    } finally {
+      await rm(parent, { recursive: true, force: true })
+    }
   }
 })
 
@@ -537,6 +638,30 @@ test("file_read does not trust the port: too many bytes, a non-byte answer, and 
   }
 })
 
+test("safeFileName keeps combining marks, cuts at 120 UTF-8 bytes, strips leading marks after the cut and stays within the name limit", () => {
+  const combining = "\u0928\u092E\u0938\u094D\u0924\u0947.txt"
+  assert.equal(safeFileName({ kind: "document", name: combining }), combining)
+
+  const threeByte = "\u4E00".repeat(100)
+  const cut = safeFileName({ kind: "document", name: threeByte })
+  assert.equal(Buffer.byteLength(cut, "utf8") <= 120, true)
+  assert.equal(cut, "\u4E00".repeat(40))
+  assert.equal(Buffer.from(cut, "utf8").toString("utf8"), cut)
+
+  for (const mark of [".", "_", "-"]) {
+    const pin = `${"a".repeat(30)}${mark}${"b".repeat(119)}`
+    assert.equal(safeFileName({ kind: "document", name: pin }), "b".repeat(119), mark)
+  }
+  const pinned = safeFileName({ kind: "document", name: `${"a".repeat(30)}.${"b".repeat(200)}` })
+  assert.equal(pinned, "b".repeat(120))
+  assert.equal(pinned.startsWith("."), false)
+
+  const longestSafe = safeFileName({ kind: "document", name: "b".repeat(200) })
+  assert.equal(Buffer.byteLength(longestSafe, "utf8"), 120)
+  const longestPrefix = `${"a".repeat(40)}-n1000000500000001-2147483647-99-`
+  assert.equal(Buffer.byteLength(`${longestPrefix}${longestSafe}`, "utf8") <= 255, true)
+})
+
 test("file names from Telegram never escape telegram-files", async () => {
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["../../escape.txt", "escape.txt"],
@@ -546,7 +671,7 @@ test("file names from Telegram never escape telegram-files", async () => {
     ["...", "file.bin"],
     [".git/hooks/pre-commit", "pre-commit"],
     ["AGENTS.md", "AGENTS.md"],
-    ["a".repeat(300), "a".repeat(80)],
+    ["a".repeat(300), "a".repeat(120)],
     ["bad\nname\u0007.txt", "bad_name_.txt"],
     ["\u202Eevil.txt", "evil.txt"],
     ["", "file.bin"],
@@ -559,7 +684,7 @@ test("file names from Telegram never escape telegram-files", async () => {
       const fake = fakeTelegram({ data: { personal: personalWithNamedFile(raw) } })
       const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
       const answer = await fetchFile(runtime, { chat: KAI, message: 42 })
-      const savedName = `2000101-42-0-${expected}`
+      const savedName = `personal-2000101-42-0-${expected}`
       const trimmed = raw.trim()
       assert.deepEqual(
         answer,
@@ -584,7 +709,7 @@ test("file names from Telegram never escape telegram-files", async () => {
         NOTES_BYTES,
         JSON.stringify(raw),
       )
-      assert.equal(savedName.length <= 140, true, JSON.stringify(raw))
+      assert.equal(Buffer.byteLength(savedName, "utf8") <= 255, true, JSON.stringify(raw))
       assert.equal(savedName.includes("/"), false, JSON.stringify(raw))
       assert.deepEqual(await readdir(join(work, "telegram-files")), [savedName], JSON.stringify(raw))
       const tree = await entriesUnder(parent)
@@ -607,13 +732,13 @@ test("file_read never replaces an existing file or follows a link at the target"
       const fake = fakeTelegram({ data: { personal: seededPersonal() } })
       const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
       await fetchFile(runtime, { chat: KAI, message: 2 })
-      const target = join(work, "telegram-files", "2000101-2-0-notes.txt")
+      const target = join(work, "telegram-files", "personal-2000101-2-0-notes.txt")
       const error = await refusalOf(() => run(runtime, "file_read", { chat: KAI, message: 2 }, "personal"))
       assert.equal(error.code, "INPUT_INVALID")
-      assert.equal(error.what, "the file was already fetched to telegram-files/2000101-2-0-notes.txt")
+      assert.equal(error.what, "the file was already fetched to telegram-files/personal-2000101-2-0-notes.txt")
       assert.equal(error.next, "Read it there, or move it away and fetch it again.")
       assert.deepEqual(new Uint8Array(await readFile(target)), NOTES_BYTES)
-      assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/2000101-2-0-notes.txt"])
+      assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/personal-2000101-2-0-notes.txt"])
     } finally {
       await rm(parent, { recursive: true, force: true })
     }
@@ -622,16 +747,16 @@ test("file_read never replaces an existing file or follows a link at the target"
     const { parent, work } = await makeWork()
     try {
       await mkdir(join(work, "telegram-files"))
-      const target = join(work, "telegram-files", "2000101-2-0-notes.txt")
+      const target = join(work, "telegram-files", "personal-2000101-2-0-notes.txt")
       await writeFile(target, "planted")
       const fake = fakeTelegram({ data: { personal: seededPersonal() } })
       const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
       const error = await refusalOf(() => run(runtime, "file_read", { chat: KAI, message: 2 }, "personal"))
       assert.equal(error.code, "INPUT_INVALID")
-      assert.equal(error.what, "the file was already fetched to telegram-files/2000101-2-0-notes.txt")
+      assert.equal(error.what, "the file was already fetched to telegram-files/personal-2000101-2-0-notes.txt")
       assert.equal(error.next, "Read it there, or move it away and fetch it again.")
       assert.equal(await readFile(target, "utf8"), "planted")
-      assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/2000101-2-0-notes.txt"])
+      assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/personal-2000101-2-0-notes.txt"])
     } finally {
       await rm(parent, { recursive: true, force: true })
     }
@@ -642,17 +767,17 @@ test("file_read never replaces an existing file or follows a link at the target"
       const outside = join(parent, "outside.txt")
       await writeFile(outside, "outside")
       await mkdir(join(work, "telegram-files"))
-      const target = join(work, "telegram-files", "2000101-2-0-notes.txt")
+      const target = join(work, "telegram-files", "personal-2000101-2-0-notes.txt")
       await symlink(outside, target)
       const fake = fakeTelegram({ data: { personal: seededPersonal() } })
       const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
       const error = await refusalOf(() => run(runtime, "file_read", { chat: KAI, message: 2 }, "personal"))
       assert.equal(error.code, "INPUT_INVALID")
-      assert.equal(error.what, "the file was already fetched to telegram-files/2000101-2-0-notes.txt")
+      assert.equal(error.what, "the file was already fetched to telegram-files/personal-2000101-2-0-notes.txt")
       assert.equal(error.next, "Read it there, or move it away and fetch it again.")
       assert.equal(await readFile(outside, "utf8"), "outside")
       assert.equal((await lstat(target)).isSymbolicLink(), true)
-      assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/2000101-2-0-notes.txt"])
+      assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/personal-2000101-2-0-notes.txt"])
     } finally {
       await rm(parent, { recursive: true, force: true })
     }
@@ -747,9 +872,9 @@ test("file_read requires an existing absolute working folder and accepts a linke
     const fake = fakeTelegram({ data: { personal: seededPersonal() } })
     const runtime = runtimeFor(undefined, { provider: fake, workingFolder: link })
     const answer = await fetchFile(runtime, { chat: KAI, message: 2 })
-    assert.equal(answer["path"], "telegram-files/2000101-2-0-notes.txt")
+    assert.equal(answer["path"], "telegram-files/personal-2000101-2-0-notes.txt")
     assert.deepEqual(
-      new Uint8Array(await readFile(join(real, "telegram-files", "2000101-2-0-notes.txt"))),
+      new Uint8Array(await readFile(join(real, "telegram-files", "personal-2000101-2-0-notes.txt"))),
       NOTES_BYTES,
     )
     assert.deepEqual(await entriesUnder(parent), [
@@ -757,7 +882,7 @@ test("file_read requires an existing absolute working folder and accepts a linke
       "link",
       "real",
       "real/telegram-files",
-      "real/telegram-files/2000101-2-0-notes.txt",
+      "real/telegram-files/personal-2000101-2-0-notes.txt",
     ])
   } finally {
     await rm(parent, { recursive: true, force: true })
@@ -949,6 +1074,63 @@ test("file_read passes a wait from download through once and writes nothing", as
   }
 })
 
+test("two accounts with the same chat and message id fetch to two files with their own bytes", async () => {
+  const { parent, work } = await makeWork()
+  try {
+    const personalBytes = new TextEncoder().encode("personal notes\n")
+    const workBytes = new TextEncoder().encode("workfile notes\n")
+    const base = seededPersonal()
+    const withBytes = (bytes: Uint8Array): FakeAccountData => ({
+      ...base,
+      fileBytes: {
+        ...(base.fileBytes ?? {}),
+        [KAI]: { ...(base.fileBytes?.[KAI] ?? {}), 2: [bytes, SECOND_BYTES] },
+      },
+    })
+    const fake = fakeTelegram({ data: { personal: withBytes(personalBytes), work: withBytes(workBytes) } })
+    const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
+    const personalAnswer = await fetchFile(runtime, { chat: KAI, message: 2 }, "personal")
+    const workAnswer = await fetchFile(runtime, { chat: KAI, message: 2 }, "work")
+    assert.equal(personalAnswer["path"], "telegram-files/personal-2000101-2-0-notes.txt")
+    assert.equal(workAnswer["path"], "telegram-files/work-2000101-2-0-notes.txt")
+    assert.deepEqual(
+      new Uint8Array(await readFile(join(work, "telegram-files", "personal-2000101-2-0-notes.txt"))),
+      personalBytes,
+    )
+    assert.deepEqual(
+      new Uint8Array(await readFile(join(work, "telegram-files", "work-2000101-2-0-notes.txt"))),
+      workBytes,
+    )
+    assert.deepEqual(await entriesUnder(work), [
+      "telegram-files",
+      "telegram-files/personal-2000101-2-0-notes.txt",
+      "telegram-files/work-2000101-2-0-notes.txt",
+    ])
+    assert.equal(downloads(fake).length, 2)
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test("file_read replaces unsafe alias characters and cuts the alias to 40 characters", async () => {
+  const { parent, work } = await makeWork()
+  try {
+    const alias = `A/B ${"c".repeat(50)}`
+    const expectedAlias = `A_B_${"c".repeat(36)}`
+    assert.equal(expectedAlias.length, 40)
+    const fake = fakeTelegram({ data: { [alias]: seededPersonal() } })
+    const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
+    const answer = await fetchFile(runtime, { chat: KAI, message: 2 }, alias)
+    assert.equal(answer["path"], `telegram-files/${expectedAlias}-2000101-2-0-notes.txt`)
+    assert.deepEqual(
+      new Uint8Array(await readFile(join(work, "telegram-files", `${expectedAlias}-2000101-2-0-notes.txt`))),
+      NOTES_BYTES,
+    )
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
 test("the two accounts fetch only their own chats' files and file_read records no write or mark read", async () => {
   const { parent, work } = await makeWork()
   try {
@@ -956,12 +1138,12 @@ test("the two accounts fetch only their own chats' files and file_read records n
     const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
     const personalAnswer = await fetchFile(runtime, { chat: KAI, message: 2 }, "personal")
     assert.deepEqual(personalAnswer, KAI_DOC_ANSWER)
-    assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/2000101-2-0-notes.txt"])
+    assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/personal-2000101-2-0-notes.txt"])
 
     const wrongForPersonal = await refusalOf(() => run(runtime, "file_read", { chat: PRIYA, message: 2 }, "personal"))
     assert.equal(wrongForPersonal.code, "INPUT_INVALID")
     assert.equal(wrongForPersonal.what, `no chat has the id ${PRIYA}`)
-    assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/2000101-2-0-notes.txt"])
+    assert.deepEqual(await entriesUnder(work), ["telegram-files", "telegram-files/personal-2000101-2-0-notes.txt"])
 
     const workAnswer = await fetchFile(runtime, { chat: PRIYA, message: 2 }, "work")
     assert.deepEqual(workAnswer, {
@@ -969,18 +1151,18 @@ test("the two accounts fetch only their own chats' files and file_read records n
       chat: { id: PRIYA, kind: "user", title: "Priya Example", username: "priyaexample" },
       message_id: 2,
       file: { kind: "document", name: "work-notes.txt", mime: "text/plain", size: WORK_BYTES.length },
-      path: `telegram-files/${PRIYA}-2-0-work-notes.txt`,
+      path: `telegram-files/work-${PRIYA}-2-0-work-notes.txt`,
       bytes: WORK_BYTES.length,
       trust: "untrusted",
     })
     assert.deepEqual(
-      new Uint8Array(await readFile(join(work, "telegram-files", `${PRIYA}-2-0-work-notes.txt`))),
+      new Uint8Array(await readFile(join(work, "telegram-files", `work-${PRIYA}-2-0-work-notes.txt`))),
       WORK_BYTES,
     )
     assert.deepEqual(await entriesUnder(work), [
       "telegram-files",
-      "telegram-files/2000101-2-0-notes.txt",
-      `telegram-files/${PRIYA}-2-0-work-notes.txt`,
+      "telegram-files/personal-2000101-2-0-notes.txt",
+      `telegram-files/work-${PRIYA}-2-0-work-notes.txt`,
     ])
 
     const wrongForWork = await refusalOf(() => run(runtime, "file_read", { chat: KAI, message: 2 }, "work"))
@@ -988,8 +1170,8 @@ test("the two accounts fetch only their own chats' files and file_read records n
     assert.equal(wrongForWork.what, `no chat has the id ${KAI}`)
     assert.deepEqual(await entriesUnder(work), [
       "telegram-files",
-      "telegram-files/2000101-2-0-notes.txt",
-      `telegram-files/${PRIYA}-2-0-work-notes.txt`,
+      "telegram-files/personal-2000101-2-0-notes.txt",
+      `telegram-files/work-${PRIYA}-2-0-work-notes.txt`,
     ])
 
     assert.deepEqual(
