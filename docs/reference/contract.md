@@ -8,9 +8,10 @@ asks every repository to state the same five lines; this page is the full versio
   one OpenCode integration per alias, a plain-data Telegram port with a fake behind it, fifteen methods: eleven reads
   (`status`, `accounts_list`, `probe` and the eight content reads `chats_list`, `folders_list`, `chat_read`, `search`,
   `thread_read`, `events_list`, `direct_list` and `mentions_list`) and the send and reply pairs (`plan_send`,
-  `commit_send`, `plan_reply` and `commit_reply`), and two actions, send and reply. The plugin declares the `changed`
-  bus event and no source yet, so no source is bound yet. Every answer is deterministic in the tests and the tests make
-  no network call.
+  `commit_send`, `plan_reply` and `commit_reply`), two actions, send and reply, and three private events sources,
+  `telegram.chats`, `telegram.direct` and `telegram.mentions`, read by `events_list`, `direct_list` and `mentions_list`.
+  The plugin declares the `changed` bus event and the three sources are bound to their methods. Every answer is
+  deterministic in the tests and the tests make no network call.
 
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; the [decision record](../decisions/0001-personal-accounts-only.md) records that rule. A plugin of another

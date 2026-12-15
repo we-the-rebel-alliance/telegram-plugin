@@ -7,9 +7,10 @@
  * Nothing here talks to a network.
  */
 import { evaluate, type AgentLike, type PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
-import { register, type RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
-import { handlersFor, type HandlerRuntime } from "../../src/handlers/index.ts"
-import { manifest } from "../../src/manifest.ts"
+import type { RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
+import type { HandlerRuntime } from "../../src/handlers/index.ts"
+import type { NudgeTiming } from "../../src/nudges.ts"
+import { wireTelegram } from "../../src/wiring.ts"
 
 /** One tool as the register adds it. */
 interface Tool {
@@ -27,6 +28,13 @@ export interface Asked {
   readonly source?: unknown
 }
 
+/** One bus event the registered RPC registration emitted. */
+export interface RpcEmitted {
+  readonly id: string
+  readonly event: string
+  readonly data: unknown
+}
+
 /** A registered plugin whose tools and RPC methods a test calls by method name. */
 export interface Registered {
   /** Call one method's tool, as an agent would; a refusal rejects with the contract's message. */
@@ -35,6 +43,10 @@ export interface Registered {
   rpc(method: string, input: Readonly<Record<string, unknown>>): Promise<unknown>
   /** Every permission the gate was asked for. */
   readonly asked: readonly Asked[]
+  /** Every bus event the registered RPC registration emitted. */
+  readonly emitted: readonly RpcEmitted[]
+  /** Append one permission rule to the agent after the generated rules, as an agent's own rule sits there. */
+  addAgentRule(rule: PermissionRule): void
   dispose(): Promise<void>
 }
 
@@ -43,12 +55,14 @@ export interface RegisteredOptions {
   readonly access?: "all" | "ask-changes" | "read-only"
   readonly accounts?: Readonly<Record<string, unknown>>
   readonly answer?: "allow" | "deny"
+  readonly timing?: NudgeTiming
 }
 
 /** Register `runtime`'s handlers over the fake host context, with the gate answering as `options.answer` says. */
 export async function registered(runtime: HandlerRuntime, options: RegisteredOptions = {}): Promise<Registered> {
   const agents: { id: string; permissions: PermissionRule[] }[] = [{ id: "build", permissions: [] }]
   const asked: Asked[] = []
+  const emitted: RpcEmitted[] = []
   const tools = new Map<string, Tool>()
   let rpcMethods: Record<
     string,
@@ -156,7 +170,8 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
     },
     rpc: {
       async register(definition: unknown, handlers: unknown) {
-        const held = definition as { readonly methods: Record<string, unknown> }
+        const held = definition as { readonly id?: string; readonly methods: Record<string, unknown> }
+        const rpcID = held.id ?? ""
         const table = handlers as Record<
           string,
           (raw: unknown, call: { readonly signal: AbortSignal; error(type: string, message: string, data?: unknown): Error }) => Promise<unknown>
@@ -168,7 +183,11 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
           }),
         )
         return {
-          events: { emit: async () => undefined },
+          events: {
+            async emit(event: string, data: unknown) {
+              emitted.push({ id: rpcID, event, data })
+            },
+          },
           async dispose() {
             rpcMethods = {}
           },
@@ -176,9 +195,15 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
       },
     },
   } as unknown as RegisterContext
-  const registration = await register(context, manifest, handlersFor(runtime))
+  const wired = await wireTelegram(context, runtime, {}, options.timing ?? {})
   return {
     asked,
+    emitted,
+    addAgentRule(rule) {
+      const agent = agents.find((held) => held.id === "build")
+      if (agent === undefined) throw new Error("the support host has no build agent")
+      agent.permissions.push(rule)
+    },
     async call(method, input) {
       const tool = tools.get(method)
       if (tool === undefined) throw new Error(`no tool ${method}: ${[...tools.keys()].join(", ")}`)
@@ -204,6 +229,6 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
       if (result instanceof Error) throw result
       return result
     },
-    dispose: () => registration.dispose(),
+    dispose: () => wired.dispose(),
   }
 }

@@ -5,8 +5,9 @@
  * A call enters either with `chat` and `message` (an agent read) or with `fields.thread` (the listed event's own
  * thread field). The thread is read back to its oldest reply and is never cut: it refuses a thread whole when it is
  * over 65,536 bytes or over 500 replies, whichever comes first. Comments on a channel post keep the discussion group's
- * chat id in their events. A scope must hold every chat of the messages the page would answer. The cursor is bound to
- * the scope the call gave, or the thread's chat when it gave none.
+ * chat id in their events. A scope of chats, folders or both must hold every chat of the messages the page would
+ * answer, and a folder's chats are resolved at each call. The cursor is bound to the scope the call gave, or the
+ * thread's chat when it gave none.
  */
 import {
   PAGE_SCHEMA,
@@ -35,6 +36,7 @@ import {
 import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, optionalText } from "./inputs.ts"
 import { threadOf } from "./messages.ts"
+import { parseScopeKeys, refuseEmptyScopeKeys, resolveScopeChats } from "./scope.ts"
 import { ownerOf, refuseInput } from "./shared.ts"
 
 const THREAD_PAGES = 5
@@ -62,7 +64,20 @@ const INPUT: JsonSchema = {
     },
     scope: {
       type: "object",
-      properties: { chats: { type: "array", items: { type: "string" } } },
+      properties: {
+        chats: {
+          oneOf: [
+            { type: "string" },
+            { type: "array", items: { type: "string" }, minItems: 1, maxItems: 16 },
+          ],
+        },
+        folders: {
+          oneOf: [
+            { type: "string" },
+            { type: "array", items: { type: "string" }, minItems: 1, maxItems: 16 },
+          ],
+        },
+      },
       additionalProperties: false,
     },
     source: { type: "string", description: 'The source this read is for: "chats".' },
@@ -78,9 +93,9 @@ function scopeRefusal(): SourceError {
   })
 }
 
-function checkScope(scopeChats: readonly string[] | undefined, chatId: string): void {
-  if (scopeChats === undefined) return
-  if (scopeChats.includes(chatId)) return
+function checkScope(scopeIds: ReadonlySet<string> | undefined, chatId: string): void {
+  if (scopeIds === undefined) return
+  if (scopeIds.has(chatId)) return
   throw scopeRefusal()
 }
 
@@ -133,21 +148,11 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
       }
 
       let scopeNamed = false
-      let scopeChats: string[] | undefined
       const rawScope = data["scope"]
+      const parsedScope = parseScopeKeys(rawScope, "thread_read")
       if (rawScope !== undefined) {
         scopeNamed = true
-        if (!isPlainObject(rawScope)) refuseInput(['"scope" must be an object'])
-        const extra = Object.keys(rawScope).filter((key) => key !== "chats")
-        if (extra.length > 0) refuseInput(extra.map((key) => `"${cutText(key, 60)}" is not an input of thread_read.scope`))
-        const value = rawScope["chats"]
-        if (value !== undefined) {
-          if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
-            refuseInput(['"scope.chats" must be a list of chat ids'])
-          }
-          scopeChats = [...(value as string[])]
-          if (scopeChats.length === 0) refuseInput(['"scope.chats" must name at least one chat id'])
-        }
+        refuseEmptyScopeKeys(parsedScope)
       }
 
       const hasChat = data["chat"] !== undefined
@@ -168,10 +173,14 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
       let chatId: string
       let topId: number
       let namedMessage: TelegramMessage | undefined
+      let scopeIds: ReadonlySet<string> | undefined
       if (messageWay) {
         const chat = await resolveChat(provider, call.account, chatReference as string, signal)
         chatId = chat.id
-        checkScope(scopeChats, chatId)
+        scopeIds = (
+          await resolveScopeChats(provider, call.account, parsedScope, { verifyChats: false, signal })
+        )?.chatIds
+        checkScope(scopeIds, chatId)
         const found = await provider.message(call.account, { chat: chatId, id: messageId as number }, signal)
         if (found === undefined) {
           throw new SourceError({
@@ -195,7 +204,10 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
         topId = parsed.id
         const foundChat = await provider.chat(call.account, { id: chatId }, signal)
         if (foundChat === undefined) throw noChat(chatId)
-        checkScope(scopeChats, chatId)
+        scopeIds = (
+          await resolveScopeChats(provider, call.account, parsedScope, { verifyChats: false, signal })
+        )?.chatIds
+        checkScope(scopeIds, chatId)
       }
 
       const owner = ownerOf(await provider.user(call.account, signal))
@@ -280,16 +292,14 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
       }
       if (topForPage !== undefined) add(topForPage)
       for (const message of orderedRest) add(message)
-      if (scopeChats !== undefined) {
+      if (scopeIds !== undefined) {
         for (const message of pageMessages) {
-          if (!scopeChats.includes(message.chatId)) throw scopeRefusal()
+          if (!scopeIds.has(message.chatId)) throw scopeRefusal()
         }
       }
 
       const screened = screenEvents(pageMessages.map((message) => messageEvent(CHATS_SOURCE, call.account, message, true)))
-      const pageScope: Scope | undefined = scopeNamed
-        ? { ...(scopeChats === undefined ? {} : { chats: [...scopeChats] }) }
-        : undefined
+      const pageScope: Scope | undefined = scopeNamed ? parsedScope.given : undefined
       const extras: PageExtras = pageExtras(packageName, now, pageScope, screened.refused)
       const binding = {
         plugin: runtime.manifest.plugin.name,

@@ -1,15 +1,16 @@
 # Telegram
 
 <p class="subtitle">
-A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, eleven reads and two previewed actions.
+A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, eleven reads, three events sources and two previewed actions.
 </p>
 
 Telegram is an OpenCode plugin on plugin-contract v0. It works with a person's own Telegram account through one OpenCode
 integration per account alias. It declares fifteen methods: eleven reads (`status`, `accounts_list`, `probe`, and eight
 content reads: `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and
 `mentions_list`) and the send and reply pairs (`plan_send`, `commit_send`, `plan_reply` and `commit_reply`). It declares
-two actions, `telegram.send` and `telegram.reply`, and the `changed` bus event. It declares no source yet, so no source
-is bound yet.
+three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, read by `events_list`,
+`direct_list` and `mentions_list`, two actions, `telegram.send` and `telegram.reply`, and the content-free `changed`
+nudge.
 
 The provider is a plain-data port in `src/provider/`. The tests and the recorded conformance fixture use a deterministic
 fake port with two synthetic accounts, so they make no network call and carry no phone number. Sign-in arrives with a
@@ -34,5 +35,5 @@ The [decision record](decisions/0001-personal-accounts-only.md) records that rul
 ## What it is not
 
 Telegram is not a bot gateway, not a chat client and not a second account. It reads the account's content and can send
-and reply only through previewed commits. The plugin declares two actions, send and reply, and the `changed` event; no
-source is bound yet.
+and reply only through previewed commits. The plugin declares two actions, send and reply, and the `changed` event,
+and folder scopes read membership at each call without storing it.

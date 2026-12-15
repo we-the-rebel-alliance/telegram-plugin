@@ -1,8 +1,9 @@
 /**
  * `probe`: whose an account is. It reads the account, never any content.
  *
- * The plugin has no source yet, so any `source` given is refused with SOURCE_UNKNOWN. Malformed input is refused with
- * INPUT_INVALID through the contract's `parseProbeInput`. The answer is the contract's probe shape without `source`.
+ * A `source` given must be one of the declared source names; any other is refused with SOURCE_UNKNOWN. Malformed input
+ * is refused with INPUT_INVALID through the contract's `parseProbeInput`. The answer names the source when one was
+ * given, and is the contract's probe shape without `source` when none was.
  */
 import { PROBE_SCHEMA, parseProbeInput, TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
@@ -13,7 +14,7 @@ import { ownerOf, refuseInput, refuseSource } from "./shared.ts"
 
 const INPUT: JsonSchema = {
   type: "object",
-  properties: { source: { type: "string", description: "The source to probe; this plugin has no source yet." } },
+  properties: { source: { type: "string", description: "The source to probe: chats, direct or mentions." } },
   additionalProperties: false,
 }
 
@@ -29,9 +30,19 @@ export function probeHandler(runtime: HandlerRuntime): MethodHandler {
       if (!parsed.ok) refuseInput(parsed.problems)
       const extra = Object.keys(input).filter((key) => key !== "source")
       if (extra.length > 0) refuseInput(extra.map((key) => `"${cutText(key, 60)}" is not an input of probe`))
-      if (parsed.value.source !== undefined) refuseSource(runtime.manifest.plugin.name, parsed.value.source)
+      const sources = runtime.manifest.sources.flatMap((source) =>
+        typeof source.input?.["source"] === "string" ? [source.input["source"]] : [],
+      )
+      if (parsed.value.source !== undefined && !sources.includes(parsed.value.source)) {
+        refuseSource(runtime.manifest.plugin.name, parsed.value.source)
+      }
       const user = await runtime.provider.user(call.account, call.signal)
-      return { account: call.account, owner: ownerOf(user), trust: TRUST }
+      return {
+        ...(parsed.value.source === undefined ? {} : { source: parsed.value.source }),
+        account: call.account,
+        owner: ownerOf(user),
+        trust: TRUST,
+      }
     },
   }
 }

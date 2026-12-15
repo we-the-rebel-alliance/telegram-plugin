@@ -8,7 +8,7 @@
 import { accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { cutText } from "../cut.ts"
-import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramPort, TelegramUser } from "./port.ts"
+import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPort, TelegramUser } from "./port.ts"
 
 /** The refusal for an alias that has no session, on the integration the person signs in to. */
 export function needsSignIn(alias: string): SourceError {
@@ -88,6 +88,12 @@ export function createTelegram(): TelegramPort {
       throw needsSignIn(alias)
     },
     async folders(alias: string): Promise<readonly TelegramFolder[]> {
+      throw needsSignIn(alias)
+    },
+    async folderChats(alias: string): Promise<readonly TelegramChat[] | undefined> {
+      throw needsSignIn(alias)
+    },
+    async watch(alias: string, _listener: (note: TelegramNote) => void): Promise<() => void> {
       throw needsSignIn(alias)
     },
     async send(alias: string): Promise<{ readonly id: number; readonly date: number }> {

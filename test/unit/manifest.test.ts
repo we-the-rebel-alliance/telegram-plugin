@@ -81,8 +81,8 @@ test("the manifest declares the eleven read methods and the send and reply plans
     folders_list: { accounts: "optional", operations: ["folders.list"] },
     chat_read: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
     search: { accounts: "optional", operations: ["account.read", "chats.list", "messages.search"] },
-    thread_read: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
-    events_list: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    thread_read: { accounts: "optional", operations: ["account.read", "chats.list", "folders.list", "messages.read"] },
+    events_list: { accounts: "optional", operations: ["account.read", "chats.list", "folders.list", "messages.read"] },
     direct_list: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
     mentions_list: { accounts: "optional", operations: ["account.read", "messages.mentions"] },
     plan_send: { accounts: "optional", operations: ["account.read", "chats.list"] },
@@ -119,7 +119,10 @@ test("the manifest declares the eleven read methods and the send and reply plans
   ] as const) {
     assert.equal(manifest.methods[name]?.effect, undefined, name)
   }
-  assert.deepEqual(manifest.sources, [])
+  assert.deepEqual(
+    manifest.sources.map((source) => source.id),
+    ["telegram.chats", "telegram.direct", "telegram.mentions"],
+  )
   assert.deepEqual(
     manifest.actions.map((entry) => entry.id),
     ["telegram.send", "telegram.reply"],

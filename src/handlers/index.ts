@@ -8,6 +8,7 @@
 import type { AccountProfile, AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { HandlerTable } from "@we-the-rebel-alliance/plugin-contract/register"
+import type { Nudges } from "../nudges.ts"
 import type { TelegramPort } from "../provider/port.ts"
 import { withLoginCodeGuard } from "../provider/guard.ts"
 import { accountsHandler } from "./accounts.ts"
@@ -43,9 +44,11 @@ export interface HandlerRuntime {
   readonly now?: () => number
 }
 
-/** Every method's handler. */
-export function handlersFor(runtime: HandlerRuntime): HandlerTable {
-  const guarded = { ...runtime, provider: withLoginCodeGuard(runtime.provider) }
+/** Every method's handler, with the guarded port observed by the message watch when nudges are given. */
+export function handlersFor(runtime: HandlerRuntime, nudges?: Nudges): HandlerTable {
+  const guardedPort = withLoginCodeGuard(runtime.provider)
+  const provider = nudges === undefined ? guardedPort : nudges.observe(guardedPort)
+  const guarded = { ...runtime, provider }
   return {
     status: statusHandler(guarded),
     accounts_list: accountsHandler(guarded),

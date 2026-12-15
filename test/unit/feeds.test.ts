@@ -845,8 +845,11 @@ test("malformed feed input is INPUT_INVALID", async () => {
   const runtime = runtimeWith()
   const missingScope = await refusalOf(() => run(runtime, "events_list", { since: TIE_SINCE }, "personal"))
   assert.equal(missingScope.code, "INPUT_INVALID")
-  assert.equal(missingScope.what, "events_list needs the chats to read")
-  assert.equal(missingScope.next, "Pass scope.chats with chat ids from chats_list.")
+  assert.equal(missingScope.what, "events_list needs the chats or folders to read")
+  assert.equal(
+    missingScope.next,
+    "Pass scope.chats with chat ids from chats_list, or scope.folders with folder ids from folders_list.",
+  )
 
   const seventeen = Array.from({ length: 17 }, (_, index) => String(2001000 + index))
   const cases: ReadonlyArray<readonly [Method, Readonly<Record<string, unknown>>, string]> = [
@@ -1542,7 +1545,7 @@ test("events_list keeps the highest consumed id as a chat bound when ids and dat
     { scope: { chats: [C] }, since: TIE_SINCE, limit: 10 },
     "personal",
   )
-  assert.deepEqual(externalIdsOf(first), [`${C}:6`, `${C}:7`, `${C}:5`])
+  assert.deepEqual(externalIdsOf(first), [`${C}:5`, `${C}:6`, `${C}:7`])
   assert.equal(first.more, false)
   const second = await pageOf(
     runtime,
@@ -1597,4 +1600,1527 @@ test("direct_list keeps paging when a page's last chat has no lastMessageAt", as
     "personal",
   )
   assert.deepEqual(externalIdsOf(page), [`${C}:1`])
+})
+
+test("events_list reads the chats of a folder, oldest first by date and numeric chat id", async () => {
+  const runtime = runtimeWith()
+  const byString = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: "1" }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(byString.scope, { folders: "1" })
+  const expected = [
+    "-4000303:4",
+    `${FORUM}:10`,
+    `${FORUM}:11`,
+    `${DESIGN}:1`,
+    `${DESIGN}:2`,
+    `${DESIGN}:3`,
+    "-4000303:9",
+    `${CHANNEL}:1`,
+    `${DESIGN}:4`,
+    `${DESIGN}:5`,
+  ]
+  assert.deepEqual(externalIdsOf(byString), expected)
+  assert.equal(byString.more, false)
+
+  const byList = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(byList.scope, { folders: ["1"] })
+  assert.deepEqual(externalIdsOf(byList), expected)
+  const json = JSON.stringify(byList)
+  assert.equal(externalIdsOf(byList).some((id) => id.startsWith(`${KAI}:`)), false)
+  assert.equal(externalIdsOf(byList).some((id) => id.startsWith(`${DISCUSSION}:`)), false)
+  assert.equal(json.includes(SERVICE_CHAT_ID), false)
+  assert.equal(json.includes(SERVICE_TEXT), false)
+  assert.equal(json.includes("Voice note attached."), false)
+  assert.equal(json.includes("Lunch tomorrow?"), false)
+})
+
+test("events_list takes the union of scope.chats and scope.folders", async () => {
+  const page = await pageOf(
+    runtimeWith(),
+    "events_list",
+    { scope: { chats: [KAI], folders: ["1"] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(page.scope, { chats: [KAI], folders: ["1"] })
+  assert.deepEqual(externalIdsOf(page), [
+    `${KAI}:2`,
+    "-4000303:4",
+    `${FORUM}:10`,
+    `${FORUM}:11`,
+    `${KAI}:8`,
+    `${DESIGN}:1`,
+    `${DESIGN}:2`,
+    `${DESIGN}:3`,
+    "-4000303:9",
+    `${CHANNEL}:1`,
+    `${KAI}:10`,
+    `${DESIGN}:4`,
+    `${DESIGN}:5`,
+  ])
+  assert.equal(new Set(externalIdsOf(page)).size, externalIdsOf(page).length)
+})
+
+test("events_list never answers the service chat from a folder that holds it", async () => {
+  const page = await pageOf(
+    runtimeWith(),
+    "events_list",
+    { scope: { folders: ["2"] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  assert.equal(externalIdsOf(page).includes(`${SERVICE_CHAT_ID}:11`), false)
+  assert.equal(
+    page.events.some((event) => String(event["external_id"]).startsWith(`${SERVICE_CHAT_ID}:`)),
+    false,
+  )
+  const json = JSON.stringify(page)
+  assert.equal(json.includes(SERVICE_CHAT_ID), false)
+  assert.equal(json.includes(SERVICE_TEXT), false)
+})
+
+test("events_list answers a chat shared by two folders once", async () => {
+  const page = await pageOf(
+    runtimeWith(),
+    "events_list",
+    { scope: { folders: ["1", "2"] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  const ids = externalIdsOf(page)
+  assert.equal(new Set(ids).size, ids.length)
+  assert.deepEqual(
+    ids.filter((id) => id.startsWith(`${DESIGN}:`)),
+    [`${DESIGN}:1`, `${DESIGN}:2`, `${DESIGN}:3`, `${DESIGN}:4`, `${DESIGN}:5`],
+  )
+  assert.equal(ids.filter((id) => id === `${KAI}:2`).length, 1)
+})
+
+test("events_list does not confirm a channel's discussion group through the channel's folder", async () => {
+  const runtime = runtimeWith()
+  const channelFolder = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  const folderIds = externalIdsOf(channelFolder)
+  assert.equal(folderIds.includes(`${CHANNEL}:1`), true)
+  assert.equal(folderIds.some((id) => id.startsWith(`${DISCUSSION}:`)), false)
+
+  const both = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"], chats: [DISCUSSION] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  const bothIds = externalIdsOf(both)
+  assert.equal(bothIds.includes(`${DISCUSSION}:1`), true)
+  assert.equal(bothIds.includes(`${DISCUSSION}:2`), true)
+  assert.equal(bothIds.includes(`${CHANNEL}:1`), true)
+})
+
+test("events_list reads folder membership at each call and keeps the cursor position", async () => {
+  const A = "2003101"
+  const B = "2003102"
+  const C = "2003103"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [
+      chatOf(A, "user", "Member A", T0 + 2),
+      chatOf(B, "user", "Member B", T0 - 100),
+      chatOf(C, "user", "Member C", T0 + 3),
+    ],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 2, KAI_SENDER, "A two"),
+      ],
+      [B]: [
+        messageOf(B, 1, T0 - 1, KAI_SENDER, "B before"),
+        messageOf(B, 2, T0, KAI_SENDER, "B same second"),
+        messageOf(B, 3, T0 + 4, KAI_SENDER, "B later"),
+      ],
+      [C]: [
+        messageOf(C, 1, T0 + 1, KAI_SENDER, "C one"),
+        messageOf(C, 2, T0 + 3, KAI_SENDER, "C two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Members" }],
+    folderChats: { 1: [A, C] },
+  })
+  const fake = providerWith(data)
+  const runtime = runtimeWith(fake, TIE_NOW)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`])
+  assert.equal(first.more, true)
+
+  fake.setFolderChats("personal", 1, [B, C])
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${B}:2`, `${C}:1`, `${C}:2`, `${B}:3`])
+  assert.equal(externalIdsOf(second).includes(`${A}:2`), false)
+  assert.equal(externalIdsOf(second).includes(`${B}:1`), false)
+  assert.equal(second.more, false)
+
+  const R_A = "2003111"
+  const R_B = "2003112"
+  const R0 = T0 + 20
+  const returnData = personalWith({
+    chats: [
+      chatOf(R_A, "user", "Return A", R0 + 2),
+      chatOf(R_B, "user", "Return B", R0 + 3),
+    ],
+    messages: {
+      [R_A]: [
+        messageOf(R_A, 1, R0, KAI_SENDER, "Return A one"),
+        messageOf(R_A, 2, R0 + 1, KAI_SENDER, "Return A two"),
+        messageOf(R_A, 3, R0 + 2, KAI_SENDER, "Return A three"),
+      ],
+      [R_B]: [
+        messageOf(R_B, 1, R0 + 1, KAI_SENDER, "Return B one"),
+        messageOf(R_B, 2, R0 + 3, KAI_SENDER, "Return B two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Return" }],
+    folderChats: { 1: [R_A] },
+  })
+  const returnFake = providerWith(returnData)
+  const returnRuntime = runtimeWith(returnFake, TIE_NOW)
+  const seen: string[] = []
+  const p1 = await pageOf(
+    returnRuntime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  seen.push(...externalIdsOf(p1))
+  assert.deepEqual(externalIdsOf(p1), [`${R_A}:1`])
+  assert.equal(p1.more, true)
+
+  returnFake.setFolderChats("personal", 1, [R_B])
+  const p2 = await pageOf(
+    returnRuntime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: p1.cursor, limit: 1 },
+    "personal",
+  )
+  seen.push(...externalIdsOf(p2))
+  assert.deepEqual(externalIdsOf(p2), [`${R_B}:1`])
+  assert.equal(p2.more, true)
+
+  returnFake.setFolderChats("personal", 1, [R_A])
+  const p3 = await pageOf(
+    returnRuntime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: p2.cursor, limit: 100 },
+    "personal",
+  )
+  seen.push(...externalIdsOf(p3))
+  assert.deepEqual(externalIdsOf(p3), [`${R_A}:3`])
+  assert.equal(p3.more, false)
+  assert.deepEqual(seen, [`${R_A}:1`, `${R_B}:1`, `${R_A}:3`])
+  assert.equal(new Set(seen).size, seen.length)
+})
+
+test("events_list pages folder messages in total order across same-second chats", async () => {
+  const data: FakeAccountData = {
+    ...EVENTS_TIE_DATA,
+    folders: [{ id: 1, title: "Tie" }],
+    folderChats: { 1: [EVENTS_TIE_A, EVENTS_TIE_B] },
+  }
+  const expected = [
+    `${EVENTS_TIE_A}:10`,
+    `${EVENTS_TIE_A}:11`,
+    `${EVENTS_TIE_B}:12`,
+    `${EVENTS_TIE_A}:14`,
+    `${EVENTS_TIE_B}:13`,
+  ]
+  for (const limit of [1, 2]) {
+    const runtime = runtimeWith(providerWith(data), TIE_NOW)
+    const drained = await drain(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE },
+      limit,
+    )
+    assert.deepEqual(drained.seen, expected, `limit ${limit}`)
+    assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
+    assert.equal(drained.last.more, false, `limit ${limit}`)
+  }
+})
+
+test("events_list pages a full folder chat to the end without loss while another chat has later messages", async () => {
+  const A = "2003201"
+  const B = "2003202"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Full Chat", T0 + 4), chatOf(B, "user", "Later Chat", T0 + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, SECRET_TEXT),
+        messageOf(A, 2, T0 + 1, KAI_SENDER, SECRET_TEXT),
+        messageOf(A, 3, T0 + 2, KAI_SENDER, "A three"),
+        messageOf(A, 4, T0 + 3, KAI_SENDER, "A four"),
+        messageOf(A, 5, T0 + 4, KAI_SENDER, "A five"),
+      ],
+      [B]: [messageOf(B, 1, T0 + 10, KAI_SENDER, "B later")],
+    },
+    folders: [{ id: 1, title: "Cap" }],
+    folderChats: { 1: [A, B] },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const seen: string[] = []
+  const refused: string[] = []
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await pageOf(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 2, ...(cursor === undefined ? {} : { cursor }) },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    refused.push(...(answer.refused ?? []).map((entry) => String(entry["external_id"])))
+    cursor = answer.cursor
+    last = answer
+    if (!answer.more) break
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${A}:3`, `${A}:4`, `${A}:5`, `${B}:1`])
+  assert.deepEqual(refused, [`${A}:1`, `${A}:2`])
+  assert.equal(new Set(seen).size, seen.length)
+  assert.equal(new Set(refused).size, refused.length)
+  assert.deepEqual(
+    [...seen, ...refused].sort(),
+    [`${A}:1`, `${A}:2`, `${A}:3`, `${A}:4`, `${A}:5`, `${B}:1`].sort(),
+  )
+})
+
+test("events_list pages many same-second messages in one folder chat to the end", async () => {
+  const A = "2003801"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const messages = Array.from({ length: 8 }, (_, index) =>
+    messageOf(A, index + 1, T0, KAI_SENDER, `Same second ${index + 1}`),
+  )
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Same Second", T0)],
+    messages: { [A]: messages },
+    folders: [{ id: 1, title: "Same Second" }],
+    folderChats: { 1: [A] },
+  })
+  for (const limit of [2, 3]) {
+    const runtime = runtimeWith(providerWith(data), TIE_NOW)
+    const drained = await drain(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE },
+      limit,
+    )
+    assert.deepEqual(
+      drained.seen,
+      Array.from({ length: 8 }, (_, index) => `${A}:${index + 1}`),
+      `limit ${limit}`,
+    )
+    assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
+    assert.equal(drained.last.more, false, `limit ${limit}`)
+  }
+})
+
+test("events_list answers every visible message when the guard follows a filtered newer read", async () => {
+  const A = "2003601"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const serviceSender = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Filtered Chat", T0 + 3)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 1, serviceSender, "Service two"),
+        messageOf(A, 3, T0 + 2, KAI_SENDER, "A three"),
+        messageOf(A, 4, T0 + 3, KAI_SENDER, "A four"),
+      ],
+    },
+    folders: [{ id: 1, title: "Filtered" }],
+    folderChats: { 1: [A] },
+  })
+  for (const scope of [{ folders: ["1"] }, { chats: [A] }]) {
+    const runtime = runtimeWith(providerWith(data), TIE_NOW)
+    const seen: string[] = []
+    let cursor: string | undefined
+    let last: PagedAnswer | undefined
+    for (let page = 0; page < 20; page += 1) {
+      const answer = await pageOf(
+        runtime,
+        "events_list",
+        { scope, since: TIE_SINCE, limit: 1, ...(cursor === undefined ? {} : { cursor }) },
+        "personal",
+      )
+      const json = JSON.stringify(answer)
+      assert.equal(json.includes(SERVICE_CHAT_ID), false, JSON.stringify(scope))
+      assert.equal(json.includes("Service two"), false, JSON.stringify(scope))
+      seen.push(...externalIdsOf(answer))
+      cursor = answer.cursor
+      last = answer
+      if (!answer.more) break
+    }
+    assert.equal(last?.more, false, JSON.stringify(scope))
+    assert.deepEqual(seen, [`${A}:1`, `${A}:3`, `${A}:4`], JSON.stringify(scope))
+    assert.equal(new Set(seen).size, seen.length, JSON.stringify(scope))
+  }
+})
+
+test("folder events_list answers an inverted-date chat once in message id order at limit 100", async () => {
+  const A = "2005001"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Imported Order", T0 + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 5, KAI_SENDER, "A two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Order" }],
+    folderChats: { 1: [A] },
+  })
+  const runtime = runtimeWith(providerWith(data), (T0 + 30) * 1000)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`, `${A}:2`])
+  assert.equal(first.more, false)
+  assert.equal(first.events[0]?.["occurred_at"], new Date((T0 + 10) * 1000).toISOString())
+  assert.equal(first.events[1]?.["occurred_at"], new Date((T0 + 5) * 1000).toISOString())
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [])
+  assert.equal(second.more, false)
+})
+
+test("folder events_list does not lose the lower id when dates descend at limit 1", async () => {
+  const A = "2005002"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Imported Loss", T0 + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 5, KAI_SENDER, "A two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Loss" }],
+    folderChats: { 1: [A] },
+  })
+  const runtime = runtimeWith(providerWith(data), (T0 + 30) * 1000)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`])
+  assert.equal(first.more, true)
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${A}:2`])
+  assert.equal(second.more, false)
+  const third = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: second.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(third), [])
+  assert.equal(third.more, false)
+})
+
+test("folder events_list pages inverted-date data the same at limits 1, 2 and 100", async () => {
+  const A = "2005003"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Imported Limits", T0 + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 5, KAI_SENDER, "A two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Limits" }],
+    folderChats: { 1: [A] },
+  })
+  for (const limit of [1, 2, 100]) {
+    const runtime = runtimeWith(providerWith(data), (T0 + 30) * 1000)
+    const drained = await drain(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE },
+      limit,
+    )
+    assert.deepEqual(drained.seen, [`${A}:1`, `${A}:2`], `limit ${limit}`)
+    assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
+    assert.equal(drained.last.more, false, `limit ${limit}`)
+  }
+})
+
+test("folder events_list holds back a current-second message and every later id, then answers both later", async () => {
+  const A = "2005004"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Held Order", T0 + 30)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 30, KAI_SENDER, "A two"),
+        messageOf(A, 3, T0 + 5, KAI_SENDER, "A three"),
+      ],
+    },
+    folders: [{ id: 1, title: "Held Order" }],
+    folderChats: { 1: [A] },
+  })
+  const fake = providerWith(data)
+  const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
+  const cursor = encodeBoundCursor(binding, { t: T0, c: A, i: 1 })
+  const first = await pageOf(
+    runtimeWith(fake, (T0 + 30) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [])
+  assert.equal(first.more, false)
+  const held = decodeBoundCursor(binding, first.cursor)
+  assert.equal(held.ok, true)
+  if (held.ok) assert.deepEqual(held.state, { t: T0, c: A, i: 1 })
+  const second = await pageOf(
+    runtimeWith(fake, (T0 + 31) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${A}:2`])
+  assert.equal(second.more, true)
+  const third = await pageOf(
+    runtimeWith(fake, (T0 + 31) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: second.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(third), [`${A}:3`])
+  assert.equal(third.more, false)
+})
+
+test("folder and chats events_list answer a guarded chat once when service sender ids lead", async () => {
+  const A = "2005005"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const serviceSender = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Guard Order", T0 + 7)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 6, serviceSender, "Service one"),
+        messageOf(A, 2, T0 + 7, serviceSender, "Service two"),
+        messageOf(A, 3, T0 + 5, KAI_SENDER, "A three"),
+      ],
+    },
+    folders: [{ id: 1, title: "Guard Order" }],
+    folderChats: { 1: [A] },
+  })
+  for (const scope of [{ folders: ["1"] }, { chats: [A] }]) {
+    const runtime = runtimeWith(providerWith(data), (T0 + 30) * 1000)
+    const first = await pageOf(
+      runtime,
+      "events_list",
+      { scope, since: TIE_SINCE, limit: 2 },
+      "personal",
+    )
+    assert.deepEqual(externalIdsOf(first), [`${A}:3`], JSON.stringify(scope))
+    assert.equal(first.more, false, JSON.stringify(scope))
+    assert.equal(JSON.stringify(first).includes(SERVICE_CHAT_ID), false, JSON.stringify(scope))
+  }
+})
+
+test("folder and chats events_list answer a guarded first message when later ids are from the service sender", async () => {
+  const A = "2005006"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const serviceSender = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Guard Lost", T0 + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 5, serviceSender, "Service two"),
+        messageOf(A, 3, T0 + 6, serviceSender, "Service three"),
+      ],
+    },
+    folders: [{ id: 1, title: "Guard Lost" }],
+    folderChats: { 1: [A] },
+  })
+  for (const scope of [{ folders: ["1"] }, { chats: [A] }]) {
+    const runtime = runtimeWith(providerWith(data), (T0 + 30) * 1000)
+    const first = await pageOf(
+      runtime,
+      "events_list",
+      { scope, since: TIE_SINCE, limit: 1 },
+      "personal",
+    )
+    assert.deepEqual(externalIdsOf(first), [`${A}:1`], JSON.stringify(scope))
+    assert.equal(first.more, false, JSON.stringify(scope))
+    assert.equal(JSON.stringify(first).includes(SERVICE_CHAT_ID), false, JSON.stringify(scope))
+  }
+})
+
+test("folder events_list includes an old-dated higher id in a chat before the cursor chat once", async () => {
+  const A = "2005007"
+  const B = "2005008"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Imported A", T0 + 5), chatOf(B, "user", "Cursor B", T0)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 5, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 - 100, KAI_SENDER, "A old"),
+        messageOf(A, 3, T0, KAI_SENDER, "A three"),
+      ],
+      [B]: [messageOf(B, 1, T0, KAI_SENDER, "B one")],
+    },
+    folders: [{ id: 1, title: "Imported Before" }],
+    folderChats: { 1: [A, B] },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
+  const cursor = encodeBoundCursor(binding, { t: T0, c: B, i: 1 })
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`, `${A}:2`, `${A}:3`])
+  assert.equal(first.more, false)
+  const old = first.events.find((event) => event["external_id"] === `${A}:2`)
+  assert.equal(old?.["occurred_at"], new Date((T0 - 100) * 1000).toISOString())
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [])
+  assert.equal(second.more, false)
+})
+
+test("folder events_list merges chats by effective date with real dates interleaved at limit 1", async () => {
+  const A = "2005009"
+  const B = "2005010"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Interleaved A", T0 + 10), chatOf(B, "user", "Interleaved B", T0 + 20)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 1, KAI_SENDER, "A two"),
+        messageOf(A, 3, T0 + 10, KAI_SENDER, "A three"),
+      ],
+      [B]: [
+        messageOf(B, 1, T0 + 5, KAI_SENDER, "B one"),
+        messageOf(B, 2, T0 + 20, KAI_SENDER, "B two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Interleaved" }],
+    folderChats: { 1: [A, B] },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const seen: string[] = []
+  const occurred = new Map<string, string>()
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await pageOf(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1, ...(cursor === undefined ? {} : { cursor }) },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    for (const event of answer.events) {
+      occurred.set(String(event["external_id"]), String(event["occurred_at"]))
+    }
+    cursor = answer.cursor
+    last = answer
+    if (!answer.more) break
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${B}:1`, `${A}:1`, `${A}:2`, `${A}:3`, `${B}:2`])
+  assert.equal(new Set(seen).size, seen.length)
+  assert.equal(occurred.get(`${A}:2`), new Date((T0 + 1) * 1000).toISOString())
+  assert.equal(occurred.get(`${B}:1`), new Date((T0 + 5) * 1000).toISOString())
+})
+
+test("the fake's newer reads in ascending message id order from the first message dated at or after since", async () => {
+  const A = "2005011"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Fake Newer", T0 + 5)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, "one"),
+        messageOf(A, 2, T0 + 5, KAI_SENDER, "two"),
+        messageOf(A, 3, T0 - 10, KAI_SENDER, "three"),
+      ],
+    },
+  })
+  const fake = providerWith(data)
+  const all = await fake.newer("personal", { chat: A, limit: 10 })
+  assert.deepEqual(all.map((entry) => entry.id), [1, 2, 3])
+  const afterOne = await fake.newer("personal", { chat: A, limit: 10, afterId: 1 })
+  assert.deepEqual(afterOne.map((entry) => entry.id), [2, 3])
+  const since = await fake.newer("personal", { chat: A, limit: 10, since: T0 + 1 })
+  assert.deepEqual(since.map((entry) => entry.id), [2, 3])
+})
+
+test("folder events_list does not repeat a visible message after a hidden since start", async () => {
+  const A = "2005101"
+  const T = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const serviceSender = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Hidden Start", T + 168)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T + 68, KAI_SENDER, "A one"),
+        messageOf(A, 3, T + 168, serviceSender, "Service three"),
+        messageOf(A, 4, T + 96, KAI_SENDER, "A four"),
+      ],
+    },
+    folders: [{ id: 1, title: "Hidden Start" }],
+    folderChats: { 1: [A] },
+  })
+  const fake = providerWith(data)
+  const seen: string[] = []
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (const now of [T + 174, T + 176, T + 179]) {
+    const answer = await pageOf(
+      runtimeWith(fake, now * 1000),
+      "events_list",
+      { scope: { folders: ["1"] }, ...(cursor === undefined ? { since: TIE_SINCE } : { cursor }), limit: 3 },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    assert.equal(JSON.stringify(answer).includes(SERVICE_CHAT_ID), false)
+    cursor = answer.cursor
+    last = answer
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${A}:1`, `${A}:4`])
+  assert.equal(new Set(seen).size, seen.length)
+})
+
+test("folder events_list does not loop between a hidden chat start and the next chat", async () => {
+  const A = "2005201"
+  const B = "2005202"
+  const T = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const serviceSender = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Loop A", T + 40), chatOf(B, "user", "Loop B", T + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T + 40, KAI_SENDER, "A one"),
+        messageOf(A, 2, T + 5, KAI_SENDER, "A two"),
+        messageOf(A, 3, T + 5, KAI_SENDER, "A three"),
+      ],
+      [B]: [
+        messageOf(B, 1, T + 50, serviceSender, "Service one"),
+        messageOf(B, 2, T + 10, KAI_SENDER, "B two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Loop" }],
+    folderChats: { 1: [A, B] },
+  })
+  const base = providerWith(data)
+  const port: TelegramPort = {
+    ...base,
+    async folderChats(alias, input, signal) {
+      const found = await base.folderChats(alias, input, signal)
+      return found?.map(({ lastMessageAt: _last, ...chat }) => chat)
+    },
+  }
+  const runtime = runtimeWith(port, (T + 100) * 1000)
+  const seen: string[] = []
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await pageOf(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, ...(cursor === undefined ? { since: TIE_SINCE } : { cursor }), limit: 1 },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    assert.equal(JSON.stringify(answer).includes(SERVICE_CHAT_ID), false)
+    cursor = answer.cursor
+    last = answer
+    if (!answer.more) break
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${B}:2`, `${A}:1`, `${A}:2`, `${A}:3`])
+  assert.equal(new Set(seen).size, seen.length)
+})
+
+test("chats-only events_list orders an inverted-date chat by id without loss", async () => {
+  const A = "2005203"
+  const T = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Chats Order", T + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T + 5, KAI_SENDER, "A two"),
+      ],
+    },
+  })
+  for (const limit of [1, 2, 100]) {
+    const runtime = runtimeWith(providerWith(data), (T + 30) * 1000)
+    const drained = await drain(runtime, "events_list", { scope: { chats: [A] }, since: TIE_SINCE }, limit, "personal")
+    assert.deepEqual(drained.seen, [`${A}:1`, `${A}:2`], `limit ${limit}`)
+    assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
+    assert.equal(drained.last.more, false, `limit ${limit}`)
+  }
+})
+
+test("the fake reports lastMessageAt from the chat's newest message by id", async () => {
+  const A = "2005204"
+  const T = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Highest Id Date", undefined)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T + 5, KAI_SENDER, "A two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Highest Id Date" }],
+    folderChats: { 1: [A] },
+  })
+  const fake = providerWith(data)
+  const listed = await fake.chats("personal", { limit: 100 })
+  assert.equal(listed.chats.find((chat) => chat.id === A)?.lastMessageAt, T + 5)
+  const folder = await fake.folderChats("personal", { folder: 1 })
+  assert.equal(folder?.[0]?.lastMessageAt, T + 5)
+})
+
+test("folder events_list keeps the cursor's own chat as a candidate when its highest id is old-dated", async () => {
+  const A = "2005205"
+  const T = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Own Candidate", undefined)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T + 5, KAI_SENDER, "A two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Own Candidate" }],
+    folderChats: { 1: [A] },
+  })
+  const base = providerWith(data)
+  const port: TelegramPort = {
+    ...base,
+    async folderChats(alias, input, signal) {
+      const found = await base.folderChats(alias, input, signal)
+      return found?.map((chat) => ({ ...chat, lastMessageAt: T + 5 }))
+    },
+  }
+  const runtime = runtimeWith(port, (T + 30) * 1000)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`])
+  assert.equal(first.more, true)
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${A}:2`])
+  assert.equal(second.more, false)
+})
+
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+    return state / 4294967296
+  }
+}
+
+function seededInt(random: () => number, min: number, max: number): number {
+  return min + Math.floor(random() * (max - min + 1))
+}
+
+const PROPERTY_T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+const PROPERTY_START = PROPERTY_T0 + 20
+const PROPERTY_NOW = PROPERTY_T0 + 30
+const PROPERTY_FINAL = PROPERTY_T0 + 130
+
+function propertyAccount(seed: number): {
+  readonly data: FakeAccountData
+  readonly chatIds: readonly string[]
+  readonly expected: readonly string[]
+} {
+  const random = seededRandom(seed)
+  const chatCount = 1 + seededInt(random, 0, 2)
+  const chats: TelegramChat[] = []
+  const messages: Record<string, readonly TelegramMessage[]> = {}
+  const chatIds: string[] = []
+  let sharedId = seededInt(random, 1, 3)
+  for (let index = 0; index < chatCount; index += 1) {
+    const own = index === 0 ? false : index === 1 ? true : random() < 0.5
+    const chatId = own ? `-100000080000000${index + 1}` : String(2006100 + index)
+    const kind: TelegramChat["kind"] = own ? "supergroup" : "user"
+    const count = 1 + seededInt(random, 0, 4)
+    const list: TelegramMessage[] = []
+    let ownId = 1 + seededInt(random, 0, 3)
+    for (let position = 0; position < count; position += 1) {
+      let id: number
+      if (own) {
+        ownId += 1 + seededInt(random, 0, 2)
+        id = ownId
+      } else {
+        sharedId += 1 + seededInt(random, 0, 2)
+        id = sharedId
+      }
+      const isFirst = index === 0 && position === 0
+      const isLast = position === count - 1
+      let date = isLast ? PROPERTY_T0 + 100 : PROPERTY_T0 + seededInt(random, -20, 70)
+      if (isFirst && !isLast) date = PROPERTY_T0 + seededInt(random, 25, 70)
+      const hidden = isFirst || random() < 0.25
+      const from: TelegramSender = hidden ? { id: SERVICE_CHAT_ID, name: "Service Notices" } : KAI_SENDER
+      list.push(messageOf(chatId, id, date, from, `seed ${seed} chat ${index} message ${position}`))
+    }
+    chats.push(chatOf(chatId, kind, `Property ${seed} ${index}`, undefined))
+    messages[chatId] = list
+    chatIds.push(chatId)
+  }
+  const expected: string[] = []
+  for (const chatId of chatIds) {
+    const visible = [...(messages[chatId] ?? [])].filter((message) => message.from?.id !== SERVICE_CHAT_ID).sort((left, right) => left.id - right.id)
+    const first = visible.findIndex((message) => message.date >= PROPERTY_START)
+    if (first === -1) continue
+    for (const message of visible.slice(first)) expected.push(`${chatId}:${message.id}`)
+  }
+  return {
+    data: personalWith({
+      chats,
+      messages,
+      folders: [{ id: 1, title: "Property" }],
+      folderChats: { 1: [...chatIds] },
+    }),
+    chatIds,
+    expected,
+  }
+}
+
+async function propertyDrain(scopeKind: "folder" | "chats"): Promise<void> {
+  for (let seed = 1; seed <= 100; seed += 1) {
+    const { data, chatIds, expected } = propertyAccount(seed)
+    const random = seededRandom(seed + 5000)
+    const limit = 1 + seededInt(random, 0, 3)
+    const clockStep = 3 + seededInt(random, 0, 7)
+    let nowSeconds = PROPERTY_NOW
+    const runtime = runtimeFor(undefined, { provider: providerWith(data), now: () => nowSeconds * 1000 })
+    const scope = scopeKind === "folder" ? { folders: ["1"] } : { chats: [...chatIds] }
+    const seen: string[] = []
+    let cursor: string | undefined
+    let last: PagedAnswer | undefined
+    for (let step = 0; step < 200; step += 1) {
+      const answer = await pageOf(
+        runtime,
+        "events_list",
+        {
+          scope,
+          ...(cursor === undefined ? { since: new Date(PROPERTY_START * 1000).toISOString() } : { cursor }),
+          limit,
+        },
+        "personal",
+      )
+      seen.push(...externalIdsOf(answer))
+      assert.equal(JSON.stringify(answer).includes(SERVICE_CHAT_ID), false, `${scopeKind} seed ${seed} leaked the hidden sender`)
+      cursor = answer.cursor
+      last = answer
+      if (nowSeconds >= PROPERTY_FINAL && !answer.more) break
+      if (step === 199) assert.fail(`${scopeKind} seed ${seed} did not end paging`)
+      nowSeconds = Math.min(PROPERTY_FINAL, nowSeconds + clockStep)
+    }
+    assert.equal(last?.more, false, `${scopeKind} seed ${seed} ended with more true`)
+    assert.equal(new Set(seen).size, seen.length, `${scopeKind} seed ${seed} repeated a message`)
+    assert.deepEqual([...seen].sort(), [...expected].sort(), `${scopeKind} seed ${seed}`)
+  }
+}
+
+test("random folder scopes answer every visible message once across stepped clocks", async () => {
+  await propertyDrain("folder")
+})
+
+test("random chats-only scopes answer every visible message once across stepped clocks", async () => {
+  await propertyDrain("chats")
+})
+
+test("events_list keeps a chat's messages dated before the cursor when it advances by id", async () => {
+  const A = "2003701"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Imported Chat", T0 + 50)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 1, KAI_SENDER, "A two"),
+        messageOf(A, 3, T0 - 100, KAI_SENDER, "A three"),
+        messageOf(A, 4, T0 - 50, KAI_SENDER, "A four"),
+        messageOf(A, 5, T0 + 50, KAI_SENDER, "A five"),
+      ],
+    },
+    folders: [{ id: 1, title: "Imported" }],
+    folderChats: { 1: [A] },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
+  const cursor = encodeBoundCursor(binding, { t: T0, c: A, i: 1 })
+  const seen: string[] = []
+  const occurred = new Map<string, string>()
+  let next = cursor
+  let last: PagedAnswer | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await pageOf(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, cursor: next, limit: 1 },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    for (const event of answer.events) {
+      occurred.set(String(event["external_id"]), String(event["occurred_at"]))
+    }
+    next = answer.cursor
+    last = answer
+    if (!answer.more) break
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${A}:2`, `${A}:3`, `${A}:4`, `${A}:5`])
+  assert.equal(new Set(seen).size, seen.length)
+  assert.equal(occurred.get(`${A}:3`), new Date((T0 - 100) * 1000).toISOString())
+  assert.equal(occurred.get(`${A}:4`), new Date((T0 - 50) * 1000).toISOString())
+})
+
+test("events_list holds back folder messages dated in the current second", async () => {
+  const C = "2003301"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(C, "user", "Current Second", T0)],
+    messages: { [C]: [messageOf(C, 1, T0, KAI_SENDER, "Current second")] },
+    folders: [{ id: 1, title: "Held" }],
+    folderChats: { 1: [C] },
+  })
+  const fake = providerWith(data)
+  const first = await pageOf(
+    runtimeWith(fake, T0 * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [])
+  assert.equal(first.more, false)
+  const decoded = decodeBoundCursor(
+    { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } },
+    first.cursor,
+  )
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: T0 - 60 })
+  const second = await pageOf(
+    runtimeWith(fake, (T0 + 1) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${C}:1`])
+})
+
+test("events_list moves a drained folder cursor to the 60 second floor and skips older chats on the next call", async () => {
+  const A = "2003401"
+  const B = "2003402"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Drained A", T0), chatOf(B, "user", "Drained B", T0 + 1)],
+    messages: {
+      [A]: [messageOf(A, 1, T0, KAI_SENDER, "Drained A one")],
+      [B]: [messageOf(B, 1, T0 + 1, KAI_SENDER, "Drained B one")],
+    },
+    folders: [{ id: 1, title: "Drained" }],
+    folderChats: { 1: [A, B] },
+  })
+  const fake = providerWith(data)
+  const runtime = runtimeWith(fake, TIE_NOW)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`, `${B}:1`])
+  assert.equal(first.more, false)
+  const currentSecond = Math.floor(TIE_NOW / 1000)
+  const decoded = decodeBoundCursor(
+    { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } },
+    first.cursor,
+  )
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: currentSecond - 60 })
+  const before = fake.calls.length
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [])
+  assert.equal(second.more, false)
+  assert.deepEqual(
+    fake.calls.slice(before).filter((call) => call.method === "newer"),
+    [],
+  )
+})
+
+test("events_list answers a message that becomes visible late after a drained read", async () => {
+  const A = "2003901"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Late Chat", T0)],
+    messages: { [A]: [messageOf(A, 1, T0, KAI_SENDER, "Early")] },
+    folders: [{ id: 1, title: "Late" }],
+    folderChats: { 1: [A] },
+  })
+  const fake = providerWith(data)
+  const first = await pageOf(
+    runtimeWith(fake, (T0 + 100) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`])
+  const decoded = decodeBoundCursor(
+    { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } },
+    first.cursor,
+  )
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: T0 + 40 })
+
+  fake.arrive("personal", { chatId: A, id: 2, date: T0 + 99, from: KAI_SENDER, text: "Late arrival" })
+  const second = await pageOf(
+    runtimeWith(fake, (T0 + 101) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${A}:2`])
+})
+
+test("events_list answers nothing twice across a drained read inside and after the late window", async () => {
+  const A = "2003902"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Late Window", T0 + 55)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 50, KAI_SENDER, "Near one"),
+        messageOf(A, 2, T0 + 55, KAI_SENDER, "Near two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Late Window" }],
+    folderChats: { 1: [A] },
+  })
+  const fake = providerWith(data)
+  const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
+  const first = await pageOf(
+    runtimeWith(fake, (T0 + 100) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`, `${A}:2`])
+  const inside = decodeBoundCursor(binding, first.cursor)
+  assert.equal(inside.ok, true)
+  if (inside.ok) assert.deepEqual(inside.state, { t: T0 + 55, c: A, i: 2 })
+
+  const second = await pageOf(
+    runtimeWith(fake, (T0 + 100) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [])
+  const stillInside = decodeBoundCursor(binding, second.cursor)
+  assert.equal(stillInside.ok, true)
+  if (stillInside.ok) assert.deepEqual(stillInside.state, { t: T0 + 55, c: A, i: 2 })
+
+  const third = await pageOf(
+    runtimeWith(fake, (T0 + 130) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: second.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(third), [])
+  const after = decodeBoundCursor(binding, third.cursor)
+  assert.equal(after.ok, true)
+  if (after.ok) assert.deepEqual(after.state, { t: T0 + 70 })
+
+  const fourth = await pageOf(
+    runtimeWith(fake, (T0 + 130) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: third.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(fourth), [])
+})
+
+test("events_list keeps a future since in the drained folder cursor", async () => {
+  const A = "2003903"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const future = "2030-01-01T00:00:00Z"
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Future Chat", T0)],
+    messages: { [A]: [messageOf(A, 1, T0, KAI_SENDER, "Old message")] },
+    folders: [{ id: 1, title: "Future" }],
+    folderChats: { 1: [A] },
+  })
+  const page = await pageOf(
+    runtimeWith(providerWith(data), TIE_NOW),
+    "events_list",
+    { scope: { folders: ["1"] }, since: future, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(page), [])
+  const decoded = decodeBoundCursor(
+    { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } },
+    page.cursor,
+  )
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: Math.floor(Date.parse(future) / 1000) })
+})
+
+test("events_list refuses more than 100 active folder chats and reads exactly 100", async () => {
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const SINCE = Date.parse("2026-12-01T00:00:00Z") / 1000
+  const makeData = (count: number, includeInactive = false) => {
+    const ids = Array.from({ length: count }, (_, index) => String(2004000 + index))
+    const chats = ids.map((id, index) =>
+      chatOf(id, "user", `Candidate ${index}`, includeInactive && index === 0 ? SINCE - 1 : T0),
+    )
+    return personalWith({
+      chats,
+      messages: {},
+      folders: [{ id: 1, title: "Many" }],
+      folderChats: { 1: ids },
+    })
+  }
+  const tooManyFake = providerWith(makeData(101))
+  const tooMany = await refusalOf(() =>
+    run(
+      runtimeWith(tooManyFake, TIE_NOW),
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 10 },
+      "personal",
+    ),
+  )
+  assert.equal(tooMany.code, "TOO_LARGE")
+  assert.equal(tooMany.what, "events_list found more than 100 active chats in its scope")
+  assert.equal(
+    tooMany.next,
+    "Call events_list again with a later since, without a cursor, or confirm fewer chats.",
+  )
+  assert.equal(tooManyFake.calls.filter((call) => call.method === "newer").length, 0)
+
+  const exactFake = providerWith(makeData(100))
+  const exact = await pageOf(
+    runtimeWith(exactFake, TIE_NOW),
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 10 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(exact), [])
+  assert.equal(exactFake.calls.filter((call) => call.method === "newer").length, 100)
+
+  const inactiveFake = providerWith(makeData(101, true))
+  const inactive = await pageOf(
+    runtimeWith(inactiveFake, TIE_NOW),
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 10 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(inactive), [])
+  assert.equal(inactiveFake.calls.filter((call) => call.method === "newer").length, 100)
+})
+
+test("folder feed cursors are bound to account, scope and state shape", async () => {
+  const runtime = runtimeWith()
+  const folderPage = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: "2026-11-18T00:00:00Z", limit: 1 },
+    "personal",
+  )
+  const chatsPage = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z", limit: 1 },
+    "personal",
+  )
+  const cases: ReadonlyArray<readonly [Method, Record<string, unknown>, string]> = [
+    ["events_list", { scope: { folders: ["1"] }, cursor: folderPage.cursor }, "work"],
+    ["events_list", { scope: { folders: ["2"] }, cursor: folderPage.cursor }, "personal"],
+    ["events_list", { scope: { folders: ["1", "2"] }, cursor: folderPage.cursor }, "personal"],
+    ["events_list", { scope: { chats: [KAI] }, cursor: folderPage.cursor }, "personal"],
+    ["events_list", { scope: { chats: [KAI], folders: ["1"] }, cursor: folderPage.cursor }, "personal"],
+    ["events_list", { scope: { folders: ["1"] }, cursor: chatsPage.cursor }, "personal"],
+    ["events_list", { scope: { chats: [KAI], folders: ["1"] }, cursor: chatsPage.cursor }, "personal"],
+    ["direct_list", { cursor: folderPage.cursor }, "personal"],
+    ["mentions_list", { cursor: folderPage.cursor }, "personal"],
+  ]
+  for (const [method, input, account] of cases) {
+    const error = await refusalOf(() => run(runtime, method, input, account))
+    assert.equal(error.code, "CURSOR_INVALID", `${method} ${JSON.stringify(input)} ${account}`)
+    assert.equal(error.next, "Read again without a cursor, with since, to start again.")
+  }
+
+  const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
+  const invalidStates: ReadonlyArray<Record<string, unknown>> = [
+    { t: "not a second" },
+    { t: 1, c: 200, i: 1 },
+    { t: 1, c: "abc", i: 1 },
+    { t: 1, c: "200", i: 0 },
+    { t: 1, c: "200" },
+    { t: 1, i: 2 },
+    { t: 1, c: "200", i: 1, k: [] },
+    { t: 1, k: ["x"] },
+  ]
+  for (const state of invalidStates) {
+    const cursor = encodeBoundCursor(binding, state)
+    const error = await refusalOf(() =>
+      run(runtime, "events_list", { scope: { folders: ["1"] }, cursor }, "personal"),
+    )
+    assert.equal(error.code, "CURSOR_INVALID", JSON.stringify(state))
+    assert.equal(error.next, "Read again without a cursor, with since, to start again.")
+  }
+  const valid = encodeBoundCursor(binding, { t: 1, c: KAI, i: 2 })
+  const page = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: valid, limit: 100 },
+    "personal",
+  )
+  assert.ok(externalIdsOf(page).length > 0)
+})
+
+test("events_list refuses malformed folder scope, unknown folders and unknown chats beside folders", async () => {
+  const runtime = runtimeWith()
+  const seventeen = Array.from({ length: 17 }, (_, index) => String(index + 1))
+  const cases: ReadonlyArray<readonly [Readonly<Record<string, unknown>>, string]> = [
+    [{ scope: {} }, "empty scope"],
+    [{ scope: { folders: [] } }, "empty folders"],
+    [{ scope: { chats: [KAI], folders: [] } }, "empty folders beside chats"],
+    [{ scope: { chats: [], folders: [] } }, "both empty"],
+    [{ scope: { folders: 7 } }, "folders not text or list"],
+    [{ scope: { folders: [7] } }, "number in folders"],
+    [{ scope: { folders: "" } }, "empty folder id"],
+    [{ scope: { folders: ["abc"] } }, "folder title"],
+    [{ scope: { folders: ["-1"] } }, "negative folder id"],
+    [{ scope: { folders: ["1.5"] } }, "fraction folder id"],
+    [{ scope: { folders: ["12345678901"] } }, "eleven digit folder id"],
+    [{ scope: { folders: ["01"] } }, "leading zero folder id"],
+    [{ scope: { folders: ["1", "1"] } }, "repeated folder"],
+    [{ scope: { folders: ["1", "01"] } }, "leading zero folder beside one"],
+    [{ scope: { folders: seventeen } }, "seventeen folders"],
+  ]
+  for (const [input, name] of cases) {
+    const error = await refusalOf(() => run(runtime, "events_list", { ...input, since: TIE_SINCE }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.match(error.message, /^INPUT_INVALID: .+\. Next step: .+\.$/, name)
+  }
+  const unknownFolder = await refusalOf(() =>
+    run(runtime, "events_list", { scope: { folders: ["99"] }, since: TIE_SINCE }, "personal"),
+  )
+  assert.equal(unknownFolder.code, "INPUT_INVALID")
+  assert.equal(unknownFolder.what, "the account has no folder 99")
+  assert.equal(unknownFolder.next, "List the folders with folders_list and confirm the scope again.")
+
+  const unknownChat = await refusalOf(() =>
+    run(runtime, "events_list", { scope: { chats: ["4040404"], folders: ["1"] }, since: TIE_SINCE }, "personal"),
+  )
+  assert.equal(unknownChat.code, "INPUT_INVALID")
+  assert.equal(unknownChat.what, "no chat has the id 4040404")
+  assert.equal(unknownChat.next, "Run chats_list and pass a chat id from it.")
+})
+
+test("a signed-out account is NEEDS_SIGN_IN for folder scopes too", async () => {
+  const runtime = runtimeWith(fakeTelegram({ signedOut: ["work"] }))
+  const cases: ReadonlyArray<readonly [Method, Readonly<Record<string, unknown>>]> = [
+    ["events_list", { scope: { folders: ["1"] }, since: TIE_SINCE }],
+    ["events_list", { scope: { chats: [PRIYA], folders: ["1"] }, since: TIE_SINCE }],
+    ["thread_read", { chat: DESIGN, message: 1, scope: { folders: ["1"] } }],
+  ]
+  for (const [method, input] of cases) {
+    const error = await refusalOf(() => run(runtime, method, input, "work"))
+    assert.equal(error.code, "NEEDS_SIGN_IN", method)
+    assert.ok(error.message.includes("telegram-work"), method)
+    assert.equal(error.message.includes("telegram-personal"), false, method)
+  }
+})
+
+test("events_list refuses a secret in a folder chat and moves the cursor past it", async () => {
+  const C = "2003501"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(C, "user", "Secret Chat", T0 + 2)],
+    messages: {
+      [C]: [
+        messageOf(C, 1, T0, KAI_SENDER, SECRET_TEXT),
+        messageOf(C, 2, T0 + 1, KAI_SENDER, "plain one"),
+        messageOf(C, 3, T0 + 2, KAI_SENDER, "plain two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Secret" }],
+    folderChats: { 1: [C] },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const seen: string[] = []
+  const refused: Array<readonly [unknown, unknown]> = []
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await pageOf(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1, ...(cursor === undefined ? {} : { cursor }) },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    refused.push(...(answer.refused ?? []).map((entry) => [entry["external_id"], entry["reason"]] as const))
+    assert.equal(JSON.stringify(answer).includes(SECRET_TOKEN), false)
+    cursor = answer.cursor
+    last = answer
+    if (!answer.more) break
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${C}:2`, `${C}:3`])
+  assert.deepEqual(refused, [[`${C}:1`, "secret"]])
+})
+
+test("thread_read reads a thread in a folder's chat and refuses it after the chat leaves the folder", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeWith(fake)
+  const folderPage = await pageOf(
+    runtime,
+    "thread_read",
+    { chat: DESIGN, message: 1, scope: { folders: ["1"] } },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(folderPage), [`${DESIGN}:1`, `${DESIGN}:2`, `${DESIGN}:3`])
+  assert.deepEqual(folderPage.scope, { folders: ["1"] })
+  assert.equal(folderPage.more, false)
+  const refusedCursor = await refusalOf(() =>
+    run(runtime, "events_list", { scope: { folders: ["1"] }, cursor: folderPage.cursor }, "personal"),
+  )
+  assert.equal(refusedCursor.code, "CURSOR_INVALID")
+  assert.equal(refusedCursor.next, "Read again without a cursor, with since, to start again.")
+
+  fake.setFolderChats("personal", 1, [CHANNEL])
+  const afterLeave = await refusalOf(() =>
+    run(runtime, "thread_read", { chat: DESIGN, message: 1, scope: { folders: ["1"] } }, "personal"),
+  )
+  assert.equal(afterLeave.code, "PERMISSION_DENIED")
+  assert.equal(afterLeave.what, "the thread holds messages of a chat the scope does not confirm")
+  assert.equal(afterLeave.next, "Confirm that chat too, or read the thread without a scope.")
+})
+
+test("thread_read refuses a channel post's comments when only the channel's folder is confirmed", async () => {
+  const runtime = runtimeWith()
+  const refused = await refusalOf(() =>
+    run(runtime, "thread_read", { chat: CHANNEL, message: 1, scope: { folders: ["1"] } }, "personal"),
+  )
+  assert.equal(refused.code, "PERMISSION_DENIED")
+  assert.equal(refused.what, "the thread holds messages of a chat the scope does not confirm")
+  assert.equal(refused.next, "Confirm that chat too, or read the thread without a scope.")
+  assert.equal(refused.message.includes(CHANNEL), false)
+  assert.equal(refused.message.includes(DISCUSSION), false)
+
+  const both = await pageOf(
+    runtime,
+    "thread_read",
+    { chat: CHANNEL, message: 1, scope: { folders: ["1"], chats: [DISCUSSION] } },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(both), [`${CHANNEL}:1`, `${DISCUSSION}:1`, `${DISCUSSION}:2`])
+  assert.deepEqual(both.scope, { chats: [DISCUSSION], folders: ["1"] })
+})
+
+test("thread_read refuses an unknown folder and malformed folder scope", async () => {
+  const runtime = runtimeWith()
+  const unknown = await refusalOf(() =>
+    run(runtime, "thread_read", { chat: DESIGN, message: 1, scope: { folders: ["99"] } }, "personal"),
+  )
+  assert.equal(unknown.code, "INPUT_INVALID")
+  assert.equal(unknown.what, "the account has no folder 99")
+  assert.equal(unknown.next, "List the folders with folders_list and confirm the scope again.")
+
+  const seventeen = Array.from({ length: 17 }, (_, index) => String(index + 1))
+  const cases: ReadonlyArray<readonly [unknown, string]> = [
+    [{ folders: [] }, "empty folders"],
+    [{ folders: ["1", "1"] }, "repeated folder"],
+    [{ folders: ["abc"] }, "folder title"],
+    [{ folders: 7 }, "folders not text or list"],
+    [{ folders: ["12345678901"] }, "eleven digit folder id"],
+    [{ folders: ["01"] }, "leading zero folder id"],
+    [{ folders: ["1", "01"] }, "leading zero folder beside one"],
+    [{ folders: seventeen }, "seventeen folders"],
+    [{ folders: [7] }, "number in folders"],
+    [{ chats: [] }, "empty chats"],
+    [{ other: [KAI] }, "unknown scope key"],
+  ]
+  for (const [scope, name] of cases) {
+    const error = await refusalOf(() =>
+      run(runtime, "thread_read", { chat: DESIGN, message: 1, scope }, "personal"),
+    )
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.match(error.message, /^INPUT_INVALID: .+\. Next step: .+\.$/, name)
+  }
 })

@@ -23,40 +23,23 @@ import type { TelegramMessage } from "../provider/port.ts"
 import {
   MENTIONS_SOURCE,
   checkSource,
-  cursorFailure,
+  compareMessages,
   decodeCursor,
   encodeCursor,
-  isMessageId,
-  isSecond,
+  isAfterPosition,
   messageEvent,
   pageExtras,
   parsePageInput,
+  parsePosition,
+  positionOf,
+  positionState,
+  type Position,
 } from "./events.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { ownerOf } from "./shared.ts"
 
 const MENTION_PAGES = 5
 const MENTION_PAGE_SIZE = 100
-const CHAT_ID = /^-?\d+$/
-
-type Position = {
-  readonly t: number
-  readonly c?: string
-  readonly i?: number
-}
-
-function compareChat(left: string, right: string): number {
-  const a = BigInt(left)
-  const b = BigInt(right)
-  return a < b ? -1 : a > b ? 1 : 0
-}
-
-function compareMessages(left: TelegramMessage, right: TelegramMessage): number {
-  if (left.date !== right.date) return left.date - right.date
-  const chat = compareChat(left.chatId, right.chatId)
-  if (chat !== 0) return chat
-  return left.id - right.id
-}
 
 /** `mentions_list`: the messages that mention the signed-in user, across chats, oldest first. */
 export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
@@ -80,34 +63,9 @@ export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
       if (state === undefined) {
         position = { t: Math.floor(startTime(request, now) / 1000) }
       } else {
-        const keys = Object.keys(state)
-        const t = state["t"]
-        if (
-          !keys.every((key) => key === "t" || key === "c" || key === "i") ||
-          !isSecond(t)
-        ) {
-          throw cursorFailure("mentions_list")
-        }
-        const hasC = Object.hasOwn(state, "c")
-        const hasI = Object.hasOwn(state, "i")
-        if (hasC !== hasI) throw cursorFailure("mentions_list")
-        if (hasC) {
-          const c = state["c"]
-          const i = state["i"]
-          if (typeof c !== "string" || !CHAT_ID.test(c) || !isMessageId(i)) throw cursorFailure("mentions_list")
-          position = { t, c, i }
-        } else {
-          position = { t }
-        }
+        position = parsePosition(state, "mentions_list")
       }
-      const isNew = (message: TelegramMessage): boolean => {
-        if (message.date < position.t) return false
-        if (message.date > position.t) return true
-        if (position.c === undefined || position.i === undefined) return true
-        const chat = compareChat(message.chatId, position.c)
-        if (chat !== 0) return chat > 0
-        return message.id > position.i
-      }
+      const isNew = (message: TelegramMessage): boolean => isAfterPosition(message, position)
 
       const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
       const found = new Map<string, TelegramMessage>()
@@ -153,12 +111,7 @@ export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
         consumedItems.push(item)
       }
       const last = consumedItems[consumedItems.length - 1]
-      const nextState: Record<string, unknown> =
-        last !== undefined
-          ? { t: last.message.date, c: last.message.chatId, i: last.message.id }
-          : position.c !== undefined && position.i !== undefined
-            ? { t: position.t, c: position.c, i: position.i }
-            : { t: position.t }
+      const nextState = positionState(last !== undefined ? positionOf(last.message) : position)
       const cursor = encodeCursor(binding, nextState, "mentions_list")
       const more = consumedItems.length < listed.length
       const extras = pageExtras(packageName, now, undefined, refused)

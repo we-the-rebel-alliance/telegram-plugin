@@ -4,13 +4,13 @@
 //
 // This script records this plugin's fake port: it is deterministic, so every recorded answer can be rebuilt after a
 // change to the fake port, the handlers or the manifest. Recording from real accounts comes with a later change.
-import { generateKeyPairSync } from "node:crypto"
+import { createHash, createPrivateKey, createPublicKey } from "node:crypto"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { signGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
 import { manifestHash } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { manifest, packageName } from "../src/manifest.ts"
 import { fakeTelegram } from "../test/support/fake.ts"
-import { run, runtimeFor } from "../test/support/handlers.ts"
+import { FIXTURE_NOW, run, runtimeFor } from "../test/support/handlers.ts"
 
 const runtime = runtimeFor()
 const aliases = ["work", "personal"]
@@ -27,6 +27,131 @@ try {
   throw new Error("expected the signed-out probe to refuse")
 } catch (error) {
   refusal = error instanceof Error ? error.message : String(error)
+}
+
+// The feeds record at one fixed clock, so every page, cursor and asOf time is byte-for-byte repeatable.
+const sourcesRuntime = runtimeFor(undefined, { now: () => FIXTURE_NOW })
+const since = "2026-11-18T00:00:00Z"
+const workSupergroup = "-1000000700000001"
+const workFolder = "1"
+const designSupergroup = "-1000000500000001"
+
+const chatsFirst = await run(
+  sourcesRuntime,
+  "events_list",
+  { scope: { chats: [workSupergroup] }, since, limit: 1 },
+  account,
+)
+const chatsSecond = await run(
+  sourcesRuntime,
+  "events_list",
+  { scope: { chats: [workSupergroup] }, cursor: chatsFirst.cursor, limit: 1 },
+  account,
+)
+const chatsFolder = await run(
+  sourcesRuntime,
+  "events_list",
+  { scope: { folders: [workFolder] }, since },
+  account,
+)
+const directPage = await run(sourcesRuntime, "direct_list", { since }, account)
+const mentionsPage = await run(sourcesRuntime, "mentions_list", { since }, account)
+const sourceProbe = async (source) => ({ answer: await run(sourcesRuntime, "probe", { source }, account) })
+const suggest = { answer: await run(sourcesRuntime, "chats_list", { limit: 64 }, account) }
+
+const designScope = { chats: [designSupergroup] }
+const personalEvents = await run(
+  sourcesRuntime,
+  "events_list",
+  { scope: designScope, since, limit: 100 },
+  "personal",
+)
+const threadEvent = personalEvents.events.find((event) => typeof event.thread === "string")
+if (threadEvent === undefined) throw new Error("the fixture found no event with a thread field")
+const threadInput = {
+  account: "personal",
+  scope: designScope,
+  fields: { thread: threadEvent.thread },
+}
+const threadAnswer = await run(
+  sourcesRuntime,
+  "thread_read",
+  { scope: threadInput.scope, fields: threadInput.fields },
+  threadInput.account,
+)
+
+let cursorCode = "UNKNOWN"
+try {
+  await run(
+    sourcesRuntime,
+    "events_list",
+    { scope: { chats: [workSupergroup] }, cursor: chatsFirst.cursor, limit: 1 },
+    "personal",
+  )
+} catch (error) {
+  if (typeof error === "object" && error !== null && "code" in error) cursorCode = String(error.code)
+}
+
+const sources = {
+  "telegram.chats": {
+    cases: [
+      {
+        name: "the work account, one chat",
+        input: { account, scope: { chats: [workSupergroup] }, since, limit: 1 },
+        expect: "page",
+        answer: chatsFirst,
+      },
+      {
+        name: "the work account, the chat's next page by cursor",
+        input: {
+          account,
+          scope: { chats: [workSupergroup] },
+          cursor: chatsFirst.cursor,
+          limit: 1,
+        },
+        expect: "page",
+        answer: chatsSecond,
+      },
+      {
+        name: "the work account, one folder",
+        input: { account, scope: { folders: [workFolder] }, since },
+        expect: "page",
+        answer: chatsFolder,
+      },
+    ],
+    probe: await sourceProbe("chats"),
+    details: [
+      {
+        id: "telegram.chats.thread",
+        event: { thread: threadEvent.thread },
+        input: threadInput,
+        answer: threadAnswer,
+      },
+    ],
+    suggest,
+  },
+  "telegram.direct": {
+    cases: [
+      {
+        name: "the work account, private chats",
+        input: { account, since },
+        expect: "page",
+        answer: directPage,
+      },
+    ],
+    probe: await sourceProbe("direct"),
+  },
+  "telegram.mentions": {
+    cases: [
+      {
+        name: "the work account, mentions",
+        input: { account, since },
+        expect: "page",
+        answer: mentionsPage,
+      },
+    ],
+    probe: await sourceProbe("mentions"),
+  },
 }
 
 // The one action: a real `notify` write, previewed and then committed. The recorded preview is what a person sees, so
@@ -70,8 +195,17 @@ const replyCommit = await run(
 )
 
 // The grants the action's host signs: one that verifies, and the four refusals #40 asks every adopter to prove.
-const keyPair = generateKeyPairSync("ed25519")
-const publicKey = keyPair.publicKey.export({ type: "spki", format: "pem" }).toString()
+// The key comes from a fixed seed so recording twice gives the same fixture bytes.
+const seed = createHash("sha256").update("telegram-plugin conformance fixture host key").digest()
+const privateKey = createPrivateKey({
+  key: Buffer.concat([
+    Buffer.from([0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20]),
+    seed,
+  ]),
+  format: "der",
+  type: "pkcs8",
+})
+const publicKey = createPublicKey(privateKey).export({ type: "spki", format: "pem" }).toString()
 const nowSeconds = 1_800_000_000
 const audience = packageName
 const consumer = "consumer:fixture"
@@ -89,7 +223,7 @@ function signer(defaults) {
   return (overrides = {}) => {
     minted += 1
     return signGrant({
-      key: keyPair.privateKey,
+      key: privateKey,
       kid: "host_2026_12",
       audience,
       consumer,
@@ -153,11 +287,13 @@ const fixture = {
     aliases,
     required: { method: "probe", code: "ACCOUNT_REQUIRED" },
     unknown: { method: "probe", account: "nobodyhere", code: "ACCOUNT_UNKNOWN" },
+    cursors: [{ method: "events_list", account, other: "personal", code: cursorCode }],
   },
   probe,
   accounts_list: accountsList,
   probe_refusal: { account: "work", refuses: refusal },
   events: { emitted: ["changed"], status },
+  sources,
   actions: [
     {
       id: "telegram.send",

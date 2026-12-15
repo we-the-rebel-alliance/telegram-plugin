@@ -38,8 +38,8 @@ Ask for `accounts_list`. It needs no account and answers every signed-in alias i
 
 Ask for `probe` with an account alias to read its owner and `trust: "untrusted"`. With two aliases, leaving `account`
 out is refused with `ACCOUNT_REQUIRED`, and an alias the plugin does not serve is `ACCOUNT_UNKNOWN`. Until sign-in
-arrives `probe` refuses with `NEEDS_SIGN_IN` and names the alias's integration. The plugin has no source yet, so omit
-`source`.
+arrives `probe` refuses with `NEEDS_SIGN_IN` and names the alias's integration. Pass `source` as `chats`, `direct` or
+`mentions` to name a declared source in the answer; any other source is `SOURCE_UNKNOWN`.
 
 ## 5. Read chats, threads and feeds
 
@@ -47,17 +47,25 @@ When an account is signed in, `chats_list` lists its chats by recency and `folde
 reads one chat's messages newest first, and `search` searches one chat or every chat. Pass a chat id, `@username`, `me`
 or a title; an ambiguous title returns the candidates.
 
-The four feed reads answer contract pages now. `thread_read` reads a reply thread, forum topic, channel post's comments
-or reply chain whole, oldest first. `events_list` lists the messages of the chats in `scope.chats`, oldest first.
-`direct_list` lists the private chats both ways with own messages marked `self: true`, and `mentions_list` lists the
-mentions of the signed-in user. The three list feeds page with `limit` and `cursor`; `thread_read` has no pages and
-refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever comes first. `direct_list` and
-`mentions_list` stay denied until a rule allows them.
+The four feed reads answer contract pages. `thread_read` reads a reply thread, forum topic, channel post's comments or
+reply chain whole, oldest first. `events_list` lists the messages of `scope.chats` (ids from `chats_list`),
+`scope.folders` (ids from `folders_list`) or both, oldest first; a folder means the chats in it at each read, and
+confirming a channel does not confirm its linked discussion group. `direct_list` lists the private chats both ways
+with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in user. The three list
+feeds page with `limit` and `cursor`; `thread_read` has no pages and refuses a thread whole when it is over 65,536 bytes
+or over 500 replies, whichever comes first. `direct_list` and `mentions_list` stay denied until a rule allows them. A
+folder scope reads each chat in ascending message id order and merges by effective date, the running maximum of the
+dates so far in that chat's read, while events keep their real dates. It reads at most 100 active chats since the
+cursor, holds back messages whose effective date is in the current second with every later message of that chat, and
+keeps a 60 second floor behind the clock on a drained cursor. `scope.suggest` lists chats, and folder ids come from
+`folders_list`.
 
-The plugin declares no source yet, so no source is bound yet. It declares two actions, send and reply, and the
-`changed` bus event. The login-code service chat is never listed, read, searched, mentioned or fed, and a send or reply
-to it is refused. Reads never mark anything read. Files appear as metadata only in message reads, and as `file:<kind>`
-labels only in feed and thread events.
+The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, two
+actions, send and reply, and the `changed` bus event. A `changed` event is a nudge to read again with reason `message`
+and carries no content; the watch opens after the first successful port call for an alias and notes are best effort. The
+login-code service chat is never listed, read, searched, mentioned, fed or watched, and a send or reply to it is refused.
+Reads never mark anything read. Files appear as metadata only in message reads, and as `file:<kind>` labels only in feed
+and thread events.
 
 ## 6. Send and reply
 

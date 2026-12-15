@@ -12,12 +12,17 @@ import { fileURLToPath } from "node:url"
 import type { PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
 import type { AgentLike } from "@we-the-rebel-alliance/plugin-contract/access"
 import plugin from "../../src/index.ts"
+import { wireTelegram } from "../../src/wiring.ts"
+import { fakeTelegram } from "../support/fake.ts"
+import { runtimeFor } from "../support/handlers.ts"
+import { manualTiming } from "../support/timing.ts"
 
 /** The far end of the doors: what `setup` registered, and a call that answers the way the RPC door does. */
 interface Doors {
   readonly ctx: Record<string, unknown>
   readonly integrations: string[]
   readonly mcpCalls: string[]
+  readonly emitted: Array<{ readonly type: string; readonly data: unknown }>
   readonly call: (sessionID: string, method: string, input: unknown) => Promise<unknown>
 }
 
@@ -25,6 +30,7 @@ interface Doors {
 function doors(): Doors {
   const integrations: string[] = []
   const mcpCalls: string[] = []
+  const emitted: Array<{ readonly type: string; readonly data: unknown }> = []
   const agents: { id: string; permissions: PermissionRule[] }[] = [{ id: "build", permissions: [] }]
   const sessions = new Map<string, PermissionRule[]>([["ses_test", [{ action: "*", resource: "*", effect: "allow" }]]])
   let methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
@@ -109,8 +115,9 @@ function doors(): Doors {
     },
     rpc: {
       async register(definition: unknown, handlers: unknown) {
-        const held = definition as { readonly methods: Record<string, unknown> }
+        const held = definition as { readonly id?: string; readonly methods: Record<string, unknown> }
         const table = handlers as Record<string, (raw: unknown, call: unknown) => Promise<unknown>>
+        const id = held.id ?? ""
         methods = Object.fromEntries(
           Object.keys(held.methods).flatMap((method) => {
             const handler = table[method]
@@ -118,7 +125,11 @@ function doors(): Doors {
           }),
         )
         return {
-          events: [],
+          events: {
+            async emit(name: string, data: unknown) {
+              emitted.push({ type: `rpc.${id}.${name}`, data })
+            },
+          },
           async dispose() {
             methods = {}
           },
@@ -139,7 +150,7 @@ function doors(): Doors {
     if (answer instanceof Error) throw answer
     return answer
   }
-  return { ctx: context as unknown as Record<string, unknown>, integrations, mcpCalls, call }
+  return { ctx: context as unknown as Record<string, unknown>, integrations, mcpCalls, emitted, call }
 }
 
 /** The plugin's own `setup`, as OpenCode calls it. */
@@ -287,4 +298,53 @@ test("the send and reply plans and commits are registered through the real setup
   } finally {
     await dispose()
   }
+})
+
+test("a fake arrival through the shared wiring emits rpc.telegram.changed and dispose stops the watch", async () => {
+  const host = doors()
+  const fake = fakeTelegram()
+  const timing = manualTiming()
+  const wired = await wireTelegram(host.ctx as never, runtimeFor(undefined, { provider: fake }), {}, timing.timing)
+  try {
+    const answer = await host.call("ses_test", "chats_list", { account: "work" })
+    assert.ok(answer !== undefined)
+    assert.equal(fake.calls.filter((call) => call.method === "watch").length, 1)
+    assert.equal(host.emitted.length, 0)
+
+    fake.arrive("work", {
+      chatId: "-1000000700000001",
+      text: "A distinctive arrival",
+      from: { id: "2000101", name: "Kai Example" },
+    })
+    timing.tick(1999)
+    assert.equal(host.emitted.length, 0)
+    timing.tick(1)
+    assert.deepEqual(host.emitted, [
+      {
+        type: "rpc.telegram.changed",
+        data: { capability: "telegram.chats", account: "work", reason: "message" },
+      },
+    ])
+    fake.arrive("work", {
+      chatId: "-1000000700000001",
+      text: "Pending before dispose",
+      from: { id: "2000101", name: "Kai Example" },
+    })
+    timing.tick(1999)
+    assert.equal(host.emitted.length, 1)
+  } finally {
+    await wired.dispose()
+  }
+  assert.equal(fake.calls.filter((call) => call.method === "unwatch").length, 1)
+  fake.arrive("work", {
+    chatId: "-1000000700000001",
+    text: "After dispose",
+    from: { id: "2000101", name: "Kai Example" },
+  })
+  timing.tick(5000)
+  assert.equal(host.emitted.length, 1)
+  await assert.rejects(
+    () => host.call("ses_test", "chats_list", { account: "work" }),
+    /setup registered no RPC method chats_list/,
+  )
 })

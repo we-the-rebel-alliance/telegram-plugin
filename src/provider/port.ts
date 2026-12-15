@@ -25,7 +25,7 @@ export interface TelegramChat {
   readonly unread: number
   /** The unread mention count. */
   readonly mentions: number
-  /** The newest message time, in Unix seconds, when the chat has one. */
+  /** The date of the chat's newest message by id, in Unix seconds, when the chat has one. */
   readonly lastMessageAt?: number
   /** The member count, for a group, supergroup or channel when Telegram gives one. */
   readonly members?: number
@@ -94,6 +94,16 @@ export interface TelegramFolder {
   readonly title: string
 }
 
+/** What the port tells about one new message: where it is, who sent it and whether it mentions the signed-in user. It has no text, no title and no name, by type. */
+export interface TelegramNote {
+  /** The signed decimal chat id the message is in. */
+  readonly chatId: string
+  /** The sender's user id as a decimal string, when Telegram gives one. */
+  readonly fromId?: string
+  /** True when the message mentions the signed-in user. */
+  readonly mentioned: boolean
+}
+
 /** Everything the handlers need from Telegram. Every method takes the account alias and an optional abort signal. */
 export interface TelegramPort {
   /** Who the alias's session is signed in as. Refuses with NEEDS_SIGN_IN when the alias has no session. It reads no content. */
@@ -104,7 +114,7 @@ export interface TelegramPort {
   chat(alias: string, ref: { readonly id: string } | { readonly username: string }, signal?: AbortSignal): Promise<TelegramChat | undefined>
   /** One chat's messages, newest first. `beforeId` and `afterId` are strict. `since` and `until` are Unix seconds, inclusive. `fromId` keeps one sender. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
   history(alias: string, input: { readonly chat: string; readonly limit: number; readonly beforeId?: number; readonly afterId?: number; readonly since?: number; readonly until?: number; readonly fromId?: string }, signal?: AbortSignal): Promise<readonly TelegramMessage[]>
-  /** The messages of one chat directly after `afterId` (strict), or from `since` (inclusive) when no `afterId` is given, oldest first, at most `limit`. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
+  /** The messages of one chat in ascending message id order, at most `limit`. `afterId` is strict. With `since` and no `afterId`, the answer starts at the first message by id dated at or after `since`, and every message with a higher id follows whatever its date. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
   newer(alias: string, input: { readonly chat: string; readonly limit: number; readonly afterId?: number; readonly since?: number }, signal?: AbortSignal): Promise<readonly TelegramMessage[]>
   /** One message, or undefined when the chat has none with that id. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
   message(alias: string, input: { readonly chat: string; readonly id: number }, signal?: AbortSignal): Promise<TelegramMessage | undefined>
@@ -116,6 +126,14 @@ export interface TelegramPort {
   mentions(alias: string, input: { readonly since: number; readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }>
   /** The account's folders. Refuses with NEEDS_SIGN_IN when the alias has no session. */
   folders(alias: string, signal?: AbortSignal): Promise<readonly TelegramFolder[]>
+  /** The chats one folder shows at the call, by Telegram's rules for that folder; undefined when the account has no folder with that id. Refuses with NEEDS_SIGN_IN when the alias has no session. */
+  folderChats(alias: string, input: { readonly folder: number }, signal?: AbortSignal): Promise<readonly TelegramChat[] | undefined>
+  /**
+   * Tells `listener` about each new message of the account, incoming or outgoing, on the alias's one connection, until
+   * the returned function is called. Notes are best effort: none is replayed after a gap. Refuses with NEEDS_SIGN_IN
+   * when the alias has no session.
+   */
+  watch(alias: string, listener: (note: TelegramNote) => void, signal?: AbortSignal): Promise<() => void>
   /**
    * Sends one text message to one chat as the signed-in user and answers the new message's id and its time in Unix
    * seconds. `replyToId` is the message it replies to; `topicId` is the forum topic it sits in. It never retries.

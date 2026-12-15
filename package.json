@@ -2,7 +2,7 @@
   "name": "@we-the-rebel-alliance/telegram-plugin",
   "version": "0.0.0",
   "private": true,
-  "description": "An OpenCode plugin for a person's own Telegram account: integration accounts, a guarded plain-data port, reads for chats, folders, messages, search, threads and feeds, and send and reply actions with preview then commit.",
+  "description": "An OpenCode plugin for a person's own Telegram account: integration accounts, a guarded plain-data port, reads for chats, folders, messages, search, threads and feeds, three declared sources with change nudges, and send and reply actions with preview then commit.",
   "license": "MIT",
   "type": "module",
   "repository": {
@@ -171,6 +171,7 @@
         "operations": [
           "account.read",
           "chats.list",
+          "folders.list",
           "messages.read"
         ]
       },
@@ -180,6 +181,7 @@
         "operations": [
           "account.read",
           "chats.list",
+          "folders.list",
           "messages.read"
         ]
       },
@@ -242,7 +244,114 @@
         ]
       }
     },
-    "sources": [],
+    "sources": [
+      {
+        "id": "telegram.chats",
+        "kind": "events",
+        "reads": "message",
+        "method": "events_list",
+        "input": {
+          "source": "chats"
+        },
+        "service": {
+          "id": "telegram.messages",
+          "label": "Telegram"
+        },
+        "operations": [
+          "account.read",
+          "chats.list",
+          "folders.list",
+          "messages.read"
+        ],
+        "scope": {
+          "keys": [
+            "chats",
+            "folders"
+          ],
+          "describe": "The chats and folders to read. A folder means the chats in it at each read.",
+          "suggest": {
+            "method": "chats_list"
+          }
+        },
+        "cadence": {
+          "suggestMinutes": 2
+        },
+        "signals": [
+          "bus"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 65536,
+        "details": [
+          {
+            "id": "telegram.chats.thread",
+            "method": "thread_read",
+            "from": [
+              "thread"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "telegram.direct",
+        "kind": "events",
+        "reads": "message",
+        "method": "direct_list",
+        "input": {
+          "source": "direct"
+        },
+        "service": {
+          "id": "telegram.messages",
+          "label": "Telegram"
+        },
+        "operations": [
+          "account.read",
+          "chats.list",
+          "messages.read"
+        ],
+        "cadence": {
+          "suggestMinutes": 2
+        },
+        "signals": [
+          "bus"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 65536
+      },
+      {
+        "id": "telegram.mentions",
+        "kind": "events",
+        "reads": "message",
+        "method": "mentions_list",
+        "input": {
+          "source": "mentions"
+        },
+        "service": {
+          "id": "telegram.messages",
+          "label": "Telegram"
+        },
+        "operations": [
+          "account.read",
+          "messages.mentions"
+        ],
+        "cadence": {
+          "suggestMinutes": 5
+        },
+        "signals": [
+          "bus"
+        ],
+        "private": true,
+        "cost": {
+          "class": "free"
+        },
+        "maxBytes": 65536
+      }
+    ],
     "actions": [
       {
         "id": "telegram.send",

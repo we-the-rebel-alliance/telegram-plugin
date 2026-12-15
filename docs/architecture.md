@@ -4,12 +4,13 @@
 
 | Layer | Files | Does |
 |---|---|---|
-| Entry | `src/index.ts` | `Plugin.define({ id, setup })`, `assertHost`, the skills, the account wiring and one `register` call |
+| Entry | `src/index.ts`, `src/wiring.ts` | `Plugin.define({ id, setup })`, `assertHost`, the skills, the account wiring and the shared `wireTelegram` call |
 | Accounts | `src/accounts.ts` | one OpenCode integration per alias, through the contract's `accounts` module |
 | Manifest | `src/manifest.ts` | reads `package.json` `capabilities` and checks it with the contract's validator |
 | Skills | `src/skills.ts` | reads every `skills/<name>/SKILL.md`, parses its YAML frontmatter (including `>` and `|` block scalars), checks it and registers it with `ctx.skill.transform` |
-| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape and thread keys, `events.ts` builds feed events and page cursors, `inputs.ts` holds input and cursor checks, `access.ts` enforces the Read-only rule and builds shortfalls, `attribution.ts` adds the agent line, `recipients.ts` resolves write recipients and labels parties, and `capabilities.ts` names the changed capabilities |
-| Provider | `src/provider/port.ts`, `src/provider/telegram.ts`, `src/provider/guard.ts` | the plain-data Telegram port, including `send`; `createTelegram`, which refuses every method with `NEEDS_SIGN_IN` until sign-in arrives, and its `noChat`, `cannotWrite` and `mustWait` refusals; and `withLoginCodeGuard`, which drops the login-code service chat from every answer and refuses a send to it, with no option to turn it off |
+| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape and thread keys, `events.ts` builds feed events, page cursors and total-order positions, `scope.ts` parses and resolves the shared `chats` and `folders` scope keys, `folder-feed.ts` reads folder scopes, `inputs.ts` holds input and cursor checks, `access.ts` enforces the Read-only rule and builds shortfalls, `attribution.ts` adds the agent line, `recipients.ts` resolves write recipients and labels parties, and `capabilities.ts` names the changed capabilities |
+| Nudges | `src/nudges.ts` | turns guarded message watch notes into coalesced `changed` nudges on the late-bound bus |
+| Provider | `src/provider/port.ts`, `src/provider/telegram.ts`, `src/provider/guard.ts` | the plain-data Telegram port, including `send`, `folderChats` and `watch`; `createTelegram`, which refuses every method with `NEEDS_SIGN_IN` until sign-in arrives, and its `noChat`, `cannotWrite` and `mustWait` refusals; and `withLoginCodeGuard`, which drops the login-code service chat from every answer, folder membership and watch note, and refuses a send to it, with no option to turn it off |
 
 The entry is deliberately thin. `assertHost` refuses a host outside the manifest's range before anything registers.
 `register` from the contract wires doors 1 to 3: one agent tool per method in the `telegram` namespace, the same tools
@@ -22,38 +23,49 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
 2. `assertHost` refuses an OpenCode release outside `>=2.4.5 <2.6.0`, unless `allowUntestedHost` is set.
 3. The account wiring in `src/accounts.ts` adds one integration per alias through `ctx.integration.transform`, named
    `telegram` or `telegram-<alias>`, with no auth method until sign-in arrives.
-4. `register` checks the handler table against `capabilities.methods`, resolves the accounts from the options,
-   generates the access rules into every agent, and registers the tools and the single RPC id.
+4. `wireTelegram` builds the handler table with the guarded port observed by the message watch, calls `register`, then
+   binds the returned bus to the watch. `register` checks the handler table against `capabilities.methods`, resolves the
+   accounts from the options, generates the access rules into every agent, and registers the tools and the single RPC
+   id.
 5. `src/skills.ts` registers each `skills/<name>/SKILL.md` through `ctx.skill.transform`, because OpenCode does not
    discover a plugin's `skills/` directory on its own.
 6. A call resolves the account, validates the input against the handler's schema, asserts the method's operations,
    runs the handler against the Telegram port, checks the answer and maps a failure to the contract's error table.
+7. Disposing the plugin stops the skills, disposes the message watch before the registration, and clears its timers.
 
 ## The provider
 
 `src/provider/port.ts` is the one interface the handlers know. It answers plain data with no phone number: the signed-in
 user, chats by recency, one chat, a chat's history and newer messages, one message, search, a thread, mentions,
-folders, and `send`, which sends one text message to one chat, optionally with a reply target and forum topic, and
-answers its id and time in Unix seconds. It has no method that marks anything read and no method that fetches a file's
-bytes. `src/provider/telegram.ts` exports `createTelegram`, the port the plugin runs with, `noChat` for a chat id the
-account cannot see, `badOffset` for a page offset the port did not issue, `cannotWrite` for a chat the user may not
-write in, and `mustWait` for a wait Telegram asked for. It has no sign-in yet, so every method, including `send`,
-refuses every alias with `NEEDS_SIGN_IN` and a next step that names the alias's integration. The sign-in change adds
-the real adapter and the one Telegram client library at this boundary.
+folders, the chats one folder shows at the call, a watch of new-message notes, and `send`, which sends one text message
+to one chat, optionally with a reply target and forum topic, and answers its id and time in Unix seconds. A note carries
+only chat id, sender id when present and whether the message mentions the signed-in user; it has no text, title or name
+by type. It has no method that marks anything read and no method that fetches a file's bytes. `src/provider/telegram.ts`
+exports `createTelegram`, the port the plugin runs with, `noChat` for a chat id the account cannot see, `badOffset` for a
+page offset the port did not issue, `cannotWrite` for a chat the user may not write in, and `mustWait` for a wait
+Telegram asked for. It has no sign-in yet, so every method, including `send`, `folderChats` and `watch`, refuses every
+alias with `NEEDS_SIGN_IN` and a next step that names the alias's integration. The sign-in change adds the real adapter
+and the one Telegram client library at this boundary.
 
 `src/provider/guard.ts` exports `withLoginCodeGuard`, which wraps any port and drops Telegram's service chat from every
-list, read, search, mention and plan path, and refuses a send to its id, with no option to turn it off. It is
+list, read, search, mention, folder and plan path and from folder membership, drops watch notes whose chat or sender is
+the service chat or whose chat id is not canonical, and refuses a send to its id, with no option to turn it off. It is
 idempotent. `handlersFor` wraps `runtime.provider` before building any handler, so no handler holds an unguarded port.
 The guard rejects the service chat id like an unknown chat, drops any message whose chat or sender is the service chat,
-and refuses a send or reply to the service chat before the inner port is called.
+and refuses a send or reply to the service chat before the inner port is called. Its guarded `newer` keeps the port's
+promise that fewer than `limit` messages means no more: when a full raw page lost service messages, it reads on from the
+last raw message id until it holds `limit` visible messages or the port answers fewer than it was asked for.
 
 The tests and the conformance fixture answer the same port with `test/support/fake.ts`: two synthetic accounts,
-`personal` and `work`, with fixed users, invented chats, messages, files and folders, and no phone number. A test can
-give an alias no session, make a read fail with another error, or make `send` fail with another error. The fake records
-every call it received. The fake itself does not hide the service chat; the guard does. Reads never change its data, so
-unread counts stay true. A send appends to a per-instance copy of the account's messages, gives the new message id from
-the chat's sequence, refuses a missing reply target, and joins a reply to the replied message's thread so a later
-`thread_read` shows it.
+`personal` and `work`, with fixed users, invented chats, messages, files, folders and folder membership, and no phone
+number. A test can give an alias no session, make a read fail with another error, make `send` fail with another error,
+change folder membership with `setFolderChats`, or make a message arrive with `arrive`. The fake records every call it
+received. The fake itself does not hide the service chat; the guard does. Reads never change its data, so unread counts
+stay true, and each chat's `lastMessageAt` comes from its newest message. A send appends to a per-instance copy of the
+account's messages, gives the new message id from the chat's sequence, refuses a missing reply target, joins a reply to
+the replied message's thread so a later `thread_read` shows it, and tells watchers of the alias one note. `arrive`
+appends a message and tells each listener one note; `watch` records the call, keeps the listener and returns a stop
+function that removes it and is recorded too.
 
 ## Reads
 
@@ -67,18 +79,61 @@ account and a digest of the other inputs. No read marks a chat read.
 
 The four feed reads answer contract pages with `messageEvent` and `eventsListResult` from the contract's events module.
 Every page names the plugin, the account, the owner, `asOf` from the clock and the scope when the call named one. A
-message holding a secret is screened out into `refused` and the cursor moves past it. `events_list` reads the chats in
-`scope.chats`, asking each chat for `limit + 1` messages after its own bound, and orders same-second messages by date,
-scope order and message id. `direct_list` finds the private chats of kind `user` and `bot` whose newest message is in
-the window, reads each one both ways, marks own messages with `self: true`, orders messages by the shared private
-message id and holds back messages above the lowest last fetched id of any chat that answered `limit + 1` messages.
-`mentions_list` reads up to five mention pages, drops own messages and those at or after the current second, and orders
-by date, numeric chat id and message id; its cursor is a position in that order. `thread_read` reads the top message, up
-to five reply pages, or a reply chain of at most 20 steps in a private chat. It refuses a thread whole when it is over
-65,536 bytes or over 500 replies, whichever comes first, and a scope must hold every chat of the messages the page
-would answer. Feed cursors are bound to the plugin, source, account and scope; the thread cursor is bound to
-`chats.thread` and the scope the call gave, or the thread's chat when it gave none. The plugin declares the `changed`
-event and two actions, send and reply, and no source yet; the three sources stay for a later change.
+message holding a secret is screened out into `refused` and the cursor moves past it. `events_list` with chats only
+reads the chats in `scope.chats`, asking each chat for `limit + 1` messages after its own bound, gives each message
+the same effective date the folder path uses, and orders by effective date, scope order and message id. `events_list`
+with a folder resolves the scope's explicit chats and each folder's chats through `folderChats` at every call and
+never caches membership: a chat that enters is read from the cursor position on, a chat that leaves is left out, and
+two folders that share a chat list it once. The cursor's own chat is always a candidate; any other chat is a candidate
+when its `lastMessageAt` is unknown or at or after the cursor's `t`, so a chat whose last message carries an old date
+behind newer ones can be skipped; more than 100 candidates is `TOO_LARGE`.
+
+The folder path reads every chat in ascending message id order. `afterId` is strict, and a `since` bound starts at the
+first message by id dated at or after the bound, with every higher id following whatever its date. Each message gets
+an effective date, the running maximum of the dates so far in that chat's read, starting from `position.t` for the
+cursor's own chat and from the first message's own date otherwise. Effective dates never fall within a chat and drive
+the hold-back, the merge and the cursor's `t`; an event keeps its real `occurred_at`. For the cursor's own chat it
+reads with `afterId`, for a chat with a lower numeric id it reads with `since: t + 1`, and for a higher id it reads
+with `since: t`. A message whose effective date is in the current second or later is held back, and every later
+message of that chat follows it, for a later call. The reads keep a position cursor in the total order of effective
+date, numeric chat id and message id; a page consumes at most `limit` messages counting refused ones, so a full chat
+is not overtaken and consumed messages stay a prefix by id. A drained cursor keeps a floor 60 seconds behind the clock,
+which tolerates a one-second delivery lag or a locally fast clock while old activity stops counting as a candidate;
+when the position's `t` is below the floor the next state is `{ t: floor }`, otherwise the position is unchanged with
+its chat id and message id, and a future `since` keeps `t` where it is. The late-visible grace applies only after a
+read that drained, not in the middle of paging. `scope.suggest` lists chats only, and folder ids come from
+`folders_list`.
+
+`direct_list` finds the private chats of kind `user` and `bot` whose newest message is in the window, reads each one
+both ways, marks own messages with `self: true`, orders messages by the shared private message id and holds back
+messages above the lowest last fetched id of any chat that answered `limit + 1` messages; more than 50 private chats or
+five chat pages that do not reach the window start is `TOO_LARGE`. `mentions_list` reads up to five mention pages, drops
+own messages and those at or after the current second, and orders by date, numeric chat id and message id; its cursor is
+a position in that order, and more than 500 mentions in the window is `TOO_LARGE`. `thread_read` reads the top message,
+up to five reply pages, or a reply chain of at most 20 steps in a private chat. It refuses a thread whole when it is over
+65,536 bytes or over 500 replies, whichever comes first, and a scope of chats, folders or both must hold every chat of
+the messages the page would answer. Feed cursors are bound to the plugin, source, account and scope; the thread cursor
+is bound to `chats.thread` and the scope the call gave, or the thread's chat when it gave none. The plugin declares
+three events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, and two actions, send and reply.
+
+## The message watch and nudges
+
+`handlersFor` wraps the guarded port with the watch observer. After the first port call for an alias resolves
+successfully, the observer calls `watch` once for that alias through the guarded port without awaiting it, so the call
+that triggered it is neither delayed nor failed. A rejected watch counts the alias as not watched and the next
+successful call tries again; an alias never used, or signed out, is never watched. `src/nudges.ts` receives each
+guarded note, selects `telegram.chats`, adds `telegram.direct` when the chat id does not start with `-` and adds
+`telegram.mentions` when `mentioned` is true, and coalesces per alias and capability. The first note arms a 2000
+millisecond timer; a note arriving less than 1000 milliseconds before it fires marks the key again, so the timer emits
+once and arms one more 1000 millisecond timer. Timers do not keep the process alive. An emit that answers `ok: false`,
+throws or rejects is ignored, and a listener never throws into the port. `wireTelegram` binds the bus after `register`
+returns, so a nudge
+whose timer fires before binding is dropped. `WiredTelegram.dispose` stops the nudges first and then the registration,
+and the entry calls it in a `finally` around the skills dispose; disposing stops every watch once, clears every timer
+and emits nothing afterwards. A watch is not restarted after a session ends, which belongs with sign-in, and `status`
+and `accounts_list` read every account and so start every account's watch. A `changed` event carries only capability,
+account and reason `"message"`, never message content; notes are best effort and a consumer still reads on its source's
+cadence.
 
 ## Writes
 
@@ -115,10 +170,11 @@ lists one shortfall per declared action for a Read-only account, in manifest ord
 ## State and caching
 
 The plugin keeps no content cache and no credential. Every read asks the port at the call, and every cursor belongs to
-the caller. `register` keeps each live plan for 15 minutes in its per-instance plan store; a completed plan keeps its
-first answer for replay. `status` reads each alias from the Telegram port on demand and never reads content. Reads
-never mark anything read, and no answer carries file bytes. Nothing is assigned after `register` returns: `status`
-takes the agents from `call.unguardedAgents()`.
+the caller; folder membership is resolved at each call and never stored. `register` keeps each live plan for 15 minutes
+in its per-instance plan store; a completed plan keeps its first answer for replay. `status` reads each alias from the
+Telegram port on demand and never reads content. Reads never mark anything read, and no answer carries file bytes.
+`setup` fills the watch's bus reference after `register` returns and disposes the watch and registration through the
+shared wiring in a `finally` around the skills dispose; `status` takes the agents from `call.unguardedAgents()`.
 
 ## Build
 

@@ -24,7 +24,7 @@ export function refuseSource(plugin: string, source: string): never {
   throw new SourceError({
     code: "SOURCE_UNKNOWN",
     what: `${cutText(source, 60)} is not a source of ${plugin}`,
-    next: "Omit source: this plugin has no source yet.",
+    next: 'Pass "chats", "direct" or "mentions", or omit source to read the owner only.',
   })
 }
 
