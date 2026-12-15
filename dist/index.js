@@ -25085,11 +25085,19 @@ function validFileName(name) {
   if (name.length < 1 || name.length > 255) return false;
   if (name.trim() === "") return false;
   if (name !== name.trimStart() || name !== name.trimEnd()) return false;
+  if (name.includes("\\")) return false;
   if (UNSAFE_FILE_NAME.test(name) || EXTRA_WHITESPACE.test(name)) return false;
   return true;
 }
 function hiddenRelative(relative) {
   return relative.split("/").some((segment) => segment.startsWith("."));
+}
+function notPreviewableName(position) {
+  throw failure3(
+    "INPUT_INVALID",
+    `file ${position} has a name a preview cannot show truthfully`,
+    "Rename the file, then plan again."
+  );
 }
 function notAFile(position) {
   throw failure3(
@@ -25124,6 +25132,7 @@ async function fileInFolder(root, given, limit, position = 1) {
   if (!isInside(root, real)) return notAFile(position);
   const relative = path.relative(root, real).split(path.sep).join("/");
   if (hiddenRelative(relative)) return notAFile(position);
+  if (relative.split("/").some((segment) => segment.includes("\\"))) throw notPreviewableName(position);
   let handle;
   try {
     handle = await open2(real, READ_FLAGS);
@@ -25139,13 +25148,7 @@ async function fileInFolder(root, given, limit, position = 1) {
     }
     if (!info.isFile()) return notAFile(position);
     const name = path.basename(real);
-    if (!validFileName(name)) {
-      throw failure3(
-        "INPUT_INVALID",
-        `file ${position} has a name a preview cannot show truthfully`,
-        "Rename the file, then plan again."
-      );
-    }
+    if (!validFileName(name)) throw notPreviewableName(position);
     if (info.size === 0) {
       throw failure3("INPUT_INVALID", `the file ${name} is empty`, "Pass a file that has content.");
     }

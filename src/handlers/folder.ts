@@ -93,17 +93,26 @@ export function isInside(root: string, target: string): boolean {
   return true
 }
 
-/** True when a file name is 1 to 255 UTF-16 code units, is not blank or edge-whitespace, and has no control, invisible or other whitespace character. */
+/** True when a file name is 1 to 255 UTF-16 code units, is not blank or edge-whitespace, and has no control, invisible, other whitespace or backslash character. */
 export function validFileName(name: string): boolean {
   if (name.length < 1 || name.length > 255) return false
   if (name.trim() === "") return false
   if (name !== name.trimStart() || name !== name.trimEnd()) return false
+  if (name.includes("\\")) return false
   if (UNSAFE_FILE_NAME.test(name) || EXTRA_WHITESPACE.test(name)) return false
   return true
 }
 
 function hiddenRelative(relative: string): boolean {
   return relative.split("/").some((segment) => segment.startsWith("."))
+}
+
+function notPreviewableName(position: number): never {
+  throw failure(
+    "INPUT_INVALID",
+    `file ${position} has a name a preview cannot show truthfully`,
+    "Rename the file, then plan again.",
+  )
 }
 
 function notAFile(position: number): never {
@@ -149,6 +158,7 @@ export async function fileInFolder(root: string, given: string, limit: number, p
   if (!isInside(root, real)) return notAFile(position)
   const relative = path.relative(root, real).split(path.sep).join("/")
   if (hiddenRelative(relative)) return notAFile(position)
+  if (relative.split("/").some((segment) => segment.includes("\\"))) throw notPreviewableName(position)
   let handle: Awaited<ReturnType<typeof open>>
   try {
     handle = await open(real, READ_FLAGS)
@@ -164,13 +174,7 @@ export async function fileInFolder(root: string, given: string, limit: number, p
     }
     if (!info.isFile()) return notAFile(position)
     const name = path.basename(real)
-    if (!validFileName(name)) {
-      throw failure(
-        "INPUT_INVALID",
-        `file ${position} has a name a preview cannot show truthfully`,
-        "Rename the file, then plan again.",
-      )
-    }
+    if (!validFileName(name)) throw notPreviewableName(position)
     if (info.size === 0) {
       throw failure("INPUT_INVALID", `the file ${name} is empty`, "Pass a file that has content.")
     }

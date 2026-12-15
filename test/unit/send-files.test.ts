@@ -632,6 +632,48 @@ test("the plan name rule refuses a name of 256 characters and accepts 255", () =
   assert.equal(validFileName("my file.txt"), true)
 })
 
+test("plan_send refuses a backslash in a file name or folder name", async (t) => {
+  assert.equal(validFileName("a\\b.txt"), false)
+  await withWork(async (_parent, work) => {
+    let fileCreated = true
+    try {
+      await writeInside(work, "a\\b.txt", NOTES)
+    } catch {
+      fileCreated = false
+    }
+    let folderCreated = true
+    try {
+      await writeInside(work, join("a\\b", "x.txt"), NOTES)
+    } catch {
+      folderCreated = false
+    }
+    if (!fileCreated && !folderCreated) {
+      t.skip("the filesystem refuses a name with a backslash")
+      return
+    }
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
+    if (fileCreated) {
+      const error = await refusesPlan(fake, runtime, { to: KAI, text: TEXT, files: ["a\\b.txt"] })
+      assert.equal(error.code, "INPUT_INVALID")
+      assert.equal(error.what, "file 1 has a name a preview cannot show truthfully")
+      assert.equal(error.next, "Rename the file, then plan again.")
+      assert.deepEqual(fake.calls, [])
+      assert.deepEqual(fileSends(fake), [])
+      assert.deepEqual(sends(fake), [])
+    }
+    if (folderCreated) {
+      const error = await refusesPlan(fake, runtime, { to: KAI, text: TEXT, files: ["a\\b/x.txt"] })
+      assert.equal(error.code, "INPUT_INVALID")
+      assert.equal(error.what, "file 1 has a name a preview cannot show truthfully")
+      assert.equal(error.next, "Rename the file, then plan again.")
+      assert.deepEqual(fake.calls, [])
+      assert.deepEqual(fileSends(fake), [])
+      assert.deepEqual(sends(fake), [])
+    }
+  })
+})
+
 test("plan_send refuses blank and extra-whitespace names and a forged plan with one", async () => {
   await withWork(async (_parent, work) => {
     await writeInside(work, "notes.txt", NOTES)
@@ -693,7 +735,7 @@ test("an attach line shortens a quoted name before quoting and keeps its size an
     try {
       await writeInside(work, name, NOTES)
     } catch {
-      name = `${'"'.repeat(120)}${"\\".repeat(120)}`
+      name = '"'.repeat(240)
       await writeInside(work, name, NOTES)
     }
     const fake = fakeTelegram()
