@@ -41,4 +41,21 @@ out is refused with `ACCOUNT_REQUIRED`, and an alias the plugin does not serve i
 arrives `probe` refuses with `NEEDS_SIGN_IN` and names the alias's integration. The plugin has no source yet, so omit
 `source`.
 
+## 5. Read chats, threads and feeds
+
+When an account is signed in, `chats_list` lists its chats by recency and `folders_list` lists its folders. `chat_read`
+reads one chat's messages newest first, and `search` searches one chat or every chat. Pass a chat id, `@username`, `me`
+or a title; an ambiguous title returns the candidates.
+
+The four feed reads answer contract pages now. `thread_read` reads a reply thread, forum topic, channel post's comments
+or reply chain whole, oldest first. `events_list` lists the messages of the chats in `scope.chats`, oldest first.
+`direct_list` lists the private chats both ways with own messages marked `self: true`, and `mentions_list` lists the
+mentions of the signed-in user. The three list feeds page with `limit` and `cursor`; `thread_read` has no pages and
+refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever comes first. `direct_list` and
+`mentions_list` stay denied until a rule allows them.
+
+The plugin declares no source, action or bus event yet, so no source is bound yet. The login-code service chat is never
+listed, read, searched, mentioned or fed. Reads never mark anything read. Files appear as metadata only in message
+reads, and as `file:<kind>` labels only in feed and thread events.
+
 [Capabilities](../capabilities.md) lists every method, source, action and bus event.

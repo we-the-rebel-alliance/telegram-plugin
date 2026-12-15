@@ -40,3 +40,29 @@ test("the next step names the alias's own integration and gives one true instruc
   const work = await refusalFor("work")
   assert.doesNotMatch(work.next, /telegram-personal/)
 })
+
+test("every port method refuses with NEEDS_SIGN_IN in the contract form", async () => {
+  const calls: ReadonlyArray<readonly [string, () => Promise<unknown>]> = [
+    ["user", () => telegram.user("work")],
+    ["chats", () => telegram.chats("work", { limit: 1 })],
+    ["chat", () => telegram.chat("work", { id: "1" })],
+    ["history", () => telegram.history("work", { chat: "1", limit: 1 })],
+    ["newer", () => telegram.newer("work", { chat: "1", limit: 1 })],
+    ["message", () => telegram.message("work", { chat: "1", id: 1 })],
+    ["search", () => telegram.search("work", { query: "code", limit: 1 })],
+    ["thread", () => telegram.thread("work", { chat: "1", rootId: 1, limit: 1 })],
+    ["mentions", () => telegram.mentions("work", { since: 0, limit: 1 })],
+    ["folders", () => telegram.folders("work")],
+  ]
+  for (const [name, call] of calls) {
+    try {
+      await call()
+      assert.fail(`${name} answered`)
+    } catch (error) {
+      assert.ok(error instanceof SourceError, name)
+      assert.equal(error.code, "NEEDS_SIGN_IN", name)
+      assert.match(error.message, /^NEEDS_SIGN_IN: .+\. Next step: .+\.$/, name)
+      assert.ok(error.message.includes("telegram-work"), name)
+    }
+  }
+})

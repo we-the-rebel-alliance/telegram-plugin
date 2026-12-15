@@ -1,0 +1,202 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import { SERVICE_CHAT_ID, withLoginCodeGuard } from "../../src/provider/guard.ts"
+import type { TelegramMessage, TelegramPort } from "../../src/provider/port.ts"
+import { noChat } from "../../src/provider/telegram.ts"
+import { fakeTelegram, PERSONAL, PERSONAL_USER, SERVICE_TEXT, SHARED_WORD } from "../support/fake.ts"
+
+const ALIAS = "personal"
+
+function serviceChat() {
+  const found = PERSONAL.chats.find((chat) => chat.id === SERVICE_CHAT_ID)
+  assert.ok(found !== undefined)
+  return found
+}
+
+function serviceMessage(): TelegramMessage {
+  const found = PERSONAL.messages[SERVICE_CHAT_ID]?.[0]
+  assert.ok(found !== undefined)
+  return found
+}
+
+async function refusalOf(action: () => Promise<unknown>): Promise<SourceError> {
+  try {
+    await action()
+  } catch (error) {
+    assert.ok(error instanceof SourceError, `expected a SourceError, got ${String(error)}`)
+    return error
+  }
+  assert.fail("expected a refusal")
+}
+
+test("without the guard the fake answers the service chat in every read", async () => {
+  const fake = fakeTelegram()
+  const chats = await fake.chats(ALIAS, { limit: 100 })
+  assert.ok(chats.chats.some((chat) => chat.id === SERVICE_CHAT_ID))
+  assert.equal((await fake.chat(ALIAS, { id: SERVICE_CHAT_ID }))?.id, SERVICE_CHAT_ID)
+  assert.equal((await fake.chat(ALIAS, { username: serviceChat().username as string }))?.id, SERVICE_CHAT_ID)
+  assert.equal((await fake.history(ALIAS, { chat: SERVICE_CHAT_ID, limit: 10 })).length, 1)
+  assert.equal((await fake.message(ALIAS, { chat: SERVICE_CHAT_ID, id: serviceMessage().id }))?.text, SERVICE_TEXT)
+  const search = await fake.search(ALIAS, { query: SHARED_WORD, limit: 100 })
+  assert.ok(search.messages.some((message) => message.chatId === SERVICE_CHAT_ID))
+  const mentions = await fake.mentions(ALIAS, { since: 0, limit: 100 })
+  assert.ok(mentions.messages.some((message) => message.chatId === SERVICE_CHAT_ID && message.text === SERVICE_TEXT))
+})
+
+test("the guard drops the service chat from every page of chats and keeps the cursor", async () => {
+  const raw = fakeTelegram()
+  const rawIds: string[] = []
+  let rawCursor: string | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await raw.chats(ALIAS, { limit: 2, ...(rawCursor === undefined ? {} : { offset: rawCursor }) })
+    rawIds.push(...answer.chats.map((chat) => chat.id))
+    rawCursor = answer.next
+    if (rawCursor === undefined) break
+  }
+  assert.ok(rawIds.includes(SERVICE_CHAT_ID))
+
+  const inner = fakeTelegram()
+  const guarded = withLoginCodeGuard(inner)
+  assert.equal(withLoginCodeGuard(guarded), guarded)
+  const guardedIds: string[] = []
+  let cursor: string | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await guarded.chats(ALIAS, { limit: 2, ...(cursor === undefined ? {} : { offset: cursor }) })
+    assert.equal(answer.chats.some((chat) => chat.id === SERVICE_CHAT_ID), false, `page ${page}`)
+    guardedIds.push(...answer.chats.map((chat) => chat.id))
+    cursor = answer.next
+    if (cursor === undefined) break
+  }
+  assert.deepEqual(guardedIds, rawIds.filter((id) => id !== SERVICE_CHAT_ID))
+})
+
+test("the guard passes user and folders through", async () => {
+  const fake = fakeTelegram()
+  const guarded = withLoginCodeGuard(fake)
+  assert.deepEqual(await guarded.user(ALIAS), PERSONAL_USER)
+  assert.deepEqual(await guarded.folders(ALIAS), PERSONAL.folders)
+  assert.deepEqual(
+    fake.calls.map((call) => call.method),
+    ["user", "folders"],
+  )
+  assert.ok(fake.calls.every((call) => call.alias === ALIAS))
+})
+
+test("the guard answers undefined for the service chat by id and by username", async () => {
+  const inner = fakeTelegram()
+  const guarded = withLoginCodeGuard(inner)
+  const before = inner.calls.length
+  assert.equal(await guarded.chat(ALIAS, { id: SERVICE_CHAT_ID }), undefined)
+  assert.equal(inner.calls.length, before, "the id short-circuits before the inner port")
+  assert.equal(await guarded.chat(ALIAS, { username: serviceChat().username as string }), undefined)
+  assert.ok(inner.calls.length > before, "the username is resolved before the drop")
+})
+
+test("the guard refuses the service chat id exactly as it refuses an unknown chat, without calling the inner port", async () => {
+  const actions: ReadonlyArray<readonly [string, (port: TelegramPort) => Promise<unknown>]> = [
+    ["history", (port) => port.history(ALIAS, { chat: SERVICE_CHAT_ID, limit: 1 })],
+    ["newer", (port) => port.newer(ALIAS, { chat: SERVICE_CHAT_ID, limit: 1 })],
+    ["message", (port) => port.message(ALIAS, { chat: SERVICE_CHAT_ID, id: serviceMessage().id })],
+    ["thread", (port) => port.thread(ALIAS, { chat: SERVICE_CHAT_ID, rootId: serviceMessage().id, limit: 1 })],
+    ["search", (port) => port.search(ALIAS, { query: SHARED_WORD, chat: SERVICE_CHAT_ID, limit: 1 })],
+  ]
+  const expected = noChat(SERVICE_CHAT_ID)
+  for (const [name, action] of actions) {
+    const inner = fakeTelegram()
+    const guarded = withLoginCodeGuard(inner)
+    const error = await refusalOf(() => action(guarded))
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.equal(error.what, expected.what, name)
+    assert.equal(error.next, expected.next, name)
+    assert.equal(error.message, expected.message, name)
+    assert.deepEqual(inner.calls, [], `${name} must not reach the inner port`)
+  }
+  const unknown = await refusalOf(() => fakeTelegram().history(ALIAS, { chat: "4040404", limit: 1 }))
+  assert.equal(unknown.code, expected.code)
+  assert.equal(unknown.next, expected.next)
+  assert.match(unknown.message, /^INPUT_INVALID: no chat has the id 4040404\. Next step: Run chats_list and pass a chat id from it\.$/)
+})
+
+test("the guard drops every service message from cross-chat search and mentions", async () => {
+  const raw = fakeTelegram()
+  const rawSearch = await raw.search(ALIAS, { query: SHARED_WORD, limit: 100 })
+  assert.ok(rawSearch.messages.some((message) => message.chatId === SERVICE_CHAT_ID))
+  const rawMentions = await raw.mentions(ALIAS, { since: 0, limit: 100 })
+  assert.ok(rawMentions.messages.some((message) => message.chatId === SERVICE_CHAT_ID))
+
+  const inner = fakeTelegram()
+  const guarded = withLoginCodeGuard(inner)
+  const searchMessages: TelegramMessage[] = []
+  let searchCursor: string | undefined
+  for (let page = 0; page < 30; page += 1) {
+    const answer = await guarded.search(ALIAS, { query: SHARED_WORD, limit: 1, ...(searchCursor === undefined ? {} : { offset: searchCursor }) })
+    assert.equal(answer.messages.some((message) => message.chatId === SERVICE_CHAT_ID || message.from?.id === SERVICE_CHAT_ID), false)
+    searchMessages.push(...answer.messages)
+    searchCursor = answer.next
+    if (searchCursor === undefined) break
+  }
+  assert.deepEqual(
+    searchMessages.map((message) => `${message.chatId}:${message.id}`).sort(),
+    rawSearch.messages.filter((message) => message.chatId !== SERVICE_CHAT_ID).map((message) => `${message.chatId}:${message.id}`).sort(),
+  )
+
+  const mentionMessages: TelegramMessage[] = []
+  let mentionCursor: string | undefined
+  for (let page = 0; page < 30; page += 1) {
+    const answer = await guarded.mentions(ALIAS, { since: 0, limit: 1, ...(mentionCursor === undefined ? {} : { offset: mentionCursor }) })
+    assert.equal(answer.messages.some((message) => message.chatId === SERVICE_CHAT_ID || message.from?.id === SERVICE_CHAT_ID), false)
+    mentionMessages.push(...answer.messages)
+    mentionCursor = answer.next
+    if (mentionCursor === undefined) break
+  }
+  assert.deepEqual(
+    mentionMessages.map((message) => `${message.chatId}:${message.id}`).sort(),
+    rawMentions.messages.filter((message) => message.chatId !== SERVICE_CHAT_ID).map((message) => `${message.chatId}:${message.id}`).sort(),
+  )
+  assert.equal(JSON.stringify(searchMessages).includes(SERVICE_TEXT), false)
+  assert.equal(JSON.stringify(mentionMessages).includes(SERVICE_TEXT), false)
+})
+
+test("the guard drops a service-attributed message even in another chat", async () => {
+  const base = fakeTelegram()
+  const clean = PERSONAL.messages["2000101"]?.[0]
+  assert.ok(clean !== undefined)
+  const poisoned: TelegramMessage = {
+    ...clean,
+    chatId: SERVICE_CHAT_ID,
+    from: { id: SERVICE_CHAT_ID, name: "Service Notices" },
+  }
+  const inOtherChat: TelegramMessage = {
+    ...clean,
+    from: { id: SERVICE_CHAT_ID, name: "Service Notices" },
+  }
+  const port: TelegramPort = {
+    ...base,
+    async history() {
+      return [poisoned]
+    },
+    async newer() {
+      return [inOtherChat]
+    },
+    async thread() {
+      return [inOtherChat, poisoned]
+    },
+    async message() {
+      return inOtherChat
+    },
+    async search() {
+      return { messages: [poisoned, inOtherChat, clean], next: "more" }
+    },
+    async mentions() {
+      return { messages: [inOtherChat], next: "more" }
+    },
+  }
+  const guarded = withLoginCodeGuard(port)
+  assert.deepEqual(await guarded.history(ALIAS, { chat: "2000101", limit: 10 }), [])
+  assert.deepEqual(await guarded.newer(ALIAS, { chat: "2000101", limit: 10 }), [])
+  assert.deepEqual(await guarded.thread(ALIAS, { chat: "2000101", rootId: 1, limit: 10 }), [])
+  assert.equal(await guarded.message(ALIAS, { chat: "2000101", id: clean.id }), undefined)
+  assert.deepEqual(await guarded.search(ALIAS, { query: "code", limit: 10 }), { messages: [clean], next: "more" })
+  assert.deepEqual(await guarded.mentions(ALIAS, { since: 0, limit: 10 }), { messages: [], next: "more" })
+})

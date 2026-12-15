@@ -217,3 +217,53 @@ test("account resolution through the real register: missing and unknown aliases 
     await dispose()
   }
 })
+
+test("each new read resolves an unknown alias and a missing alias through the real register", async () => {
+  const host = doors()
+  const dispose = await setup(host.ctx)
+  try {
+    const inputs: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+      chats_list: {},
+      folders_list: {},
+      chat_read: { chat: "2000101" },
+      search: { query: "code" },
+      events_list: { scope: { chats: ["2000101"] } },
+      thread_read: { chat: "2000101", message: 2 },
+    }
+    for (const [method, input] of Object.entries(inputs)) {
+      await assert.rejects(
+        () => host.call("ses_test", method, { ...input, account: "nobodyhere" }),
+        (error: unknown) => {
+          const held = error as { readonly message?: string; readonly data?: { readonly code?: string } }
+          assert.equal(held.data?.code, "ACCOUNT_UNKNOWN", method)
+          assert.match(String(held.message), /work, personal/, method)
+          return true
+        },
+      )
+      await assert.rejects(
+        () => host.call("ses_test", method, input),
+        (error: unknown) => {
+          const held = error as { readonly message?: string; readonly data?: { readonly code?: string } }
+          assert.equal(held.data?.code, "ACCOUNT_REQUIRED", method)
+          assert.match(String(held.message), /work, personal/, method)
+          return true
+        },
+      )
+    }
+    for (const method of ["direct_list", "mentions_list"] as const) {
+      for (const input of [{ account: "nobodyhere" }, {}]) {
+        await assert.rejects(
+          () => host.call("ses_test", method, input),
+          (error: unknown) => {
+            const held = error as { readonly message?: string; readonly data?: { readonly code?: string } }
+            assert.equal(held.data?.code, "PERMISSION_DENIED", method)
+            assert.match(String(held.message), /is off under the plugin's access setting/, method)
+            return true
+          },
+        )
+      }
+    }
+  } finally {
+    await dispose()
+  }
+})

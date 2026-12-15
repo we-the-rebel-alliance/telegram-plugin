@@ -5,8 +5,10 @@ What this repository is for, what it is not for, what it publishes, what it cons
 asks every repository to state the same five lines; this page is the full version.
 
 - **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares accounts through
-  one OpenCode integration per alias, a plain-data Telegram port with a fake behind it, and three reads: `status`,
-  `accounts_list` and `probe`. Every answer is deterministic in the tests and the tests make no network call.
+  one OpenCode integration per alias, a plain-data Telegram port with a fake behind it, and eleven reads: `status`,
+  `accounts_list`, `probe` and the eight content reads `chats_list`, `folders_list`, `chat_read`, `search`,
+  `thread_read`, `events_list`, `direct_list` and `mentions_list`. The plugin declares no source, action or bus event
+  yet, so no source is bound yet. Every answer is deterministic in the tests and the tests make no network call.
 
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; the [decision record](../decisions/0001-personal-accounts-only.md) records that rule. A plugin of another

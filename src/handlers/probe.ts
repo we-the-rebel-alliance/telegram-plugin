@@ -7,6 +7,7 @@
 import { PROBE_SCHEMA, parseProbeInput, TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
+import { cutText } from "../cut.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { ownerOf, refuseInput, refuseSource } from "./shared.ts"
 
@@ -27,7 +28,7 @@ export function probeHandler(runtime: HandlerRuntime): MethodHandler {
       const parsed = parseProbeInput(input)
       if (!parsed.ok) refuseInput(parsed.problems)
       const extra = Object.keys(input).filter((key) => key !== "source")
-      if (extra.length > 0) refuseInput(extra.map((key) => `"${key}" is not an input of probe`))
+      if (extra.length > 0) refuseInput(extra.map((key) => `"${cutText(key, 60)}" is not an input of probe`))
       if (parsed.value.source !== undefined) refuseSource(runtime.manifest.plugin.name, parsed.value.source)
       const user = await runtime.provider.user(call.account, call.signal)
       return { account: call.account, owner: ownerOf(user), trust: TRUST }

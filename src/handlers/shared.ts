@@ -1,6 +1,7 @@
 /** The shapes, refusals and owner mapping the handlers share. */
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema, Owner } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { cutText } from "../cut.ts"
 import type { TelegramUser } from "../provider/port.ts"
 
 /** A method that takes no input. */
@@ -15,14 +16,14 @@ export function refuseInput(problems: readonly string[]): never {
 export function checkEmptyInput(input: unknown): void {
   if (typeof input !== "object" || input === null || Array.isArray(input)) refuseInput(["the input must be an object"])
   const keys = Object.keys(input)
-  if (keys.length > 0) refuseInput(keys.map((key) => `"${key}" is not an input of this method`))
+  if (keys.length > 0) refuseInput(keys.map((key) => `"${cutText(key, 60)}" is not an input of this method`))
 }
 
 /** Refuse a source this plugin does not have. */
 export function refuseSource(plugin: string, source: string): never {
   throw new SourceError({
     code: "SOURCE_UNKNOWN",
-    what: `${source} is not a source of ${plugin}`,
+    what: `${cutText(source, 60)} is not a source of ${plugin}`,
     next: "Omit source: this plugin has no source yet.",
   })
 }

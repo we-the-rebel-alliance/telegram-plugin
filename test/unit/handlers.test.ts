@@ -126,6 +126,7 @@ test("status gives only a coded or fixed reason and never echoes error text", as
       thrown instanceof Error
         ? fakeTelegram({ failures: { work: thrown } })
         : {
+            ...fakeTelegram(),
             async user(alias: string) {
               if (alias === "work") throw thrown
               return PERSONAL_USER
@@ -149,6 +150,7 @@ test("status gives only a coded or fixed reason and never echoes error text", as
 
 test("status and probe label a user by username when the name is empty and by id when both are missing", async () => {
   const provider = {
+    ...fakeTelegram(),
     async user(alias: string) {
       return alias === "work" ? { id: "1000003", name: "", username: "ana_example" } : { id: "1000004", name: "" }
     },
@@ -165,6 +167,7 @@ test("status and probe label a user by username when the name is empty and by id
 
 test("status and probe trim whitespace from names and usernames before choosing a label", async () => {
   const provider = {
+    ...fakeTelegram(),
     async user(alias: string) {
       return alias === "work"
         ? { id: "1000003", name: "   ", username: " ana_example " }
@@ -200,6 +203,7 @@ test("accounts_list lists both signed-in accounts in the options' order, marked 
 
 test("accounts_list trims whitespace and omits a blank user or username", async () => {
   const provider = {
+    ...fakeTelegram(),
     async user(alias: string) {
       return alias === "work"
         ? { id: "1000003", name: "   ", username: " ana_example " }
@@ -265,15 +269,61 @@ test("probe refuses any source, and refuses it before reading the port", async (
   }
 })
 
+test("a refusal names at most eight unknown keys and counts the rest", async () => {
+  const input = Object.fromEntries(Array.from({ length: 2000 }, (_, index) => [`unknown_${index}`, index]))
+  const error = await refusalOf(() => run(runtime, "chats_list", input))
+  assert.equal(error.code, "INPUT_INVALID")
+  assert.ok(error.message.length < 2000, `refusal was ${error.message.length} characters`)
+  assert.ok(error.what.includes('"unknown_0"'))
+  assert.ok(error.what.includes('"unknown_7"'))
+  assert.equal(error.what.includes('"unknown_8"'), false)
+  assert.ok(error.what.includes("1992 more"))
+})
+
 test("malformed input is refused with INPUT_INVALID for every method", async () => {
-  for (const method of ["status", "accounts_list", "probe"] as const) {
-    const extra = await refusalOf(() => run(runtime, method, { limit: 1 }))
+  for (const method of [
+    "status",
+    "accounts_list",
+    "probe",
+    "chats_list",
+    "folders_list",
+    "chat_read",
+    "search",
+    "thread_read",
+    "events_list",
+    "direct_list",
+    "mentions_list",
+  ] as const) {
+    const extra = await refusalOf(() => run(runtime, method, { notAField: 1 }))
     assert.equal(extra.code, "INPUT_INVALID", `${method} extra key`)
     const wrong = await refusalOf(() => run(runtime, method, "not an object" as unknown as Readonly<Record<string, unknown>>))
     assert.equal(wrong.code, "INPUT_INVALID", `${method} wrong type`)
   }
-  const wrongSource = await refusalOf(() => run(runtime, "probe", { source: 7 }))
-  assert.equal(wrongSource.code, "INPUT_INVALID")
-  const accountKey = await refusalOf(() => run(runtime, "probe", { account: "work" }))
-  assert.equal(accountKey.code, "INPUT_INVALID")
+  const malformed: ReadonlyArray<readonly [Parameters<typeof run>[1], Readonly<Record<string, unknown>>, string]> = [
+    ["probe", { source: 7 }, "probe wrong source type"],
+    ["probe", { account: "work" }, "probe account key"],
+    ["chats_list", { limit: 1, extra: true }, "chats_list unknown key"],
+    ["chats_list", { limit: "5" }, "chats_list wrong limit type"],
+    ["chats_list", { limit: 0 }, "chats_list limit below range"],
+    ["folders_list", { extra: true }, "folders_list unknown key"],
+    ["folders_list", { source: 7 }, "folders_list wrong source type"],
+    ["chat_read", { chat: "2000101", extra: true }, "chat_read unknown key"],
+    ["chat_read", { chat: 5 }, "chat_read wrong chat type"],
+    ["chat_read", {}, "chat_read missing chat"],
+    ["chat_read", { chat: "2000101", limit: "5" }, "chat_read wrong limit type"],
+    ["chat_read", { chat: "2000101", limit: 101 }, "chat_read limit above range"],
+    ["search", { query: "code", extra: true }, "search unknown key"],
+    ["search", { query: 5 }, "search wrong query type"],
+    ["search", {}, "search missing query"],
+    ["search", { query: "   " }, "search blank query"],
+    ["search", { query: "code", limit: 0 }, "search limit below range"],
+    ["thread_read", {}, "thread_read neither way in"],
+    ["events_list", { scope: { chats: ["2000101"] }, limit: 0 }, "events_list limit below range"],
+    ["direct_list", { limit: 0 }, "direct_list limit below range"],
+    ["mentions_list", { scope: { chats: ["2000101"] } }, "mentions_list scope"],
+  ]
+  for (const [method, input, name] of malformed) {
+    const error = await refusalOf(() => run(runtime, method, input))
+    assert.equal(error.code, "INPUT_INVALID", name)
+  }
 })

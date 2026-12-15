@@ -1,0 +1,163 @@
+/**
+ * Shared pieces for the feed reads: one contract event for one Telegram message, page extras, cursors and the source
+ * names the four feed methods answer.
+ */
+import { decodeBoundCursor, encodeBoundCursor, type CursorBinding } from "@we-the-rebel-alliance/plugin-contract/cursor"
+import {
+  EVENT_LIMITS,
+  SourceError,
+  makeEvent,
+  parseEventsListInput,
+  type EventsListRequest,
+  type PageExtras,
+  type ParseOptions,
+  type RefusedEvent,
+  type Scope,
+  type SourceEvent,
+} from "@we-the-rebel-alliance/plugin-contract/events"
+import { cutText } from "../cut.ts"
+import type { TelegramMessage } from "../provider/port.ts"
+import { threadKey } from "./messages.ts"
+
+/** The source names of the feed reads. */
+export const CHATS_SOURCE = "chats"
+export const DIRECT_SOURCE = "direct"
+export const MENTIONS_SOURCE = "mentions"
+/** The cursor source of `thread_read`. */
+export const THREAD_SOURCE = "chats.thread"
+
+/** At most `max` characters, ending in an ellipsis when cut, never splitting a surrogate pair. */
+function cut(value: string, max: number): string {
+  if (value.length <= max) return value
+  let end = Math.max(0, max - 1)
+  const code = value.charCodeAt(end - 1)
+  if (end > 0 && code >= 0xd800 && code <= 0xdbff) end -= 1
+  return `${value.slice(0, end)}…`
+}
+
+/**
+ * One contract event for one Telegram message. Files appear only as `file:<kind>` labels, never by name, size, path
+ * or URL. When `self` is allowed and the message is the person's own, its actor carries `self: true`.
+ */
+export function messageEvent(source: string, account: string, message: TelegramMessage, self = true): SourceEvent {
+  const reply = message.threadId !== undefined && message.threadId !== message.id
+  const parent = message.replies !== undefined && message.replies > 0
+  const threadRef = message.threadId ?? (parent ? message.id : undefined)
+  const first = message.text.split("\n").find((line) => line.trim() !== "")?.trim() ?? ""
+  const name = message.from?.name.trim() ?? ""
+  const labels = [`chat:${message.chatId}`]
+  if (reply) labels.push("thread-reply")
+  else if (parent) labels.push("thread-parent")
+  if (message.mentioned) labels.push("mention")
+  for (const kind of new Set(message.files.map((file) => file.kind))) labels.push(`file:${kind}`)
+  return makeEvent({
+    source,
+    account,
+    external_id: `${message.chatId}:${message.id}`,
+    kind: "message",
+    occurred_at: message.date * 1000,
+    thread: threadRef === undefined ? null : threadKey(message.chatId, threadRef),
+    actors:
+      message.from === undefined
+        ? []
+        : [
+            {
+              role: "from",
+              id: `telegram:${message.from.id}`,
+              ...(name === "" ? {} : { name: cut(name, EVENT_LIMITS.actorName) }),
+              ...(self && message.out ? { self: true } : {}),
+            },
+          ],
+    title: first === "" ? `Message in ${message.chatId}` : cut(first, 120),
+    text: cut(message.text, EVENT_LIMITS.text),
+    url: null,
+    labels,
+  })
+}
+
+/** Check the optional source input of a feed method against the method's own source name. */
+export function checkSource(value: string | undefined, method: string, source: string): void {
+  if (value === undefined || value === source) return
+  throw new SourceError({
+    code: "SOURCE_UNKNOWN",
+    what: `"${cutText(value, 60)}" is not a source of ${method}`,
+    next: `Omit source, or pass "${source}".`,
+  })
+}
+
+/** Parse one feed page's input with the contract's parser, refusing malformed input in the contract's form. */
+export function parsePageInput(input: unknown, options: ParseOptions, method: string): EventsListRequest {
+  const parsed = parseEventsListInput(input, options)
+  if (!parsed.ok) {
+    throw new SourceError({
+      code: "INPUT_INVALID",
+      what: `${method}'s input is invalid: ${parsed.problems.join("; ")}`,
+      next: "Pass only the input the method's schema describes.",
+    })
+  }
+  return parsed.value
+}
+
+/** The refusal for a cursor that does not decode or has the wrong shape for a feed method. */
+export function cursorFailure(method: string): SourceError {
+  return new SourceError({
+    code: "CURSOR_INVALID",
+    what: `the cursor was not issued by ${method} for this Telegram account, source and scope`,
+    next: "Read again without a cursor, with since, to start again.",
+  })
+}
+
+/** Decode a cursor bound to a feed method, or refuse it with CURSOR_INVALID. Undefined leaves no state. */
+export function decodeCursor(
+  binding: CursorBinding,
+  cursor: string | undefined,
+  method: string,
+): Record<string, unknown> | undefined {
+  if (cursor === undefined) return undefined
+  const decoded = decodeBoundCursor(binding, cursor)
+  if (!decoded.ok) throw cursorFailure(method)
+  return decoded.state
+}
+
+/** Encode a feed cursor; a state too long for one cursor is refused with TOO_LARGE. */
+export function encodeCursor(binding: CursorBinding, state: Readonly<Record<string, unknown>>, method: string): string {
+  try {
+    return encodeBoundCursor(binding, state)
+  } catch {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `the cursor for ${method} is too large to state in one cursor`,
+      next: `Call ${method} again with a later since, without a cursor.`,
+    })
+  }
+}
+
+/** True for a JSON object that is not an array. */
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** True for a whole number of Unix seconds. */
+export function isSecond(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value)
+}
+
+/** True for a positive whole message id. */
+export function isMessageId(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+}
+
+/** The extras every feed page carries. */
+export function pageExtras(
+  plugin: string,
+  now: number,
+  scope: Scope | undefined,
+  refused: readonly RefusedEvent[],
+): PageExtras {
+  return {
+    plugin,
+    asOf: new Date(now).toISOString(),
+    ...(scope === undefined ? {} : { scope }),
+    ...(refused.length === 0 ? {} : { refused }),
+  }
+}

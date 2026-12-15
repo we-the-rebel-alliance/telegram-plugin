@@ -2,12 +2,13 @@
  * The Telegram port the plugin runs with: `createTelegram`.
  *
  * The plugin has no sign-in yet; a later change adds it with the real adapter. Until then no account has a session, so
- * `user` refuses every alias with NEEDS_SIGN_IN and names the alias's integration: `telegram` for `default`,
+ * every port method refuses every alias with NEEDS_SIGN_IN and names the alias's integration: `telegram` for `default`,
  * `telegram-<alias>` for every other alias. This file names no Telegram library and no Telegram address.
  */
 import { accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
-import type { TelegramPort, TelegramUser } from "./port.ts"
+import { cutText } from "../cut.ts"
+import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramPort, TelegramUser } from "./port.ts"
 
 /** The refusal for an alias that has no session, on the integration the person signs in to. */
 export function needsSignIn(alias: string): SourceError {
@@ -19,10 +20,55 @@ export function needsSignIn(alias: string): SourceError {
   })
 }
 
+/** The refusal for a chat id the account cannot see, in the contract's one form. */
+export function noChat(chat: string): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `no chat has the id ${cutText(chat, 60)}`,
+    next: "Run chats_list and pass a chat id from it.",
+  })
+}
+
+/** The refusal for a page offset the port did not issue, in the contract's one form. */
+export function badOffset(): SourceError {
+  return new SourceError({
+    code: "CURSOR_INVALID",
+    what: "the cursor does not name a page of this read",
+    next: "Read again without a cursor.",
+  })
+}
+
 /** The Telegram port the plugin runs with. No account has a session until a later change adds sign-in. */
 export function createTelegram(): TelegramPort {
   return {
     async user(alias: string): Promise<TelegramUser> {
+      throw needsSignIn(alias)
+    },
+    async chats(alias: string): Promise<{ readonly chats: readonly TelegramChat[]; readonly next?: string }> {
+      throw needsSignIn(alias)
+    },
+    async chat(alias: string): Promise<TelegramChat | undefined> {
+      throw needsSignIn(alias)
+    },
+    async history(alias: string): Promise<readonly TelegramMessage[]> {
+      throw needsSignIn(alias)
+    },
+    async newer(alias: string): Promise<readonly TelegramMessage[]> {
+      throw needsSignIn(alias)
+    },
+    async message(alias: string): Promise<TelegramMessage | undefined> {
+      throw needsSignIn(alias)
+    },
+    async search(alias: string): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }> {
+      throw needsSignIn(alias)
+    },
+    async thread(alias: string): Promise<readonly TelegramMessage[]> {
+      throw needsSignIn(alias)
+    },
+    async mentions(alias: string): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }> {
+      throw needsSignIn(alias)
+    },
+    async folders(alias: string): Promise<readonly TelegramFolder[]> {
       throw needsSignIn(alias)
     },
   }
