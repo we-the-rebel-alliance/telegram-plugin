@@ -159,7 +159,7 @@ export function planReplyHandler(runtime: HandlerRuntime): MethodHandler {
       checkKeys(input, ["chat", "message", "text"], "plan_reply")
       const reference = requiredText(input, "chat", 1, 34)
       const message = messageIdOf(input["message"])
-      const words = wordsOf(input["text"])
+      const words = wordsOf(input["text"], "message", "Pass the words to send as text.")
       refuseReadOnly(runtime, call.account, ACTION)
       const text = postedText(words, runtime.accounts, call.account)
       if (text.length > TEXT_LIMIT) {

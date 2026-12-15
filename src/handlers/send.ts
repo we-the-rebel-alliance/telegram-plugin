@@ -124,7 +124,7 @@ export function planSendHandler(runtime: HandlerRuntime): MethodHandler {
       const input = inputObject(raw, "plan_send")
       checkKeys(input, ["to", "text"], "plan_send")
       const to = requiredText(input, "to", 1, 34)
-      const words = wordsOf(input["text"])
+      const words = wordsOf(input["text"], "message", "Pass the words to send as text.")
       refuseReadOnly(runtime, call.account, ACTION)
       const text = postedText(words, runtime.accounts, call.account)
       if (text.length > TEXT_LIMIT) {

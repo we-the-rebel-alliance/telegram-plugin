@@ -160,7 +160,7 @@ the message's own top message, and copies none of the replied message's text int
 `plan_delete` read the message through `ownMessage` in `src/handlers/own.ts` and accept it only when `out` is true and
 the sender is the signed-in user; a message carrying a file is refused for edit. `plan_mark_read` reads the newest
 message and pins its id and the chat's unread count. `plan_react` validates one standard emoji or a removal, reads the
-message and copies no text. Send, reply, edit and draft apply the 4096-character limit to the final text, counted as
+message and copies no text. Send, reply, edit, draft and note apply the 4096-character limit to the final text, counted as
 UTF-16 code units.
 
 Every plan refuses a Read-only account with `SCOPE_MISSING` through `src/handlers/access.ts`. The register stores each

@@ -441,7 +441,7 @@ test("a signed-in user that changed between mark read plan and commit is ACCOUNT
     error.what,
     'the mark read was planned as Telegram user 1000002, and the account "work" is signed in as 1000099',
   )
-  assert.equal(error.next, "Plan the mark read again from the account that sent the message.")
+  assert.equal(error.next, "Plan it again from the account that should do it.")
   assert.equal(markReads(changedFake).length, 0)
 })
 

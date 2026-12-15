@@ -196,26 +196,28 @@ test("a note has no agent line whatever the account's attribution is, and 4096 i
   for (const alias of ["personal", "work"] as const) {
     const error = await refusalOf(() => run(runtime, "plan_note", { text: "x".repeat(4097) }, alias))
     assert.equal(error.code, "INPUT_INVALID", alias)
-    assert.equal(error.what, "the message's text is 4097 characters, and Telegram keeps 4096", alias)
+    assert.equal(error.what, "the note's text is 4097 characters, and Telegram keeps 4096", alias)
+    assert.equal(error.next, "Shorten the note, then plan it again.", alias)
   }
 })
 
 test("plan_note refuses blank or invisible text, bad keys, wrong types and a 4097 text with nothing sent", async () => {
-  const cases: ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>, string, string]> = [
-    ["blank", { text: "   " }, "INPUT_INVALID", "the message's text is empty"],
-    ["invisible", { text: "\u200B" }, "INPUT_INVALID", "the message's text is empty"],
-    ["4097 characters", { text: "x".repeat(4097) }, "INPUT_INVALID", "the message's text is 4097 characters, and Telegram keeps 4096"],
-    ["missing text", {}, "INPUT_INVALID", '"text" is required'],
-    ["wrong text type", { text: 5 }, "INPUT_INVALID", '"text" must be text'],
-    ["an extra chat key", { text: TEXT, chat: KAI }, "INPUT_INVALID", '"chat" is not an input of plan_note'],
-    ["an extra to key", { text: TEXT, to: KAI }, "INPUT_INVALID", '"to" is not an input of plan_note'],
+  const cases: ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>, string, string, string]> = [
+    ["blank", { text: "   " }, "INPUT_INVALID", "the note's text is empty", "Pass the note's text."],
+    ["invisible", { text: "\u200B" }, "INPUT_INVALID", "the note's text is empty", "Pass the note's text."],
+    ["4097 characters", { text: "x".repeat(4097) }, "INPUT_INVALID", "the note's text is 4097 characters, and Telegram keeps 4096", "Shorten the note, then plan it again."],
+    ["missing text", {}, "INPUT_INVALID", '"text" is required', "Pass only the input the method's schema describes."],
+    ["wrong text type", { text: 5 }, "INPUT_INVALID", '"text" must be text', "Pass only the input the method's schema describes."],
+    ["an extra chat key", { text: TEXT, chat: KAI }, "INPUT_INVALID", '"chat" is not an input of plan_note', "Pass only the input the method's schema describes."],
+    ["an extra to key", { text: TEXT, to: KAI }, "INPUT_INVALID", '"to" is not an input of plan_note', "Pass only the input the method's schema describes."],
   ]
-  for (const [name, input, code, what] of cases) {
+  for (const [name, input, code, what, next] of cases) {
     const fake = fakeTelegram()
     const runtime = runtimeFor(undefined, { provider: fake })
     const error = await refusalOf(() => run(runtime, "plan_note", input, "personal"))
     assert.equal(error.code, code, name)
     assert.equal(error.what, what, name)
+    assert.equal(error.next, next, name)
     assert.equal(sends(fake).length, 0, name)
   }
 })
@@ -280,7 +282,7 @@ test("a signed-in user that changed between note plan and commit is ACCOUNT_MISM
     error.what,
     'the note was planned as Telegram user 1000002, and the account "work" is signed in as 1000099',
   )
-  assert.equal(error.next, "Plan the note again from the account that sent the message.")
+  assert.equal(error.next, "Plan it again from the account that should do it.")
   assert.equal(sends(changedFake).length, 0)
 })
 

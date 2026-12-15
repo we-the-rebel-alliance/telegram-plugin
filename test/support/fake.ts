@@ -100,6 +100,7 @@
  *   message, if enabled". When a person adds reactions, "older reactions should be removed" to stay within the
  *   per-user limit; the pages give no number, and they do not describe how a person removes their own reaction:
  *   https://core.telegram.org/method/messages.sendReaction, https://core.telegram.org/api/reactions.
+ *   The fake holds the heart with its emoji selector, and which form Telegram accepts was not checked, so the real adapter must settle it.
  * - `FLOOD_WAIT_X` means "A wait of X seconds is required"; the plugin reports the wait and never retries:
  *   https://core.telegram.org/api/errors.
  * - A text message holds at most 4096 characters. The pages read do not say how the length is counted, so the plugin

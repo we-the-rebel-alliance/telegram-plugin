@@ -26,12 +26,11 @@ import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, 
 const ACTION = "telegram.react"
 const PLAN_KEYS = ["method", "output", "changes", "cost", "trust", "user"]
 const BASE_OUTPUT_KEYS = ["account", "chat_id", "chat", "message_id", "remove", "trust"]
-const EMOJI_CHAR = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u
-const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" })
+const STANDARD_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v")
+const LONE_SKIN_TONE = /^[\u{1F3FB}-\u{1F3FF}]$/u
 
 function isStandardEmoji(value: string): boolean {
-  const segments = [...SEGMENTER.segment(value)]
-  return segments.length === 1 && segments[0]?.segment === value && EMOJI_CHAR.test(value)
+  return STANDARD_EMOJI.test(value) && !LONE_SKIN_TONE.test(value)
 }
 
 /** The input the action, its preview and its tool all take. Every property carries a title and a description. */
@@ -268,7 +267,7 @@ export function commitReactHandler(runtime: HandlerRuntime): MethodHandler {
         throw failure(
           "ACCOUNT_MISMATCH",
           `the reaction was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
-          "Plan the reaction again from the account that sent the message.",
+          "Plan it again from the account that should do it.",
         )
       }
       await port.react(

@@ -22998,18 +22998,18 @@ function hasExactKeys(record3, keys) {
   return Object.keys(record3).length === keys.length && keys.every((key) => Object.hasOwn(record3, key));
 }
 var INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g;
-function wordsOf(value, emptyNext = "Pass the words to send as text.") {
+function wordsOf(value, noun = "message", emptyNext = `Pass the ${noun}'s text.`) {
   if (value === void 0) refuseInput(['"text" is required']);
   if (typeof value !== "string") refuseInput(['"text" must be text']);
   if (value.length < 1 || value.length > TEXT_LIMIT) {
     throw failure3(
       "INPUT_INVALID",
-      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
-      "Shorten the message, then plan it again."
+      `the ${noun}'s text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
+      `Shorten the ${noun}, then plan it again.`
     );
   }
   if (value.replace(INVISIBLE, "") === "") {
-    throw failure3("INPUT_INVALID", "the message's text is empty", emptyNext);
+    throw failure3("INPUT_INVALID", `the ${noun}'s text is empty`, emptyNext);
   }
   return value.trim();
 }
@@ -24265,7 +24265,7 @@ function planned2(value, account) {
   const chat = output["chat"];
   const text3 = output["text"];
   const user = value["user"];
-  if (value["method"] !== "commit_draft" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT || typeof user !== "string" || !USER_ID.test(user)) {
+  if (value["method"] !== "commit_draft" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT || typeof user !== "string" || !USER_ID.test(user) || chatId === user) {
     throw refuse2();
   }
   return { chat, chat_id: chatId, text: text3, user };
@@ -24279,7 +24279,7 @@ function planDraftHandler(runtime) {
       const input = inputObject(raw, "plan_draft");
       checkKeys(input, ["chat", "text"], "plan_draft");
       const reference = requiredText(input, "chat", 1, 34);
-      const text3 = wordsOf(input["text"]);
+      const text3 = wordsOf(input["text"], "draft");
       refuseReadOnly(runtime, call.account, ACTION2);
       const port = runtime.provider;
       const user = await port.user(call.account, call.signal);
@@ -24326,7 +24326,7 @@ function commitDraftHandler(runtime) {
         throw failure3(
           "ACCOUNT_MISMATCH",
           `the draft was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
-          "Plan the draft again from the account that sent the message."
+          "Plan it again from the account that should do it."
         );
       }
       await port.saveDraft(call.account, { chat: plan.chat_id, text: plan.text }, call.signal);
@@ -24444,7 +24444,7 @@ function planEditHandler(runtime) {
       checkKeys(input, ["chat", "message", "text"], "plan_edit");
       const reference = requiredText(input, "chat", 1, 34);
       const message2 = messageIdOf(input["message"]);
-      const words = wordsOf(input["text"], "Pass the text the message should have.");
+      const words = wordsOf(input["text"], "message", "Pass the text the message should have.");
       refuseReadOnly(runtime, call.account, ACTION3);
       const text3 = editedText(words, runtime.accounts, call.account);
       if (text3.length > TEXT_LIMIT) {
@@ -25053,7 +25053,7 @@ function commitMarkReadHandler(runtime) {
         throw failure3(
           "ACCOUNT_MISMATCH",
           `the mark read was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
-          "Plan the mark read again from the account that sent the message."
+          "Plan it again from the account that should do it."
         );
       }
       await port.markRead(call.account, { chat: plan.chat_id, maxId: plan.up_to }, call.signal);
@@ -25223,7 +25223,7 @@ function planSendHandler(runtime) {
       const input = inputObject(raw, "plan_send");
       checkKeys(input, ["to", "text"], "plan_send");
       const to = requiredText(input, "to", 1, 34);
-      const words = wordsOf(input["text"]);
+      const words = wordsOf(input["text"], "message", "Pass the words to send as text.");
       refuseReadOnly(runtime, call.account, ACTION5);
       const text3 = postedText(words, runtime.accounts, call.account);
       if (text3.length > TEXT_LIMIT) {
@@ -25351,7 +25351,7 @@ function planNoteHandler(runtime) {
     async run(raw, call) {
       const input = inputObject(raw, "plan_note");
       checkKeys(input, ["text"], "plan_note");
-      const text3 = wordsOf(input["text"]);
+      const text3 = wordsOf(input["text"], "note");
       refuseReadOnly(runtime, call.account, ACTION6);
       const port = runtime.provider;
       const user = await port.user(call.account, call.signal);
@@ -25396,7 +25396,7 @@ function commitNoteHandler(runtime) {
         throw failure3(
           "ACCOUNT_MISMATCH",
           `the note was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
-          "Plan the note again from the account that sent the message."
+          "Plan it again from the account that should do it."
         );
       }
       const sent = await port.send(call.account, { chat: user.id, text: plan.text }, call.signal);
@@ -25452,11 +25452,10 @@ function probeHandler(runtime) {
 var ACTION7 = "telegram.react";
 var PLAN_KEYS7 = ["method", "output", "changes", "cost", "trust", "user"];
 var BASE_OUTPUT_KEYS = ["account", "chat_id", "chat", "message_id", "remove", "trust"];
-var EMOJI_CHAR = /[\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
-var SEGMENTER = new Intl.Segmenter(void 0, { granularity: "grapheme" });
+var STANDARD_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v");
+var LONE_SKIN_TONE = /^[\u{1F3FB}-\u{1F3FF}]$/u;
 function isStandardEmoji(value) {
-  const segments = [...SEGMENTER.segment(value)];
-  return segments.length === 1 && segments[0]?.segment === value && EMOJI_CHAR.test(value);
+  return STANDARD_EMOJI.test(value) && !LONE_SKIN_TONE.test(value);
 }
 var REACT_INPUT = {
   type: "object",
@@ -25643,7 +25642,7 @@ function commitReactHandler(runtime) {
         throw failure3(
           "ACCOUNT_MISMATCH",
           `the reaction was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
-          "Plan the reaction again from the account that sent the message."
+          "Plan it again from the account that should do it."
         );
       }
       await port.react(
@@ -25760,7 +25759,7 @@ function planReplyHandler(runtime) {
       checkKeys(input, ["chat", "message", "text"], "plan_reply");
       const reference = requiredText(input, "chat", 1, 34);
       const message2 = messageIdOf(input["message"]);
-      const words = wordsOf(input["text"]);
+      const words = wordsOf(input["text"], "message", "Pass the words to send as text.");
       refuseReadOnly(runtime, call.account, ACTION8);
       const text3 = postedText(words, runtime.accounts, call.account);
       if (text3.length > TEXT_LIMIT) {

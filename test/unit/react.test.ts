@@ -244,6 +244,66 @@ test("after any number of react previews the fake received no react call", async
   assert.equal(reactionCalls(fake).length, 0)
 })
 
+test("plan_react accepts exactly one standard emoji and refuses hidden, partial or combined forms", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const accepted: ReadonlyArray<readonly [string, string]> = [
+    ["a thumbs up", "\u{1F44D}"],
+    ["a thumbs up with a skin tone", "\u{1F44D}\u{1F3FD}"],
+    ["a heart with its selector", "\u2764\uFE0F"],
+    ["a flag pair", "\u{1F1EC}\u{1F1E7}"],
+    ["a keycap", "1\uFE0F\u20E3"],
+    ["a ZWJ family sequence", "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\u200D\u{1F466}"],
+    ["the England tag flag", "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"],
+  ]
+  for (const [name, emoji] of accepted) {
+    const preview = await previewReact(runtime, { chat: KAI, message: 10, emoji })
+    const output = preview["output"] as Answer
+    assert.equal(output["emoji"], emoji, name)
+    assert.equal(output["remove"], false, name)
+    assert.equal(preview["method"], "commit_react", name)
+  }
+  const refused: ReadonlyArray<readonly [string, string]> = [
+    ["a thumbs up followed by tag characters", "\u{1F44D}\u{E0067}"],
+    ["a thumbs up followed by tag start and cancel", "\u{1F44D}\u{E0020}\u{E007F}"],
+    ["a thumbs up followed by a combining accent", "\u{1F44D}\u0301"],
+    ["a thumbs up followed by a trailing zero-width joiner", "\u{1F44D}\u200D"],
+    ["a thumbs up followed by a trailing zero-width non-joiner", "\u{1F44D}\u200C"],
+    ["a lone regional indicator", "\u{1F1EC}"],
+    ["an unassigned code point", "\u{1FAFF}"],
+    ["a copyright sign without its selector", "\u00A9"],
+    ["a trademark sign without its selector", "\u2122"],
+    ["an information sign without its selector", "\u2139"],
+    ["a left-right arrow without its selector", "\u2194"],
+    ["a word", "thumbs"],
+    ["two emoji", "\u{1F44D}\u{1F525}"],
+    ["a digit", "1"],
+    ["a space", " "],
+    ["a lone skin tone", "\u{1F3FD}"],
+    ["a lone selector", "\uFE0F"],
+    ["a heart without its selector", "\u2764"],
+    ["an emoji followed by a newline", "\u{1F44D}\n"],
+  ]
+  const acceptedByMistake: string[] = []
+  for (const [name, emoji] of refused) {
+    let caught: SourceError | undefined
+    try {
+      await run(runtime, "plan_react", { chat: KAI, message: 10, emoji }, "personal")
+      acceptedByMistake.push(name)
+    } catch (error) {
+      assert.ok(error instanceof SourceError, name)
+      caught = error
+    }
+    if (caught !== undefined) {
+      assert.equal(caught.code, "INPUT_INVALID", name)
+      assert.equal(caught.what, `${JSON.stringify(emoji)} is not one standard emoji`, name)
+      assert.equal(caught.next, "Pass one standard emoji.", name)
+    }
+  }
+  assert.deepEqual(acceptedByMistake, [], "refused forms were accepted")
+  assert.equal(reactionCalls(fake).length, 0, "no preview changes a reaction")
+})
+
 test("commit_react sets, replaces and removes the account's own reaction once each, and a remove with none set succeeds", async () => {
   {
     const fake = fakeTelegram()
@@ -482,6 +542,12 @@ test("commit_react refuses a plan that is not a plan_react answer, including bot
     ["emoji two emoji", { ...planned, output: { ...output, emoji: `${EMOJI}${OTHER_EMOJI}` } }],
     ["emoji empty", { ...planned, output: { ...output, emoji: "" } }],
     ["emoji too long", { ...planned, output: { ...output, emoji: "x".repeat(33) } }],
+    ["emoji with a tag character", { ...planned, output: { ...output, emoji: "\u{1F44D}\u{E0067}" } }],
+    ["emoji with a combining accent", { ...planned, output: { ...output, emoji: "\u{1F44D}\u0301" } }],
+    ["emoji with a trailing zero-width joiner", { ...planned, output: { ...output, emoji: "\u{1F44D}\u200D" } }],
+    ["a lone regional indicator", { ...planned, output: { ...output, emoji: "\u{1F1EC}" } }],
+    ["an unassigned code point", { ...planned, output: { ...output, emoji: "\u{1FAFF}" } }],
+    ["a copyright sign without its selector", { ...planned, output: { ...output, emoji: "\u00A9" } }],
     ["both emoji and remove true", { ...planned, output: { ...output, remove: true } }],
     ["neither emoji nor remove", { ...removal, output: { ...removalOutput, remove: false } }],
     ["remove with an emoji added", { ...removal, output: { ...removalOutput, emoji: EMOJI } }],
@@ -523,7 +589,7 @@ test("a signed-in user that changed between react plan and commit is ACCOUNT_MIS
     error.what,
     'the reaction was planned as Telegram user 1000002, and the account "work" is signed in as 1000099',
   )
-  assert.equal(error.next, "Plan the reaction again from the account that sent the message.")
+  assert.equal(error.next, "Plan it again from the account that should do it.")
   assert.equal(reactionCalls(changedFake).length, 0)
 })
 

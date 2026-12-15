@@ -190,7 +190,7 @@ export function commitMarkReadHandler(runtime: HandlerRuntime): MethodHandler {
         throw failure(
           "ACCOUNT_MISMATCH",
           `the mark read was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
-          "Plan the mark read again from the account that sent the message.",
+          "Plan it again from the account that should do it.",
         )
       }
       await port.markRead(call.account, { chat: plan.chat_id, maxId: plan.up_to }, call.signal)

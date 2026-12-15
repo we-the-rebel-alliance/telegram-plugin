@@ -112,7 +112,7 @@ export function planNoteHandler(runtime: HandlerRuntime): MethodHandler {
     async run(raw, call: MethodCall) {
       const input = inputObject(raw, "plan_note")
       checkKeys(input, ["text"], "plan_note")
-      const text = wordsOf(input["text"])
+      const text = wordsOf(input["text"], "note")
       refuseReadOnly(runtime, call.account, ACTION)
       const port = runtime.provider
       const user = await port.user(call.account, call.signal)
@@ -161,7 +161,7 @@ export function commitNoteHandler(runtime: HandlerRuntime): MethodHandler {
         throw failure(
           "ACCOUNT_MISMATCH",
           `the note was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
-          "Plan the note again from the account that sent the message.",
+          "Plan it again from the account that should do it.",
         )
       }
       const sent = await port.send(call.account, { chat: user.id, text: plan.text }, call.signal)

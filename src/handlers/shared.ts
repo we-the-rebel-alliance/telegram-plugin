@@ -41,19 +41,23 @@ export function hasExactKeys(record: Readonly<Record<string, unknown>>, keys: re
 
 const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
 
-/** The message's words, trimmed, or a refusal when they are missing, empty or longer than one message keeps. */
-export function wordsOf(value: unknown, emptyNext = "Pass the words to send as text."): string {
+/** The words of one text input, trimmed, or a refusal when they are missing, empty or too long. */
+export function wordsOf(
+  value: unknown,
+  noun: "message" | "draft" | "note" = "message",
+  emptyNext = `Pass the ${noun}'s text.`,
+): string {
   if (value === undefined) refuseInput(['"text" is required'])
   if (typeof value !== "string") refuseInput(['"text" must be text'])
   if (value.length < 1 || value.length > TEXT_LIMIT) {
     throw failure(
       "INPUT_INVALID",
-      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
-      "Shorten the message, then plan it again.",
+      `the ${noun}'s text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
+      `Shorten the ${noun}, then plan it again.`,
     )
   }
   if (value.replace(INVISIBLE, "") === "") {
-    throw failure("INPUT_INVALID", "the message's text is empty", emptyNext)
+    throw failure("INPUT_INVALID", `the ${noun}'s text is empty`, emptyNext)
   }
   return value.trim()
 }

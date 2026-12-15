@@ -95,8 +95,8 @@ or files changed after the preview refuses the commit. Delete removes the messag
 restored. Edit works on text messages only and refuses a message that carries a file or whose new text equals its
 current text.
 
-Mark read updates the chat read up to the newest message id in the preview; messages that arrive later stay unread, and
-unread mentions stay as they were. A draft replaces the chat's one draft and sends nothing; the person reviews and
+Mark read covers the messages up to the newest one at the preview; a message that arrives later stays unread. Unread
+mentions stay as they were. A draft replaces the chat's one draft and sends nothing; the person reviews and
 sends it from Telegram. A note goes only to the signed-in user's own Saved Messages and reads no chat. A reaction is
 one standard emoji and replaces any reaction the account had on that message; pass `remove: true` with no emoji to
 remove it. A message may be anyone's for a reaction.
@@ -222,7 +222,7 @@ carries it.
 
 - `ACCOUNT_REQUIRED`: pass `account` with one of the aliases.
 - `ACCOUNT_UNKNOWN`: use an alias the plugin serves.
-- `ACCOUNT_MISMATCH`: the account's signed-in user changed after the plan; plan again from the account that should send
+- `ACCOUNT_MISMATCH`: the account's signed-in user changed after the plan; plan again from the account that should do
   it.
 - `NEEDS_SIGN_IN`: wait for a version that offers sign-in, then sign in to the account's integration, `telegram` or
   `telegram-<alias>`, through OpenCode.

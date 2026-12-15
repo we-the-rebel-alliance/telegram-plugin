@@ -111,7 +111,8 @@ function planned(
     text.trim() === "" ||
     text.length > TEXT_LIMIT ||
     typeof user !== "string" ||
-    !USER_ID.test(user)
+    !USER_ID.test(user) ||
+    chatId === user
   ) {
     throw refuse()
   }
@@ -131,7 +132,7 @@ export function planDraftHandler(runtime: HandlerRuntime): MethodHandler {
       const input = inputObject(raw, "plan_draft")
       checkKeys(input, ["chat", "text"], "plan_draft")
       const reference = requiredText(input, "chat", 1, 34)
-      const text = wordsOf(input["text"])
+      const text = wordsOf(input["text"], "draft")
       refuseReadOnly(runtime, call.account, ACTION)
       const port = runtime.provider
       const user = await port.user(call.account, call.signal)
@@ -182,7 +183,7 @@ export function commitDraftHandler(runtime: HandlerRuntime): MethodHandler {
         throw failure(
           "ACCOUNT_MISMATCH",
           `the draft was planned as Telegram user ${plan.user}, and the account "${call.account}" is signed in as ${user.id}`,
-          "Plan the draft again from the account that sent the message.",
+          "Plan it again from the account that should do it.",
         )
       }
       await port.saveDraft(call.account, { chat: plan.chat_id, text: plan.text }, call.signal)

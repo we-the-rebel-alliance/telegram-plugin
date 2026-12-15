@@ -215,7 +215,8 @@ test("a draft has no agent line whatever the account's attribution is, and 4096 
   for (const [alias, chat] of [["personal", KAI], ["work", PRIYA]] as const) {
     const error = await refusalOf(() => run(runtime, "plan_draft", { chat, text: "x".repeat(4097) }, alias))
     assert.equal(error.code, "INPUT_INVALID", alias)
-    assert.equal(error.what, "the message's text is 4097 characters, and Telegram keeps 4096", alias)
+    assert.equal(error.what, "the draft's text is 4097 characters, and Telegram keeps 4096", alias)
+    assert.equal(error.next, "Shorten the draft, then plan it again.", alias)
   }
 })
 
@@ -227,8 +228,8 @@ test("plan_draft refuses a title, me, unknown chats, bad keys, Saved Messages, a
     ["unknown username", { chat: "@nobodyhere", text: TEXT }, "INPUT_INVALID", "no chat has the username @nobodyhere", "Run chats_list and pass a chat id or @username from it."],
     ["Saved Messages", { chat: SAVED, text: TEXT }, "INPUT_INVALID", "the recipient is this account's own Saved Messages", "Pass the id or @username of a person, a group or a channel."],
     ["read-only channel", { chat: READ_ONLY_CHANNEL, text: TEXT }, "PERMISSION_DENIED", `Telegram does not let this account write in the chat ${READ_ONLY_CHANNEL}`, "Ask the person where to send it instead."],
-    ["blank text", { chat: KAI, text: "   " }, "INPUT_INVALID", "the message's text is empty", "Pass the words to send as text."],
-    ["invisible text", { chat: KAI, text: "\u200B" }, "INPUT_INVALID", "the message's text is empty", "Pass the words to send as text."],
+    ["blank text", { chat: KAI, text: "   " }, "INPUT_INVALID", "the draft's text is empty", "Pass the draft's text."],
+    ["invisible text", { chat: KAI, text: "\u200B" }, "INPUT_INVALID", "the draft's text is empty", "Pass the draft's text."],
     ["missing chat", { text: TEXT }, "INPUT_INVALID", '"chat" is required', "Pass only the input the method's schema describes."],
     ["missing text", { chat: KAI }, "INPUT_INVALID", '"text" is required', "Pass only the input the method's schema describes."],
     ["wrong chat type", { chat: 5, text: TEXT }, "INPUT_INVALID", '"chat" must be text', "Pass only the input the method's schema describes."],
@@ -299,6 +300,7 @@ test("commit_draft refuses a plan that is not a plan_draft answer", async () => 
     ["another method", { ...planned, method: "commit_send" }],
     ["a plan_send answer", sendPreview],
     ["another account's alias", { ...planned, output: { ...output, account: "work" } }],
+    ["Saved Messages as chat_id", { ...planned, output: { ...output, chat_id: SAVED } }],
     ["a title as chat_id", { ...planned, output: { ...output, chat_id: "Kai Example" } }],
     ["a chat_id with a leading zero", { ...planned, output: { ...output, chat_id: "02000101" } }],
     ["the service chat as chat_id", { ...planned, output: { ...output, chat_id: SERVICE_CHAT_ID } }],
@@ -348,7 +350,7 @@ test("a signed-in user that changed between draft plan and commit is ACCOUNT_MIS
     error.what,
     'the draft was planned as Telegram user 1000002, and the account "work" is signed in as 1000099',
   )
-  assert.equal(error.next, "Plan the draft again from the account that sent the message.")
+  assert.equal(error.next, "Plan it again from the account that should do it.")
   assert.equal(drafts(changedFake).length, 0)
 })
 

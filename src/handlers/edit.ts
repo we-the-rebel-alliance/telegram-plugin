@@ -155,7 +155,7 @@ export function planEditHandler(runtime: HandlerRuntime): MethodHandler {
       checkKeys(input, ["chat", "message", "text"], "plan_edit")
       const reference = requiredText(input, "chat", 1, 34)
       const message = messageIdOf(input["message"])
-      const words = wordsOf(input["text"], "Pass the text the message should have.")
+      const words = wordsOf(input["text"], "message", "Pass the text the message should have.")
       refuseReadOnly(runtime, call.account, ACTION)
       const text = editedText(words, runtime.accounts, call.account)
       if (text.length > TEXT_LIMIT) {
