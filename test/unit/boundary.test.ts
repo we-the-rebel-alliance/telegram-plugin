@@ -33,8 +33,23 @@ const LIBRARIES = [
   `${T}-bot-api`,
 ]
 
+const WHOLE_WORD_NAMES = [
+  "gram" + "js",
+  "mt" + "cute",
+  "mt" + "proto",
+  "teleg" + "raf",
+  "air" + "gram",
+  "td" + "l",
+  "td" + "lib",
+  `${T}-mtproto`,
+  `${T}-tdlib`,
+  `${T}-bot-api`,
+  `node-${T}-bot-api`,
+]
+
 const HOST_PATTERN = new RegExp(`\\b(?:${T}\\.org|${T}\\.me|${T}\\.dog|${T}-cdn\\.org|t\\.me|telegra\\.ph|tdesktop\\.com)\\b`, "i")
 const IPV4_PATTERN = /\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b/
+const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "0.0.0.0"])
 
 const SPECIFIER_PATTERNS = [
   /\bfrom\s*["'`]([^"'`]+)["'`]/g,
@@ -63,10 +78,15 @@ export function boundaryFindings(source: string): string[] {
       if (library !== undefined) findings.push(`imports the Telegram client library ${library} (${specifier})`)
     }
   }
+  const wholeWordPattern = new RegExp(`\\b(?:${WHOLE_WORD_NAMES.join("|")})\\b`, "gi")
+  for (const match of source.matchAll(wholeWordPattern)) {
+    findings.push(`names the Telegram client library or protocol ${match[0]}`)
+  }
   for (const match of source.matchAll(new RegExp(HOST_PATTERN.source, "gi"))) {
     findings.push(`names the Telegram host ${match[0]}`)
   }
   for (const match of source.matchAll(new RegExp(IPV4_PATTERN.source, "g"))) {
+    if (LOOPBACK_ADDRESSES.has(match[0])) continue
     findings.push(`names an IPv4 address ${match[0]}`)
   }
   return findings
@@ -115,6 +135,8 @@ test("the boundary scan reports each planted source form", () => {
   const host = `api.${t}.org`
   const short = ["t", "me"].join(".")
   const ip = ["149", "154", "167", "50"].join(".")
+  const gramjs = "gram" + "js"
+  const mtproto = "mt" + "proto"
   const planted = [
     `import { sessions } from "${t}/sessions"`,
     `export { Client } from "${t}"`,
@@ -126,8 +148,13 @@ test("the boundary scan reports each planted source form", () => {
     `const url = "https://${host}/"`,
     `const link = "https://${short}/example"`,
     `const address = "${ip}"`,
+    `// the adapter uses ${gramjs} over ${mtproto}`,
+    `const otherAddress = "${["192", "168", "1", "1"].join(".")}"`,
   ]
   for (const source of planted) assert.ok(boundaryFindings(source).length > 0, source)
+  assert.deepEqual(boundaryFindings(`const loopback = "${["127", "0", "0", "1"].join(".")}"`), [])
+  assert.deepEqual(boundaryFindings(`const any = "${["0", "0", "0", "0"].join(".")}"`), [])
+  assert.deepEqual(boundaryFindings(`// the ${t} plugin`), [])
   assert.deepEqual(boundaryFindings('import { readFileSync } from "node:fs"'), [])
 })
 

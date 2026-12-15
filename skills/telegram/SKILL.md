@@ -41,6 +41,7 @@ All three methods are class `read`, so `access` at every level runs them. The ac
 
 - `ACCOUNT_REQUIRED`: pass `account` with one of the aliases.
 - `ACCOUNT_UNKNOWN`: use an alias the plugin serves.
-- `NEEDS_SIGN_IN`: sign in to the account's integration, `telegram` or `telegram-<alias>`, through OpenCode.
+- `NEEDS_SIGN_IN`: wait for a version that offers sign-in, then sign in to the account's integration, `telegram` or
+  `telegram-<alias>`, through OpenCode.
 - `INPUT_INVALID`: pass only the input the method's schema describes.
 - `SOURCE_UNKNOWN`: omit `source`; the plugin has no source yet.

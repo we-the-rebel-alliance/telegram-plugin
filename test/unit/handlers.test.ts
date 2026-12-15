@@ -98,46 +98,51 @@ test("status marks an alias without a session needs_sign_in and leaves the other
   validates(STATUS_SCHEMA, answer)
 })
 
-test("status keeps a plain failure's text out of the answer and scrubs a SourceError's reason", async () => {
-  const phone = ["+", "44", "7700", "900", "123"].join("")
-  const digits = phone.slice(1)
+test("status gives only a coded or fixed reason and never echoes error text", async () => {
+  const country = ["+", "44"].join("")
+  const phone = [country, "7700", "900", "123"].join(" ")
+  const compactPhone = phone.replaceAll(" ", "")
   const registration = ["123", "4567"].join("")
-  const hexWord = ["0123456789abcdef", "0123456789abcdef"].join("")
-  const word30 = ["abcdefghij", "abcdefghij", "abcdefghij"].join("")
-  const exact = `PHONE_NUMBER_INVALID for ${phone} with registration ${registration} ${hexWord}`
-  const planted = [phone, digits, registration, hexWord, word30]
-  const cases: ReadonlyArray<{ readonly name: string; readonly error: Error; readonly fixed: boolean }> = [
-    { name: "plain Error", error: new Error(exact), fixed: true },
-    {
-      name: "SourceError",
-      error: new SourceError({ code: "RATE_LIMITED", what: exact, next: "Try again later." }),
-      fixed: false,
-    },
-    {
-      name: "SourceError with a 30-character word",
-      error: new SourceError({ code: "UNAVAILABLE", what: `${exact} ${word30}`, next: "Try again later." }),
-      fixed: false,
-    },
+  const longWord = ["abcdefghij", "abcdefghij", "abcdefghij"].join("")
+  const planted = [phone, compactPhone, registration, longWord]
+  const errorText = `call ${phone} with registration ${registration} and ${longWord}`
+  const fixed = "The account could not be read."
+  const cases: ReadonlyArray<readonly [string, unknown, string]> = [
+    [
+      "SourceError with a contract code",
+      new SourceError({ code: "RATE_LIMITED", what: errorText, next: `Try again with ${longWord}.` }),
+      `RATE_LIMITED: ${fixed}`,
+    ],
+    ["plain Error", new Error(errorText), fixed],
+    ["thrown string", errorText, fixed],
+    [
+      "SourceError with a malformed code",
+      new SourceError({ code: "bad" as never, what: errorText, next: "Try again later." }),
+      fixed,
+    ],
   ]
-  for (const item of cases) {
-    const runtime = runtimeFor(undefined, { provider: fakeTelegram({ failures: { work: item.error } }) })
+  for (const [name, thrown, expected] of cases) {
+    const provider =
+      thrown instanceof Error
+        ? fakeTelegram({ failures: { work: thrown } })
+        : {
+            async user(alias: string) {
+              if (alias === "work") throw thrown
+              return PERSONAL_USER
+            },
+          }
+    const runtime = runtimeFor(undefined, { provider })
     const answer = answerOf(await run(runtime, "status", {}))
     const accounts = answer.accounts as ReadonlyArray<Record<string, unknown>>
     const work = accounts.find((account) => account["alias"] === "work")
     const personal = accounts.find((account) => account["alias"] === "personal")
-    assert.ok(work !== undefined, item.name)
-    assert.equal(work["state"], "error", item.name)
-    assert.equal(work["integrationID"], "telegram-work", item.name)
-    assert.equal(typeof work["reason"], "string", item.name)
-    if (item.fixed) assert.equal(work["reason"], "The account could not be read.", item.name)
-    else assert.match(String(work["reason"]), /redacted/, item.name)
+    assert.ok(work !== undefined, name)
+    assert.equal(work["state"], "error", name)
+    assert.equal(work["integrationID"], "telegram-work", name)
+    assert.equal(work["reason"], expected, name)
     const json = JSON.stringify(answer)
-    for (const value of planted) assert.ok(!json.includes(value), `${item.name}: the answer carried ${value}`)
-    assert.deepEqual(
-      personal,
-      { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: personalOwner },
-      item.name,
-    )
+    for (const value of planted) assert.ok(!json.includes(value), `${name}: the answer carried ${value}`)
+    assert.deepEqual(personal, { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: personalOwner }, name)
     validates(STATUS_SCHEMA, answer)
   }
 })

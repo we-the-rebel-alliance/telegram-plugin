@@ -8,43 +8,223 @@ import { fileURLToPath } from "node:url"
 const root = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 const read = (path: string): string => readFileSync(join(root, path), "utf8")
 
-/** The forbidden product word and the provider name, assembled from fragments so this file carries neither whole. */
+/** The forbidden product words and the provider name, assembled from fragments so this file carries none whole. */
 const TELE = "Tele" + "gram"
 const PRODUCT_WORD = "a" + "pp"
 const WORD_PATTERN = new RegExp(`\\b${PRODUCT_WORD}(?:s|lication|lications)?\\b`, "i")
-const REGISTRATION_LINE = new RegExp(`my\\.${TELE.toLowerCase()}\\.org|\\bregistration\\b`, "i")
+const NAMES_TELEGRAM = new RegExp(`\\b${TELE}(?:'s)?\\b|my\\.${TELE.toLowerCase()}\\.org`, "i")
 
-/** Every place one text uses the forbidden product word for Tele. */
-export function namesFindings(text: string): string[] {
-  const findings: string[] = []
-  const name = TELE.toLowerCase()
-  const words = text.match(/[A-Za-z0-9]+(?:'[A-Za-z]+)?/g) ?? []
-  for (let index = 0; index < words.length; index += 1) {
-    const token = (words[index] ?? "").toLowerCase()
-    if (token !== name && token !== `${name}'s`) continue
-    for (let offset = 1; offset <= 3 && index + offset < words.length; offset += 1) {
-      if (WORD_PATTERN.test(words[index + offset] ?? "")) {
-        findings.push(`the forbidden product word follows ${TELE}: ${words.slice(index, index + offset + 1).join(" ")}`)
-        break
-      }
+export interface CodeScanStyles {
+  readonly slash: boolean
+  readonly hash: boolean
+  readonly markup: boolean
+}
+
+const ALL_CODE_STYLES: CodeScanStyles = { slash: true, hash: true, markup: true }
+
+/** Split prose into sentences at `.`, `!` or `?` followed by space or end. */
+function splitSentences(text: string): string[] {
+  const sentences: string[] = []
+  let start = 0
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]
+    if (char !== "." && char !== "!" && char !== "?") continue
+    const next = text[index + 1]
+    if (next === undefined || /\s/.test(next)) {
+      const sentence = text.slice(start, index + 1).trim()
+      if (sentence !== "") sentences.push(sentence)
+      start = index + 1
     }
   }
+  const tail = text.slice(start).trim()
+  if (tail !== "") sentences.push(tail)
+  return sentences
+}
+
+/** Prose sentences: paragraph lines are joined, blank lines end paragraphs, and table cells and rows split them. */
+function proseSentences(text: string): string[] {
+  const sentences: string[] = []
+  let paragraph: string[] = []
+  const flush = (): void => {
+    if (paragraph.length === 0) return
+    sentences.push(...splitSentences(paragraph.join(" ")))
+    paragraph = []
+  }
   for (const line of text.split(/\r?\n/)) {
-    if (!REGISTRATION_LINE.test(line)) continue
-    if (WORD_PATTERN.test(line)) findings.push(`the forbidden product word is on a registration line: ${line.trim()}`)
+    if (line.trim() === "") {
+      flush()
+      continue
+    }
+    if (line.trim().startsWith("|")) {
+      flush()
+      for (const cell of line.split("|").slice(1, -1)) sentences.push(...splitSentences(cell.trim()))
+      continue
+    }
+    paragraph.push(line.trim())
+  }
+  flush()
+  return sentences
+}
+
+/** The comments and string literals of a code file. */
+function codeSegments(text: string, styles: CodeScanStyles): string[] {
+  const segments: string[] = []
+  let index = 0
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '"' || char === "'" || char === "`") {
+      const quote = char
+      index += 1
+      let value = ""
+      while (index < text.length) {
+        const inner = text[index]
+        if (inner === "\\") {
+          if (index + 1 < text.length) {
+            value += text[index + 1]
+            index += 2
+          } else {
+            index += 1
+          }
+          continue
+        }
+        if (quote === "`" && inner === "$" && text[index + 1] === "{") {
+          let depth = 1
+          index += 2
+          while (index < text.length && depth > 0) {
+            const nested = text[index]
+            if (nested === "{") depth += 1
+            else if (nested === "}") depth -= 1
+            else if (nested === '"' || nested === "'" || nested === "`") {
+              const nestedQuote = nested
+              index += 1
+              while (index < text.length) {
+                if (text[index] === "\\") {
+                  index += 2
+                  continue
+                }
+                if (text[index] === nestedQuote) {
+                  index += 1
+                  break
+                }
+                index += 1
+              }
+              continue
+            }
+            index += 1
+          }
+          continue
+        }
+        if (inner === quote) {
+          index += 1
+          break
+        }
+        if (inner === "\n" && quote !== "`") break
+        value += inner
+        index += 1
+      }
+      segments.push(value)
+      continue
+    }
+    if (styles.markup && text.startsWith("<!--", index)) {
+      const end = text.indexOf("-->", index + 4)
+      const stop = end === -1 ? text.length : end
+      segments.push(text.slice(index + 4, stop))
+      index = end === -1 ? text.length : end + 3
+      continue
+    }
+    if (styles.slash && char === "/" && text[index + 1] === "/") {
+      const end = text.indexOf("\n", index + 2)
+      const stop = end === -1 ? text.length : end
+      segments.push(text.slice(index + 2, stop))
+      index = stop
+      continue
+    }
+    if (styles.slash && char === "/" && text[index + 1] === "*") {
+      const end = text.indexOf("*/", index + 2)
+      const stop = end === -1 ? text.length : end
+      segments.push(text.slice(index + 2, stop))
+      index = end === -1 ? text.length : end + 2
+      continue
+    }
+    if (styles.hash && char === "#") {
+      const end = text.indexOf("\n", index + 1)
+      const stop = end === -1 ? text.length : end
+      segments.push(text.slice(index + 1, stop))
+      index = stop
+      continue
+    }
+    index += 1
+  }
+  return segments
+}
+
+/**
+ * Every forbidden use in one text. Prose is refused when a sentence holds a forbidden word and also names the provider,
+ * my.telegram.org or its registration. Code comments and string literals are refused when a forbidden word follows the
+ * provider name or its possessive with at most two words between; identifiers and property names are never read.
+ *
+ * The limit of a scan: a sentence that speaks of the provider's software without naming it cannot be caught, and
+ * review catches it.
+ */
+export function namesFindings(text: string, mode: "prose" | "code" = "prose", styles: CodeScanStyles = ALL_CODE_STYLES): string[] {
+  const findings: string[] = []
+  if (mode === "prose") {
+    for (const sentence of proseSentences(text)) {
+      if (WORD_PATTERN.test(sentence) && NAMES_TELEGRAM.test(sentence)) {
+        findings.push(`a sentence names the provider and uses a forbidden word: ${sentence}`)
+      }
+    }
+    return findings
+  }
+  const name = TELE.toLowerCase()
+  for (const segment of codeSegments(text, styles)) {
+    for (const clause of splitSentences(segment)) {
+      const words = clause.match(/[A-Za-z0-9]+(?:'[A-Za-z]+)?/g) ?? []
+      for (let index = 0; index < words.length; index += 1) {
+        const token = (words[index] ?? "").toLowerCase()
+        if (token !== name && token !== `${name}'s`) continue
+        for (let offset = 1; offset <= 3 && index + offset < words.length; offset += 1) {
+          if (WORD_PATTERN.test(words[index + offset] ?? "")) {
+            findings.push(`a comment or string puts a forbidden word after the provider name: ${clause.trim()}`)
+            break
+          }
+        }
+      }
+    }
   }
   return findings
 }
 
-/** Every tracked text file: generated output, the lockfile, binary assets and fonts are left out. */
-function trackedTextFiles(): string[] {
+/** Every tracked text file: generated output, the lockfile, fonts and binary assets are left out. */
+function trackedFiles(): string[] {
   return execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
     .split("\n")
     .filter((path) => path !== "")
     .filter((path) => !path.startsWith("dist/"))
     .filter((path) => path !== "package-lock.json")
-    .filter((path) => !path.startsWith("docs/fonts/"))
-    .filter((path) => !/\.(?:png|jpe?g|gif|ico|webp|woff2?|pdf|zip|gz|tgz)$/i.test(path))
+}
+
+function isProse(path: string): boolean {
+  return path.endsWith(".md") || path === "NOTICE" || path === "mkdocs.yml"
+}
+
+function isBinaryOrFont(path: string): boolean {
+  return path.startsWith("docs/fonts/") || /\.(?:png|jpe?g|gif|ico|webp|woff2?|pdf|zip|gz|tgz)$/i.test(path)
+}
+
+function stylesFor(path: string): CodeScanStyles {
+  if (/\.(?:json|ts|tsx|js|jsx|mjs|cjs|css)$/i.test(path)) return { slash: true, hash: false, markup: false }
+  if (/\.(?:ya?ml|sh|toml)$/i.test(path) || path.endsWith(".gitignore") || path.endsWith("forbidden-allow")) {
+    return { slash: false, hash: true, markup: false }
+  }
+  if (/\.svg$/i.test(path)) return { slash: false, hash: false, markup: true }
+  return { slash: true, hash: false, markup: false }
+}
+
+function capabilityStrings(value: unknown): string[] {
+  if (typeof value === "string") return [value]
+  if (typeof value === "object" && value !== null) return Object.values(value).flatMap(capabilityStrings)
+  return []
 }
 
 /** The Names table rows of AGENTS.md, keyed by the trimmed first cell. */
@@ -87,26 +267,67 @@ test("AGENTS.md has the Names table after What this plugin is, with the three ex
   assert.match(rows.get("Permission actions") ?? "", /`<alias>:<operation>`/)
 })
 
-test("no tracked text file calls Telegram the forbidden product word", () => {
-  for (const file of trackedTextFiles()) {
+test("no tracked prose or code file calls Telegram a forbidden product word", () => {
+  for (const file of trackedFiles()) {
+    if (isProse(file)) {
+      const findings = namesFindings(read(file), "prose")
+      assert.deepEqual(findings, [], `${file}: ${findings.join("; ")}`)
+      continue
+    }
+    if (isBinaryOrFont(file)) continue
     const text = read(file)
     if (text.includes("\u0000")) continue
-    const findings = namesFindings(text)
+    const findings = namesFindings(text, "code", stylesFor(file))
     assert.deepEqual(findings, [], `${file}: ${findings.join("; ")}`)
+    if (file === "package.json") {
+      const pkg = JSON.parse(text) as { readonly capabilities?: unknown }
+      for (const value of capabilityStrings(pkg.capabilities)) {
+        const prose = namesFindings(value, "prose")
+        assert.deepEqual(prose, [], `${file} capabilities: ${prose.join("; ")}`)
+      }
+    }
   }
 })
 
-test("the forbidden word scan reports each planted phrase", () => {
+test("the names scan refuses planted prose misses and allows honest prose", () => {
   const t = TELE
   const w = PRODUCT_WORD
-  const planted = [
+  const refused = [
     `${t} ${w}s`,
     `the ${t} mobile ${w}`,
     `${t} desktop ${w}lication`,
     `register an ${w} at my.${t.toLowerCase()}.org`,
     `${t}'s ${w}`,
-    `${w} for the registration`,
+    `${t} on a phone or desktop ${w}`,
+    `the official client ${w} for ${t}`,
+    `The ${w}lication host works with ${t}.`,
   ]
-  for (const line of planted) assert.ok(namesFindings(line).length > 0, line)
-  assert.deepEqual(namesFindings(`${t} account`), [])
+  for (const line of refused) assert.ok(namesFindings(line, "prose").length > 0, line)
+  const allowed = [
+    `${t} account`,
+    `The registration of each integration happens when the ${w}lication host starts.`,
+    `The plugin uses ${t}. The ${w}lication host starts.`,
+    `The ${w}lication host starts. The plugin uses ${t}.`,
+  ]
+  for (const line of allowed) assert.deepEqual(namesFindings(line, "prose"), [], line)
+})
+
+test("the names scan reads code comments and strings only and ignores identifiers", () => {
+  const t = TELE
+  const w = PRODUCT_WORD
+  const refused = [
+    `// ${t} desktop ${w}`,
+    `/* ${t} ${w}s */`,
+    `const note = "${t} ${w}s"`,
+    `const note = "${t}'s ${w}lication"`,
+  ]
+  for (const line of refused) assert.ok(namesFindings(line, "code").length > 0, line)
+  const allowed = [
+    `{ plugin: "${t.toLowerCase()}", ${w}: { version } }`,
+    `register(context.${w}, manifest)`,
+    `// The ${w}lication starts after ${t}.`,
+    `// The client uses ${t}. The ${w}lication host starts.`,
+    ["const note = `", t, " ${context.", w, "}`"].join(""),
+  ]
+  for (const line of allowed) assert.deepEqual(namesFindings(line, "code"), [], line)
 })

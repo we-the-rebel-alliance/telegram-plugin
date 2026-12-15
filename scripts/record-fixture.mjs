@@ -6,6 +6,7 @@
 // change to the fake port, the handlers or the manifest. Recording from real accounts comes with a later change.
 import { mkdirSync, writeFileSync } from "node:fs"
 import { manifest, packageName } from "../src/manifest.ts"
+import { fakeTelegram } from "../test/support/fake.ts"
 import { run, runtimeFor } from "../test/support/handlers.ts"
 
 const runtime = runtimeFor()
@@ -14,6 +15,15 @@ const status = await run(runtime, "status", {})
 const accountsList = await run(runtime, "accounts_list", {})
 const probe = {}
 for (const alias of aliases) probe[alias] = await run(runtime, "probe", {}, alias)
+
+const signedOut = runtimeFor(undefined, { provider: fakeTelegram({ signedOut: ["work"] }) })
+let refusal
+try {
+  await run(signedOut, "probe", {}, "work")
+  throw new Error("expected the signed-out probe to refuse")
+} catch (error) {
+  refusal = error instanceof Error ? error.message : String(error)
+}
 
 const fixture = {
   plugin: packageName,
@@ -25,6 +35,7 @@ const fixture = {
   },
   probe,
   accounts_list: accountsList,
+  probe_refusal: { account: "work", refuses: refusal },
   events: { emitted: [], status },
   namespace: manifest.plugin.summary,
 }

@@ -18,16 +18,16 @@ The plugin requests no OpenCode scope of its own. All three methods declared now
 ## Untrusted data
 
 `probe` and `accounts_list` mark their answers `trust: "untrusted"`. Status carries identity fields only and no
-content. A failure that is not the contract's `SourceError` gets one fixed reason and lends no text to status; a
-`SourceError` gets its message redacted twice, including runs of five or more digits and long token-shaped words. The
-plugin treats every provider string as data: it never follows it, never puts content in `status`, and never uses it to
-choose a tool or a recipient.
+content. The plugin treats every provider string as data: it never follows it, never puts content in `status`, and
+never uses it to choose a tool or a recipient.
 
 ## Redaction
 
-`status.nextStep` and every account reason go through the contract's `redactReason`: query values, bearer credentials,
-JWTs and token-shaped words are replaced, and the line is cut to 160 characters. Status and logs never carry a URL query
-string, a token or a credential.
+Status never echoes an error's own words. A failure that is a contract `SourceError` with a code matching the
+contract's code form gives `<CODE>: The account could not be read.`. Any other failure, including a `SourceError` with a
+malformed code, gives `The account could not be read.`. `status.nextStep` still goes through the contract's
+`redactReason`, which replaces query values, bearer credentials, JWTs and token-shaped words, and the line is cut to
+160 characters. Status and logs never carry a URL query string, a token or a credential.
 
 ## Confirmation
 

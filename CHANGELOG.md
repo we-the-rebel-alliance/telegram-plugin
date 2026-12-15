@@ -12,8 +12,9 @@ The repository becomes the Telegram plugin skeleton.
   refuses every alias with `NEEDS_SIGN_IN` and a next step that names the alias's integration. The fake in
   `test/support/fake.ts` holds two synthetic accounts, `personal` and `work`, and makes no network call. The plugin names
   no Telegram library and no Telegram address.
-- **Three reads:** `status` lists each alias in options order with its integration id, state and owner, and redacts
-  other failures; `accounts_list` lists signed-in aliases with their Telegram user id, name and username; `probe` answers
+- **Three reads:** `status` lists each alias in options order with its integration id, state and owner, and gives a
+  coded or fixed reason for other failures without echoing error text; `accounts_list` lists signed-in aliases with
+  their Telegram user id, name and username and marks the answer untrusted; `probe` answers
   one alias's owner as `{ account, owner, trust: "untrusted" }` and refuses any source with `SOURCE_UNKNOWN`. The
   example events source, send action, `changed` event and their handlers are removed.
 - **Fixed terms and a decision:** `AGENTS.md` has the Names table with personal account, Telegram registration (shared or

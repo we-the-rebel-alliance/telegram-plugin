@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { manifest, packageName } from "../../src/manifest.ts"
+import { fakeTelegram } from "../support/fake.ts"
 import { run, runtimeFor } from "../support/handlers.ts"
 
 interface Fixture {
@@ -15,6 +16,7 @@ interface Fixture {
   }
   readonly probe: Readonly<Record<string, unknown>>
   readonly accounts_list: { readonly accounts: readonly unknown[]; readonly trust: string }
+  readonly probe_refusal: { readonly account: string; readonly refuses: string }
   readonly events: { readonly emitted: readonly string[]; readonly status: unknown }
 }
 
@@ -33,7 +35,6 @@ const ALLOWED_VALUES: Readonly<Record<string, string>> = {
 const ALLOWED_PATHS: Readonly<Record<string, string>> = {
   "fixture.accounts.required.code": "the conformance fixture's error code name",
   "fixture.accounts.unknown.code": "the conformance fixture's error code name",
-  "fixture.grants.publicKey": "the recorded test host public key is public test data",
 }
 
 const FORBIDDEN_KEYS = new Set([
@@ -48,6 +49,11 @@ const FORBIDDEN_KEYS = new Set([
   "registration",
   "registrationid",
   "password",
+  "twosteppassword",
+  "logincode",
+  "otp",
+  "secret",
+  "token",
   "code",
 ])
 
@@ -65,8 +71,9 @@ export function fixtureSafetyFindings(value: unknown): string[] {
     }
     if (typeof entry === "string") {
       if (Object.hasOwn(ALLOWED_VALUES, entry) || Object.hasOwn(ALLOWED_PATHS, path)) return
-      if (/\+\d{7,}/.test(entry) || /\d{8,}/.test(entry)) findings.push(`${path} holds a phone shape`)
-      else if (/\d{7,}/.test(entry)) findings.push(`${path} holds a run of 7 or more digits`)
+      const phoneText = entry.replace(/(?<=\d)[\s\-.()[\]]+(?=\d)/g, "")
+      if (/\+\d{7,}/.test(phoneText) || /\d{8,}/.test(phoneText)) findings.push(`${path} holds a phone shape`)
+      else if (/\d{7,}/.test(phoneText)) findings.push(`${path} holds a run of 7 or more digits`)
       if (/[0-9a-fA-F]{32,}/.test(entry)) findings.push(`${path} holds a hex run of 32 or more`)
       if (/[A-Za-z0-9+/=_-]{40,}/.test(entry)) findings.push(`${path} holds an opaque word of 40 or more`)
       return
@@ -110,6 +117,18 @@ test("the recorded status, accounts_list and probe answers are what the handlers
   }
 })
 
+test("the recorded probe refusal is what the handler answers today", async () => {
+  assert.equal(fixture.probe_refusal.account, "work")
+  const signedOut = runtimeFor(undefined, { provider: fakeTelegram({ signedOut: [fixture.probe_refusal.account] }) })
+  let message: string | undefined
+  try {
+    await run(signedOut, "probe", {}, fixture.probe_refusal.account)
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error)
+  }
+  assert.equal(message, fixture.probe_refusal.refuses)
+})
+
 test("the fixture declares no bus event", () => {
   assert.deepEqual(fixture.events.emitted, [])
   assert.deepEqual(manifest.events, {})
@@ -121,19 +140,24 @@ test("the fixture holds nothing shaped like a phone number, a session or a regis
 })
 
 test("the fixture safety scan reports each planted shape", () => {
-  const phone = ["+", "44", "7700", "900", "123"].join("")
-  const bare = phone.slice(1)
+  const country = ["+", "44"].join("")
+  const phone = [country, "7700", "900", "123"].join(" ")
+  const compact = phone.replaceAll(" ", "")
+  const bare = compact.slice(1)
   const hexWord = ["0123456789abcdef", "0123456789abcdef"].join("")
   const opaque = ["abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij"].join("")
   const seven = ["123", "4567"].join("")
   const planted: ReadonlyArray<readonly [string, unknown]> = [
-    ["label with a phone", { label: `Bo Example ${phone}` }],
+    ["label with a spaced phone", { label: `Bo Example ${phone}` }],
+    ["label with a bracketed phone", { label: [country, "(7700)", "[900]", "123"].join(" ") }],
+    ["label with a compact phone", { label: `Bo Example ${compact}` }],
     ["bare phone string", { label: bare }],
     ["hex run", { value: hexWord }],
     ["seven-digit number", { value: Number(seven) }],
     ["numeric phone", { value: Number(bare) }],
     ["seven-digit string", { value: seven }],
     ["opaque word", { value: opaque }],
+    ["phone at the removed public key path", { grants: { publicKey: phone } }],
     ["snake_case phone key", { phone_number: "" }],
     ["camelCase phone key", { phoneNumber: "" }],
     ["session key", { session: "" }],
@@ -146,6 +170,13 @@ test("the fixture safety scan reports each planted shape", () => {
     ["registration key", { registration: "" }],
     ["password key", { password: "" }],
     ["code key", { code: "" }],
+    ["snake_case login code key", { login_code: "" }],
+    ["camelCase login code key", { loginCode: "" }],
+    ["otp key", { otp: "" }],
+    ["secret key", { secret: "" }],
+    ["token key", { token: "" }],
+    ["snake_case two step password key", { two_step_password: "" }],
+    ["camelCase two step password key", { twoStepPassword: "" }],
   ]
   for (const [name, value] of planted) {
     assert.ok(fixtureSafetyFindings(value).length > 0, `${name} was not reported`)

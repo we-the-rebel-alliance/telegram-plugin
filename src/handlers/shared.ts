@@ -1,5 +1,4 @@
 /** The shapes, refusals and owner mapping the handlers share. */
-import { redactReason } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema, Owner } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { TelegramUser } from "../provider/port.ts"
@@ -26,16 +25,6 @@ export function refuseSource(plugin: string, source: string): never {
     what: `${source} is not a source of ${plugin}`,
     next: "Omit source: this plugin has no source yet.",
   })
-}
-
-/**
- * A status failure reason, cut and redacted once more for the shapes the contract's redaction does not catch: a run of
- * five or more digits, with or without a leading plus, and a word of 20 or more characters from the token set.
- */
-export function redactStatusReason(reason: string): string {
-  return redactReason(reason)
-    .replace(/[A-Za-z0-9+/=_-]{20,}/g, "redacted")
-    .replace(/\+?\d{5,}/g, "redacted")
 }
 
 /** The contract's owner for a Telegram user: the Telegram user id, labelled by trimmed name, @username or id. */

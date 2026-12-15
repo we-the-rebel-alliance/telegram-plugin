@@ -19,7 +19,7 @@ the pack check, the docs check and the conformance check.
 |---|---|
 | `test/unit/accounts.test.ts` | one OpenCode integration per alias, the default integration, no MCP server, and a bad alias refused |
 | `test/unit/provider.test.ts` | `createTelegram` refuses every alias with `NEEDS_SIGN_IN` and names the right integration |
-| `test/unit/handlers.test.ts` | `status`, `accounts_list` and `probe` through the fake with two accounts, including one without a session, redacted errors, malformed input and output schemas |
+| `test/unit/handlers.test.ts` | `status`, `accounts_list` and `probe` through the fake with two accounts, including one without a session, coded and fixed error reasons, malformed input and output schemas |
 | `test/unit/manifest.test.ts` | the package name, integration accounts, profile fields, the three methods and the handler table matching `capabilities.methods` |
 | `test/unit/notice.test.ts` | every package inlined into the bundle has its licence in `NOTICE` |
 | `test/unit/lockfile.test.ts` | no installed `cross-spawn` below the advisory's floor, and the override that keeps it there |

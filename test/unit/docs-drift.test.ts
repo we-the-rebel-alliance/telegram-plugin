@@ -136,3 +136,9 @@ test("the errors page says what the generated errors table says", () => {
   }
   assert.equal(page.size, table.size, "docs/reference/errors.md names a code the contract's table does not")
 })
+
+test("the quick start shows the accounts_list answer with its untrusted mark", () => {
+  const page = read("docs/getting-started/quick-start.md")
+  assert.ok(page.includes('{ accounts: [{ account, userId, user?, username? }], trust: "untrusted" }'))
+  assert.ok(page.includes('{ "accounts": [], "trust": "untrusted" }'))
+})

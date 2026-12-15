@@ -22374,9 +22374,6 @@ function refuseSource(plugin2, source2) {
     next: "Omit source: this plugin has no source yet."
   });
 }
-function redactStatusReason(reason) {
-  return redactReason(reason).replace(/[A-Za-z0-9+/=_-]{20,}/g, "redacted").replace(/\+?\d{5,}/g, "redacted");
-}
 function ownerOf(user) {
   const name = user.name.trim();
   const username = user.username?.trim() ?? "";
@@ -22460,6 +22457,7 @@ function probeHandler(runtime) {
 
 // src/handlers/status.ts
 var UNREADABLE = "The account could not be read.";
+var CODE_PATTERN = /^[A-Z][A-Z0-9_]{2,39}$/;
 function statusHandler(runtime) {
   return {
     description: "Read the Telegram plugin's version, OpenCode host, account status and any next step.",
@@ -22476,8 +22474,8 @@ function statusHandler(runtime) {
         } catch (error2) {
           if (error2 instanceof SourceError && error2.code === "NEEDS_SIGN_IN") {
             signals[account.alias] = { state: "needs_sign_in", integrationID };
-          } else if (error2 instanceof SourceError) {
-            signals[account.alias] = { state: "error", integrationID, reason: redactStatusReason(error2.message) };
+          } else if (error2 instanceof SourceError && CODE_PATTERN.test(error2.code)) {
+            signals[account.alias] = { state: "error", integrationID, reason: `${error2.code}: ${UNREADABLE}` };
           } else {
             signals[account.alias] = { state: "error", integrationID, reason: UNREADABLE };
           }
@@ -22529,7 +22527,7 @@ function needsSignIn(alias) {
   return new SourceError({
     code: "NEEDS_SIGN_IN",
     what: `the account "${alias}" has no Telegram sign-in (${integration})`,
-    next: `Sign in to ${integration} from OpenCode's sign-in screen. This version does not offer sign-in yet.`
+    next: `Wait for a version of this plugin that offers sign-in, then sign in to ${integration} from OpenCode's sign-in screen.`
   });
 }
 function createTelegram() {

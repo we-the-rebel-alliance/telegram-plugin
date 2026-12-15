@@ -15,7 +15,7 @@ export function needsSignIn(alias: string): SourceError {
   return new SourceError({
     code: "NEEDS_SIGN_IN",
     what: `the account "${alias}" has no Telegram sign-in (${integration})`,
-    next: `Sign in to ${integration} from OpenCode's sign-in screen. This version does not offer sign-in yet.`,
+    next: `Wait for a version of this plugin that offers sign-in, then sign in to ${integration} from OpenCode's sign-in screen.`,
   })
 }
 

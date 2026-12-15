@@ -30,8 +30,9 @@ arrives with a later change, so until then every alias reports `needs_sign_in`.
 ## 3. List signed-in accounts
 
 Ask for `accounts_list`. It needs no account and answers every signed-in alias in the options' order as
-`{ account, userId, user?, username? }`. An alias without a session is left out; `status` reports its state. Until
-sign-in arrives no alias is signed in, so the answer is `{ "accounts": [] }`.
+`{ accounts: [{ account, userId, user?, username? }], trust: "untrusted" }`. An alias without a session is left out;
+`status` reports its state. Until sign-in arrives no alias is signed in, so the answer is
+`{ "accounts": [], "trust": "untrusted" }`.
 
 ## 4. Probe one account
 

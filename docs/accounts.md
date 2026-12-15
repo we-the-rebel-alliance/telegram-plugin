@@ -30,9 +30,10 @@ with `ACCOUNT_REQUIRED`, whose next step lists the aliases. An alias the plugin 
 ## Status
 
 `status` lists every alias in the order the options name them, with `ready`, `needs_sign_in` or `error`, its
-`integrationID`, and the owner when an alias is ready. A failure's reason is one line of at most 160 characters, with
-query values, bearer credentials, token-shaped words, runs of five or more digits and long token-shaped words replaced.
-`accounts_list` lists every signed-in alias as `{ accounts, trust: "untrusted" }`.
+`integrationID`, and the owner when an alias is ready. A failure's reason never carries an error's own words: a
+`SourceError` whose code matches the contract's code form gives `<CODE>: The account could not be read.`, and any other
+failure gives `The account could not be read.`. `accounts_list` lists every signed-in alias as
+`{ accounts, trust: "untrusted" }`.
 
 ## The profile fields
 
