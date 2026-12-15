@@ -1,9 +1,39 @@
 # Telegram
 
+<!-- header:start -->
+<!-- header:meta {"title":"Telegram","tagline_1":"Your own Telegram account in OpenCode.","tagline_2":"Personal accounts only, every change confirmed.","strip":"plugin-contract \u00b7 personal accounts \u00b7 integration accounts \u00b7 plain-data port","licence":"MIT","lang":"TypeScript","has_release":false} -->
+
+<div align="center">
+
 [![ci](https://github.com/we-the-rebel-alliance/telegram-plugin/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/we-the-rebel-alliance/telegram-plugin/actions/workflows/ci.yml)
-[![docs](https://img.shields.io/badge/docs-MkDocs%20Material-blue)](https://we-the-rebel-alliance.github.io/telegram-plugin/)
-[![release](https://img.shields.io/github/v/release/we-the-rebel-alliance/telegram-plugin)](https://github.com/we-the-rebel-alliance/telegram-plugin/releases)
-[![licence: MIT](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)
+[![docs](https://img.shields.io/badge/docs-mkdocs%20material-blue.svg)](https://we-the-rebel-alliance.github.io/telegram-plugin/)
+[![licence](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)
+[![runtime](https://img.shields.io/badge/runtime-TypeScript-orange.svg)](#development)
+
+</div>
+
+```text
+ _____    _
+|_   _|__| | ___  __ _ _ __ __ _ _ __ ___
+  | |/ _ \ |/ _ \/ _` | '__/ _` | '_ ` _ \
+  | |  __/ |  __/ (_| | | | (_| | | | | | |
+  |_|\___|_|\___|\__, |_|  \__,_|_| |_| |_|
+                 |___/
+
+   Your own Telegram account in OpenCode.
+   Personal accounts only, every change confirmed.
+```
+
+<div align="center">
+
+**Your own Telegram account in OpenCode. Personal accounts only, every change confirmed.**
+plugin-contract · personal accounts · integration accounts · plain-data port
+
+[Docs](https://we-the-rebel-alliance.github.io/telegram-plugin/) · [Quickstart](#30-second-start) · [Contract](docs/reference/contract.md) · [Development](#development) · [Security](https://github.com/we-the-rebel-alliance/telegram-plugin/security/policy)
+
+</div>
+
+<!-- header:end -->
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
 v0.6.0, in skeleton form. It works with a person's own Telegram account: it declares accounts through one OpenCode
