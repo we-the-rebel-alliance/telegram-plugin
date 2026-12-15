@@ -35,6 +35,7 @@ later message of that chat, and a drained cursor keeps a 60 second floor behind 
 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
 is not restarted after a session ends, which belongs with sign-in.
 
-The plugin declares fifteen methods: eleven reads, the two plans `plan_send` and `plan_reply`, and the two commits
-`commit_send` and `commit_reply`, which are class `send` with `effect: "ask"`. It also declares two actions, send and
-reply, and the `changed` bus event. It does not declare sign-in, files, edit, delete or a scheduler.
+The plugin declares nineteen methods: eleven reads, the four plans `plan_send`, `plan_reply`, `plan_edit` and
+`plan_delete`, and the four commits `commit_send`, `commit_reply`, `commit_edit` and `commit_delete`, which are class
+`send` or `delete` with `effect: "ask"`. It also declares four actions, send, reply, edit and delete, and the `changed`
+bus event. It does not declare sign-in, files or a scheduler.

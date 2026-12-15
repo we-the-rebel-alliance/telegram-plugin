@@ -12,12 +12,12 @@ Use this plugin to inspect the Telegram plugin's state, read a person's own Tele
 preview and a commit. Each account is signed in through its own OpenCode integration, named `telegram` for `default` and
 `telegram-<alias>` for others. The plugin is not for talking to an agent from Telegram, and it has no bot accounts.
 
-The plugin has fifteen methods: `status`, `accounts_list`, `probe`, eight more reads (`chats_list`, `folders_list`,
-`chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`), and the send and reply pairs
-(`plan_send`, `commit_send`, `plan_reply` and `commit_reply`). Sign-in arrives with a later change; until then every
-account reports `needs_sign_in` and the reads and writes refuse with `NEEDS_SIGN_IN`. The plugin declares three events
-sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, the `changed` bus event and two actions, send and
-reply.
+The plugin has nineteen methods: `status`, `accounts_list`, `probe`, eight more reads (`chats_list`, `folders_list`,
+`chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`), and the send, reply, edit and
+delete pairs (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`, `plan_delete` and
+`commit_delete`). Sign-in arrives with a later change; until then every account reports `needs_sign_in` and the reads
+and writes refuse with `NEEDS_SIGN_IN`. The plugin declares three events sources, `telegram.chats`, `telegram.direct`
+and `telegram.mentions`, the `changed` bus event and four actions, send, reply, edit and delete.
 
 The login-code service chat is never listed, read, searched, mentioned, fed or watched, and a send or reply to it is
 refused, with no option to turn that off. Reads never mark a chat read, so unread counts stay true. A message's files
@@ -32,8 +32,9 @@ The plugin serves one account per alias in the `accounts` option, such as `perso
 `tools.telegram.direct_list`, `tools.telegram.mentions_list`, `tools.telegram.plan_send` and
 `tools.telegram.plan_reply`; a call that names none is refused with `ACCOUNT_REQUIRED`, and the next step lists the
 aliases. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`. `tools.telegram.status` and
-`tools.telegram.accounts_list` take no account. `tools.telegram.commit_send` and `tools.telegram.commit_reply` take only
-`{ planId }`, and the register runs them as the account the plan named.
+`tools.telegram.accounts_list` take no account. `tools.telegram.commit_send`, `tools.telegram.commit_reply`,
+`tools.telegram.commit_edit` and `tools.telegram.commit_delete` take only `{ planId }`, and the register runs them as
+the account the plan named.
 
 ## Feeds and changes
 
@@ -76,7 +77,7 @@ reply reaches one recipient. A plan lasts 15 minutes and commits once. An unknow
 method's plan, is `PLAN_INVALID`; a `planId` whose commit completed answers the first result again and sends nothing
 more; a `planId` whose commit started and failed is `PLAN_USED`. The text in the preview is the exact text sent: it ends
 with the line `Sent by an agent on my behalf.` unless the account turned `attribution` off. A Read-only account cannot send or reply:
-its plan and commit refuse with `SCOPE_MISSING`, and `status` lists both shortfalls. On `RATE_LIMITED`, report
+its plan and commit refuse with `SCOPE_MISSING`, and `status` lists one shortfall per action. On `RATE_LIMITED`, report
 Telegram's wait time and do not retry.
 
 ## Methods
@@ -140,13 +141,13 @@ bound to the plugin, source, account and scope; a cursor from another account, m
 
 ## Access
 
-Eleven reads and the two plans are class `read`, so `access` at every level runs them. `commit_send` and
-`commit_reply` are class `send` with `effect: "ask"`, so every commit asks at every access level: under `all` and
-`ask-changes` it asks first, and under `read-only` the plugin refuses it. `direct_list` and `mentions_list` also declare
+Eleven reads and the four plans are class `read`, so `access` at every level runs them. `commit_send`, `commit_reply`
+and `commit_edit` are class `send`, and `commit_delete` is class `delete`, all with `effect: "ask"`, so every commit
+asks at every access level: under `all` and `ask-changes` it asks first, and under `read-only` the plugin refuses it. `direct_list` and `mentions_list` also declare
 `effect: "deny"` until a rule allows them. The three sources are private events feeds; `telegram.chats` declares the
 scope keys `chats` and `folders`, while `telegram.direct` and `telegram.mentions` take no scope. The account profiles
 carry `access` (`read` or `write`, default `write`) and `attribution` (default `true`). A `read` account is Read-only
-and refuses every plan and commit with `SCOPE_MISSING`; `status` lists the send and reply shortfalls. `attribution:
+and refuses every plan and commit with `SCOPE_MISSING`; `status` lists one shortfall per action. `attribution:
 false` removes the agent line from that account's messages.
 
 ## Errors

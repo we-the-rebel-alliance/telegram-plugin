@@ -1,15 +1,16 @@
 # Telegram
 
 <p class="subtitle">
-A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, eleven reads, three events sources and two previewed actions.
+A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, eleven reads, three events sources and four previewed actions.
 </p>
 
 Telegram is an OpenCode plugin on plugin-contract v0. It works with a person's own Telegram account through one OpenCode
-integration per account alias. It declares fifteen methods: eleven reads (`status`, `accounts_list`, `probe`, and eight
+integration per account alias. It declares nineteen methods: eleven reads (`status`, `accounts_list`, `probe`, and eight
 content reads: `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and
-`mentions_list`) and the send and reply pairs (`plan_send`, `commit_send`, `plan_reply` and `commit_reply`). It declares
-three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, read by `events_list`,
-`direct_list` and `mentions_list`, two actions, `telegram.send` and `telegram.reply`, and the content-free `changed`
+`mentions_list`) and the send, reply, edit and delete pairs (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`,
+`plan_edit`, `commit_edit`, `plan_delete` and `commit_delete`). It declares three private events sources,
+`telegram.chats`, `telegram.direct` and `telegram.mentions`, read by `events_list`, `direct_list` and `mentions_list`,
+four actions, `telegram.send`, `telegram.reply`, `telegram.edit` and `telegram.delete`, and the content-free `changed`
 nudge.
 
 The provider is a plain-data port in `src/provider/`. The tests and the recorded conformance fixture use a deterministic
@@ -34,6 +35,6 @@ The [decision record](decisions/0001-personal-accounts-only.md) records that rul
 
 ## What it is not
 
-Telegram is not a bot gateway, not a chat client and not a second account. It reads the account's content and can send
-and reply only through previewed commits. The plugin declares two actions, send and reply, and the `changed` event,
-and folder scopes read membership at each call without storing it.
+Telegram is not a bot gateway, not a chat client and not a second account. It reads the account's content and can send,
+reply, edit and delete only through previewed commits. The plugin declares four actions, send, reply, edit and delete,
+and the `changed` event, and folder scopes read membership at each call without storing it.

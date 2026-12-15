@@ -16,3 +16,11 @@ export function postedText(words: string, accounts: readonly AccountProfile[], a
   const profile = accounts.find((entry) => entry.alias === alias)?.profile
   return profile?.["attribution"] === false ? words : `${words}\n\n${AGENT_LINE}`
 }
+
+/**
+ * The text an edit stores for `words`: the line is added as for a new message, except when the words already end with
+ * it. An agent that edits a message it sent passes the old text back, and the line must not be doubled.
+ */
+export function editedText(words: string, accounts: readonly AccountProfile[], alias: string): string {
+  return words.endsWith(AGENT_LINE) ? words : postedText(words, accounts, alias)
+}

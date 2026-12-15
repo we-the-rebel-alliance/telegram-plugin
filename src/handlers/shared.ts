@@ -7,6 +7,33 @@ import type { TelegramUser } from "../provider/port.ts"
 /** A method that takes no input. */
 export const EMPTY: JsonSchema = { type: "object", properties: {}, additionalProperties: false }
 
+/** The largest message id Telegram accepts in a chat. */
+export const MAX_MESSAGE_ID = 2147483647
+/** A canonical signed decimal chat id: one a port or a stored plan may name. */
+export const CHAT_ID = /^(?:-?[1-9]\d{0,19})$/
+/** A Telegram user id as a decimal string. */
+export const USER_ID = /^\d{1,20}$/
+
+/** One party a message reaches, for the preview's `reaches`. */
+export const PARTY: JsonSchema = {
+  type: "object",
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: 320 },
+    label: { type: "string", maxLength: 200 },
+  },
+  required: ["id"],
+  additionalProperties: false,
+}
+
+/** True when a value is a plain JSON object. */
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** True when a record holds exactly the named keys and no others. */
+export function hasExactKeys(record: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
+  return Object.keys(record).length === keys.length && keys.every((key) => Object.hasOwn(record, key))
+}
+
 /** Refuse an input the contract's parser rejected, in the contract's one form. */
 export function refuseInput(problems: readonly string[]): never {
   throw new SourceError({ code: "INPUT_INVALID", what: problems.join("; "), next: "Pass only the input the method's schema describes." })

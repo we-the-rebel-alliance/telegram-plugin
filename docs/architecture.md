@@ -8,7 +8,7 @@
 | Accounts | `src/accounts.ts` | one OpenCode integration per alias, through the contract's `accounts` module |
 | Manifest | `src/manifest.ts` | reads `package.json` `capabilities` and checks it with the contract's validator |
 | Skills | `src/skills.ts` | reads every `skills/<name>/SKILL.md`, parses its YAML frontmatter (including `>` and `|` block scalars), checks it and registers it with `ctx.skill.transform` |
-| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape and thread keys, `events.ts` builds feed events, page cursors and total-order positions, `scope.ts` parses and resolves the shared `chats` and `folders` scope keys, `folder-feed.ts` reads folder scopes, `inputs.ts` holds input and cursor checks, `access.ts` enforces the Read-only rule and builds shortfalls, `attribution.ts` adds the agent line, `recipients.ts` resolves write recipients and labels parties, and `capabilities.ts` names the changed capabilities |
+| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape and thread keys, `events.ts` builds feed events, page cursors and total-order positions, `scope.ts` parses and resolves the shared `chats` and `folders` scope keys, `folder-feed.ts` reads folder scopes, `inputs.ts` holds input and cursor checks, `access.ts` enforces the Read-only rule and builds shortfalls, `attribution.ts` adds the agent line, `recipients.ts` resolves write recipients and labels parties, `own.ts` checks own messages and emits changed nudges, and `capabilities.ts` names the changed capabilities |
 | Nudges | `src/nudges.ts` | turns guarded message watch notes into coalesced `changed` nudges on the late-bound bus |
 | Provider | `src/provider/port.ts`, `src/provider/telegram.ts`, `src/provider/guard.ts` | the plain-data Telegram port, including `send`, `folderChats` and `watch`; `createTelegram`, which refuses every method with `NEEDS_SIGN_IN` until sign-in arrives, and its `noChat`, `cannotWrite` and `mustWait` refusals; and `withLoginCodeGuard`, which drops the login-code service chat from every answer, folder membership and watch note, and refuses a send to it, with no option to turn it off |
 
@@ -114,7 +114,8 @@ up to five reply pages, or a reply chain of at most 20 steps in a private chat. 
 65,536 bytes or over 500 replies, whichever comes first, and a scope of chats, folders or both must hold every chat of
 the messages the page would answer. Feed cursors are bound to the plugin, source, account and scope; the thread cursor
 is bound to `chats.thread` and the scope the call gave, or the thread's chat when it gave none. The plugin declares
-three events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, and two actions, send and reply.
+three events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, and four actions, send, reply, edit
+and delete.
 
 ## The message watch and nudges
 

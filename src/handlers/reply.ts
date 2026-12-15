@@ -13,21 +13,19 @@ import type { MethodCall, MethodHandler } from "@we-the-rebel-alliance/plugin-co
 import { cutText, oneLine } from "../cut.ts"
 import { failure } from "../errors.ts"
 import { SERVICE_CHAT_ID } from "../provider/guard.ts"
+import { noMessage } from "../provider/telegram.ts"
 import { refuseReadOnly } from "./access.ts"
 import { postedText } from "./attribution.ts"
 import { CHATS_CAPABILITY, DIRECT_CAPABILITY } from "./capabilities.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { partyOf, resolveRecipient } from "./recipients.ts"
-import { ownerOf, refuseInput } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, ownerOf, PARTY, refuseInput, USER_ID } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.reply"
 /** The most characters one text message carries, counted as UTF-16 code units (`text.length`). */
 const TEXT_LIMIT = 4096
-const MAX_MESSAGE_ID = 2147483647
-const CHAT_ID = /^(?:-?[1-9]\d{0,19})$/
-const USER_ID = /^\d{1,20}$/
 const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const OUTPUT_KEYS = ["account", "chat_id", "chat", "text", "reply_to", "trust"]
 const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
@@ -80,16 +78,6 @@ export const REPLY_OUTPUT: JsonSchema = {
   additionalProperties: false,
 }
 
-const PARTY: JsonSchema = {
-  type: "object",
-  properties: {
-    id: { type: "string", minLength: 1, maxLength: 320 },
-    label: { type: "string", maxLength: 200 },
-  },
-  required: ["id"],
-  additionalProperties: false,
-}
-
 /** The preview's answer: the committing method, the public preview fields and the user id the commit checks. */
 export const REPLY_PLAN_ANSWER: JsonSchema = {
   type: "object",
@@ -104,12 +92,6 @@ export const REPLY_PLAN_ANSWER: JsonSchema = {
   },
   required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
   additionalProperties: false,
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
-
-function hasExactKeys(record: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
-  return Object.keys(record).length === keys.length && keys.every((key) => Object.hasOwn(record, key))
 }
 
 /** The message's words, trimmed, or a refusal when they are missing, empty or longer than one message keeps. */
@@ -220,13 +202,7 @@ export function planReplyHandler(runtime: HandlerRuntime): MethodHandler {
       const user = await port.user(call.account, call.signal)
       const chat = await resolveRecipient(port, call.account, reference, call.signal)
       const replied = await port.message(call.account, { chat: chat.id, id: message }, call.signal)
-      if (replied === undefined) {
-        throw failure(
-          "INPUT_INVALID",
-          `the chat ${chat.id} has no message ${message}`,
-          "Read the chat with chat_read and pass a message id from it.",
-        )
-      }
+      if (replied === undefined) throw noMessage(chat.id, message)
       const topic =
         chat.forum === true && replied.threadId !== undefined && replied.threadId !== 1 && replied.threadId !== replied.id
           ? replied.threadId

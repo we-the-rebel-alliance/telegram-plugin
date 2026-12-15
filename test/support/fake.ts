@@ -61,6 +61,22 @@
  *   `USER_BANNED_IN_CHANNEL`, `CHAT_ADMIN_REQUIRED`, `CHANNEL_PRIVATE`, `USER_IS_BLOCKED`, `PEER_ID_INVALID`,
  *   `MESSAGE_EMPTY`, `MESSAGE_TOO_LONG`, `REPLY_MESSAGE_ID_INVALID`, `TOPIC_CLOSED`, `TOPIC_DELETED` and
  *   `SLOWMODE_WAIT_%d`: https://core.telegram.org/method/messages.sendMessage.
+ * - `messages.editMessage` takes a peer, the id of the message to edit and the new text, and answers `Updates`. Its
+ *   listed refusals include `MESSAGE_AUTHOR_REQUIRED` (403), `MESSAGE_EDIT_TIME_EXPIRED` ("You can't edit this message
+ *   anymore, too much time has passed since its creation."; the page gives no number), `MESSAGE_NOT_MODIFIED` (the new
+ *   content is identical), `MESSAGE_ID_INVALID`, `MESSAGE_EMPTY`, `MESSAGE_TOO_LONG` and `CHAT_WRITE_FORBIDDEN`:
+ *   https://core.telegram.org/method/messages.editMessage.
+ * - A message carries `edit_date`, "Last edit date of this message", and `out`, "Is this an outgoing message":
+ *   https://core.telegram.org/constructor/message. The page does not say whether a person's own channel post sets
+ *   `out`, nor when `from_id` is absent.
+ * - `messages.deleteMessages` takes a list of message ids and `revoke`, "Whether to delete messages for all participants
+ *   of the chat". It answers `messages.AffectedMessages`. Listed refusals: `MESSAGE_DELETE_FORBIDDEN` ("You can't delete
+ *   one of the messages you tried to delete, most likely because it is a service message.") and `MESSAGE_ID_INVALID`.
+ *   The page does not say what happens for an id that does not exist:
+ *   https://core.telegram.org/method/messages.deleteMessages.
+ * - `channels.deleteMessages` deletes messages in a channel or supergroup and has no `revoke`. Listed refusals include
+ *   `MESSAGE_DELETE_FORBIDDEN`, `MSG_ID_INVALID` and `CHAT_ADMIN_REQUIRED`:
+ *   https://core.telegram.org/method/channels.deleteMessages.
  * - `FLOOD_WAIT_X` means "A wait of X seconds is required"; the plugin reports the wait and never retries:
  *   https://core.telegram.org/api/errors.
  * - A text message holds at most 4096 characters. The pages read do not say how the length is counted, so the plugin
@@ -91,8 +107,7 @@ import type {
   TelegramSender,
   TelegramUser,
 } from "../../src/provider/port.ts"
-import { failure } from "../../src/errors.ts"
-import { badOffset, cannotWrite, needsSignIn, noChat } from "../../src/provider/telegram.ts"
+import { badOffset, cannotChange, cannotWrite, needsSignIn, noChat, noMessage } from "../../src/provider/telegram.ts"
 
 /** The synthetic user behind the `personal` account. */
 export const PERSONAL_USER: TelegramUser = { id: "1000001", name: "Ana Example", username: "anaexample" }
@@ -305,6 +320,10 @@ export interface FakeTelegramOptions {
   readonly failures?: Readonly<Record<string, Error | string>>
   /** A failure for one alias, thrown from its send before anything is appended. */
   readonly sendFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its edit before anything changes. */
+  readonly editFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its remove before anything changes. */
+  readonly removeFailures?: Readonly<Record<string, Error>>
   /** Account data for one alias, replacing the built-in data for that alias. */
   readonly data?: Readonly<Record<string, FakeAccountData>>
   /** The clock for a sent message's date, in milliseconds or Unix seconds; the fixed default when absent. */
@@ -653,13 +672,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       let threadId = input.topicId
       if (input.replyToId !== undefined) {
         const replied = existing.find((entry) => entry.id === input.replyToId)
-        if (replied === undefined) {
-          throw failure(
-            "INPUT_INVALID",
-            `the chat ${chat.id} has no message ${input.replyToId}`,
-            "Read the chat with chat_read and pass a message id from it.",
-          )
-        }
+        if (replied === undefined) throw noMessage(chat.id, input.replyToId)
         if (replied.threadId !== undefined) threadId = replied.threadId
         else if (chat.kind === "supergroup" && chat.forum !== true && replied.replyToId === undefined) threadId = replied.id
       }
@@ -700,10 +713,58 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       notify(alias, sent)
       return { id, date }
     },
+    async edit(alias, input, signal) {
+      record("edit", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const editFailure = options.editFailures?.[alias]
+      if (editFailure !== undefined) throw editFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      if (chat.canSend === false) throw cannotWrite(chat.id)
+      const existing = data.messages[input.chat] ?? []
+      const found = existing.find((entry) => entry.id === input.id)
+      if (found === undefined) throw noMessage(chat.id, input.id)
+      if (found.out !== true) throw cannotChange(chat.id, input.id)
+      const rawNow = options.now?.()
+      const date =
+        rawNow === undefined ? DEFAULT_SENT_DATE : rawNow >= 100_000_000_000 ? Math.floor(rawNow / 1000) : rawNow
+      const updated: TelegramMessage = { ...found, text: input.text, editedAt: date }
+      data.messages[input.chat] = existing.map((entry) => (entry.id === input.id ? updated : entry))
+      return { date }
+    },
+    async remove(alias, input, signal) {
+      record("remove", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const removeFailure = options.removeFailures?.[alias]
+      if (removeFailure !== undefined) throw removeFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      const existing = data.messages[input.chat] ?? []
+      const found = existing.find((entry) => entry.id === input.id)
+      if (found === undefined) throw noMessage(chat.id, input.id)
+      if (found.out !== true) throw cannotChange(chat.id, input.id)
+      data.messages[input.chat] = existing.filter((entry) => entry.id !== input.id)
+    },
   }
 }
 
 /** The `send` calls the fake received, in order, for a test that asserts what was sent. */
 export function sends(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
   return fake.calls.filter((call) => call.method === "send")
+}
+
+/** The `edit` calls the fake received, in order, for a test that asserts what was edited. */
+export function edits(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "edit")
+}
+
+/** The `remove` calls the fake received, in order, for a test that asserts what was removed. */
+export function removals(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "remove")
 }

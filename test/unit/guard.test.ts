@@ -277,6 +277,24 @@ test("the guard refuses a non-canonical chat id on send without calling the inne
   }
 })
 
+test("the guard refuses a non-canonical chat id on edit and remove without calling the inner port", async () => {
+  for (const chat of ["0777000", "0", "-0", "-0777000", "+2000101", " 2000101", "2000101 ", "2000101\n"]) {
+    for (const [name, action] of [
+      ["edit", (port: TelegramPort) => port.edit(ALIAS, { chat, id: 1, text: "Hello" })],
+      ["remove", (port: TelegramPort) => port.remove(ALIAS, { chat, id: 1 })],
+    ] as const) {
+      const inner = fakeTelegram()
+      const guarded = withLoginCodeGuard(inner)
+      const error = await refusalOf(() => action(guarded))
+      const expected = noChat(chat)
+      assert.equal(error.code, "INPUT_INVALID", `${name} ${JSON.stringify(chat)}`)
+      assert.equal(error.what, expected.what, `${name} ${JSON.stringify(chat)}`)
+      assert.equal(error.next, expected.next, `${name} ${JSON.stringify(chat)}`)
+      assert.deepEqual(inner.calls, [], `${name} ${JSON.stringify(chat)} must not reach the inner port`)
+    }
+  }
+})
+
 test("the guard refuses the service chat id exactly as it refuses an unknown chat, without calling the inner port", async () => {
   const actions: ReadonlyArray<readonly [string, (port: TelegramPort) => Promise<unknown>]> = [
     ["history", (port) => port.history(ALIAS, { chat: SERVICE_CHAT_ID, limit: 1 })],
@@ -285,6 +303,8 @@ test("the guard refuses the service chat id exactly as it refuses an unknown cha
     ["thread", (port) => port.thread(ALIAS, { chat: SERVICE_CHAT_ID, rootId: serviceMessage().id, limit: 1 })],
     ["search", (port) => port.search(ALIAS, { query: SHARED_WORD, chat: SERVICE_CHAT_ID, limit: 1 })],
     ["send", (port) => port.send(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello" })],
+    ["edit", (port) => port.edit(ALIAS, { chat: SERVICE_CHAT_ID, id: 1, text: "Hello" })],
+    ["remove", (port) => port.remove(ALIAS, { chat: SERVICE_CHAT_ID, id: 1 })],
   ]
   const expected = noChat(SERVICE_CHAT_ID)
   for (const [name, action] of actions) {

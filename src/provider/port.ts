@@ -68,6 +68,8 @@ export interface TelegramMessage {
   readonly id: number
   /** The message time in Unix seconds. */
   readonly date: number
+  /** The time of the last edit in Unix seconds, when the message was edited. */
+  readonly editedAt?: number
   /** True when the signed-in user sent it. */
   readonly out: boolean
   /** The sender, when Telegram gives one. */
@@ -146,4 +148,25 @@ export interface TelegramPort {
     input: { readonly chat: string; readonly text: string; readonly replyToId?: number; readonly topicId?: number },
     signal?: AbortSignal,
   ): Promise<{ readonly id: number; readonly date: number }>
+  /**
+   * Replaces the text of one message and answers the edit time in Unix seconds. It never retries. Refuses with
+   * NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat it cannot see or a message the chat does not
+   * have, PERMISSION_DENIED when Telegram does not let the user edit that message (someone else's, too old, or a chat
+   * the user may not write in), and RATE_LIMITED with `retryAfterSec`.
+   */
+  edit(
+    alias: string,
+    input: { readonly chat: string; readonly id: number; readonly text: string },
+    signal?: AbortSignal,
+  ): Promise<{ readonly date: number }>
+  /**
+   * Deletes one message for everyone in the chat. It never retries. Refuses with NEEDS_SIGN_IN when the alias has no
+   * session, INPUT_INVALID for a chat it cannot see or a message the chat does not have, PERMISSION_DENIED when Telegram
+   * does not let the user delete it, and RATE_LIMITED with `retryAfterSec`.
+   */
+  remove(
+    alias: string,
+    input: { readonly chat: string; readonly id: number },
+    signal?: AbortSignal,
+  ): Promise<void>
 }

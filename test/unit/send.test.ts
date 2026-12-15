@@ -29,6 +29,8 @@ const POSTED_TEXT = `${TEXT}\n\n${AGENT_LINE}`
 const SENT_AT = new Date(DEFAULT_SENT_DATE * 1000).toISOString()
 const SHORTFALL = { what: "Telegram: send a message", fix: "sign_in", signIn: { access: "write" } }
 const REPLY_SHORTFALL = { what: "Telegram: reply to a message", fix: "sign_in", signIn: { access: "write" } }
+const EDIT_SHORTFALL = { what: "Telegram: edit a message", fix: "sign_in", signIn: { access: "write" } }
+const DELETE_SHORTFALL = { what: "Telegram: delete a message", fix: "sign_in", signIn: { access: "write" } }
 
 function answerOf(value: unknown): Answer {
   assert.ok(typeof value === "object" && value !== null && !Array.isArray(value))
@@ -501,7 +503,7 @@ test("status lists the write shortfalls in manifest order on the Read-only alias
       state: "ready",
       integrationID: "telegram-work",
       owner: { id: `telegram:${WORK_USER.id}`, label: WORK_USER.name },
-      shortfalls: [SHORTFALL, REPLY_SHORTFALL],
+      shortfalls: [SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL],
     },
     {
       alias: "personal",

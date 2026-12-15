@@ -22,6 +22,10 @@ Every method, source, action and bus event the manifest declares.
 | `commit_send` | send | optional | `account.read`, `messages.send` |
 | `plan_reply` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `commit_reply` | send | optional | `account.read`, `messages.send` |
+| `plan_edit` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_edit` | send | optional | `account.read`, `messages.read`, `messages.edit` |
+| `plan_delete` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_delete` | delete | optional | `account.read`, `messages.read`, `messages.delete` |
 
 ### Sources
 
@@ -37,6 +41,8 @@ Every method, source, action and bus event the manifest declares.
 |---|---|---|---|
 | `telegram.send` | notify | `plan_send` | `commit_send` |
 | `telegram.reply` | notify | `plan_reply` | `commit_reply` |
+| `telegram.edit` | notify | `plan_edit` | `commit_edit` |
+| `telegram.delete` | irreversible | `plan_delete` | `commit_delete` |
 
 ### Bus events
 
@@ -128,8 +134,8 @@ Every method, source, action and bus event the manifest declares.
   account, and keep a digest of the resolved chat, query, sender and time window. `events_list`, `direct_list` and
   `mentions_list` bind their page cursors to the plugin, source, account and, when given, scope. `thread_read` binds
   its cursor to `chats.thread`, the account and the scope the call gave, or the thread's chat. A cursor from another
-  account, method, source, scope or input is refused with `CURSOR_INVALID`. The plugin declares three sources, two
-  actions, send and reply, and the `changed` event.
+  account, method, source, scope or input is refused with `CURSOR_INVALID`. The plugin declares three sources, four
+  actions, send, reply, edit and delete, and the `changed` event.
 - **Changes are nudges.** After the first successful port call for an alias the plugin opens one watch per account
   through the guarded port. A note carries the chat id, sender id when present and whether it mentions the signed-in
   user, never text, a title or a name. A new message emits `changed` with reason `message` for `telegram.chats`, also

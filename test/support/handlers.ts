@@ -97,6 +97,10 @@ export type Method =
   | "commit_send"
   | "plan_reply"
   | "commit_reply"
+  | "plan_edit"
+  | "commit_edit"
+  | "plan_delete"
+  | "commit_delete"
 
 /** Run one handler with an account and the input `register` would pass. */
 export async function run(

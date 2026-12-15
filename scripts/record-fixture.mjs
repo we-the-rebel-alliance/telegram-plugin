@@ -194,6 +194,46 @@ const replyCommit = await run(
   { plan: replyPlanned },
 )
 
+// The edit action records on a fresh fake, on an own message of the work account.
+const editRuntime = runtimeFor()
+const editInput = { chat: "1000002", message: 1, text: "An edit from the telegram plugin." }
+const editPlanned = await run(editRuntime, "plan_edit", editInput, account)
+const editPreview = {
+  output: editPlanned.output,
+  reaches: editPlanned.reaches,
+  changes: editPlanned.changes,
+  cost: editPlanned.cost,
+  trust: editPlanned.trust,
+}
+const editCommit = await run(
+  editRuntime,
+  "commit_edit",
+  { planId: "plan_fixture_edit_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: editPlanned },
+)
+
+// The delete action records on a fresh fake, on an own message of the work account.
+const deleteRuntime = runtimeFor()
+const deleteInput = { chat: "1000002", message: 1 }
+const deletePlanned = await run(deleteRuntime, "plan_delete", deleteInput, account)
+const deletePreview = {
+  output: deletePlanned.output,
+  reaches: deletePlanned.reaches,
+  changes: deletePlanned.changes,
+  cost: deletePlanned.cost,
+  trust: deletePlanned.trust,
+}
+const deleteCommit = await run(
+  deleteRuntime,
+  "commit_delete",
+  { planId: "plan_fixture_delete_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: deletePlanned },
+)
+
 // The grants the action's host signs: one that verifies, and the four refusals #40 asks every adopter to prove.
 // The key comes from a fixed seed so recording twice gives the same fixture bytes.
 const seed = createHash("sha256").update("telegram-plugin conformance fixture host key").digest()
@@ -213,9 +253,15 @@ const act = "telegram.send"
 const capability = "telegram.commit_send"
 const replyAct = "telegram.reply"
 const replyCapability = "telegram.commit_reply"
+const editAct = "telegram.edit"
+const editCapability = "telegram.commit_edit"
+const deleteAct = "telegram.delete"
+const deleteCapability = "telegram.commit_delete"
 const manifestDigest = manifestHash(manifest)
 const commitInput = { planId: "plan_fixture_send_1" }
 const replyCommitInput = { planId: "plan_fixture_reply_1" }
+const editCommitInput = { planId: "plan_fixture_edit_1" }
+const deleteCommitInput = { planId: "plan_fixture_delete_1" }
 let minted = 0
 
 /** One signer for an action, over the fixture's own host key. */
@@ -269,14 +315,20 @@ function grantCases(prefix, sign, input, request) {
 
 const request = { act, actions: { [act]: "required" }, audience, consumer, capability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const replyRequest = { act: replyAct, actions: { [replyAct]: "required" }, audience, consumer, capability: replyCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
+const editRequest = { act: editAct, actions: { [editAct]: "required" }, audience, consumer, capability: editCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
+const deleteRequest = { act: deleteAct, actions: { [deleteAct]: "required" }, audience, consumer, capability: deleteCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const signSend = signer({ act, capability, input: commitInput })
 const signReply = signer({ act: replyAct, capability: replyCapability, input: replyCommitInput })
+const signEdit = signer({ act: editAct, capability: editCapability, input: editCommitInput })
+const signDelete = signer({ act: deleteAct, capability: deleteCapability, input: deleteCommitInput })
 
 const grants = {
   publicKey,
   cases: [
     ...grantCases("", signSend, commitInput, request),
     ...grantCases("reply-", signReply, replyCommitInput, replyRequest),
+    ...grantCases("edit-", signEdit, editCommitInput, editRequest),
+    ...grantCases("delete-", signDelete, deleteCommitInput, deleteRequest),
   ],
 }
 
@@ -305,9 +357,19 @@ const fixture = {
       preview: { answer: replyPreview },
       commit: { answer: replyCommit },
     },
+    {
+      id: "telegram.edit",
+      preview: { answer: editPreview },
+      commit: { answer: editCommit },
+    },
+    {
+      id: "telegram.delete",
+      preview: { answer: deletePreview },
+      commit: { answer: deleteCommit },
+    },
   ],
   grants,
-  rpc: { inputs: { plan_send: sendInput, plan_reply: replyInput } },
+  rpc: { inputs: { plan_send: sendInput, plan_reply: replyInput, plan_edit: editInput, plan_delete: deleteInput } },
   namespace: manifest.plugin.summary,
 }
 

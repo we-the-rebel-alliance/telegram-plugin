@@ -3,7 +3,7 @@
 ## What leaves the machine
 
 Nothing yet. The plugin's Telegram port is plain data: `createTelegram` answers no session and makes no network call,
-so every method, including `send`, `folderChats` and `watch`, refuses with `NEEDS_SIGN_IN`, and the tests and fixture
+so every method, including `send`, `edit`, `remove`, `folderChats` and `watch`, refuses with `NEEDS_SIGN_IN`, and the tests and fixture
 use a deterministic fake port. Sign-in and the real adapter arrive with a later change. The message watch sends notes
 that carry only a chat id, a sender id when present and a mention flag, never text, a title or a name, and they are
 best effort: a missed note costs a consumer one later read. A message's files are metadata only: kind, name, MIME type
@@ -14,7 +14,7 @@ path, a URL or a file id. Feed and thread events never carry a file name, size o
 ## Login-code guard
 
 Telegram's service chat carries login codes. `withLoginCodeGuard` drops it from every list, read, search, mention, feed,
-folder membership and plan answer, and refuses a send or reply to it, for every account, with no option to turn it off.
+folder membership and plan answer, and refuses a send, edit or removal in it, for every account, with no option to turn it off.
 The guard drops any message whose chat or sender is the service chat. Watch notes whose chat id or sender is the service
 chat, or whose chat id is not canonical, never reach the listener. A folder scope reads membership at each call, and the
 guard drops the service chat from that membership, so a folder that holds it never answers it. Reading, searching,
@@ -36,9 +36,9 @@ its status, answers and fixtures never carry one.
 
 ## Scopes
 
-The plugin requests no OpenCode scope of its own. Eleven reads and the two plans are class `read`. `commit_send` and
-`commit_reply` are class `send` with `effect: "ask"`, so every commit asks at every access level, and the plugin's
-`read-only` option refuses it. A per-account profile with `access: read` refuses every plan and commit with
+The plugin requests no OpenCode scope of its own. Eleven reads and the four plans are class `read`. `commit_send`,
+`commit_reply` and `commit_edit` are class `send`, and `commit_delete` is class `delete`, all with `effect: "ask"`, so
+every commit asks at every access level, and the plugin's `read-only` option refuses it. A per-account profile with `access: read` refuses every plan and commit with
 `SCOPE_MISSING`, and `status` lists one shortfall per declared action with `fix: "sign_in"` and
 `signIn: { access: "write" }`. `direct_list` and `mentions_list` declare `effect: "deny"`, so they stay refused at
 every access level until a rule allows them. An allowing rule added to an agent after the generated rules lets a tool
@@ -47,8 +47,8 @@ method stays refused even with the rule because the plugin's own access setting 
 three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`,
 with their operations; `events_list` and `thread_read` also assert `folders.list` because a folder scope reads folder
 membership. `telegram.chats` declares the scope keys `chats` and `folders`; its `scope.suggest` names `chats_list` and
-lists chats only, while folder ids come from `folders_list`. The plugin also declares two actions, send and reply, and
-the `changed` event.
+lists chats only, while folder ids come from `folders_list`. The plugin also declares four actions, send, reply, edit
+and delete, and the `changed` event.
 
 ## Untrusted data
 
@@ -75,16 +75,16 @@ malformed code, gives `The account could not be read.`. `status.nextStep` still 
 
 ## Confirmation
 
-Every write is previewed and then committed by the plan's id alone. `plan_send` and `plan_reply` write nothing and
-answer the exact text, recipient and reach a person confirms. `commit_send` and `commit_reply` take only `{ planId }`,
-ask at every access level, and send once. Plans last 15 minutes; an unknown or expired plan is `PLAN_INVALID`; a plan
+Every write is previewed and then committed by the plan's id alone. `plan_send`, `plan_reply`, `plan_edit` and
+`plan_delete` write nothing and answer what a person confirms. `commit_send`, `commit_reply`, `commit_edit` and
+`commit_delete` take only `{ planId }`, ask at every access level, and write once. Plans last 15 minutes; an unknown or expired plan is `PLAN_INVALID`; a plan
 whose commit completed answers the first result again and sends nothing more; a plan whose commit started and failed is
 `PLAN_USED`. A commit checks that the account is still signed in as the same Telegram user. The recipient must be a chat
 id or `@username` from `chats_list`, never a title, and one send
 or reply reaches one recipient. Every previewed text ends with `Sent by an agent on my behalf.` unless the account's
 profile sets `attribution: false`. A Read-only account refuses every plan and commit with `SCOPE_MISSING`. On
 `RATE_LIMITED`, the refusal carries Telegram's wait in `retryAfterSec` and the plugin never retries. The login-code
-guard refuses a send or reply to the service chat before the inner port. `direct_list` and `mentions_list` carry
+guard refuses a send, edit or removal in the service chat before the inner port. `direct_list` and `mentions_list` carry
 `effect: "deny"` until a rule allows them. The grant verifier in `src/grants.ts` and its wiring are in place for
 host-signed action grants.
 

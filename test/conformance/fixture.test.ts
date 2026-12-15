@@ -4,11 +4,13 @@ import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { verifyGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
+import { DELETE_OUTPUT } from "../../src/handlers/delete.ts"
+import { EDIT_OUTPUT } from "../../src/handlers/edit.ts"
 import { REPLY_OUTPUT } from "../../src/handlers/reply.ts"
 import { SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
-import { fakeTelegram, sends } from "../support/fake.ts"
+import { edits, fakeTelegram, removals, sends } from "../support/fake.ts"
 import { FIXTURE_NOW, recordingBus, run, runtimeFor, type Method } from "../support/handlers.ts"
 
 interface RecordedGrantCase {
@@ -432,6 +434,112 @@ test("the recorded reply commit replays through commit_reply, answers the action
   assert.equal(newest?.["replyTo"], committed["reply_to"])
 })
 
+test("the recorded edit preview replays through plan_edit, which writes nothing", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.edit")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.edit action")
+  const recorded = action.preview?.answer
+  assert.ok(recorded !== undefined, "the action records no preview")
+  const plan = recorded as Record<string, unknown>
+  const editInput = fixture.rpc?.inputs?.["plan_edit"]
+  assert.ok(editInput !== undefined, "the fixture records no plan_edit input")
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const preview = (await run(replayRuntime, "plan_edit", editInput, "work")) as Record<string, unknown>
+  assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["reaches"], plan["reaches"])
+  assert.deepEqual(preview["changes"], plan["changes"])
+  assert.equal(preview["cost"], plan["cost"])
+  assert.equal(preview["trust"], "untrusted")
+  assert.equal((preview["output"] as Record<string, unknown>)["edited_at"], undefined)
+  assert.equal(edits(fake).length, 0)
+})
+
+test("the recorded edit commit replays through commit_edit, answers the action's output and nudges changed", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.edit")
+  assert.ok(action !== undefined)
+  const recorded = action.commit?.answer
+  assert.ok(recorded !== undefined, "the action records no commit")
+  const editInput = fixture.rpc?.inputs?.["plan_edit"]
+  assert.ok(editInput !== undefined)
+  const replayRuntime = runtimeFor()
+  const plan = (await run(replayRuntime, "plan_edit", editInput, "work")) as Record<string, unknown>
+  const { bus, emitted } = recordingBus()
+  const committed = (await run(
+    replayRuntime,
+    "commit_edit",
+    { planId: "plan_fixture_edit_1" },
+    "work",
+    { ok: true, agents: [] },
+    { plan, bus },
+  )) as Record<string, unknown>
+  assert.deepEqual(committed, recorded)
+  assert.deepEqual(emitted, [
+    { event: "changed", data: { capability: "telegram.chats", account: "work", reason: "edit" } },
+  ])
+  const compiled = inlineOutputSchema(EDIT_OUTPUT)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(committed)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  const read = (await run(replayRuntime, "chat_read", { chat: String(committed["chat_id"]), limit: 1 }, "work")) as Record<string, unknown>
+  const newest = (read["messages"] as ReadonlyArray<Record<string, unknown>>)[0]
+  assert.equal(newest?.["id"], committed["message_id"])
+  assert.equal(newest?.["out"], true)
+  assert.equal(newest?.["text"], committed["text"])
+})
+
+test("the recorded delete preview replays through plan_delete, which writes nothing", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.delete")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.delete action")
+  const recorded = action.preview?.answer
+  assert.ok(recorded !== undefined, "the action records no preview")
+  const plan = recorded as Record<string, unknown>
+  const deleteInput = fixture.rpc?.inputs?.["plan_delete"]
+  assert.ok(deleteInput !== undefined, "the fixture records no plan_delete input")
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const preview = (await run(replayRuntime, "plan_delete", deleteInput, "work")) as Record<string, unknown>
+  assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["reaches"], plan["reaches"])
+  assert.deepEqual(preview["changes"], plan["changes"])
+  assert.equal(preview["cost"], plan["cost"])
+  assert.equal(preview["trust"], "untrusted")
+  assert.equal((preview["output"] as Record<string, unknown>)["deleted"], undefined)
+  assert.equal(removals(fake).length, 0)
+})
+
+test("the recorded delete commit replays through commit_delete, answers the action's output and nudges changed", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.delete")
+  assert.ok(action !== undefined)
+  const recorded = action.commit?.answer
+  assert.ok(recorded !== undefined, "the action records no commit")
+  const deleteInput = fixture.rpc?.inputs?.["plan_delete"]
+  assert.ok(deleteInput !== undefined)
+  const replayRuntime = runtimeFor()
+  const plan = (await run(replayRuntime, "plan_delete", deleteInput, "work")) as Record<string, unknown>
+  const { bus, emitted } = recordingBus()
+  const committed = (await run(
+    replayRuntime,
+    "commit_delete",
+    { planId: "plan_fixture_delete_1" },
+    "work",
+    { ok: true, agents: [] },
+    { plan, bus },
+  )) as Record<string, unknown>
+  assert.deepEqual(committed, recorded)
+  assert.deepEqual(emitted, [
+    { event: "changed", data: { capability: "telegram.chats", account: "work", reason: "delete" } },
+  ])
+  const compiled = inlineOutputSchema(DELETE_OUTPUT)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(committed)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  const read = (await run(replayRuntime, "chat_read", { chat: String(committed["chat_id"]), limit: 1 }, "work")) as Record<string, unknown>
+  const messages = read["messages"] as ReadonlyArray<Record<string, unknown>>
+  assert.equal(messages.some((entry) => entry["id"] === committed["message_id"]), false)
+})
+
 async function refusalOf(action: () => Promise<unknown>): Promise<SourceError> {
   try {
     await action()
@@ -561,6 +669,16 @@ test("the recorded grant cases verify and refuse with their recorded codes", asy
       "reply-digest-mismatch",
       "reply-expired",
       "reply-replayed",
+      "edit-valid",
+      "edit-wrong-audience",
+      "edit-digest-mismatch",
+      "edit-expired",
+      "edit-replayed",
+      "delete-valid",
+      "delete-wrong-audience",
+      "delete-digest-mismatch",
+      "delete-expired",
+      "delete-replayed",
     ],
   )
   for (const entry of grants.cases) {

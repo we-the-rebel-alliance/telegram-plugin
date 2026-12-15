@@ -14,7 +14,9 @@ import { withLoginCodeGuard } from "../provider/guard.ts"
 import { accountsHandler } from "./accounts.ts"
 import { chatReadHandler } from "./chat-read.ts"
 import { chatsListHandler } from "./chats-list.ts"
+import { commitDeleteHandler, planDeleteHandler } from "./delete.ts"
 import { directListHandler } from "./direct-list.ts"
+import { commitEditHandler, planEditHandler } from "./edit.ts"
 import { eventsListHandler } from "./events-list.ts"
 import { foldersListHandler } from "./folders-list.ts"
 import { mentionsListHandler } from "./mentions-list.ts"
@@ -65,5 +67,9 @@ export function handlersFor(runtime: HandlerRuntime, nudges?: Nudges): HandlerTa
     commit_send: commitSendHandler(guarded),
     plan_reply: planReplyHandler(guarded),
     commit_reply: commitReplyHandler(guarded),
+    plan_edit: planEditHandler(guarded),
+    commit_edit: commitEditHandler(guarded),
+    plan_delete: planDeleteHandler(guarded),
+    commit_delete: commitDeleteHandler(guarded),
   }
 }

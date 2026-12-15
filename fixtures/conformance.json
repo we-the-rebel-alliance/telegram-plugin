@@ -670,6 +670,86 @@
           "trust": "untrusted"
         }
       }
+    },
+    {
+      "id": "telegram.edit",
+      "preview": {
+        "answer": {
+          "output": {
+            "account": "work",
+            "chat_id": "1000002",
+            "chat": "Saved Messages",
+            "message_id": 1,
+            "previous_text": "Work notes for the client review.",
+            "text": "An edit from the telegram plugin.\n\nSent by an agent on my behalf.",
+            "trust": "untrusted"
+          },
+          "reaches": [
+            {
+              "id": "telegram:1000002",
+              "label": "Saved Messages"
+            }
+          ],
+          "changes": [
+            "Edit the account's own message 1 in Saved Messages, as the account's own Telegram user Bo Example.",
+            "Everyone in the chat sees the new text, marked as edited. The old text is not kept."
+          ],
+          "cost": "Editing is free. Telegram's own limits apply.",
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "account": "work",
+          "chat_id": "1000002",
+          "chat": "Saved Messages",
+          "message_id": 1,
+          "previous_text": "Work notes for the client review.",
+          "text": "An edit from the telegram plugin.\n\nSent by an agent on my behalf.",
+          "edited_at": "2026-11-20T11:00:00.000Z",
+          "trust": "untrusted"
+        }
+      }
+    },
+    {
+      "id": "telegram.delete",
+      "preview": {
+        "answer": {
+          "output": {
+            "account": "work",
+            "chat_id": "1000002",
+            "chat": "Saved Messages",
+            "message_id": 1,
+            "text": "Work notes for the client review.",
+            "files": 0,
+            "trust": "untrusted"
+          },
+          "reaches": [
+            {
+              "id": "telegram:1000002",
+              "label": "Saved Messages"
+            }
+          ],
+          "changes": [
+            "Delete the account's own message 1 in Saved Messages, as the account's own Telegram user Bo Example.",
+            "It is deleted for everyone in the chat and cannot be restored. Anyone who already read it may remember it."
+          ],
+          "cost": "Deleting is free. Telegram's own limits apply.",
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "account": "work",
+          "chat_id": "1000002",
+          "chat": "Saved Messages",
+          "message_id": 1,
+          "text": "Work notes for the client review.",
+          "files": 0,
+          "deleted": true,
+          "trust": "untrusted"
+        }
+      }
     }
   ],
   "grants": {
@@ -677,7 +757,7 @@
     "cases": [
       {
         "name": "valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo0MDdiMDRkY2Y4MGEyNWFiYjBjZTJjOGEwMzVhMTYxMDVlNjFjOTZlMDgwMzY4MDA3ZjMxZTVlM2Q4N2Q4NGJkIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMSIsImNmbSI6dHJ1ZX0.tBLgc_J2XB8S7U2T9XfLHk3bsAX0RrDIkOS68oXO5poZ-fYzAwEOcR39AMI32ynLpkObI9tuexlapjPQDO23AA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1NjpkZWYyMDdjYjQ5NjJiOWMwYjY2Mzg4NzZjZTZlNTg1ZDIyZDcxYzkwMmUzZmFlMTE5NDE1ZDI4MTJkMTZhZDEyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMSIsImNmbSI6dHJ1ZX0.xUioMZ0jIXuuHmoQVP13eS3AcEjUVaRqwpbU0hxKBIw6-KNUYmouNzVz5gSDnqe7KJ8tI830KpuE2eQsGYZzDA",
         "input": {
           "planId": "plan_fixture_send_1"
         },
@@ -691,7 +771,7 @@
           "capability": "telegram.commit_send",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:407b04dcf80a25abb0ce2c8a035a16105e61c96e080368007f31e5e3d87d84bd",
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
           "now": 1800000000
         },
         "store": {
@@ -703,7 +783,7 @@
       },
       {
         "name": "wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo0MDdiMDRkY2Y4MGEyNWFiYjBjZTJjOGEwMzVhMTYxMDVlNjFjOTZlMDgwMzY4MDA3ZjMxZTVlM2Q4N2Q4NGJkIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMiIsImNmbSI6dHJ1ZX0.lrsyCVC1OcI-VwGlTxvyhkznexzqSBWkOWwT91_K_PzjGmJBSfW64BG8dUCnp0LjlICM0IvRAJD_Uj5PycM0Dw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1NjpkZWYyMDdjYjQ5NjJiOWMwYjY2Mzg4NzZjZTZlNTg1ZDIyZDcxYzkwMmUzZmFlMTE5NDE1ZDI4MTJkMTZhZDEyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMiIsImNmbSI6dHJ1ZX0.zOIXQFaDeX_E7Jv8ppS0dnAQ6iCmh2HYBGe3RyaYjV5AifF9WkD26Is6_5h_6OYPQ2V9hVHCZ9CJOHQwk73aBQ",
         "input": {
           "planId": "plan_fixture_send_1"
         },
@@ -717,7 +797,7 @@
           "capability": "telegram.commit_send",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:407b04dcf80a25abb0ce2c8a035a16105e61c96e080368007f31e5e3d87d84bd",
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
           "now": 1800000000
         },
         "store": {
@@ -730,7 +810,7 @@
       },
       {
         "name": "digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo0MDdiMDRkY2Y4MGEyNWFiYjBjZTJjOGEwMzVhMTYxMDVlNjFjOTZlMDgwMzY4MDA3ZjMxZTVlM2Q4N2Q4NGJkIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMyIsImNmbSI6dHJ1ZX0.aTlWmvqmV-fUCGExHl5sixSfl8R1CQlF4gK0ArTZl-pq-me68enL4xBSvHUX516cVC5eKTprGFnmDXoZyguJCA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1NjpkZWYyMDdjYjQ5NjJiOWMwYjY2Mzg4NzZjZTZlNTg1ZDIyZDcxYzkwMmUzZmFlMTE5NDE1ZDI4MTJkMTZhZDEyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMyIsImNmbSI6dHJ1ZX0.zJ296OC26BAYariFqGbckbg62S4qw52-exnpmieBl5YA0TveUzWXZSRzfyY4BxSTMY6V6EzEhdtp4_S3A_9pDw",
         "input": {
           "planId": "plan_fixture_other"
         },
@@ -744,7 +824,7 @@
           "capability": "telegram.commit_send",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:407b04dcf80a25abb0ce2c8a035a16105e61c96e080368007f31e5e3d87d84bd",
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
           "now": 1800000000
         },
         "store": {
@@ -757,7 +837,7 @@
       },
       {
         "name": "expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo0MDdiMDRkY2Y4MGEyNWFiYjBjZTJjOGEwMzVhMTYxMDVlNjFjOTZlMDgwMzY4MDA3ZjMxZTVlM2Q4N2Q4NGJkIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6InRlbGVncmFtX3NlbmRfNCIsImNmbSI6dHJ1ZX0.rSH6nXWyCcq2gc3dbjDcsOyho2n24OzIB4tCAqx4D4YwglgziZ5zU1s0z8jeMhlnMOaXm1OmAjTF3UcMmD8VCw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1NjpkZWYyMDdjYjQ5NjJiOWMwYjY2Mzg4NzZjZTZlNTg1ZDIyZDcxYzkwMmUzZmFlMTE5NDE1ZDI4MTJkMTZhZDEyIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6InRlbGVncmFtX3NlbmRfNCIsImNmbSI6dHJ1ZX0.TeBNPLAT9PzpuV8_084qbqYIcAooAEju1tIAwq_r4R_e9lNs4Hrr4QekYFIaYqR3OWH1QOEQeS8c0lLQbfpwBQ",
         "input": {
           "planId": "plan_fixture_send_1"
         },
@@ -771,7 +851,7 @@
           "capability": "telegram.commit_send",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:407b04dcf80a25abb0ce2c8a035a16105e61c96e080368007f31e5e3d87d84bd",
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
           "now": 1800000000
         },
         "store": {
@@ -784,7 +864,7 @@
       },
       {
         "name": "replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo0MDdiMDRkY2Y4MGEyNWFiYjBjZTJjOGEwMzVhMTYxMDVlNjFjOTZlMDgwMzY4MDA3ZjMxZTVlM2Q4N2Q4NGJkIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfNSIsImNmbSI6dHJ1ZX0.TpKrHKCyHNnoPiPmTtNra7C4B-3p_x16kP82wwFg7Q5zogr-tn3yG2NxqW-Y3ySkI3cty4t9eyWc9PC630V_Ag",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1NjpkZWYyMDdjYjQ5NjJiOWMwYjY2Mzg4NzZjZTZlNTg1ZDIyZDcxYzkwMmUzZmFlMTE5NDE1ZDI4MTJkMTZhZDEyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfNSIsImNmbSI6dHJ1ZX0.soYVtohR9DsaRvfSncSkQTIW2RR8f8Cwl_HAPqgMn1zVth6MiNLKNfERghTwKtTkYMG93u9gfz4welbpGoHNDw",
         "input": {
           "planId": "plan_fixture_send_1"
         },
@@ -798,7 +878,7 @@
           "capability": "telegram.commit_send",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:407b04dcf80a25abb0ce2c8a035a16105e61c96e080368007f31e5e3d87d84bd",
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
           "now": 1800000000
         },
         "store": {
@@ -813,7 +893,7 @@
       },
       {
         "name": "reply-valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjQwN2IwNGRjZjgwYTI1YWJiMGNlMmM4YTAzNWExNjEwNWU2MWM5NmUwODAzNjgwMDdmMzFlNWUzZDg3ZDg0YmQiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF82IiwiY2ZtIjp0cnVlfQ.PMZckcFU8FqDAKVCZNQvmb5YezUTHBXMLW_2ErhtMtmPC86MOK1JmnunmnLVRyLKqIyyUw0nPvYbim4eJMLiCg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OmRlZjIwN2NiNDk2MmI5YzBiNjYzODg3NmNlNmU1ODVkMjJkNzFjOTAyZTNmYWUxMTk0MTVkMjgxMmQxNmFkMTIiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF82IiwiY2ZtIjp0cnVlfQ.0q33fSICsmB2Ku8eo_o9fEOPPdZ8Bt4nW6vlDek6FDhjgsEW-Tz5BM7HGOpy5s2RUt2dnXZexvRZEgUZuMUMBA",
         "input": {
           "planId": "plan_fixture_reply_1"
         },
@@ -827,7 +907,7 @@
           "capability": "telegram.commit_reply",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:407b04dcf80a25abb0ce2c8a035a16105e61c96e080368007f31e5e3d87d84bd",
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
           "now": 1800000000
         },
         "store": {
@@ -839,7 +919,7 @@
       },
       {
         "name": "reply-wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjQwN2IwNGRjZjgwYTI1YWJiMGNlMmM4YTAzNWExNjEwNWU2MWM5NmUwODAzNjgwMDdmMzFlNWUzZDg3ZDg0YmQiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF83IiwiY2ZtIjp0cnVlfQ.zmxDyeRsxd-MWCyFt46j86Nj17H0xtL8x-_QqlHCSEnJaqqb5i85LpRMHhubr4cwsPfff_CMORHSgFCThl5yDQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OmRlZjIwN2NiNDk2MmI5YzBiNjYzODg3NmNlNmU1ODVkMjJkNzFjOTAyZTNmYWUxMTk0MTVkMjgxMmQxNmFkMTIiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF83IiwiY2ZtIjp0cnVlfQ.Z7-oAbSZ42uwks1e_x2jMqBhGlJE3a6e4GxK5VIs1BX66JkgvLJeje8evC1xDrZyHoTsz1M5lwOwpyMYhjIOCg",
         "input": {
           "planId": "plan_fixture_reply_1"
         },
@@ -853,7 +933,7 @@
           "capability": "telegram.commit_reply",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:407b04dcf80a25abb0ce2c8a035a16105e61c96e080368007f31e5e3d87d84bd",
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
           "now": 1800000000
         },
         "store": {
@@ -866,7 +946,7 @@
       },
       {
         "name": "reply-digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjQwN2IwNGRjZjgwYTI1YWJiMGNlMmM4YTAzNWExNjEwNWU2MWM5NmUwODAzNjgwMDdmMzFlNWUzZDg3ZDg0YmQiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF84IiwiY2ZtIjp0cnVlfQ.w03YJeiZxX9lY6PprGY6Z39IsmZwXNx6E1EtiqjAFxPFDRqwaNPeevaf96I2bHm8URAJtz35t6OGahqqM9BpDQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OmRlZjIwN2NiNDk2MmI5YzBiNjYzODg3NmNlNmU1ODVkMjJkNzFjOTAyZTNmYWUxMTk0MTVkMjgxMmQxNmFkMTIiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF84IiwiY2ZtIjp0cnVlfQ._3S77Vbm1FdM0mg1PaSDTIVSJJ1FZuY-E8yJ1KvclItpg2Sl0j8df7yhQF8loPprtWw8R86i_G_jEg8GcRhvAA",
         "input": {
           "planId": "plan_fixture_other"
         },
@@ -880,7 +960,7 @@
           "capability": "telegram.commit_reply",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:407b04dcf80a25abb0ce2c8a035a16105e61c96e080368007f31e5e3d87d84bd",
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
           "now": 1800000000
         },
         "store": {
@@ -893,7 +973,7 @@
       },
       {
         "name": "reply-expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjQwN2IwNGRjZjgwYTI1YWJiMGNlMmM4YTAzNWExNjEwNWU2MWM5NmUwODAzNjgwMDdmMzFlNWUzZDg3ZDg0YmQiLCJpYXQiOjE3OTk5OTk4ODAsImV4cCI6MTc5OTk5OTk0MCwianRpIjoidGVsZWdyYW1fc2VuZF85IiwiY2ZtIjp0cnVlfQ.IlEXm_PcIbLALUyDDWsKDbA7v6GgigIhzuXPLcbhIw64_U8BUUcqlsUZykM0BfmYBZ3SJQCoWAyuiJYkJ8EbAQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OmRlZjIwN2NiNDk2MmI5YzBiNjYzODg3NmNlNmU1ODVkMjJkNzFjOTAyZTNmYWUxMTk0MTVkMjgxMmQxNmFkMTIiLCJpYXQiOjE3OTk5OTk4ODAsImV4cCI6MTc5OTk5OTk0MCwianRpIjoidGVsZWdyYW1fc2VuZF85IiwiY2ZtIjp0cnVlfQ.xigaGeyvqiYGBTu1i35HqH3Sv8dyRcYG8IfKljCxrdUlT0W-628NA3lYPobvXBWvBTQJn2YvJepOJhNF6jr7CA",
         "input": {
           "planId": "plan_fixture_reply_1"
         },
@@ -907,7 +987,7 @@
           "capability": "telegram.commit_reply",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:407b04dcf80a25abb0ce2c8a035a16105e61c96e080368007f31e5e3d87d84bd",
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
           "now": 1800000000
         },
         "store": {
@@ -920,7 +1000,7 @@
       },
       {
         "name": "reply-replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjQwN2IwNGRjZjgwYTI1YWJiMGNlMmM4YTAzNWExNjEwNWU2MWM5NmUwODAzNjgwMDdmMzFlNWUzZDg3ZDg0YmQiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8xMCIsImNmbSI6dHJ1ZX0.Z0HM3hCil3GASfN1gT0iG-Qdd-0sbp8Rqf0KRQFIqXEyEQ9ZHrg6s20TopLaslD_BSf1863_qCBhc5CT_5QoDg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OmRlZjIwN2NiNDk2MmI5YzBiNjYzODg3NmNlNmU1ODVkMjJkNzFjOTAyZTNmYWUxMTk0MTVkMjgxMmQxNmFkMTIiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8xMCIsImNmbSI6dHJ1ZX0.OQR-5AeXxtDluvoElh5BSH_AVgmkQ-uoyY61EaEHi3NVGBugoB08xBVSDOkWYYCu4h9dd1x9nzp28BNoz3znCg",
         "input": {
           "planId": "plan_fixture_reply_1"
         },
@@ -934,12 +1014,284 @@
           "capability": "telegram.commit_reply",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:407b04dcf80a25abb0ce2c8a035a16105e61c96e080368007f31e5e3d87d84bd",
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
           "now": 1800000000
         },
         "store": {
           "used": [
             "telegram_send_10"
+          ]
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_REPLAYED"
+        }
+      },
+      {
+        "name": "edit-valid",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1NjpkZWYyMDdjYjQ5NjJiOWMwYjY2Mzg4NzZjZTZlNTg1ZDIyZDcxYzkwMmUzZmFlMTE5NDE1ZDI4MTJkMTZhZDEyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTEiLCJjZm0iOnRydWV9.paeKMe8J49_gHUrfMaQEWkFClg_Tlh1aGGaEg74nTFSEdnTIczcu682TM557tCwAD9h9Rjgaph6nBRt5pykABA",
+        "input": {
+          "planId": "plan_fixture_edit_1"
+        },
+        "request": {
+          "act": "telegram.edit",
+          "actions": {
+            "telegram.edit": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_edit",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": true
+        }
+      },
+      {
+        "name": "edit-wrong-audience",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1NjpkZWYyMDdjYjQ5NjJiOWMwYjY2Mzg4NzZjZTZlNTg1ZDIyZDcxYzkwMmUzZmFlMTE5NDE1ZDI4MTJkMTZhZDEyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTIiLCJjZm0iOnRydWV9.l0N0CbunfX23YO7ILmH4aEFGfAbDxZjFMLFV4SyCxHj61HlI08aMn_ZryQiTGlkxAA92LSwjLqgzCmku5M54Cg",
+        "input": {
+          "planId": "plan_fixture_edit_1"
+        },
+        "request": {
+          "act": "telegram.edit",
+          "actions": {
+            "telegram.edit": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_edit",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_AUDIENCE_MISMATCH"
+        }
+      },
+      {
+        "name": "edit-digest-mismatch",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1NjpkZWYyMDdjYjQ5NjJiOWMwYjY2Mzg4NzZjZTZlNTg1ZDIyZDcxYzkwMmUzZmFlMTE5NDE1ZDI4MTJkMTZhZDEyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTMiLCJjZm0iOnRydWV9.Xr6ZUZ5iShcBAW76tCDIM8bg-W7d2SAcwe88KrYkp-Uotjj-J7gEOACr5_LsXiYYvO5HIHFCJy5K2C4YeTgZCA",
+        "input": {
+          "planId": "plan_fixture_other"
+        },
+        "request": {
+          "act": "telegram.edit",
+          "actions": {
+            "telegram.edit": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_edit",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_DIGEST_MISMATCH"
+        }
+      },
+      {
+        "name": "edit-expired",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1NjpkZWYyMDdjYjQ5NjJiOWMwYjY2Mzg4NzZjZTZlNTg1ZDIyZDcxYzkwMmUzZmFlMTE5NDE1ZDI4MTJkMTZhZDEyIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6InRlbGVncmFtX3NlbmRfMTQiLCJjZm0iOnRydWV9.5CaLi___yAJ_29J2WrKhufxTpdRnInQc91Kz7_YYfIMETagSDf7ECx_jzr2IIW4MBoLG2BC6ytB9Zq3riSmFDA",
+        "input": {
+          "planId": "plan_fixture_edit_1"
+        },
+        "request": {
+          "act": "telegram.edit",
+          "actions": {
+            "telegram.edit": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_edit",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_EXPIRED"
+        }
+      },
+      {
+        "name": "edit-replayed",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1NjpkZWYyMDdjYjQ5NjJiOWMwYjY2Mzg4NzZjZTZlNTg1ZDIyZDcxYzkwMmUzZmFlMTE5NDE1ZDI4MTJkMTZhZDEyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTUiLCJjZm0iOnRydWV9.c01jbSHXwb5xA-CFqMYgP81-DHhZxM_1oBqoioBx_WHhGfo6dMuIGyWUA_aRQ5SC4QG8Bhk5_2rX2oGeKuWTBw",
+        "input": {
+          "planId": "plan_fixture_edit_1"
+        },
+        "request": {
+          "act": "telegram.edit",
+          "actions": {
+            "telegram.edit": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_edit",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
+          "now": 1800000000
+        },
+        "store": {
+          "used": [
+            "telegram_send_15"
+          ]
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_REPLAYED"
+        }
+      },
+      {
+        "name": "delete-valid",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6ZGVmMjA3Y2I0OTYyYjljMGI2NjM4ODc2Y2U2ZTU4NWQyMmQ3MWM5MDJlM2ZhZTExOTQxNWQyODEyZDE2YWQxMiIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE2IiwiY2ZtIjp0cnVlfQ.zE9CbR2Zl6jZTUO6fTY5J1Y_XI68sHIokMsAjTBPDp5VlE7P2dl_FfvA1Re_Y8S9iQau3bEcEW1NsyItbvHvDQ",
+        "input": {
+          "planId": "plan_fixture_delete_1"
+        },
+        "request": {
+          "act": "telegram.delete",
+          "actions": {
+            "telegram.delete": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_delete",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": true
+        }
+      },
+      {
+        "name": "delete-wrong-audience",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6ZGVmMjA3Y2I0OTYyYjljMGI2NjM4ODc2Y2U2ZTU4NWQyMmQ3MWM5MDJlM2ZhZTExOTQxNWQyODEyZDE2YWQxMiIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE3IiwiY2ZtIjp0cnVlfQ.IA8-gprMJP6jjfpEL001sOy0eSvPRfVDriqZ77C39AxzSTGWle0Vhf8Q5QP4egIQbp9jg28wRnPdaxTc2DR6CA",
+        "input": {
+          "planId": "plan_fixture_delete_1"
+        },
+        "request": {
+          "act": "telegram.delete",
+          "actions": {
+            "telegram.delete": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_delete",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_AUDIENCE_MISMATCH"
+        }
+      },
+      {
+        "name": "delete-digest-mismatch",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6ZGVmMjA3Y2I0OTYyYjljMGI2NjM4ODc2Y2U2ZTU4NWQyMmQ3MWM5MDJlM2ZhZTExOTQxNWQyODEyZDE2YWQxMiIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE4IiwiY2ZtIjp0cnVlfQ.zN2A6vlaKPy4p9lU3C2JCrw3YET5w9vbJBs8M2ol6-AkCAH5uZbb1rVbfEN-TG5wZrGdVaMfeqZ9trKYlDgOCA",
+        "input": {
+          "planId": "plan_fixture_other"
+        },
+        "request": {
+          "act": "telegram.delete",
+          "actions": {
+            "telegram.delete": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_delete",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_DIGEST_MISMATCH"
+        }
+      },
+      {
+        "name": "delete-expired",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6ZGVmMjA3Y2I0OTYyYjljMGI2NjM4ODc2Y2U2ZTU4NWQyMmQ3MWM5MDJlM2ZhZTExOTQxNWQyODEyZDE2YWQxMiIsImlhdCI6MTc5OTk5OTg4MCwiZXhwIjoxNzk5OTk5OTQwLCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE5IiwiY2ZtIjp0cnVlfQ.GK0opNntUS_VQ1DLPIksI5nVKIIKmv73NKOYO8B_rumyDL8xED9zyoVAFV8jUpwhCE34Sap2ZmQOjc-PSXO5Dw",
+        "input": {
+          "planId": "plan_fixture_delete_1"
+        },
+        "request": {
+          "act": "telegram.delete",
+          "actions": {
+            "telegram.delete": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_delete",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_EXPIRED"
+        }
+      },
+      {
+        "name": "delete-replayed",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6ZGVmMjA3Y2I0OTYyYjljMGI2NjM4ODc2Y2U2ZTU4NWQyMmQ3MWM5MDJlM2ZhZTExOTQxNWQyODEyZDE2YWQxMiIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzIwIiwiY2ZtIjp0cnVlfQ.1HLtj3Y0SLR8R6n2Ox-K-kTm7pHdwuJcUEwnfsMUviqk-UiyuCoiRsRtRgGY5tgKl6PBAsDAMc6gC339AnXICA",
+        "input": {
+          "planId": "plan_fixture_delete_1"
+        },
+        "request": {
+          "act": "telegram.delete",
+          "actions": {
+            "telegram.delete": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_delete",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:def207cb4962b9c0b6638876ce6e585d22d71c902e3fae119415d2812d16ad12",
+          "now": 1800000000
+        },
+        "store": {
+          "used": [
+            "telegram_send_20"
           ]
         },
         "expect": {
@@ -959,6 +1311,15 @@
         "chat": "-1000000700000001",
         "message": 2,
         "text": "A reply from the telegram plugin."
+      },
+      "plan_edit": {
+        "chat": "1000002",
+        "message": 1,
+        "text": "An edit from the telegram plugin."
+      },
+      "plan_delete": {
+        "chat": "1000002",
+        "message": 1
       }
     }
   },

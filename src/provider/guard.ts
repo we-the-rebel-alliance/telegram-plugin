@@ -3,9 +3,9 @@
  *
  * `withLoginCodeGuard` wraps a port and drops the service chat from every list, read, search, mention and folder
  * answer, drops watch notes whose chat or sender is the service chat or whose chat id is not canonical, and refuses a
- * send to it, for every account, with no option to turn it off. The wrapper is idempotent, so a guarded port is never
- * wrapped twice. A message whose chat or sender is the service chat is dropped as well. This module is the only place
- * the service chat id appears in the handlers' path.
+ * send, edit or removal in it or with a non-canonical chat id, for every account, with no option to turn it off. The
+ * wrapper is idempotent, so a guarded port is never wrapped twice. A message whose chat or sender is the service chat
+ * is dropped as well. This module is the only place the service chat id appears in the handlers' path.
  */
 import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPort, TelegramUser } from "./port.ts"
 import { noChat } from "./telegram.ts"
@@ -162,6 +162,22 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
     ): Promise<{ readonly id: number; readonly date: number }> {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
       return port.send(alias, input, signal)
+    },
+    async edit(
+      alias: string,
+      input: { readonly chat: string; readonly id: number; readonly text: string },
+      signal?: AbortSignal,
+    ): Promise<{ readonly date: number }> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.edit(alias, input, signal)
+    },
+    async remove(
+      alias: string,
+      input: { readonly chat: string; readonly id: number },
+      signal?: AbortSignal,
+    ): Promise<void> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.remove(alias, input, signal)
     },
   }
   guarded.add(wrapped)
