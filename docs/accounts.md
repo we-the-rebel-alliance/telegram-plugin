@@ -3,28 +3,38 @@
 Several aliases at once, each signed in separately.
 
 <!-- generated:accounts -->
-Accounts are held by the **mcp** mechanism: the vendor's MCP server holds them.
+Accounts are held by the **integration** mechanism: the plugin holds the credentials.
 
 | Field | Type | Required |
 |---|---|---|
-| `region` | string | no |
+| `access` | `read` \| `write` | no |
+| `attribution` | boolean | no |
 <!-- /generated:accounts -->
 
 ## Sign in
 
-The mechanism is `mcp`: the vendor's MCP server holds the credentials. OpenCode adds one server per alias, named
-`telegram` for `default` and `telegram-work` / `telegram-personal` for the other aliases. Each server has its own OAuth, so
-two aliases are two independent sessions. Sign in through OpenCode's MCP sign-in, once per alias.
+The mechanism is `integration`: the plugin holds each account's credential in OpenCode. OpenCode registers one
+integration per alias, named `telegram` for `default` and `telegram-work` / `telegram-personal` for the other aliases.
+Each integration holds its own session, so two aliases are two independent sign-ins.
+
+Sign-in arrives with a later change. Until then each integration registers with no auth method and every alias reports
+`needs_sign_in` in `status`. The plugin's real port refuses every read with `NEEDS_SIGN_IN` and names the alias's
+integration.
 
 ## Picking an account
 
-Pass `account: "<alias>"` on a method that takes one. With two aliases and no account, the call is refused with
-`ACCOUNT_REQUIRED`, whose next step lists the aliases. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`.
-
-Cursors are bound to the account. A cursor issued for `work` and passed with `personal` is `CURSOR_INVALID`, never a
-silent restart.
+Pass `account: "<alias>"` on a method that takes one (`probe`). With two aliases and no account, the call is refused
+with `ACCOUNT_REQUIRED`, whose next step lists the aliases. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`.
+`status` and `accounts_list` take no account.
 
 ## Status
 
-`status` lists every alias in the order the options name them, with `ready`, `needs_sign_in` or `error`. A failure's
-reason is one line of at most 160 characters, with query values, bearer credentials and token-shaped words replaced.
+`status` lists every alias in the order the options name them, with `ready`, `needs_sign_in` or `error`, its
+`integrationID`, and the owner when an alias is ready. A failure's reason is one line of at most 160 characters, with
+query values, bearer credentials and token-shaped words replaced.
+
+## The profile fields
+
+Each alias carries a profile with two fields: `access` is `read` or `write` (default `write`) and `attribution` is a
+boolean (default `true`). Sign-in and writes arrive with later changes; the fields are validated now and sit ready for
+those calls.

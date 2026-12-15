@@ -6,6 +6,7 @@ import { test } from "node:test"
 import { createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { isTraceparent, traceIdOf, validateEvent, type TelemetryEvent } from "@we-the-rebel-alliance/plugin-contract/telemetry"
 import { manifest, version } from "../../src/manifest.ts"
+import { PERSONAL_USER, WORK_USER } from "../support/fake.ts"
 import { run, runtimeFor } from "../support/handlers.ts"
 
 /** The events a log holds, each checked against the contract's catalogue. */
@@ -40,10 +41,10 @@ test("a status writes one account.signed_in@1 event per ready account with plain
     )
     assert.deepEqual(
       first.map((event) => event.subjects?.acct),
-      ["mailto:work@telegram.test", "mailto:personal@telegram.test"],
+      [`telegram:${WORK_USER.id}`, `telegram:${PERSONAL_USER.id}`],
     )
     assert.deepEqual(
-      first.map((event) => event.data["account"]),
+      first.map((event) => event.data.account),
       ["work", "personal"],
     )
     for (const event of first) {

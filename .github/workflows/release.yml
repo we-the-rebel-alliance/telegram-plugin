@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          npx --no-install plugin-kit check --json "$PWD/release/conformance.json"
+          npx --no-install plugin-kit check --json > "$PWD/release/conformance.json"
           npm pack --pack-destination release
           (cd release && sha256sum -- *.tgz conformance.json > SHA256SUMS)
       - name: Check the files against SHA256SUMS

@@ -1,0 +1,29 @@
+/**
+ * The Telegram port the plugin runs with: `createTelegram`.
+ *
+ * This ticket has no sign-in; the sign-in ticket adds it with the real adapter. Until then no account has a session, so
+ * `user` refuses every alias with NEEDS_SIGN_IN and names the alias's integration: `telegram` for `default`,
+ * `telegram-<alias>` for every other alias. This file names no Telegram library and no Telegram address.
+ */
+import { accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import type { TelegramPort, TelegramUser } from "./port.ts"
+
+/** The refusal for an alias that has no session, on the integration the person signs in to. */
+export function needsSignIn(alias: string): SourceError {
+  const integration = accountName("telegram", alias)
+  return new SourceError({
+    code: "NEEDS_SIGN_IN",
+    what: `the account "${alias}" has no Telegram sign-in (${integration})`,
+    next: `Run /connect, choose ${integration}, and sign in to the personal account "${alias}".`,
+  })
+}
+
+/** The Telegram port the plugin runs with. No account has a session until the sign-in ticket lands. */
+export function createTelegram(): TelegramPort {
+  return {
+    async user(alias: string): Promise<TelegramUser> {
+      throw needsSignIn(alias)
+    },
+  }
+}

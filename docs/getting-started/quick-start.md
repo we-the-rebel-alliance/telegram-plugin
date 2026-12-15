@@ -1,61 +1,43 @@
 # Quick start
 
-This page starts once the plugin is installed; [installation](installation.md) has the command. The provider is a fake,
-so nothing signs in and no network call leaves the machine.
+This page starts once the plugin is installed; [installation](installation.md) has the command. The Telegram port is
+plain data, so nothing signs in yet and no network call leaves the machine.
 
-## 1. Add an alias
+## 1. Add accounts
 
-`opencode.json` holds one profile per account alias. With no profile the plugin serves `default`, and OpenCode registers
-the MCP server named `telegram`.
+The plugin options hold one profile per account alias. With no profile the plugin serves `default`, and OpenCode
+registers the integration named `telegram`.
 
 ```json
 {
   "accounts": {
-    "work": { "region": "eu" },
-    "personal": { "region": "us" }
+    "work": { "access": "write", "attribution": true },
+    "personal": { "access": "read", "attribution": false }
   }
 }
 ```
 
-A profile's fields are the vendor's. The fake provider ignores `region`; it is there to show where a real plugin's
-per-account settings go. With two aliases configured, a call that takes an account must name one, or it is refused with
+A profile has `access` (`read` or `write`, default `write`) and `attribution` (default `true`). Sign-in and writes arrive
+with later changes. With two aliases configured, a call that takes an account must name one, or it is refused with
 `ACCOUNT_REQUIRED`.
 
 ## 2. Ask for status
 
 Start OpenCode and ask the agent for the plugin's `status`. It names the version, the OpenCode host, one entry per alias
-and the one next step. It needs no account and reads no content.
+with its `integrationID`, state and owner, and the one next step. It needs no account and reads no content. Sign-in
+arrives with a later change, so until then every alias reports `needs_sign_in`.
 
-## 3. Read a page
+## 3. List signed-in accounts
 
-Ask for `list_channels` for `work`, confirm one of the channels it lists, then ask for `events_list` with that account
-and `source: "messages"`:
+Ask for `accounts_list`. It needs no account and answers every signed-in alias in the options' order as
+`{ account, userId, user?, username? }`. An alias without a session is left out; `status` reports its state. Until
+sign-in arrives no alias is signed in, so the answer is `{ "accounts": [] }`.
 
-```json
-{
-  "source": "messages",
-  "account": "work",
-  "limit": 20
-}
-```
+## 4. Probe one account
 
-The answer holds the page's `events`, oldest first, a `cursor` and `more`. Pass the `cursor` back to read what follows
-it. A cursor belongs to the account that issued it: `work`'s cursor under `personal` is `CURSOR_INVALID`.
+Ask for `probe` with an account alias to read its owner and `trust: "untrusted"`. With two aliases, leaving `account`
+out is refused with `ACCOUNT_REQUIRED`, and an alias the plugin does not serve is `ACCOUNT_UNKNOWN`. Until sign-in
+arrives `probe` refuses with `NEEDS_SIGN_IN` and names the alias's integration. The plugin has no source yet, so omit
+`source`.
 
-## 4. Read what comes next
-
-Ask for `probe` to see the owner and the scopes the sign-in holds. Ask for `list_channels` again when a person confirms
-another channel. The [read messages guide](../guides/read-messages.md) has the whole recipe, and
-[capabilities](../capabilities.md) lists every method.
-
-## 5. Send one message
-
-Ask for `plan_send` with `account`, a channel id from `list_channels`, and the text:
-
-```json
-{ "account": "work", "channel": "C2", "text": "The rollout plan is ready for your review." }
-```
-
-The answer is a plan: it posts nothing, and it names the exact words, the channel they reach and the `planId` that
-commits them. Ask for `send_message` with only that plan id. The [send a message guide](../guides/send-a-message.md) has
-the whole recipe, including what each refusal means.
+[Capabilities](../capabilities.md) lists every method, source, action and bus event.

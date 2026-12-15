@@ -1,5 +1,5 @@
-site_name: telegram-plugin
-site_description: "A conforming OpenCode plugin skeleton: an MCP account mechanism, one events source and a fake provider"
+site_name: Telegram plugin
+site_description: "A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port and three reads"
 site_url: https://we-the-rebel-alliance.github.io/telegram-plugin/
 repo_url: https://github.com/we-the-rebel-alliance/telegram-plugin
 repo_name: telegram-plugin
@@ -100,10 +100,6 @@ nav:
   - Getting started:
       - Installation: getting-started/installation.md
       - Quick start: getting-started/quick-start.md
-  - Guides:
-      - Read messages: guides/read-messages.md
-      - Send a message: guides/send-a-message.md
-      - Replace the fake provider: guides/replace-the-provider.md
   - Reference:
       - Contract: reference/contract.md
       - Capabilities: capabilities.md
@@ -113,6 +109,8 @@ nav:
       - Access: reference/access.md
       - Errors: reference/errors.md
       - Security: security.md
+  - Decisions:
+      - Personal accounts only: decisions/0001-personal-accounts-only.md
   - Development:
       - Architecture: architecture.md
       - Testing: development/testing.md

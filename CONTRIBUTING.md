@@ -23,18 +23,15 @@ npm run check
 | `npm run lint` | `@biomejs/biome` finds no lint problem |
 | `npm run typecheck` | the sources and tests typecheck under strict settings |
 | `npm run bundle` | `dist/index.js` is bundled from `src/index.ts` with esbuild |
-| `npm test` | the unit tests, the recorded fixture and the `assertHost` gate |
+| `npm test` | the unit tests, the recorded fixture and the host gate |
 | `npm run pack` | the tarball holds `package.json`, `dist/index.js`, the skill, the assets, `README.md`, `LICENSE` and `NOTICE` |
 | `plugin-kit docs --check` | every generated doc section matches the manifest |
-| `npx --no-install plugin-kit check` | a copy renamed by `scripts/new-plugin.sh` passes `plugin-kit check` |
-
-`plugin-kit check` runs on the copy, not on this tree: the plugin's own package is named for its repository, and the
-contract derives a package from the plugin id, so `check: failed (names.package)` is this repository's expected result.
+| `npx --no-install plugin-kit check` | conformance, the doc file set, the forbidden patterns and no bundled kit |
 
 CI runs the same steps in a job named `check`. A second job, `install`, installs the pushed commit with OpenCode's own
-installer in an isolated HOME and proves the installed package carries `dist/index.js`. A third job, `docs`, builds the
-documentation site with `mkdocs build --strict`. `actionlint` checks the workflows, `repo-check` checks repository standards and `brand` runs the brand guard; the
-required `ci` job passes only when all six did.
+installer in an isolated HOME and proves the installed package carries `dist/index.js`. Other jobs build the
+documentation site with `mkdocs build --strict`, run `actionlint`, check repository standards and run the brand guard;
+the required `ci` job passes only when all six did.
 
 ## The documentation site
 
@@ -54,10 +51,10 @@ run `npm run docs` after a manifest change.
 
 `dist/index.js` is committed. The contract's rule is that a tag installs with no build, and that is also what npm
 requires of a git dependency: npm prepares a repository that declares a `build`, `prepare`, `prepack`, `preinstall`,
-`install` or `postinstall` script by running `npm install` inside it, and OpenCode's bundled npm cannot do that,
-so the install fails with `git dep preparation failed`. The plugin therefore has no such script, ships the bundle in
-`dist/`, and CI runs `npm run bundle && git diff --exit-code dist/` so the committed file is exactly the one the sources
-produce. Run `npm run bundle` after changing `src/`, commit the result with the change, and never edit `dist/` by hand.
+`install` or `postinstall` script by running `npm install` inside it, and OpenCode's bundled npm cannot do that, so the
+install fails with `git dep preparation failed`. The plugin therefore has no such script, ships the bundle in `dist/`,
+and CI runs `npm run bundle && git diff --exit-code dist/` so the committed file is exactly the one the sources produce.
+Run `npm run bundle` after changing `src/`, commit the result with the change, and never edit `dist/` by hand.
 
 Every package inlined into `dist/index.js` carries its licence text in `NOTICE`, under one `## <name> <version>
 (<SPDX licence>)` heading per package. `test/unit/notice.test.ts` rebuilds the bundle with the same esbuild options as
@@ -83,10 +80,10 @@ tests, then `npx plugin-kit docs`, then `npx plugin-kit check`. Every capability
 
 ## Fixtures
 
-`fixtures/conformance.json` is the plugin's evidence to the conformance kit. This plugin records the fake provider, and
-`test/conformance/fixture.test.ts` replays every recorded answer through the handlers so the fixture cannot drift.
-Rebuild it with `npm run fixtures` after changing the fake provider. Once a real provider replaces the fake one, delete `scripts/record-fixture.mjs` and
-record from two real accounts:
+`fixtures/conformance.json` is the plugin's evidence to the conformance kit. This skeleton records the fake Telegram
+port, and `test/conformance/fixture.test.ts` replays every recorded answer through the handlers so the fixture cannot
+drift. Rebuild it with `npm run fixtures` after changing the fake port. Once a real provider replaces the fake one, delete
+`scripts/record-fixture.mjs` and record from two real accounts:
 
 ```sh
 npx plugin-kit record --account work
@@ -99,9 +96,12 @@ npx plugin-kit record --account personal
 
 Releases are tags, not npm packages. A release is prepared in one pull request,
 `chore(release): prepare vX.Y.Z`: the version in `package.json` and `package-lock.json`, the `CHANGELOG.md` section, and
-`npx plugin-kit docs` if the manifest changed. The released heading is `## X.Y.Z (YYYY-MM-DD)`; the plugin's first
-release heading becomes `## 0.0.0 (YYYY-MM-DD)` with the real date. The section
-may stay `## X.Y.Z (unreleased)` until the release is dated. The owner pushes
-the tag after `master`'s CI passed; the release workflow checks the tag, packs the committed bundle, and creates the
-GitHub release with the tarball, the conformance report and `SHA256SUMS`.
+`npx plugin-kit docs` if the manifest changed. The released heading is `## X.Y.Z (YYYY-MM-DD)`; the section may stay
+`## X.Y.Z (unreleased)` until the release is dated. The owner pushes the tag after `master`'s CI passed; the release
+workflow checks the tag, packs the committed bundle, and creates the GitHub release with the tarball, the conformance
+report and `SHA256SUMS`.
 
+## Decisions
+
+Decision records live in `docs/decisions/`. The first says the plugin serves personal accounts only and that bots belong
+to another product: [personal accounts only](docs/decisions/0001-personal-accounts-only.md).

@@ -33,17 +33,9 @@ Release:
 | File | Is |
 |---|---|
 | `<name>-plugin-<version>.tgz` | the packed tarball |
-| `conformance.json` | the renamed copy's `plugin-kit check --json` report, written by `scripts/check-copy.mjs --json <path>` |
+| `conformance.json` | the conformance report that `npx --no-install plugin-kit check --json` writes |
 | `SHA256SUMS` | the two files' digests, each named by its bare file name so `sha256sum -c SHA256SUMS` passes in the download folder |
 
 Releases are not published to npm. The version in the tarball's `package.json` is the tag without its `v`, and
 `package.json` is the one a consumer reads. Releases are unsigned by default (decision 0034): no signing key is needed,
 and `sha256sum -c SHA256SUMS` is the check a person runs.
-
-## Why the job is not the reusable one yet
-
-The organisation's reusable plugin release runs `plugin-kit check` on the tagged tree. On this repository that exits 1
-with `names.package`, because contract section 3 derives `@we-the-rebel-alliance/<plugin>-plugin` from
-`capabilities.plugin.name` and no plugin id turns that into `@we-the-rebel-alliance/telegram-plugin`. A renamed copy
-passes, so the job writes the copy's report and the tag publishes. It moves to the reusable workflow once the contract's
-name rule admits this repository.

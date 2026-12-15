@@ -29,11 +29,11 @@ plugin's error means the same as another's.
 | `OPTIONS_INVALID` | the plugin's options do not match their schema |
 | `UNAVAILABLE` | the provider could not be reached |
 
-## Telegram's own codes
+## The plugin's own codes
 
 None. The plugin declares no code of its own, so every failure it answers is one of the contract's.
 
 ## Where the next step is
 
-Every answer carries one next step, and so does `status`. It names the call, the alias or the option that fixes the
+Every refusal carries one next step, and so does `status`. It names the call, the alias or the option that fixes the
 failure, never a token, a query string or a person's data.

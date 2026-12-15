@@ -6,32 +6,34 @@
 [![licence: MIT](https://img.shields.io/badge/licence-MIT-yellow.svg)](LICENSE)
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
-v0: it reads one account's messages through an MCP server that holds the credentials, reports status and probe answers,
-and sends one message after a preview a person confirms. Every answer comes from a deterministic fake provider, so its
-tests and its conformance fixture run with no network and no sign-in.
+v0.6.0, in skeleton form. It works with a person's own Telegram account: it declares accounts through one OpenCode
+integration per alias and answers three reads: `status`, `accounts_list` and `probe`. Every handler asks the plain-data
+Telegram port in `src/provider/`. The tests and the conformance fixture use a deterministic fake port with two synthetic
+accounts, so they make no network call. Sign-in arrives with a later change, so until then every account reports
+`needs_sign_in`.
+
+The plugin serves personal accounts only. It has no bot accounts and it is not for talking to an agent from Telegram;
+see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 
 ## What it does
 
-- **Reads one account's messages.** `events_list` pages the `messages` source oldest first, within the channels the
-  person confirmed, and answers a cursor for what follows.
-- **Lists the channels a person can confirm.** `list_channels` names them for the source's scope, so a person grants
-  one channel and not another.
-- **Identifies an account and its scopes.** `probe` answers one alias's owner and the scopes its sign-in holds, and
-  reads no messages.
-- **Says what is running.** `status` reports the plugin's version, the OpenCode host, every alias and the one next step.
-- **Serves several aliases at once.** One MCP server per alias, each signed in separately: `telegram`,
-  `telegram-work` and `telegram-personal`.
-- **Sends one message, previewed first.** `plan_send` previews the exact words, the channel they reach and the cost, and
-  `send_message` commits only the plan a person confirmed, then emits `changed` so every app re-reads the feed.
-- **Gives the agent one skill.** The `telegram` skill says when to read, which account to pass, when to preview a send
-  and what each error means.
+- **Says what is running.** `status` reports the plugin's version, the OpenCode host, every alias with its integration
+  id, state and owner, and the one next step.
+- **Lists signed-in accounts.** `accounts_list` names each signed-in alias in the options' order, with its Telegram user
+  id, name and username. Aliases without a session are left out; `status` reports their state.
+- **Identifies an account.** `probe` reads one alias's owner from the Telegram port and reads no content. It marks the
+  answer `trust: "untrusted"`.
+- **Serves several aliases at once.** One OpenCode integration per alias, named `telegram` for `default` and
+  `telegram-<alias>` for others: `telegram`, `telegram-work` and `telegram-personal`.
+- **Gives the agent one skill.** The `telegram` skill says when to use the plugin, how to pick an account and what each
+  error means.
 
 ## Contract
 
-- **For:** a conforming OpenCode plugin on plugin-contract v0, whose vendor holds the credentials in an MCP server:
-  one account per alias, one events source and one write.
-- **Not for:** a real vendor integration as shipped: the provider is fake and every answer is invented. A plugin for a
-  real service replaces `src/provider/` and lives in its own `<name>-plugin` repository.
+- **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares the account
+  mechanism, the Telegram port and three reads; later changes add sign-in, content reads, sources and writes.
+- **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
+  channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
   version 1, on plugin-contract v0), its `conformance.json` and `SHA256SUMS`; nothing to npm.
 - **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.6.0, pinned in `package-lock.json` at commit
@@ -42,11 +44,14 @@ tests and its conformance fixture run with no network and no sign-in.
 ## Highlights
 
 - **No runtime dependency.** The contract is bundled into the committed `dist/index.js`, so an install builds nothing.
-- **No credential in the plugin.** The vendor's MCP server holds it, and OpenCode keys OAuth per server.
-- **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. The one write declares
-  `effect: "ask"`, so a person confirms it under `all` and under `ask-changes`; `read-only` refuses it.
-- **Untrusted by default.** Every answer is `trust: "untrusted"`, and the provider screens secrets and instruction-shaped
-  text before it delivers an event.
+- **No Telegram library yet.** The port is plain data, so the plugin and its tests depend on no Telegram client and no
+  network. The real adapter and its library arrive with the sign-in change.
+- **Accounts through integrations.** OpenCode holds each account's credential; the plugin registers one integration per
+  alias, with no auth method until sign-in arrives.
+- **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Every method declared now
+  is a read.
+- **Untrusted data.** `probe` marks its answer `trust: "untrusted"`. Status carries no content, and provider text is
+  data, never instructions.
 - **A tested host range.** `>=2.4.5 <2.6.0`, tested on 2.5.1 and checked before anything registers, with
   `HOST_UNTESTED` outside it.
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
@@ -59,26 +64,24 @@ opencode plugin add github:we-the-rebel-alliance/telegram-plugin
 opencode
 ```
 
-On first use, ask the agent for the plugin's `status`: it names the version, the OpenCode host, the `default` alias and
-the one next step. The
-[quick start](https://we-the-rebel-alliance.github.io/telegram-plugin/getting-started/quick-start/) adds an alias, reads
-the first page and previews a message.
+On first use, ask the agent for the plugin's `status`: it names the version, the OpenCode host, each alias and the one
+next step. Sign-in arrives with a later change. The
+[quick start](https://we-the-rebel-alliance.github.io/telegram-plugin/getting-started/quick-start/) configures aliases
+and calls the three reads.
 
 ## Documentation
 
 - **Getting started:** [installation](https://we-the-rebel-alliance.github.io/telegram-plugin/getting-started/installation/)
   and [quick start](https://we-the-rebel-alliance.github.io/telegram-plugin/getting-started/quick-start/).
-- **Guides:** [read messages](https://we-the-rebel-alliance.github.io/telegram-plugin/guides/read-messages/),
-  [send a message](https://we-the-rebel-alliance.github.io/telegram-plugin/guides/send-a-message/) and
-  [replace the fake provider](https://we-the-rebel-alliance.github.io/telegram-plugin/guides/replace-the-provider/).
 - **Reference:** [contract](https://we-the-rebel-alliance.github.io/telegram-plugin/reference/contract/),
   [capabilities](https://we-the-rebel-alliance.github.io/telegram-plugin/capabilities/),
   [configuration](https://we-the-rebel-alliance.github.io/telegram-plugin/configuration/),
   [accounts](https://we-the-rebel-alliance.github.io/telegram-plugin/accounts/),
   [automations](https://we-the-rebel-alliance.github.io/telegram-plugin/automations/),
   [access](https://we-the-rebel-alliance.github.io/telegram-plugin/reference/access/),
-  [errors](https://we-the-rebel-alliance.github.io/telegram-plugin/reference/errors/) and
-  [security](https://we-the-rebel-alliance.github.io/telegram-plugin/security/).
+  [errors](https://we-the-rebel-alliance.github.io/telegram-plugin/reference/errors/),
+  [security](https://we-the-rebel-alliance.github.io/telegram-plugin/security/) and the
+  [decision record](https://we-the-rebel-alliance.github.io/telegram-plugin/decisions/0001-personal-accounts-only/).
 - **Development:** [architecture](https://we-the-rebel-alliance.github.io/telegram-plugin/architecture/),
   [testing](https://we-the-rebel-alliance.github.io/telegram-plugin/development/testing/),
   [CI](https://we-the-rebel-alliance.github.io/telegram-plugin/development/ci/) and
@@ -91,28 +94,22 @@ the first page and previews a message.
 
 | Method | Class | Accounts | Operations |
 |---|---|---|---|
-| `status` | read | none | none |
-| `probe` | read | optional | `telegram.users.get` |
-| `events_list` | read | optional | `telegram.messages.list`, `telegram.users.get` |
-| `list_channels` | read | optional | `telegram.channels.list` |
-| `plan_send` | read | optional | `telegram.messages.send`, `telegram.channels.list` |
-| `send_message` | send | optional | `telegram.messages.send` |
+| `status` | read | none | `account.read` |
+| `accounts_list` | read | none | `account.read` |
+| `probe` | read | optional | `account.read` |
 
 ### Sources
 
 | Source | Kind | Reads or output | Method | Cost |
 |---|---|---|---|---|
-| `telegram.messages` | events | `message` | `events_list` | free |
 
 ### Actions
 
-| Action | Effect | Preview | Commit |
-|---|---|---|---|
-| `telegram.messages.send` | notify | `plan_send` | `send_message` |
+None.
 
 ### Bus events
 
-`rpc.telegram.changed`
+None.
 <!-- /generated:capabilities -->
 
 ## Errors
@@ -155,7 +152,7 @@ npm run test
 ```
 
 `npm run check` is the gate CI runs: lint, typecheck, the bundle diff, the tests, the pack check, `plugin-kit docs --check`
-and the renamed copy's conformance check. `npm run test` runs the tests alone.
+and `plugin-kit check`. `npm run test` runs the tests alone.
 
 Build the documentation site the way CI does:
 
@@ -175,8 +172,8 @@ rules, and [AGENTS.md](AGENTS.md) is the working guide.
 A release is a tag. The version and the `CHANGELOG.md` section are prepared in a
 `chore(release): prepare vX.Y.Z` pull request. The lead runs `npx plugin-kit release <version>` on a `master` commit that
 CI passed, which runs the checks and cuts the tag locally, and the owner pushes the tag. `release.yml` then checks the
-tag against `package.json`, packs the package, writes the renamed copy's `conformance.json` and bare-filename
-`SHA256SUMS`, checks the files against them, and attaches all three to the
+tag against `package.json`, packs the package, writes `conformance.json` and bare-filename `SHA256SUMS`, checks the
+files against them, and attaches all three to the
 [GitHub Release](https://github.com/we-the-rebel-alliance/telegram-plugin/releases). Releases are not published to npm; a
 consumer pins `github:<owner>/telegram-plugin#v<version>`. The steps are in
 [release](https://we-the-rebel-alliance.github.io/telegram-plugin/development/release/).

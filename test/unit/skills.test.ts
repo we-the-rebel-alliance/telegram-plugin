@@ -19,14 +19,18 @@ function fixture(files: Readonly<Record<string, string>>): string {
   return directory
 }
 
-test("the plugin's skill is checked, with its frontmatter name, folded description and body", () => {
+test("the Telegram skill is checked, with its frontmatter name, folded description and body", () => {
   const skills = readSkills()
-  assert.deepEqual(skills.map((skill) => skill.id), ["telegram"])
+  assert.deepEqual(
+    skills.map((skill) => skill.id),
+    ["telegram"],
+  )
   const skill = skills[0]
   assert.ok(skill !== undefined)
   assert.equal(skill.name, "telegram")
-  assert.match(skill.description, /^Read the Telegram plugin's messages/)
-  assert.match(skill.description, /message history, and to send one message after previewing it/)
+  assert.match(skill.description, /Read the status of the Telegram plugin's personal accounts/)
+  assert.match(skill.description, /not for talking to an agent from Telegram/)
+  assert.ok(skill.description.length <= 300)
   assert.match(skill.content, /^# Telegram\n/)
   assert.equal(skill.content.includes("---"), false)
   assert.equal(skill.path, join(root, "skills", "telegram", "SKILL.md"))
@@ -86,7 +90,7 @@ test("a skill file must have the frontmatter shape the plugin registers", () => 
   const missing = mkdtempSync(join(tmpdir(), "plugin-skills-"))
   try {
     mkdirSync(join(missing, "empty"), { recursive: true })
-    assert.throws(() => readSkills(missing), /skills\/empty\/SKILL.md is missing/)
+    assert.throws(() => readSkills(missing), /skills\/empty\/SKILL\.md is missing/)
   } finally {
     rmSync(missing, { recursive: true, force: true })
   }
@@ -119,7 +123,7 @@ test("registerSkills adds every checked skill and returns a disposer", async () 
   assert.ok(skill !== undefined)
   assert.equal(skill.id, "telegram")
   assert.equal(skill.name, "telegram")
-  assert.match(skill.description ?? "", /^Read the Telegram plugin's messages/)
+  assert.match(skill.description ?? "", /Read the status of the Telegram plugin's personal accounts/)
   assert.equal(skill.path, join(root, "skills", "telegram", "SKILL.md"))
   assert.match(skill.content, /^# Telegram\n/)
   await registration.dispose()

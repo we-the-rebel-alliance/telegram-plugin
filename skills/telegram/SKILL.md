@@ -1,57 +1,45 @@
 ---
 name: telegram
 description: >
-  Read the Telegram plugin's messages, pick an account and confirm channels. Use for the fake MCP provider's
-  message history, and to send one message after previewing it; the provider is fake, so nothing leaves the machine.
+  Read the status of the Telegram plugin's personal accounts, list signed-in accounts and probe an account's owner.
+  Use for Telegram accounts; not for talking to an agent from Telegram.
 ---
 
 # Telegram
 
-Use this plugin when a person wants to read the messages their provider's MCP server holds, or to send one message to
-one channel. The plugin's provider is fake: every owner, channel and message is invented, and the plugin is the
-starting point for a real connector.
+Use this plugin to inspect the Telegram plugin's state and its personal accounts. Each account is signed in through its
+own OpenCode integration, named `telegram` for `default` and `telegram-<alias>` for others. The plugin is not for talking
+to an agent from Telegram, and it has no bot accounts.
+
+The skeleton reads no content and sends nothing. It has three methods: `status`, `accounts_list` and `probe`. Sign-in
+arrives with a later change; until then every account reports `needs_sign_in`.
 
 ## Pick an account
 
-The plugin serves `work` and `personal`; with both configured, pass `account` on every call. Without an account the call
-is refused with `ACCOUNT_REQUIRED`. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`; the next step lists the
-aliases it does.
+The plugin serves one account per alias in the `accounts` option, such as `personal` or `work`. With two aliases, pass
+`account` on `tools.telegram.probe`; a call that names none is refused with `ACCOUNT_REQUIRED`, and the next step lists
+the aliases. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`. `tools.telegram.status` and
+`tools.telegram.accounts_list` take no account.
 
-## Read
+## Methods
 
-- `tools.telegram.probe` identifies one account and its scopes. It reads no messages.
-- `tools.telegram.events_list` lists messages oldest first for one account, within the channels the person confirmed.
-  Pass the `cursor` a page returned to read what follows it; a cursor from another account is `CURSOR_INVALID`.
-- `tools.telegram.list_channels` lists the channels a person may confirm for the source, and the channels a message can
-  be sent to.
-- `tools.telegram.status` reports the plugin's version, host, accounts and any next step. It needs no account.
-
-## Send one message
-
-Sending is a preview and then a commit, and the commit takes only the `planId` the preview answered.
-
-1. `tools.telegram.plan_send` previews the message: who it reaches, the exact words and the cost, with nothing posted.
-   Pass the channel id `list_channels` answered and the text.
-2. Show the preview to the person.
-3. `tools.telegram.send_message` commits it with `{ planId }`, posts exactly the planned words and emits `changed`, so
-   every app re-reads the feed. The answer names the message id the provider created.
-
-Never commit a plan the person did not see, and never pass different words to the commit: it writes only what the
-preview showed.
+- `tools.telegram.status` reads the plugin's version, OpenCode host, every alias with its integration id, state and
+  owner, and any next step. It needs no account and reads no content.
+- `tools.telegram.accounts_list` lists every signed-in alias in the options' order as `{ account, userId, user?, username? }`.
+  An alias without a session is left out; `status` reports its state.
+- `tools.telegram.probe` reads one account's owner as `{ account, owner: { id, label }, trust: "untrusted" }`. It reads
+  no content. Pass `account` when the plugin serves several aliases, and omit `source`: the plugin has no source yet, so
+  any `source` is refused with `SOURCE_UNKNOWN`.
 
 ## Access
 
-`all` runs every read, and asks before the one write: `send_message` declares `effect: "ask"`, so a person confirms it
-at every level. `ask-changes` asks the same way. `read-only` refuses the write with `PERMISSION_DENIED` and still runs
-every read.
+All three methods are class `read`, so `access` at every level runs them. The account profiles carry `access` (`read` or
+`write`, default `write`) and `attribution` (default `true`) for later sign-in and writes.
 
 ## Errors
 
 - `ACCOUNT_REQUIRED`: pass `account` with one of the aliases.
 - `ACCOUNT_UNKNOWN`: use an alias the plugin serves.
-- `CURSOR_INVALID`: read again without the cursor; do not reuse another account's cursor.
-- `INPUT_INVALID`: the channel is not one this account has, or the text is empty or too long.
-- `PLAN_INVALID`: plan the message again, then commit the new `planId`.
-- `PLAN_USED`: that plan was already committed; plan the message again.
-- `NEEDS_SIGN_IN`: sign in to the MCP server `telegram` or `telegram-<alias>` through OpenCode.
-- `SOURCE_UNKNOWN`: this plugin has one source, `messages`; omit `source`.
+- `NEEDS_SIGN_IN`: sign in to the account's integration, `telegram` or `telegram-<alias>`, through OpenCode.
+- `INPUT_INVALID`: pass only the input the method's schema describes.
+- `SOURCE_UNKNOWN`: omit `source`; the plugin has no source yet.

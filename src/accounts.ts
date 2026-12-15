@@ -1,23 +1,28 @@
 /**
- * The account wiring for the `mcp` mechanism: one vendor MCP server per alias, through the contract's `accounts`
- * module.
+ * The account wiring for the `integration` mechanism: one OpenCode integration per alias, through the contract's
+ * `accounts` module.
  *
- * OpenCode holds the credentials and keys OAuth per MCP server. This module only supplies the server config that the
- * vendor's MCP server needs, named `<plugin>` for `default` and `<plugin>-<alias>` for every other alias.
+ * OpenCode holds each account's credential. This module registers one integration per alias, named `telegram` for
+ * `default` and `telegram-<alias>` for every other alias. The sign-in method arrives with the sign-in ticket; until
+ * then each integration registers with no auth method.
  */
 import type { Plugin } from "@opencode/plugin"
 import { registerAccounts, type AccountsRegistration } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import { mcpServerUrl } from "./provider/client.ts"
 
 /** The context part registration needs: the two transforms a plugin's setup context has. */
 export type AccountsContext = Pick<Plugin.Context, "integration" | "mcp">
 
-/** Register one MCP server per alias and return what was registered, with any problem for `status`. */
-export function registerMcpAccounts(context: AccountsContext, manifest: Manifest, options: Readonly<Record<string, unknown>>): Promise<AccountsRegistration> {
+/** Register one integration per alias and return what was registered, with any problem for `status`. */
+export function registerTelegramAccounts(
+  context: AccountsContext,
+  manifest: Manifest,
+  options: Readonly<Record<string, unknown>>,
+): Promise<AccountsRegistration> {
   return registerAccounts(context, {
     manifest,
     options,
-    server: (_account, name) => ({ type: "remote", url: mcpServerUrl(name), oauth: true }),
+    // The sign-in method arrives with the sign-in ticket: no auth methods yet.
+    auth: () => [],
   })
 }
