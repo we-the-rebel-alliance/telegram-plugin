@@ -269,6 +269,17 @@ test("probe refuses any source, and refuses it before reading the port", async (
   }
 })
 
+test("a refusal names at most eight unknown keys and counts the rest", async () => {
+  const input = Object.fromEntries(Array.from({ length: 2000 }, (_, index) => [`unknown_${index}`, index]))
+  const error = await refusalOf(() => run(runtime, "chats_list", input))
+  assert.equal(error.code, "INPUT_INVALID")
+  assert.ok(error.message.length < 2000, `refusal was ${error.message.length} characters`)
+  assert.ok(error.what.includes('"unknown_0"'))
+  assert.ok(error.what.includes('"unknown_7"'))
+  assert.equal(error.what.includes('"unknown_8"'), false)
+  assert.ok(error.what.includes("1992 more"))
+})
+
 test("malformed input is refused with INPUT_INVALID for every method", async () => {
   for (const method of [
     "status",

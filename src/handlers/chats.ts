@@ -148,7 +148,7 @@ export async function resolveSender(port: TelegramPort, alias: string, reference
     return chat.id
   }
   if (/^-?\d+$/.test(ref)) {
-    if (ref.startsWith("-")) refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a user id`)
+    if (!/^[1-9]\d{0,15}$/.test(ref)) refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a user id`)
     return ref
   }
   refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a sender`)

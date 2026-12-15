@@ -16,10 +16,14 @@ export function inputObject(input: unknown, method: string): Input {
   return input as Input
 }
 
-/** Refuse every key the method does not declare. */
+/** Refuse every key the method does not declare, naming at most eight and counting the rest. */
 export function checkKeys(input: Input, allowed: readonly string[], method: string): void {
   const extra = Object.keys(input).filter((key) => !allowed.includes(key))
-  if (extra.length > 0) refuseInput(extra.map((key) => `"${cutText(key, 60)}" is not an input of ${method}`))
+  if (extra.length === 0) return
+  const problems = extra.slice(0, 8).map((key) => `"${cutText(key, 60)}" is not an input of ${method}`)
+  const more = extra.length - 8
+  if (more > 0) problems.push(`${more} more keys are not inputs of ${method}`)
+  refuseInput(problems)
 }
 
 /** Check a required text field and its length. */
@@ -57,7 +61,8 @@ export function textOf(value: string | undefined): string | undefined {
 }
 
 /** An ISO date-time value as its exact instant and its rounded Unix seconds. */
-const ISO_VALUE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|([+-])(\d{2}):(\d{2})))?$/
+const ISO_VALUE =
+  /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})(?:T(?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.(?<fraction>\d{1,9}))?)?(?<zone>Z|(?<sign>[+-])(?<offsetHour>\d{2}):(?<offsetMinute>\d{2})))?$/
 
 function refuseInvalidDate(key: "since" | "until"): never {
   refuseInput([`"${key}" is not a real date`])
@@ -67,20 +72,32 @@ function refuseInvalidDate(key: "since" | "until"): never {
 function parseTime(raw: string, key: "since" | "until"): { readonly ns: bigint; readonly seconds: number } {
   if (!SINCE_PATTERN.test(raw)) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`])
   const match = ISO_VALUE.exec(raw)
-  if (match === null) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`])
-  const year = Number(match[1])
-  const month = Number(match[2])
-  const day = Number(match[3])
-  const hour = match[4] === undefined ? 0 : Number(match[4])
-  const minute = match[5] === undefined ? 0 : Number(match[5])
-  const second = match[6] === undefined ? 0 : Number(match[6])
+  if (match === null || match.groups === undefined) {
+    refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`])
+  }
+  const groups = match.groups
+  const year = Number(groups.year)
+  const month = Number(groups.month)
+  const day = Number(groups.day)
+  const hour = groups.hour === undefined ? 0 : Number(groups.hour)
+  const minute = groups.minute === undefined ? 0 : Number(groups.minute)
+  const second = groups.second === undefined ? 0 : Number(groups.second)
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) refuseInvalidDate(key)
   let offsetMinutes = 0
-  if (match[8] !== undefined && match[8] !== "Z") {
-    const offsetHour = Number(match[9])
-    const offsetMinute = Number(match[10])
-    if (offsetHour > 23 || offsetMinute > 59) refuseInvalidDate(key)
-    offsetMinutes = (match[8] === "+" ? 1 : -1) * (offsetHour * 60 + offsetMinute)
+  if (groups.zone !== undefined && groups.zone !== "Z") {
+    const offsetHour = Number(groups.offsetHour)
+    const offsetMinute = Number(groups.offsetMinute)
+    if (
+      !Number.isInteger(offsetHour) ||
+      !Number.isInteger(offsetMinute) ||
+      offsetHour < 0 ||
+      offsetMinute < 0 ||
+      offsetHour > 23 ||
+      offsetMinute > 59
+    ) {
+      refuseInvalidDate(key)
+    }
+    offsetMinutes = (groups.sign === "+" ? 1 : -1) * (offsetHour * 60 + offsetMinute)
   }
   const date = new Date(0)
   date.setUTCFullYear(year, month - 1, day)
@@ -95,8 +112,9 @@ function parseTime(raw: string, key: "since" | "until"): { readonly ns: bigint; 
   ) {
     refuseInvalidDate(key)
   }
-  const fraction = BigInt((match[7] ?? "").padEnd(9, "0") || "0")
   const baseMs = date.getTime() - offsetMinutes * 60_000
+  if (!Number.isFinite(baseMs) || !Number.isInteger(baseMs)) refuseInvalidDate(key)
+  const fraction = BigInt((groups.fraction ?? "").padEnd(9, "0") || "0")
   let ns = BigInt(baseMs) * 1_000_000n + fraction
   if (raw.length === 10 && key === "until") ns += 86_399_999_999_999n
   const seconds = key === "since" ? Number((ns + 999_999_999n) / 1_000_000_000n) : Number(ns / 1_000_000_000n)

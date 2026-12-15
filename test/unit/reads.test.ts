@@ -441,6 +441,60 @@ test("since and until are compared before rounding to seconds", async () => {
   )
 })
 
+test("since and until read numeric ISO offsets and refuse impossible offset times", async () => {
+  const runtime = runtimeForFake()
+  const chatIds = async (input: Readonly<Record<string, unknown>>) => {
+    const answer = answerOf(await run(runtime, "chat_read", { chat: KAI.id, limit: 100, ...input }, "personal"))
+    return (answer["messages"] as ReadonlyArray<Record<string, unknown>>).map((message) => message["id"])
+  }
+  assert.deepEqual(await chatIds({ since: "2026-11-20T09:00:00+01:00" }), [10])
+  assert.deepEqual(await chatIds({ until: "2026-11-19T03:30:00-05:30" }), [8, 2])
+  assert.deepEqual(await chatIds({ since: "2026-11-20T22:00:00+14:00" }), [10])
+  assert.deepEqual(await chatIds({ since: "2026-11-20T09:00+01:00" }), [10])
+  assert.deepEqual(await chatIds({ until: "2026-11-19T03:30-05:30" }), [8, 2])
+
+  const searchIds = async (input: Readonly<Record<string, unknown>>) => {
+    const answer = answerOf(await run(runtime, "search", { query: SHARED_WORD, limit: 100, ...input }, "personal"))
+    return (answer["messages"] as ReadonlyArray<Record<string, unknown>>).map(
+      (message) => `${String(message["chat"])}:${String(message["id"])}`,
+    )
+  }
+  assert.deepEqual(await searchIds({ since: "2026-11-20T10:00:00+01:00" }), [`${DESIGN.id}:4`])
+  assert.deepEqual(await searchIds({ until: "2026-11-18T03:30:00-05:30" }), [`${KAI.id}:2`, "1000001:1"])
+  assert.deepEqual(await searchIds({ since: "2026-11-19T00:00:00+14:00" }), [
+    `${DESIGN.id}:4`,
+    `${ALPHA_GROUP.id}:9`,
+    `${DESIGN.id}:1`,
+    "2000103:6",
+    "3000202:3",
+  ])
+  assert.deepEqual(await searchIds({ since: "2026-11-20T10:00+01:00" }), [`${DESIGN.id}:4`])
+
+  for (const method of ["chat_read", "search"] as const) {
+    for (const key of ["since", "until"] as const) {
+      for (const value of ["2026-11-20T09:00:00+24:00", "2026-11-20T09:00:00+01:60"]) {
+        const input = method === "chat_read" ? { chat: KAI.id, [key]: value } : { query: SHARED_WORD, [key]: value }
+        const error = await refusalOf(() => run(runtime, method, input, "personal"))
+        assert.equal(error.code, "INPUT_INVALID", `${method} ${key} ${value}`)
+      }
+    }
+  }
+})
+
+test("from refuses numeric user ids outside the plain id form", async () => {
+  const runtime = runtimeForFake()
+  for (const from of ["0", "007", "02000105", "12345678901234567", "9".repeat(400)]) {
+    const error = await refusalOf(() => run(runtime, "chat_read", { chat: DESIGN.id, from }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", from)
+    assert.ok(error.message.length < 400, from)
+  }
+  const plain = answerOf(await run(runtime, "chat_read", { chat: DESIGN.id, from: "2000105", limit: 100 }, "personal"))
+  assert.deepEqual(
+    (plain["messages"] as ReadonlyArray<Record<string, unknown>>).map((message) => message["id"]),
+    [5],
+  )
+})
+
 test("from filters a group chat by me, @username or numeric id and refuses a title", async () => {
   const runtime = runtimeForFake()
   const mine = answerOf(await run(runtime, "chat_read", { chat: DESIGN.id, limit: 100, from: "ME" }, "personal"))
@@ -535,6 +589,28 @@ test("refusals cut echoed caller values to 60 characters", async () => {
   const title = await refusalOf(() => resolveChat(port, "personal", long))
   assert.equal(title.code, "INPUT_INVALID")
   assert.ok(title.message.length < 400, `title refusal was ${title.message.length} characters`)
+})
+
+test("refusals never cut a surrogate pair", async () => {
+  const hasLoneSurrogate = (text: string): boolean => {
+    for (let index = 0; index < text.length; index += 1) {
+      const code = text.charCodeAt(index)
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = text.charCodeAt(index + 1)
+        if (!(next >= 0xdc00 && next <= 0xdfff)) return true
+        index += 1
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        return true
+      }
+    }
+    return false
+  }
+  const error = await refusalOf(() =>
+    run(runtimeForFake(), "chats_list", { source: `a${"😀".repeat(100)}` }, "personal"),
+  )
+  assert.equal(error.code, "SOURCE_UNKNOWN")
+  assert.equal(hasLoneSurrogate(error.message), false)
+  assert.equal(hasLoneSurrogate(error.what), false)
 })
 
 test("an ambiguous chat title is refused with its candidates", async () => {

@@ -22625,7 +22625,13 @@ function grantWiring(context, audience, scope2 = globalThis, options = {}) {
 
 // src/cut.ts
 function cutText(value, max) {
-  return value.length <= max ? value : value.slice(0, max);
+  if (value.length <= max) return value;
+  let end = Math.max(0, max);
+  if (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    if (code >= 55296 && code <= 56319) end -= 1;
+  }
+  return value.slice(0, end);
 }
 
 // src/provider/telegram.ts
@@ -22828,7 +22834,11 @@ function inputObject(input, method) {
 }
 function checkKeys(input, allowed, method) {
   const extra = Object.keys(input).filter((key) => !allowed.includes(key));
-  if (extra.length > 0) refuseInput(extra.map((key) => `"${cutText(key, 60)}" is not an input of ${method}`));
+  if (extra.length === 0) return;
+  const problems = extra.slice(0, 8).map((key) => `"${cutText(key, 60)}" is not an input of ${method}`);
+  const more = extra.length - 8;
+  if (more > 0) problems.push(`${more} more keys are not inputs of ${method}`);
+  refuseInput(problems);
 }
 function requiredText(input, key, min, max) {
   const value = input[key];
@@ -22851,27 +22861,32 @@ function optionalInteger(input, key, min, max, fallback) {
   }
   return value;
 }
-var ISO_VALUE = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|([+-])(\d{2}):(\d{2})))?$/;
+var ISO_VALUE = /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})(?:T(?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.(?<fraction>\d{1,9}))?)?(?<zone>Z|(?<sign>[+-])(?<offsetHour>\d{2}):(?<offsetMinute>\d{2})))?$/;
 function refuseInvalidDate(key) {
   refuseInput([`"${key}" is not a real date`]);
 }
 function parseTime(raw, key) {
   if (!SINCE_PATTERN.test(raw)) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`]);
   const match = ISO_VALUE.exec(raw);
-  if (match === null) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`]);
-  const year = Number(match[1]);
-  const month = Number(match[2]);
-  const day = Number(match[3]);
-  const hour = match[4] === void 0 ? 0 : Number(match[4]);
-  const minute = match[5] === void 0 ? 0 : Number(match[5]);
-  const second = match[6] === void 0 ? 0 : Number(match[6]);
+  if (match === null || match.groups === void 0) {
+    refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`]);
+  }
+  const groups = match.groups;
+  const year = Number(groups.year);
+  const month = Number(groups.month);
+  const day = Number(groups.day);
+  const hour = groups.hour === void 0 ? 0 : Number(groups.hour);
+  const minute = groups.minute === void 0 ? 0 : Number(groups.minute);
+  const second = groups.second === void 0 ? 0 : Number(groups.second);
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) refuseInvalidDate(key);
   let offsetMinutes = 0;
-  if (match[8] !== void 0 && match[8] !== "Z") {
-    const offsetHour = Number(match[9]);
-    const offsetMinute = Number(match[10]);
-    if (offsetHour > 23 || offsetMinute > 59) refuseInvalidDate(key);
-    offsetMinutes = (match[8] === "+" ? 1 : -1) * (offsetHour * 60 + offsetMinute);
+  if (groups.zone !== void 0 && groups.zone !== "Z") {
+    const offsetHour = Number(groups.offsetHour);
+    const offsetMinute = Number(groups.offsetMinute);
+    if (!Number.isInteger(offsetHour) || !Number.isInteger(offsetMinute) || offsetHour < 0 || offsetMinute < 0 || offsetHour > 23 || offsetMinute > 59) {
+      refuseInvalidDate(key);
+    }
+    offsetMinutes = (groups.sign === "+" ? 1 : -1) * (offsetHour * 60 + offsetMinute);
   }
   const date5 = /* @__PURE__ */ new Date(0);
   date5.setUTCFullYear(year, month - 1, day);
@@ -22879,8 +22894,9 @@ function parseTime(raw, key) {
   if (date5.getUTCFullYear() !== year || date5.getUTCMonth() !== month - 1 || date5.getUTCDate() !== day || date5.getUTCHours() !== hour || date5.getUTCMinutes() !== minute || date5.getUTCSeconds() !== second) {
     refuseInvalidDate(key);
   }
-  const fraction = BigInt((match[7] ?? "").padEnd(9, "0") || "0");
   const baseMs = date5.getTime() - offsetMinutes * 6e4;
+  if (!Number.isFinite(baseMs) || !Number.isInteger(baseMs)) refuseInvalidDate(key);
+  const fraction = BigInt((groups.fraction ?? "").padEnd(9, "0") || "0");
   let ns = BigInt(baseMs) * 1000000n + fraction;
   if (raw.length === 10 && key === "until") ns += 86399999999999n;
   const seconds = key === "since" ? Number((ns + 999999999n) / 1000000000n) : Number(ns / 1000000000n);
@@ -23062,7 +23078,7 @@ async function resolveSender(port, alias, reference, signal) {
     return chat.id;
   }
   if (/^-?\d+$/.test(ref)) {
-    if (ref.startsWith("-")) refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a user id`);
+    if (!/^[1-9]\d{0,15}$/.test(ref)) refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a user id`);
     return ref;
   }
   refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a sender`);

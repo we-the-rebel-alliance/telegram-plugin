@@ -702,6 +702,16 @@ test("since bounds the first read and a first read without since starts 24 hours
   }
 })
 
+test("events_list reads an ISO offset in since", async () => {
+  const page = await pageOf(
+    runtimeWith(),
+    "events_list",
+    { scope: { chats: [KAI] }, since: "2026-11-20T09:00:00+01:00", limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(page), [`${KAI}:10`])
+})
+
 test("a cursor wins over since on every list read", async () => {
   const runtime = runtimeWith()
   const eventsFirst = await pageOf(
