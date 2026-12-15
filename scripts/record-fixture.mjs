@@ -364,6 +364,48 @@ const cancelCommit = await run(
   { plan: cancelPlanned },
 )
 
+// The poll action records its preview, commit and the poll read on one fresh fake.
+const pollRuntime = runtimeFor()
+const pollInput = { to: workSupergroup, question: "Which day works for the release?", options: ["Tuesday", "Thursday"] }
+const pollPlanned = await run(pollRuntime, "plan_poll", pollInput, account)
+const pollPreview = {
+  output: pollPlanned.output,
+  reaches: pollPlanned.reaches,
+  changes: pollPlanned.changes,
+  cost: pollPlanned.cost,
+  trust: pollPlanned.trust,
+}
+const pollCommit = await run(
+  pollRuntime,
+  "commit_poll",
+  { planId: "plan_fixture_poll_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: pollPlanned },
+)
+const pollReadInput = { chat: workSupergroup, message: pollCommit.message_id }
+const pollReadAnswer = await run(pollRuntime, "poll_read", pollReadInput, account)
+
+// The invite action records on a fresh fake, adding one existing private chat user to the work supergroup.
+const inviteRuntime = runtimeFor()
+const inviteInput = { chat: workSupergroup, user: "2100101" }
+const invitePlanned = await run(inviteRuntime, "plan_invite", inviteInput, account)
+const invitePreview = {
+  output: invitePlanned.output,
+  reaches: invitePlanned.reaches,
+  changes: invitePlanned.changes,
+  cost: invitePlanned.cost,
+  trust: invitePlanned.trust,
+}
+const inviteCommit = await run(
+  inviteRuntime,
+  "commit_invite",
+  { planId: "plan_fixture_invite_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: invitePlanned },
+)
+
 // The grants the action's host signs: one that verifies, and the four refusals #40 asks every adopter to prove.
 // The key comes from a fixed seed so recording twice gives the same fixture bytes.
 const seed = createHash("sha256").update("telegram-plugin conformance fixture host key").digest()
@@ -389,12 +431,18 @@ const deleteAct = "telegram.delete"
 const deleteCapability = "telegram.commit_delete"
 const scheduleAct = "telegram.schedule"
 const scheduleCapability = "telegram.commit_schedule"
+const pollAct = "telegram.poll"
+const pollCapability = "telegram.commit_poll"
+const inviteAct = "telegram.invite"
+const inviteCapability = "telegram.commit_invite"
 const manifestDigest = manifestHash(manifest)
 const commitInput = { planId: "plan_fixture_send_1" }
 const replyCommitInput = { planId: "plan_fixture_reply_1" }
 const editCommitInput = { planId: "plan_fixture_edit_1" }
 const deleteCommitInput = { planId: "plan_fixture_delete_1" }
 const scheduleCommitInput = { planId: "plan_fixture_schedule_1" }
+const pollCommitInput = { planId: "plan_fixture_poll_1" }
+const inviteCommitInput = { planId: "plan_fixture_invite_1" }
 let minted = 0
 
 /** One signer for an action, over the fixture's own host key. */
@@ -451,11 +499,15 @@ const replyRequest = { act: replyAct, actions: { [replyAct]: "required" }, audie
 const editRequest = { act: editAct, actions: { [editAct]: "required" }, audience, consumer, capability: editCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const deleteRequest = { act: deleteAct, actions: { [deleteAct]: "required" }, audience, consumer, capability: deleteCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const scheduleRequest = { act: scheduleAct, actions: { [scheduleAct]: "required" }, audience, consumer, capability: scheduleCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
+const pollRequest = { act: pollAct, actions: { [pollAct]: "required" }, audience, consumer, capability: pollCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
+const inviteRequest = { act: inviteAct, actions: { [inviteAct]: "required" }, audience, consumer, capability: inviteCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const signSend = signer({ act, capability, input: commitInput })
 const signReply = signer({ act: replyAct, capability: replyCapability, input: replyCommitInput })
 const signEdit = signer({ act: editAct, capability: editCapability, input: editCommitInput })
 const signDelete = signer({ act: deleteAct, capability: deleteCapability, input: deleteCommitInput })
 const signSchedule = signer({ act: scheduleAct, capability: scheduleCapability, input: scheduleCommitInput })
+const signPoll = signer({ act: pollAct, capability: pollCapability, input: pollCommitInput })
+const signInvite = signer({ act: inviteAct, capability: inviteCapability, input: inviteCommitInput })
 
 const grants = {
   publicKey,
@@ -465,6 +517,8 @@ const grants = {
     ...grantCases("edit-", signEdit, editCommitInput, editRequest),
     ...grantCases("delete-", signDelete, deleteCommitInput, deleteRequest),
     ...grantCases("schedule-", signSchedule, scheduleCommitInput, scheduleRequest),
+    ...grantCases("poll-", signPoll, pollCommitInput, pollRequest),
+    ...grantCases("invite-", signInvite, inviteCommitInput, inviteRequest),
   ],
 }
 
@@ -480,6 +534,7 @@ const fixture = {
   probe,
   accounts_list: accountsList,
   scheduled_list: { account, input: scheduledListInput, answer: scheduledListAnswer },
+  poll_read: { account, input: pollReadInput, answer: pollReadAnswer },
   probe_refusal: { account: "work", refuses: refusal },
   events: { emitted: ["changed"], status },
   sources,
@@ -534,6 +589,16 @@ const fixture = {
       preview: { answer: cancelPreview },
       commit: { answer: cancelCommit },
     },
+    {
+      id: "telegram.poll",
+      preview: { answer: pollPreview },
+      commit: { answer: pollCommit },
+    },
+    {
+      id: "telegram.invite",
+      preview: { answer: invitePreview },
+      commit: { answer: inviteCommit },
+    },
   ],
   grants,
   rpc: {
@@ -548,6 +613,8 @@ const fixture = {
       plan_react: reactInput,
       plan_schedule: scheduleInput,
       plan_schedule_cancel: cancelInput,
+      plan_poll: pollInput,
+      plan_invite: inviteInput,
     },
   },
   namespace: manifest.plugin.summary,

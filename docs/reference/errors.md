@@ -38,9 +38,14 @@ None. The plugin declares no code of its own, so every failure it answers is one
 `INPUT_INVALID` covers a malformed scope and folder ids that are not canonical decimal strings from `folders_list`.
 It also refuses a chat with no message to mark read, a message carrying a file for edit, a new text equal to the
 message's current text, a reaction that is not one standard emoji and Telegram's own refusal of a reaction it does not
-accept in a chat. `CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED`
+accept in a chat. It refuses a scheduled time without a time zone, outside one minute to 365 days, or too near at
+commit; a poll with fewer than 2 or more than 10 different options, a question over 255 characters or an option over
+100; an invite to a non-group, of this account or of a bot, or for a user who is already a member; and a message that
+carries no poll. `CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED`
 refuses `direct_list` and `mentions_list` until a rule allows them, refuses a `thread_read` whose scope does not hold
-every chat of the page, and refuses edit or delete of a message that is not the account's own. `TOO_LARGE` covers a
+every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
+scheduled message that is not the account's own, refuses a poll in a chat that forbids it, and refuses an invite the
+account cannot send or the user's privacy settings refuse. `TOO_LARGE` covers a
 folder scope with more than 100 chats active since the cursor, more than 50 private chats or five chat pages for
 `direct_list`, more than 500 mentions for `mentions_list`, and a thread over 500 replies or 65,536 bytes.
 `SOURCE_UNKNOWN` covers an unknown `source` on a feed method or `probe`.
@@ -51,8 +56,9 @@ A write on a Read-only account is `SCOPE_MISSING` and carries the account alias 
 from Telegram is `RATE_LIMITED` and carries `retryAfterSec`; the plugin reports the wait and never retries. A commit
 takes only `{ planId }` and asks at every access level. An unknown or expired plan is `PLAN_INVALID`; a plan whose
 commit completed answers the first result again and writes nothing more; a plan whose commit started and failed is
-`PLAN_USED`; a changed signed-in user is `ACCOUNT_MISMATCH`. A message changed after an edit or delete was planned, or
-a note plan whose `chat_id` is not the signed-in user, is `PLAN_INVALID`.
+`PLAN_USED`; a changed signed-in user is `ACCOUNT_MISMATCH`. A message changed after an edit or delete was planned, a
+scheduled message changed or a group changed after its cancellation or invite was planned, a scheduled time less than
+30 seconds away, or a note plan whose `chat_id` is not the signed-in user, is `PLAN_INVALID`.
 
 ## Where the next step is
 

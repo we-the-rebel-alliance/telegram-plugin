@@ -7,8 +7,11 @@ import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outpu
 import { DELETE_OUTPUT } from "../../src/handlers/delete.ts"
 import { DRAFT_OUTPUT } from "../../src/handlers/draft.ts"
 import { EDIT_OUTPUT } from "../../src/handlers/edit.ts"
+import { INVITE_OUTPUT } from "../../src/handlers/invite.ts"
 import { MARK_READ_OUTPUT } from "../../src/handlers/mark-read.ts"
 import { NOTE_OUTPUT } from "../../src/handlers/note.ts"
+import { POLL_OUTPUT } from "../../src/handlers/poll.ts"
+import { POLL_READ_SCHEMA } from "../../src/handlers/poll-read.ts"
 import { REACT_OUTPUT } from "../../src/handlers/react.ts"
 import { REPLY_OUTPUT } from "../../src/handlers/reply.ts"
 import { SCHEDULE_CANCEL_OUTPUT } from "../../src/handlers/schedule-cancel.ts"
@@ -17,7 +20,7 @@ import { SCHEDULED_LIST_SCHEMA } from "../../src/handlers/scheduled-list.ts"
 import { SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
-import { cancels, draftOf, drafts, edits, fakeTelegram, markReads, ownReaction, queueOf, reactionCalls, removals, schedules, sends, WORK, WORK_USER, type FakeAccountData } from "../support/fake.ts"
+import { cancels, draftOf, drafts, edits, fakeTelegram, inviteCalls, markReads, memberIdsOf, ownReaction, pollCalls, queueOf, reactionCalls, removals, schedules, sends, WORK, WORK_USER, type FakeAccountData } from "../support/fake.ts"
 import { FIXTURE_NOW, recordingBus, run, runtimeFor, type Method } from "../support/handlers.ts"
 
 interface RecordedGrantCase {
@@ -72,6 +75,11 @@ interface Fixture {
   readonly probe: Readonly<Record<string, unknown>>
   readonly accounts_list: { readonly accounts: readonly unknown[]; readonly trust: string }
   readonly scheduled_list?: {
+    readonly account: string
+    readonly input: Readonly<Record<string, unknown>>
+    readonly answer: Record<string, unknown>
+  }
+  readonly poll_read?: {
     readonly account: string
     readonly input: Readonly<Record<string, unknown>>
     readonly answer: Record<string, unknown>
@@ -898,6 +906,126 @@ test("the recorded schedule-cancel commit replays through commit_schedule_cancel
   assert.deepEqual(listed["scheduled"], [])
 })
 
+test("the recorded poll preview replays through plan_poll, which creates nothing", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.poll")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.poll action")
+  const recorded = action.preview?.answer
+  assert.ok(recorded !== undefined, "the action records no preview")
+  const plan = recorded as Record<string, unknown>
+  const input = fixture.rpc?.inputs?.["plan_poll"]
+  assert.ok(input !== undefined, "the fixture records no plan_poll input")
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const preview = (await run(replayRuntime, "plan_poll", input, "work")) as Record<string, unknown>
+  assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["reaches"], plan["reaches"])
+  assert.deepEqual(preview["changes"], plan["changes"])
+  assert.equal(preview["cost"], plan["cost"])
+  assert.equal(preview["trust"], "untrusted")
+  assert.equal((preview["output"] as Record<string, unknown>)["message_id"], undefined)
+  assert.equal(pollCalls(fake).length, 0)
+})
+
+test("the recorded poll commit replays through commit_poll, answers the action's output and nudges changed", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.poll")
+  assert.ok(action !== undefined)
+  const recorded = action.commit?.answer
+  assert.ok(recorded !== undefined, "the action records no commit")
+  const input = fixture.rpc?.inputs?.["plan_poll"]
+  assert.ok(input !== undefined)
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const plan = (await run(replayRuntime, "plan_poll", input, "work")) as Record<string, unknown>
+  const { bus, emitted } = recordingBus()
+  const committed = (await run(
+    replayRuntime,
+    "commit_poll",
+    { planId: "plan_fixture_poll_1" },
+    "work",
+    { ok: true, agents: [] },
+    { plan, bus },
+  )) as Record<string, unknown>
+  assert.deepEqual(committed, recorded)
+  assert.deepEqual(emitted, [
+    { event: "changed", data: { capability: "telegram.chats", account: "work", reason: "poll" } },
+  ])
+  const compiled = inlineOutputSchema(POLL_OUTPUT)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(committed)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  assert.equal(pollCalls(fake).length, 1)
+})
+
+test("the recorded poll_read answer replays through poll_read", async () => {
+  const recorded = fixture.poll_read
+  assert.ok(recorded !== undefined, "the fixture records no poll_read answer")
+  const input = fixture.rpc?.inputs?.["plan_poll"]
+  assert.ok(input !== undefined)
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const plan = (await run(replayRuntime, "plan_poll", input, "work")) as Record<string, unknown>
+  await run(replayRuntime, "commit_poll", { planId: "plan_fixture_poll_1" }, "work", { ok: true, agents: [] }, { plan })
+  const answer = (await run(replayRuntime, "poll_read", recorded.input, recorded.account)) as Record<string, unknown>
+  assert.deepEqual(answer, recorded.answer)
+  const compiled = inlineOutputSchema(POLL_READ_SCHEMA)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(answer)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+})
+
+test("the recorded invite preview replays through plan_invite, which invites nobody", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.invite")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.invite action")
+  const recorded = action.preview?.answer
+  assert.ok(recorded !== undefined, "the action records no preview")
+  const plan = recorded as Record<string, unknown>
+  const input = fixture.rpc?.inputs?.["plan_invite"]
+  assert.ok(input !== undefined, "the fixture records no plan_invite input")
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const preview = (await run(replayRuntime, "plan_invite", input, "work")) as Record<string, unknown>
+  assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["reaches"], plan["reaches"])
+  assert.deepEqual(preview["changes"], plan["changes"])
+  assert.equal(preview["cost"], plan["cost"])
+  assert.equal(preview["trust"], "untrusted")
+  assert.equal(inviteCalls(fake).length, 0)
+})
+
+test("the recorded invite commit replays through commit_invite, answers the action's output and nudges changed", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.invite")
+  assert.ok(action !== undefined)
+  const recorded = action.commit?.answer
+  assert.ok(recorded !== undefined, "the action records no commit")
+  const input = fixture.rpc?.inputs?.["plan_invite"]
+  assert.ok(input !== undefined)
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const plan = (await run(replayRuntime, "plan_invite", input, "work")) as Record<string, unknown>
+  const { bus, emitted } = recordingBus()
+  const committed = (await run(
+    replayRuntime,
+    "commit_invite",
+    { planId: "plan_fixture_invite_1" },
+    "work",
+    { ok: true, agents: [] },
+    { plan, bus },
+  )) as Record<string, unknown>
+  assert.deepEqual(committed, recorded)
+  assert.deepEqual(emitted, [
+    { event: "changed", data: { capability: "telegram.chats", account: "work", reason: "invite" } },
+  ])
+  const compiled = inlineOutputSchema(INVITE_OUTPUT)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(committed)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  assert.equal(inviteCalls(fake).length, 1)
+  assert.ok(memberIdsOf(fake, "work", WORK_SCHEDULED_CHAT).includes(String(committed["user_id"])))
+})
+
 async function refusalOf(action: () => Promise<unknown>): Promise<SourceError> {
   try {
     await action()
@@ -1042,6 +1170,16 @@ test("the recorded grant cases verify and refuse with their recorded codes", asy
       "schedule-digest-mismatch",
       "schedule-expired",
       "schedule-replayed",
+      "poll-valid",
+      "poll-wrong-audience",
+      "poll-digest-mismatch",
+      "poll-expired",
+      "poll-replayed",
+      "invite-valid",
+      "invite-wrong-audience",
+      "invite-digest-mismatch",
+      "invite-expired",
+      "invite-replayed",
     ],
   )
   for (const entry of grants.cases) {

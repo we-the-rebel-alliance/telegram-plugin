@@ -39,6 +39,11 @@ Every method, source, action and bus event the manifest declares.
 | `scheduled_list` | read | optional | `account.read`, `chats.list`, `scheduled.read` |
 | `plan_schedule_cancel` | read | optional | `account.read`, `chats.list`, `scheduled.read` |
 | `commit_schedule_cancel` | write | optional | `account.read`, `scheduled.read`, `scheduled.cancel` |
+| `plan_poll` | read | optional | `account.read`, `chats.list` |
+| `commit_poll` | send | optional | `account.read`, `polls.create` |
+| `poll_read` | read | optional | `account.read`, `chats.list`, `messages.read`, `polls.read` |
+| `plan_invite` | read | optional | `account.read`, `chats.list` |
+| `commit_invite` | write | optional | `account.read`, `chats.list`, `members.invite` |
 
 ### Sources
 
@@ -62,6 +67,8 @@ Every method, source, action and bus event the manifest declares.
 | `telegram.react` | local | `plan_react` | `commit_react` |
 | `telegram.schedule` | notify | `plan_schedule` | `commit_schedule` |
 | `telegram.schedule-cancel` | local | `plan_schedule_cancel` | `commit_schedule_cancel` |
+| `telegram.poll` | notify | `plan_poll` | `commit_poll` |
+| `telegram.invite` | notify | `plan_invite` | `commit_invite` |
 
 ### Bus events
 
@@ -128,6 +135,21 @@ Every method, source, action and bus event the manifest declares.
   are ordered by date, numeric chat id and message id. The cursor keeps that position rather than a list of ids, and a
   mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions, so
   more than 500 mentions in the window is `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
+- **Scheduled messages, polls and invites are previewed and committed.** `plan_schedule` needs an `at` with a time zone,
+  at least one minute and at most 365 days ahead; the commit refuses a planned time under 30 seconds away, and a
+  scheduled message carries the agent line as a sent message does. `plan_schedule_cancel` and `commit_schedule_cancel`
+  cancel only the account's own scheduled messages. `plan_poll` and `commit_poll` create a poll with 2 to 10 different
+  options, a question of at most 255 characters and options of at most 100, anonymous unless asked otherwise, with no
+  agent line; `poll_read` reads its results and the plugin never votes. `plan_invite` and `commit_invite` add one
+  person to one existing group or supergroup, never to a channel and never a bot, and the plugin never creates, joins or
+  leaves a group.
+- **Scheduled messages and polls are read as they stand.** `scheduled_list` takes a chat and answers its whole schedule
+  queue soonest first, with each entry's scheduled id, send time, text, optional files and `mine` flag; there is no
+  cursor because Telegram's method has none. The ids are scheduled ids for `plan_schedule_cancel`, not message ids, and
+  each chat keeps its own queue and id sequence. `poll_read` takes a chat and a poll message id and answers the
+  question, each option with its voter count, the total when Telegram gives it, and the closed, multiple, anonymous and
+  quiz flags. Both leave voters and totals out when Telegram hides results, and neither is a write: polls are never
+  voted in, closed or marked read. The question and options are untrusted data.
 - **Three private events sources.** The manifest declares `telegram.chats` (`events_list`, input `source: "chats"`,
   scope keys `chats` and `folders`, `scope.suggest` `chats_list`, detail `telegram.chats.thread` via `thread_read`),
   `telegram.direct` (`direct_list`, `source: "direct"`) and `telegram.mentions` (`mentions_list`, `source:
@@ -153,8 +175,9 @@ Every method, source, action and bus event the manifest declares.
   account, and keep a digest of the resolved chat, query, sender and time window. `events_list`, `direct_list` and
   `mentions_list` bind their page cursors to the plugin, source, account and, when given, scope. `thread_read` binds
   its cursor to `chats.thread`, the account and the scope the call gave, or the thread's chat. A cursor from another
-  account, method, source, scope or input is refused with `CURSOR_INVALID`. The plugin declares three sources, ten
-  actions, send, reply, edit, delete, mark read, draft, note, react, schedule and cancel a scheduled message, and the `changed` event.
+  account, method, source, scope or input is refused with `CURSOR_INVALID`. The plugin declares three sources, twelve
+  actions, send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll
+  and invite a person to a group, and the `changed` event.
 - **Changes are nudges.** After the first successful port call for an alias the plugin opens one watch per account
   through the guarded port. A note carries the chat id, sender id when present and whether it mentions the signed-in
   user, never text, a title or a name. A new message emits `changed` with reason `message` for `telegram.chats`, also
@@ -162,7 +185,7 @@ Every method, source, action and bus event the manifest declares.
   window coalesces notes, a note in its last second arms one more 1000 millisecond window, emits are at most once a
   second, timers do not keep the process alive, failures are ignored, and dispose stops every watch and clears every
   timer. The event carries only capability, account and reason, and is bound to the bus after `register` returns.
-- **Writes are previewed, then committed.** All ten action pairs take an optional account. A plan writes nothing and
+- **Writes are previewed, then committed.** All twelve action pairs take an optional account. A plan writes nothing and
   answers a `planId`, the output, changes, cost and trust. The local actions, mark read, draft, note, react and cancel a
   scheduled message, carry no `reaches`. The text of a send, reply or edit ends with `Sent by an agent on my behalf.` unless the account's profile
   sets `attribution: false`; an edit does not double the line when the words already end with it. A draft and a note
@@ -176,26 +199,36 @@ Every method, source, action and bus event the manifest declares.
   later messages stay unread, and mentions stay as they were. `plan_draft` refuses Saved Messages and a chat with
   `canSend: false`. `plan_note` goes only to the account's own Saved Messages and reads no chat. `plan_react` accepts
   one standard emoji or `remove: true`, never both or neither, allows Saved Messages and a chat with `canSend: false`,
-  and never copies the message's text into the plan.
+  and never copies the message's text into the plan. `plan_schedule` checks an `at` with a time zone that is at least
+  one minute and at most 365 days ahead; the commit refuses a planned time under 30 seconds away, and the scheduled
+  message carries the agent line as a sent message does. `plan_schedule_cancel` reads the chat's queue and accepts only
+  the account's own scheduled messages. `plan_poll` requires 2 to 10 different trimmed options, a question of at most
+  255 characters and options of at most 100, is anonymous unless asked otherwise, allows optional multiple answers, and
+  creates a poll with no agent line. `plan_invite` adds one person to one existing group or supergroup, never to a
+  channel, never a bot and never this account's own user; a group with `canInvite: false` is `PERMISSION_DENIED`. The
+  plugin never votes in a poll and never creates, joins or leaves a group.
 - **Commits confirm, reread and nudge.** Every commit takes only `{ planId }`, checks that the stored plan has its own
   shape, refuses a Read-only account again, checks that the signed-in user id matches the plan's, and writes once.
-  `commit_edit` and
-  `commit_delete` read the message again and refuse with `PLAN_INVALID` when its text, files or sender changed after
-  the plan. `commit_note` requires the plan's `chat_id` to match the signed-in user. A rejection from Telegram passes
+  `commit_edit`, `commit_delete`, `commit_schedule_cancel` and `commit_invite` read the target again and refuse with
+  `PLAN_INVALID` or a typed refusal when it changed after the plan. `commit_note` requires the plan's `chat_id` to match
+  the signed-in user. A rejection from Telegram passes
   through unchanged and nothing retries. Each commit emits `changed` for `telegram.chats` and, on a private chat other
   than Saved Messages, also for `telegram.direct`, with reason `send`, `reply`, `edit`, `delete`, `mark_read`, `draft`,
-  `note`, `react`, `schedule` or `schedule_cancel`. Plans last 15 minutes and commit once; a completed plan replays its first answer, an unknown or
+  `note`, `react`, `schedule`, `schedule_cancel`, `poll` or `invite`. Plans last 15 minutes and commit once; a completed plan replays its first answer, an unknown or
   expired plan is `PLAN_INVALID`, and a plan that failed after starting is `PLAN_USED`. On `RATE_LIMITED`, the refusal
   carries `retryAfterSec` and the plugin never retries. A Read-only account refuses every plan and commit with
   `SCOPE_MISSING`, carrying the account and the action's shortfall, and `status` lists one shortfall per action, in
   manifest order.
 - **The login-code guard wraps the port.** `withLoginCodeGuard` in `src/provider/guard.ts` drops Telegram's service
-  chat from every list, read, search, mention, folder and plan answer and from folder membership, drops service chat
-  and service sender notes and notes with a non-canonical chat id, and refuses every write in it or with a non-canonical
-  chat id, with no option to turn it off. Its guarded `newer` reads on from the last raw message id when a full page
-  lost service messages, so a short answer still means no more. The handler table wraps the provider before it builds
-  any handler.
+  chat from every list, read, search, mention, folder, poll, schedule queue and plan answer and from folder membership,
+  drops service chat and service sender notes and notes with a non-canonical chat id, and refuses every write, poll
+  creation, schedule queue call and invite in it or with a non-canonical chat id, with no option to turn it off. An
+  invite also refuses the service user or a non-canonical user id. Its guarded `newer` reads on from the last raw
+  message id when a full page lost service messages, so a short answer still means no more. The handler table wraps the
+  provider before it builds any handler.
 - **The provider is a plain-data port.** `src/provider/port.ts` carries the reads, `send`, `edit`, `remove`,
-  `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `folderChats` and `watch`. `createTelegram` in `src/provider/telegram.ts` has no
+  `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`,
+  `folderChats` and `watch`. It has no member that votes, creates a chat, joins a chat or leaves a chat.
+  `createTelegram` in `src/provider/telegram.ts` has no
   sign-in yet, so every method refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration. The tests
   and the conformance fixture use the fake port with two synthetic accounts; see [architecture](architecture.md).

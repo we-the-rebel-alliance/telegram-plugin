@@ -60,8 +60,9 @@ cursor, holds back messages whose effective date is in the current second with e
 keeps a 60 second floor behind the clock on a drained cursor. `scope.suggest` lists chats, and folder ids come from
 `folders_list`.
 
-The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, ten
-actions, send, reply, edit, delete, mark read, draft, note, react, schedule and cancel a scheduled message, and the `changed` bus event. A `changed` event is a nudge to read again with reason `message`
+The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, twelve
+actions, send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll
+and invite a person to a group, and the `changed` bus event. A `changed` event is a nudge to read again with reason `message`
 and carries no content; the watch opens after the first successful port call for an alias and notes are best effort. The
 login-code service chat is never listed, read, searched, mentioned, fed or watched, and every write in it is refused.
 Reads never mark anything read. Files appear as metadata only in message reads, and as `file:<kind>` labels only in feed
@@ -89,9 +90,18 @@ and `plan_delete` and `commit_delete` remove it for everyone; someone else's mes
 message again at commit. `plan_mark_read` and `commit_mark_read` mark a chat read up to the newest message at the
 preview. `plan_draft` and `commit_draft` save one draft and send nothing. `plan_note` and `commit_note` write a note to
 the account's own Saved Messages. `plan_react` and `commit_react` set one standard emoji as the account's own reaction,
-replacing any earlier one, or remove it with `remove: true`. An edit ends with the agent line unless the account turned
-`attribution` off; a draft and a note carry no agent line. A chat is a chat id or `@username` from `chats_list`, never a
-title, and one send or reply reaches one recipient. Every commit asks at every access level, even the local actions. A
+replacing any earlier one, or remove it with `remove: true`. `plan_schedule` and `commit_schedule` schedule one text
+message at an `at` with a time zone, at least one minute and at most 365 days ahead; the commit refuses a time under 30
+seconds away, and the message carries the agent line as a sent message does. `scheduled_list` lists one chat's own queue
+with scheduled ids that are not message ids, and `plan_schedule_cancel` and `commit_schedule_cancel` cancel only the
+account's own scheduled messages. `plan_poll` and `commit_poll` create a poll with 2 to 10 different options, a question
+of at most 255 characters and options of at most 100, anonymous unless asked otherwise, with no agent line; `poll_read`
+reads its results, the plugin never votes, and hidden results leave out voters and the total. `plan_invite` and
+`commit_invite` add one person to one existing group or supergroup, never to a channel and never a bot; the plugin never
+creates, joins or leaves a group. An edit and a scheduled message end with the agent line unless the account turned
+`attribution` off; a draft, a note and a poll carry no agent line. A chat is a chat id or `@username` from `chats_list`,
+never a title, and one send or reply reaches one recipient. Every commit asks at every access level, even the local
+actions. A
 Read-only account refuses every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per action. On
 `RATE_LIMITED`, report Telegram's wait and do not retry. A plan lasts 15 minutes; an unknown or expired `planId` is
 `PLAN_INVALID`; a `planId` whose commit completed answers the first result again and writes nothing more; a `planId`

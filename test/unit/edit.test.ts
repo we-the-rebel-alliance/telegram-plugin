@@ -37,6 +37,8 @@ const NOTE_SHORTFALL = { what: "Telegram: write a note to Saved Messages", fix: 
 const REACT_SHORTFALL = { what: "Telegram: add or remove a reaction", fix: "sign_in", signIn: { access: "write" } }
 const SCHEDULE_SHORTFALL = { what: "Telegram: schedule a message", fix: "sign_in", signIn: { access: "write" } }
 const SCHEDULE_CANCEL_SHORTFALL = { what: "Telegram: cancel a scheduled message", fix: "sign_in", signIn: { access: "write" } }
+const POLL_SHORTFALL = { what: "Telegram: create a poll", fix: "sign_in", signIn: { access: "write" } }
+const INVITE_SHORTFALL = { what: "Telegram: invite a person to a group", fix: "sign_in", signIn: { access: "write" } }
 const KAI_SENDER: TelegramSender = { id: "2000101", name: "Kai Example", username: "kaiexample" }
 const ANA_SENDER: TelegramSender = {
   id: PERSONAL_USER.id,
@@ -564,7 +566,7 @@ test("a signed-in user that changed between edit plan and commit is ACCOUNT_MISM
   assert.equal(edits(changedFake).length, 0)
 })
 
-test("a Read-only account refuses edit plan and commit with SCOPE_MISSING, while the other alias still edits, and status lists ten shortfalls", async () => {
+test("a Read-only account refuses edit plan and commit with SCOPE_MISSING, while the other alias still edits, and status lists twelve shortfalls", async () => {
   const fake = fakeTelegram({ data: { personal: PERSONAL_OWN } })
   const readRuntime = runtimeFor({ accounts: { work: { access: "read" }, personal: {} } }, { provider: fake })
   const planError = await refusalOf(() => run(readRuntime, "plan_edit", { chat: WORK_SAVED, message: 1, text: TEXT }, "work"))
@@ -602,7 +604,7 @@ test("a Read-only account refuses edit plan and commit with SCOPE_MISSING, while
       state: "ready",
       integrationID: "telegram-work",
       owner: { id: `telegram:${WORK_USER.id}`, label: WORK_USER.name },
-      shortfalls: [SEND_SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL, MARK_READ_SHORTFALL, DRAFT_SHORTFALL, NOTE_SHORTFALL, REACT_SHORTFALL, SCHEDULE_SHORTFALL, SCHEDULE_CANCEL_SHORTFALL],
+      shortfalls: [SEND_SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL, MARK_READ_SHORTFALL, DRAFT_SHORTFALL, NOTE_SHORTFALL, REACT_SHORTFALL, SCHEDULE_SHORTFALL, SCHEDULE_CANCEL_SHORTFALL, POLL_SHORTFALL, INVITE_SHORTFALL],
     },
     {
       alias: "personal",
@@ -613,14 +615,14 @@ test("a Read-only account refuses edit plan and commit with SCOPE_MISSING, while
   ])
 })
 
-test("status lists the ten write shortfalls in manifest order on the Read-only alias only", async () => {
+test("status lists the twelve write shortfalls in manifest order on the Read-only alias only", async () => {
   const runtime = runtimeFor({ accounts: { work: { access: "read" }, personal: {} } }, { provider: fakeTelegram() })
   const answer = answerOf(await run(runtime, "status", {}))
   validates(STATUS_SCHEMA, answer)
   const accounts = answer["accounts"] as ReadonlyArray<Record<string, unknown>>
   const work = accounts.find((entry) => entry["alias"] === "work")
   assert.ok(work !== undefined)
-  assert.deepEqual(work["shortfalls"], [SEND_SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL, MARK_READ_SHORTFALL, DRAFT_SHORTFALL, NOTE_SHORTFALL, REACT_SHORTFALL, SCHEDULE_SHORTFALL, SCHEDULE_CANCEL_SHORTFALL])
+  assert.deepEqual(work["shortfalls"], [SEND_SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL, MARK_READ_SHORTFALL, DRAFT_SHORTFALL, NOTE_SHORTFALL, REACT_SHORTFALL, SCHEDULE_SHORTFALL, SCHEDULE_CANCEL_SHORTFALL, POLL_SHORTFALL, INVITE_SHORTFALL])
   const personal = accounts.find((entry) => entry["alias"] === "personal")
   assert.ok(personal !== undefined)
   assert.equal("shortfalls" in personal, false)

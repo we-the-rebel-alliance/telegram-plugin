@@ -1,14 +1,14 @@
 /**
  * The login-code guard: Telegram's service chat carries login codes and never leaves the port.
  *
- * `withLoginCodeGuard` wraps a port and drops the service chat from every list, read, search, mention, folder and
+ * `withLoginCodeGuard` wraps a port and drops the service chat from every list, read, search, mention, folder, poll and
  * schedule queue answer, drops watch notes whose chat or sender is the service chat or whose chat id is not canonical,
- * and refuses every write and every schedule queue call to it or with a non-canonical chat id, for every account, with
- * no option to turn it off. The wrapper is idempotent, so a guarded port is never wrapped twice. A message whose chat
- * or sender is the service chat is dropped as well. This module is the only place the service chat id appears in the
- * handlers' path.
+ * and refuses every write, schedule queue call, poll creation and invite to it or with a non-canonical chat id, for
+ * every account, with no option to turn it off. An invite also refuses the service user or a non-canonical user id.
+ * The wrapper is idempotent, so a guarded port is never wrapped twice. A message whose chat or sender is the service
+ * chat is dropped as well. This module is the only place the service chat id appears in the handlers' path.
  */
-import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPort, TelegramScheduled, TelegramUser } from "./port.ts"
+import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPoll, TelegramPort, TelegramScheduled, TelegramUser } from "./port.ts"
 import { noChat } from "./telegram.ts"
 
 /** The Telegram service chat's user id as a signed decimal string. Login codes arrive from it. */
@@ -16,6 +16,7 @@ export const SERVICE_CHAT_ID = "777000"
 
 const guarded = new WeakSet<TelegramPort>()
 const CANONICAL_CHAT_ID = /^(?:-?[1-9]\d{0,19})$/
+const CANONICAL_USER_ID = /^[1-9]\d{0,19}$/
 
 function visibleMessage(message: TelegramMessage): boolean {
   return message.chatId !== SERVICE_CHAT_ID && message.from?.id !== SERVICE_CHAT_ID
@@ -227,6 +228,37 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
     ): Promise<void> {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
       return port.cancelScheduled(alias, input, signal)
+    },
+    async createPoll(
+      alias: string,
+      input: {
+        readonly chat: string
+        readonly question: string
+        readonly options: readonly string[]
+        readonly multiple: boolean
+        readonly anonymous: boolean
+      },
+      signal?: AbortSignal,
+    ): Promise<{ readonly id: number; readonly date: number }> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.createPoll(alias, input, signal)
+    },
+    async poll(
+      alias: string,
+      input: { readonly chat: string; readonly id: number },
+      signal?: AbortSignal,
+    ): Promise<TelegramPoll | undefined> {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat)
+      return port.poll(alias, input, signal)
+    },
+    async invite(
+      alias: string,
+      input: { readonly chat: string; readonly user: string },
+      signal?: AbortSignal,
+    ): Promise<void> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      if (input.user === SERVICE_CHAT_ID || !CANONICAL_USER_ID.test(input.user)) throw noChat(input.user)
+      return port.invite(alias, input, signal)
     },
   }
   guarded.add(wrapped)

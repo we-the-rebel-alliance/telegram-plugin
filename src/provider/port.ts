@@ -33,6 +33,8 @@ export interface TelegramChat {
   readonly forum?: boolean
   /** False when the signed-in user may not send a message there, such as a channel they cannot post in or a group that restricts them. Absent means they may. */
   readonly canSend?: boolean
+  /** False when the signed-in user may not add members there. Absent means they may, as far as the port knows. */
+  readonly canInvite?: boolean
 }
 
 /** The kind of a file on a message, as metadata only. */
@@ -109,6 +111,27 @@ export interface TelegramScheduled {
   readonly files: readonly TelegramFile[]
 }
 
+/**
+ * One poll and its results as they stand. `voters` and `totalVoters` are absent when Telegram hides the results. It
+ * carries no voter's name and no field that says how this account voted.
+ */
+export interface TelegramPoll {
+  /** The poll's question. */
+  readonly question: string
+  /** The possible answers in order, each with its voter count when Telegram gives one. */
+  readonly options: readonly { readonly text: string; readonly voters?: number }[]
+  /** How many users voted in all, when Telegram gives it. */
+  readonly totalVoters?: number
+  /** True when the poll no longer takes votes. */
+  readonly closed: boolean
+  /** True when each person may choose more than one answer. */
+  readonly multiple: boolean
+  /** True when votes are anonymous; false when everyone can see who voted for what. */
+  readonly anonymous: boolean
+  /** True when the poll is a quiz. */
+  readonly quiz: boolean
+}
+
 /** One dialog folder of an account. */
 export interface TelegramFolder {
   /** The folder's integer id. */
@@ -127,7 +150,10 @@ export interface TelegramNote {
   readonly mentioned: boolean
 }
 
-/** Everything the handlers need from Telegram. Every method takes the account alias and an optional abort signal. */
+/**
+ * Everything the handlers need from Telegram. Every method takes the account alias and an optional abort signal.
+ * There is no member that votes, creates a chat, joins a chat or leaves a chat.
+ */
 export interface TelegramPort {
   /** Who the alias's session is signed in as. Refuses with NEEDS_SIGN_IN when the alias has no session. It reads no content. */
   user(alias: string, signal?: AbortSignal): Promise<TelegramUser>
@@ -249,6 +275,46 @@ export interface TelegramPort {
   cancelScheduled(
     alias: string,
     input: { readonly chat: string; readonly id: number },
+    signal?: AbortSignal,
+  ): Promise<void>
+  /**
+   * Sends one poll to one chat as the signed-in user and answers the new message's id and its time in Unix seconds. It
+   * casts no vote and never retries. Refuses with NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat
+   * it cannot see and for a question or options Telegram does not accept, PERMISSION_DENIED when Telegram does not let
+   * the user send a poll there, and RATE_LIMITED with `retryAfterSec`.
+   */
+  createPoll(
+    alias: string,
+    input: {
+      readonly chat: string
+      readonly question: string
+      readonly options: readonly string[]
+      readonly multiple: boolean
+      readonly anonymous: boolean
+    },
+    signal?: AbortSignal,
+  ): Promise<{ readonly id: number; readonly date: number }>
+  /**
+   * The poll on one message with its results as they stand; undefined when the chat has no such message or the message
+   * carries no poll. It casts no vote. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID
+   * for a chat it cannot see.
+   */
+  poll(
+    alias: string,
+    input: { readonly chat: string; readonly id: number },
+    signal?: AbortSignal,
+  ): Promise<TelegramPoll | undefined>
+  /**
+   * Adds one user, by user id, to one existing group as the signed-in user. Where Telegram lets the inviter choose how
+   * many earlier messages the new member is shown, it shows none. It never retries, and it treats a user Telegram
+   * reports as not added as a refusal. Refuses with NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a
+   * chat or a user it cannot see and for a user who is already a member, PERMISSION_DENIED when Telegram does not let
+   * the signed-in user add members there, or when the user's privacy settings do not let this account add them, and
+   * RATE_LIMITED with `retryAfterSec`.
+   */
+  invite(
+    alias: string,
+    input: { readonly chat: string; readonly user: string },
     signal?: AbortSignal,
   ): Promise<void>
 }

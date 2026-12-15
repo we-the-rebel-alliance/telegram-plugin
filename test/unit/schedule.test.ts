@@ -34,6 +34,8 @@ const ANA_SENDER = {
   ...(PERSONAL_USER.username === undefined ? {} : { username: PERSONAL_USER.username }),
 }
 const SCHEDULE_SHORTFALL = { what: "Telegram: schedule a message", fix: "sign_in", signIn: { access: "write" } }
+const POLL_SHORTFALL = { what: "Telegram: create a poll", fix: "sign_in", signIn: { access: "write" } }
+const INVITE_SHORTFALL = { what: "Telegram: invite a person to a group", fix: "sign_in", signIn: { access: "write" } }
 const SEND_SHORTFALL = { what: "Telegram: send a message", fix: "sign_in", signIn: { access: "write" } }
 const REPLY_SHORTFALL = { what: "Telegram: reply to a message", fix: "sign_in", signIn: { access: "write" } }
 const EDIT_SHORTFALL = { what: "Telegram: edit a message", fix: "sign_in", signIn: { access: "write" } }
@@ -512,7 +514,7 @@ test("a signed-in user that changed between schedule plan and commit is ACCOUNT_
   assert.equal(schedules(changedFake).length, 0)
 })
 
-test("a Read-only account refuses schedule plan and commit with SCOPE_MISSING, the other alias still schedules, and status lists ten shortfalls", async () => {
+test("a Read-only account refuses schedule plan and commit with SCOPE_MISSING, the other alias still schedules, and status lists twelve shortfalls", async () => {
   const fake = fakeTelegram()
   const readRuntime = runtimeFor(
     { accounts: { work: { access: "read" }, personal: {} } },
@@ -559,6 +561,8 @@ test("a Read-only account refuses schedule plan and commit with SCOPE_MISSING, t
     REACT_SHORTFALL,
     SCHEDULE_SHORTFALL,
     SCHEDULE_CANCEL_SHORTFALL,
+    POLL_SHORTFALL,
+    INVITE_SHORTFALL,
   ])
   const personalAccount = accounts.find((entry) => entry["alias"] === "personal")
   assert.ok(personalAccount !== undefined)

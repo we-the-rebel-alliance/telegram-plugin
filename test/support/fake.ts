@@ -117,6 +117,30 @@
  *   is not in the queue answers: https://core.telegram.org/method/messages.deleteScheduledMessages
  * - When the time comes, Telegram sends a scheduled message as an ordinary message with a new ordinary id and takes it
  *   out of the queue. The fake never does this; no test waits for it.
+ * - "To send a poll in a chat, call messages.sendMedia, providing an inputMediaPoll." A `poll` carries a question,
+ *   "The possible answers (2-poll_answers_max)", and the flags `closed`, `public_voters` ("Whether cast votes are
+ *   publicly visible to all users (non-anonymous poll)"), `multiple_choice` and `quiz`. The pages give no number for
+ *   `poll_answers_max` and no length for the question or an answer. `messages.sendMedia` lists `POLL_ANSWERS_INVALID`,
+ *   `POLL_ANSWER_INVALID`, `POLL_OPTION_DUPLICATE`, `POLL_QUESTION_INVALID` and `CHAT_SEND_POLL_FORBIDDEN` ("You can't
+ *   send polls in this chat."). The pages do not say whether a private chat takes a poll:
+ *   https://core.telegram.org/api/poll, https://core.telegram.org/constructor/poll,
+ *   https://core.telegram.org/method/messages.sendMedia
+ * - `messages.getPollResults` takes a peer and a message id and answers `Updates`. Listed refusals:
+ *   `MESSAGE_ID_INVALID`, `PEER_ID_INVALID`. `pollResults` carries `results` (for each answer, `voters`: "How many users
+ *   voted for this option") and `total_voters`; both may be absent (`min`, or `hide_results_until_close`: "Whether vote
+ *   results are hidden from all participants until the poll is closed."):
+ *   https://core.telegram.org/method/messages.getPollResults, https://core.telegram.org/constructor/pollResults,
+ *   https://core.telegram.org/constructor/pollAnswerVoters
+ * - Voting is `messages.sendVote`. This plugin never calls it and the port has no member for it.
+ * - `messages.addChatUser` adds one user to a basic group; it takes `fwd_limit`, "Number of last messages to be
+ *   forwarded". `channels.inviteToChannel` adds users to a supergroup or channel. Both answer `messages.InvitedUsers`,
+ *   whose `missing_invitees` lists users who could not be added because of their privacy settings. Listed refusals
+ *   include `CHAT_ADMIN_REQUIRED` ("You must be an admin in this chat to do this."), `CHAT_WRITE_FORBIDDEN`,
+ *   `USER_PRIVACY_RESTRICTED` ("The user's privacy settings do not allow you to do this."), `USER_NOT_MUTUAL_CONTACT`,
+ *   `USER_ALREADY_PARTICIPANT` ("The user is already in the group."; listed for basic groups only), `USERS_TOO_MUCH`,
+ *   `USER_KICKED`, `USER_ID_INVALID`: https://core.telegram.org/method/messages.addChatUser,
+ *   https://core.telegram.org/method/channels.inviteToChannel,
+ *   https://core.telegram.org/constructor/messages.invitedUsers, https://core.telegram.org/api/invites
  * - `FLOOD_WAIT_X` means "A wait of X seconds is required"; the plugin reports the wait and never retries:
  *   https://core.telegram.org/api/errors.
  * - A text message holds at most 4096 characters. The pages read do not say how the length is counted, so the plugin
@@ -143,12 +167,28 @@ import type {
   TelegramFolder,
   TelegramMessage,
   TelegramNote,
+  TelegramPoll,
   TelegramPort,
   TelegramScheduled,
   TelegramSender,
   TelegramUser,
 } from "../../src/provider/port.ts"
-import { badOffset, badReaction, cannotCancel, cannotChange, cannotWrite, needsSignIn, noChat, noMessage, noScheduled } from "../../src/provider/telegram.ts"
+import {
+  alreadyMember,
+  badOffset,
+  badPoll,
+  badReaction,
+  cannotBeInvited,
+  cannotCancel,
+  cannotChange,
+  cannotInvite,
+  cannotPoll,
+  cannotWrite,
+  needsSignIn,
+  noChat,
+  noMessage,
+  noScheduled,
+} from "../../src/provider/telegram.ts"
 
 /** The synthetic user behind the `personal` account. */
 export const PERSONAL_USER: TelegramUser = { id: "1000001", name: "Ana Example", username: "anaexample" }
@@ -209,7 +249,7 @@ function chat(
   unread: number,
   mentions: number,
   lastMessageAt: number | undefined,
-  extra: { readonly username?: string; readonly members?: number; readonly forum?: boolean; readonly canSend?: boolean } = {},
+  extra: { readonly username?: string; readonly members?: number; readonly forum?: boolean; readonly canSend?: boolean; readonly canInvite?: boolean } = {},
 ): TelegramChat {
   return {
     id,
@@ -222,6 +262,7 @@ function chat(
     ...(extra.members === undefined ? {} : { members: extra.members }),
     ...(extra.forum === undefined ? {} : { forum: extra.forum }),
     ...(extra.canSend === undefined ? {} : { canSend: extra.canSend }),
+    ...(extra.canInvite === undefined ? {} : { canInvite: extra.canInvite }),
   }
 }
 
@@ -237,6 +278,12 @@ export interface FakeAccountData {
   readonly discussions?: Readonly<Record<string, string>>
   /** Scheduled messages seeded into each chat's schedule queue, by chat id. */
   readonly scheduled?: Readonly<Record<string, readonly TelegramScheduled[]>>
+  /** Polls seeded by chat id and then message id. */
+  readonly polls?: Readonly<Record<string, Readonly<Record<number, TelegramPoll>>>>
+  /** The user ids in each group chat, by chat id. */
+  readonly memberIds?: Readonly<Record<string, readonly string[]>>
+  /** User ids whose privacy settings refuse an add. */
+  readonly privateUsers?: readonly string[]
 }
 
 const SERVICE_CHAT = chat("777000", "user", "Service Notices", 1, 1, 1795168800, { username: "service_notices" })
@@ -380,8 +427,14 @@ export interface FakeTelegramOptions {
   readonly scheduleFailures?: Readonly<Record<string, Error>>
   /** A failure for one alias, thrown from its cancelScheduled before anything is removed. */
   readonly cancelFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its createPoll before anything is added. */
+  readonly pollFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its invite before anything changes. */
+  readonly inviteFailures?: Readonly<Record<string, Error>>
   /** Chat ids whose administrators allow no reactions; setting one there is refused. */
   readonly noReactions?: readonly string[]
+  /** Chat ids that refuse a poll; creating one there is refused. */
+  readonly noPolls?: readonly string[]
   /** Account data for one alias, replacing the built-in data for that alias. */
   readonly data?: Readonly<Record<string, FakeAccountData>>
   /** The clock for a sent message's date, in milliseconds or Unix seconds; the fixed default when absent. */
@@ -466,6 +519,9 @@ interface CopyData {
   reactions: Record<string, string>
   scheduled: Record<string, TelegramScheduled[]>
   scheduledSeqs: Record<string, number>
+  polls: Record<string, Record<number, TelegramPoll>>
+  memberIds: Record<string, readonly string[]>
+  privateUsers: readonly string[]
 }
 
 const FAKE_STATE = new WeakMap<
@@ -474,6 +530,7 @@ const FAKE_STATE = new WeakMap<
     readonly draft: (alias: string, chat: string) => string | undefined
     readonly reaction: (alias: string, chat: string, id: number) => string | undefined
     readonly queue: (alias: string, chat: string) => readonly TelegramScheduled[]
+    readonly members: (alias: string, chat: string) => readonly string[]
   }
 >()
 
@@ -501,6 +558,16 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       scheduled[chatId] = [...entries]
       scheduledSeqs[chatId] = entries.reduce((highest, entry) => Math.max(highest, entry.id), 0)
     }
+    const polls: Record<string, Record<number, TelegramPoll>> = {}
+    for (const [chatId, byMessage] of Object.entries(source.polls ?? {})) {
+      const copied: Record<number, TelegramPoll> = {}
+      for (const [messageId, poll] of Object.entries(byMessage)) {
+        copied[Number(messageId)] = { ...poll, options: poll.options.map((option) => ({ ...option })) }
+      }
+      polls[chatId] = copied
+    }
+    const memberIds: Record<string, readonly string[]> = {}
+    for (const [chatId, ids] of Object.entries(source.memberIds ?? {})) memberIds[chatId] = [...ids]
     const copy: CopyData = {
       user: source.user,
       chats: [...source.chats],
@@ -512,6 +579,9 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       reactions: {},
       scheduled,
       scheduledSeqs,
+      polls,
+      memberIds,
+      privateUsers: source.privateUsers === undefined ? [] : [...source.privateUsers],
     }
     copies.set(alias, copy)
     return copy
@@ -554,6 +624,28 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
         // A listener must never break the port.
       }
     }
+  }
+  const nextMessageId = (data: CopyData, chat: TelegramChat, chatId: string): number => {
+    const existing = data.messages[chatId] ?? []
+    if (chat.kind === "supergroup" || chat.kind === "channel") {
+      return existing.reduce((highest, entry) => Math.max(highest, entry.id), 0) + 1
+    }
+    let highest = 0
+    for (const [otherChatId, messages] of Object.entries(data.messages)) {
+      const shared = data.chats.find((entry) => entry.id === otherChatId)
+      if (shared === undefined || !SHARED_SEQUENCE.has(shared.kind)) continue
+      for (const entry of messages) highest = Math.max(highest, entry.id)
+    }
+    return highest + 1
+  }
+  const senderOf = (data: CopyData): TelegramSender => ({
+    id: data.user.id,
+    name: data.user.name,
+    ...(data.user.username === undefined ? {} : { username: data.user.username }),
+  })
+  const clockDate = (): number => {
+    const rawNow = options.now?.()
+    return rawNow === undefined ? DEFAULT_SENT_DATE : rawNow >= 100_000_000_000 ? Math.floor(rawNow / 1000) : rawNow
   }
   const append = (data: CopyData, message: FakeArrival): TelegramMessage => {
     const chatIndex = data.chats.findIndex((entry) => entry.id === message.chatId)
@@ -934,11 +1026,92 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       if (found.out !== true) throw cannotCancel(input.chat, input.id)
       data.scheduled[input.chat] = queue.filter((entry) => entry.id !== input.id)
     },
+    async createPoll(alias, input, signal) {
+      record("createPoll", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const pollFailure = options.pollFailures?.[alias]
+      if (pollFailure !== undefined) throw pollFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      if (chat.canSend === false) throw cannotWrite(chat.id)
+      if (options.noPolls?.includes(chat.id) === true) throw cannotPoll(chat.id)
+      const question = input.question.trim()
+      const optionTexts = input.options.map((option) => option.trim())
+      if (
+        question === "" ||
+        input.options.length < 2 ||
+        optionTexts.some((option) => option === "") ||
+        new Set(optionTexts).size !== optionTexts.length
+      ) {
+        throw badPoll(chat.id)
+      }
+      const existing = data.messages[input.chat] ?? []
+      const id = nextMessageId(data, chat, input.chat)
+      const date = clockDate()
+      const sent: TelegramMessage = {
+        chatId: input.chat,
+        id,
+        date,
+        out: true,
+        from: senderOf(data),
+        text: "",
+        mentioned: false,
+        files: [],
+      }
+      data.messages[input.chat] = [...existing, sent]
+      data.chats[chatIndex] = { ...chat, lastMessageAt: date }
+      const poll: TelegramPoll = {
+        question,
+        options: optionTexts.map((text) => ({ text, voters: 0 })),
+        totalVoters: 0,
+        closed: false,
+        multiple: input.multiple,
+        anonymous: input.anonymous,
+        quiz: false,
+      }
+      data.polls[input.chat] = { ...(data.polls[input.chat] ?? {}), [id]: poll }
+      notify(alias, sent)
+      return { id, date }
+    },
+    async poll(alias, input, signal) {
+      record("poll", alias, signal, input)
+      const data = accountOf(alias)
+      if (!data.chats.some((entry) => entry.id === input.chat)) throw noChat(input.chat)
+      return data.polls[input.chat]?.[input.id]
+    },
+    async invite(alias, input, signal) {
+      record("invite", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const inviteFailure = options.inviteFailures?.[alias]
+      if (inviteFailure !== undefined) throw inviteFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      if (chat.canInvite === false) throw cannotInvite(chat.id)
+      if (
+        !data.chats.some(
+          (entry) => entry.id === input.user && (entry.kind === "user" || entry.kind === "bot" || entry.kind === "self"),
+        )
+      ) {
+        throw noChat(input.user)
+      }
+      const members = data.memberIds[input.chat] ?? []
+      if (members.includes(input.user)) throw alreadyMember(input.user, input.chat)
+      if (data.privateUsers.includes(input.user)) throw cannotBeInvited(input.user, input.chat)
+      data.memberIds[input.chat] = [...members, input.user]
+      if (chat.members !== undefined) data.chats[chatIndex] = { ...chat, members: chat.members + 1 }
+    },
   }
   FAKE_STATE.set(port, {
     draft: (alias, chat) => copies.get(alias)?.drafts[chat],
     reaction: (alias, chat, id) => copies.get(alias)?.reactions[`${chat}:${id}`],
     queue: (alias, chat) => [...(copies.get(alias)?.scheduled[chat] ?? [])],
+    members: (alias, chat) => [...(copies.get(alias)?.memberIds[chat] ?? [])],
   })
   return port
 }
@@ -996,4 +1169,19 @@ export function cancels(fake: Pick<FakeTelegram, "calls">): readonly TelegramCal
 /** The schedule queue of one chat of one alias now. */
 export function queueOf(fake: FakeTelegram, alias: string, chat: string): readonly TelegramScheduled[] {
   return FAKE_STATE.get(fake)?.queue(alias, chat) ?? []
+}
+
+/** The `createPoll` calls the fake received, in order, for a test that asserts what was polled. */
+export function pollCalls(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "createPoll")
+}
+
+/** The `invite` calls the fake received, in order, for a test that asserts who was invited. */
+export function inviteCalls(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "invite")
+}
+
+/** The user ids in one group chat of one alias now. */
+export function memberIdsOf(fake: FakeTelegram, alias: string, chat: string): readonly string[] {
+  return FAKE_STATE.get(fake)?.members(alias, chat) ?? []
 }

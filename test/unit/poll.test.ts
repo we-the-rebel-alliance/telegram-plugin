@@ -1,0 +1,560 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { STATUS_SCHEMA } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
+import { RefusalError } from "../../src/errors.ts"
+import { AGENT_LINE } from "../../src/handlers/attribution.ts"
+import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
+import { POLL_INPUT, POLL_OUTPUT, POLL_PLAN_ANSWER } from "../../src/handlers/poll.ts"
+import { manifest } from "../../src/manifest.ts"
+import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
+import { badPoll, cannotPoll, mustWait } from "../../src/provider/telegram.ts"
+import { DEFAULT_SENT_DATE, fakeTelegram, PERSONAL, PERSONAL_USER, pollCalls, sends, WORK, type FakeAccountData, type TelegramCall } from "../support/fake.ts"
+import { recordingBus, run, runtimeFor } from "../support/handlers.ts"
+
+type Answer = Record<string, unknown>
+
+const KAI = "2000101"
+const PRIYA = "2100101"
+const ALPHA_GROUP = "-4000303"
+const DESIGN = "-1000000500000001"
+const SAVED = PERSONAL_USER.id
+const WORK_GROUP = "-1000000700000001"
+const QUESTION = "Which day works for the release?"
+const OPTIONS = ["Tuesday", "Thursday"]
+const SENT_AT = new Date(DEFAULT_SENT_DATE * 1000).toISOString()
+const POLL_SHORTFALL = { what: "Telegram: create a poll", fix: "sign_in", signIn: { access: "write" } }
+const SEND_SHORTFALL = { what: "Telegram: send a message", fix: "sign_in", signIn: { access: "write" } }
+const REPLY_SHORTFALL = { what: "Telegram: reply to a message", fix: "sign_in", signIn: { access: "write" } }
+const EDIT_SHORTFALL = { what: "Telegram: edit a message", fix: "sign_in", signIn: { access: "write" } }
+const DELETE_SHORTFALL = { what: "Telegram: delete a message", fix: "sign_in", signIn: { access: "write" } }
+const MARK_READ_SHORTFALL = { what: "Telegram: mark a chat read", fix: "sign_in", signIn: { access: "write" } }
+const DRAFT_SHORTFALL = { what: "Telegram: save a draft", fix: "sign_in", signIn: { access: "write" } }
+const NOTE_SHORTFALL = { what: "Telegram: write a note to Saved Messages", fix: "sign_in", signIn: { access: "write" } }
+const REACT_SHORTFALL = { what: "Telegram: add or remove a reaction", fix: "sign_in", signIn: { access: "write" } }
+const SCHEDULE_SHORTFALL = { what: "Telegram: schedule a message", fix: "sign_in", signIn: { access: "write" } }
+const SCHEDULE_CANCEL_SHORTFALL = { what: "Telegram: cancel a scheduled message", fix: "sign_in", signIn: { access: "write" } }
+const INVITE_SHORTFALL = { what: "Telegram: invite a person to a group", fix: "sign_in", signIn: { access: "write" } }
+
+function answerOf(value: unknown): Answer {
+  assert.ok(typeof value === "object" && value !== null && !Array.isArray(value))
+  return value as Answer
+}
+
+async function refusalOf(action: () => Promise<unknown>): Promise<SourceError> {
+  try {
+    await action()
+  } catch (error) {
+    assert.ok(error instanceof SourceError, `expected a SourceError, got ${String(error)}`)
+    return error
+  }
+  assert.fail("expected a refusal")
+}
+
+function validates(schema: JsonSchema, answer: unknown): void {
+  const compiled = inlineOutputSchema(schema)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(answer)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+}
+
+async function previewPoll(
+  runtime: ReturnType<typeof runtimeFor>,
+  input: Readonly<Record<string, unknown>>,
+  account = "personal",
+): Promise<Answer> {
+  const answer = answerOf(await run(runtime, "plan_poll", input, account))
+  validates(POLL_PLAN_ANSWER, answer)
+  validates(POLL_OUTPUT, answer["output"])
+  return answer
+}
+
+async function commitPoll(
+  runtime: ReturnType<typeof runtimeFor>,
+  plan: unknown,
+  account = "personal",
+  bus?: ReturnType<typeof recordingBus>["bus"],
+): Promise<Answer> {
+  const answer = answerOf(
+    await run(
+      runtime,
+      "commit_poll",
+      { planId: "plan_test" },
+      account,
+      { ok: true, agents: [] },
+      { ...(plan === undefined ? {} : { plan }), ...(bus === undefined ? {} : { bus }) },
+    ),
+  )
+  validates(POLL_OUTPUT, answer)
+  return answer
+}
+
+function withoutSignal(calls: readonly TelegramCall[]) {
+  return calls.map((call) => ({ method: call.method, alias: call.alias, input: call.input }))
+}
+
+function withoutKey(record: Answer, key: string): Answer {
+  const copy: Answer = {}
+  for (const [name, value] of Object.entries(record)) if (name !== key) copy[name] = value
+  return copy
+}
+
+const readOnlyPersonal = (): { readonly id: string } => {
+  const found = PERSONAL.chats.find((entry) => entry.canSend === false)
+  assert.ok(found !== undefined, "the personal fake has no read-only channel")
+  return found
+}
+
+test("the poll action's manifest schemas are the handler's schemas", () => {
+  const action = manifest.actions.find((entry) => entry.id === "telegram.poll")
+  assert.ok(action !== undefined, "telegram.poll is declared")
+  assert.deepEqual(action.input, POLL_INPUT)
+  assert.deepEqual(action.output, POLL_OUTPUT)
+  assert.equal(action.title, "Create a poll")
+  assert.equal(action.effect, "notify")
+  assert.equal(action.reversible, false)
+  assert.equal(action.preview, "plan_poll")
+  assert.equal(action.commit, "commit_poll")
+  const input = POLL_INPUT["properties"] as Record<string, Record<string, unknown>>
+  assert.equal(input["multiple"]?.["default"], false)
+  assert.equal(input["anonymous"]?.["default"], true)
+})
+
+test("plan_poll answers the whole preview for a group, a supergroup by id and @username and a private chat, with defaults and the other choices", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const privateExpected = {
+    method: "commit_poll",
+    output: {
+      account: "personal",
+      chat_id: KAI,
+      chat: "Kai Example",
+      question: QUESTION,
+      options: OPTIONS,
+      multiple: false,
+      anonymous: true,
+      trust: "untrusted",
+    },
+    reaches: [{ id: `telegram:${KAI}`, label: "Kai Example (@kaiexample)" }],
+    changes: [
+      "Create a poll in Kai Example (@kaiexample), as the account's own Telegram user Ana Example: an anonymous poll with 2 options, one answer each.",
+      "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes.",
+    ],
+    cost: "Creating a poll is free. Telegram's own limits apply.",
+    trust: "untrusted",
+    user: PERSONAL_USER.id,
+  }
+  assert.deepEqual(await previewPoll(runtime, { to: KAI, question: `  ${QUESTION}  `, options: [" Tuesday ", "Thursday "] }), privateExpected)
+  assert.deepEqual(await previewPoll(runtime, { to: "  @KaIeXaMpLe  ", question: QUESTION, options: OPTIONS }), privateExpected)
+  assert.deepEqual(await previewPoll(runtime, { to: ALPHA_GROUP, question: QUESTION, options: OPTIONS }), {
+    method: "commit_poll",
+    output: {
+      account: "personal",
+      chat_id: ALPHA_GROUP,
+      chat: "Project Alpha",
+      question: QUESTION,
+      options: OPTIONS,
+      multiple: false,
+      anonymous: true,
+      trust: "untrusted",
+    },
+    reaches: [{ id: `telegram:${ALPHA_GROUP}`, label: "Project Alpha (group, 3 members)" }],
+    changes: [
+      "Create a poll in Project Alpha (group, 3 members), as the account's own Telegram user Ana Example: an anonymous poll with 2 options, one answer each.",
+      "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes.",
+    ],
+    cost: "Creating a poll is free. Telegram's own limits apply.",
+    trust: "untrusted",
+    user: PERSONAL_USER.id,
+  })
+  const supergroupExpected = {
+    method: "commit_poll",
+    output: {
+      account: "personal",
+      chat_id: DESIGN,
+      chat: "Project Alpha Design",
+      question: QUESTION,
+      options: OPTIONS,
+      multiple: false,
+      anonymous: true,
+      trust: "untrusted",
+    },
+    reaches: [{ id: `telegram:${DESIGN}`, label: "Project Alpha Design (group, 12 members)" }],
+    changes: [
+      "Create a poll in Project Alpha Design (group, 12 members), as the account's own Telegram user Ana Example: an anonymous poll with 2 options, one answer each.",
+      "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes.",
+    ],
+    cost: "Creating a poll is free. Telegram's own limits apply.",
+    trust: "untrusted",
+    user: PERSONAL_USER.id,
+  }
+  assert.deepEqual(await previewPoll(runtime, { to: DESIGN, question: QUESTION, options: OPTIONS }), supergroupExpected)
+  assert.deepEqual(await previewPoll(runtime, { to: "  @AlPhA_DeSiGn  ", question: QUESTION, options: OPTIONS }), supergroupExpected)
+
+  const publicExpected = {
+    ...privateExpected,
+    output: { ...(privateExpected["output"] as Answer), multiple: true, anonymous: false },
+    changes: [
+      "Create a poll in Kai Example (@kaiexample), as the account's own Telegram user Ana Example: a public poll with 2 options, several answers allowed.",
+      "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes.",
+    ],
+  }
+  assert.deepEqual(
+    await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS, multiple: true, anonymous: false }),
+    publicExpected,
+  )
+  assert.equal(pollCalls(fake).length, 0, "previews create no poll")
+  assert.equal(sends(fake).length, 0, "previews send nothing")
+})
+
+test("after any number of poll previews the fake received no createPoll call", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  for (let index = 0; index < 4; index += 1) {
+    await previewPoll(runtime, { to: KAI, question: `Question ${index + 1}?`, options: OPTIONS })
+  }
+  assert.equal(pollCalls(fake).length, 0)
+})
+
+test("plan_poll refuses bad options, questions, booleans, keys and recipients, creating nothing", async () => {
+  const readOnly = readOnlyPersonal()
+  const cases: ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>, string, string, string]> = [
+    ["1 option", { to: KAI, question: QUESTION, options: ["Only"] }, "INPUT_INVALID", '"options" must have 2 to 10 items', "Pass only the input the method's schema describes."],
+    ["11 options", { to: KAI, question: QUESTION, options: Array.from({ length: 11 }, (_, index) => `Option ${index + 1}`) }, "INPUT_INVALID", '"options" must have 2 to 10 items', "Pass only the input the method's schema describes."],
+    ["empty option", { to: KAI, question: QUESTION, options: ["Yes", "   "] }, "INPUT_INVALID", "the poll's option 2 is empty", "Pass 2 to 10 different options."],
+    ["invisible option", { to: KAI, question: QUESTION, options: ["\u200B", "No"] }, "INPUT_INVALID", "the poll's option 1 is empty", "Pass 2 to 10 different options."],
+    ["option of 101", { to: KAI, question: QUESTION, options: ["Yes", "x".repeat(101)] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
+    ["question of 256", { to: KAI, question: "q".repeat(256), options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and Telegram keeps 255", "Shorten the question, then plan it again."],
+    ["empty question", { to: KAI, question: "   ", options: OPTIONS }, "INPUT_INVALID", "the poll's question is empty", "Pass the poll's question."],
+    ["invisible question", { to: KAI, question: "\u200B", options: OPTIONS }, "INPUT_INVALID", "the poll's question is empty", "Pass the poll's question."],
+    ["two equal options", { to: KAI, question: QUESTION, options: ["Yes", "Yes"] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
+    ["two options equal after trim", { to: KAI, question: QUESTION, options: ["Yes", "  Yes  "] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
+    ["options not an array", { to: KAI, question: QUESTION, options: "Yes, No" }, "INPUT_INVALID", '"options" must be an array', "Pass only the input the method's schema describes."],
+    ["number among options", { to: KAI, question: QUESTION, options: ["Yes", 2] }, "INPUT_INVALID", '"options[1]" must be text', "Pass only the input the method's schema describes."],
+    ["multiple as a string", { to: KAI, question: QUESTION, options: OPTIONS, multiple: "yes" }, "INPUT_INVALID", '"multiple" must be true or false', "Pass only the input the method's schema describes."],
+    ["anonymous as a string", { to: KAI, question: QUESTION, options: OPTIONS, anonymous: "no" }, "INPUT_INVALID", '"anonymous" must be true or false', "Pass only the input the method's schema describes."],
+    ["extra key", { to: KAI, question: QUESTION, options: OPTIONS, note: "extra" }, "INPUT_INVALID", '"note" is not an input of plan_poll', "Pass only the input the method's schema describes."],
+    ["missing to", { question: QUESTION, options: OPTIONS }, "INPUT_INVALID", '"to" is required', "Pass only the input the method's schema describes."],
+    ["missing question", { to: KAI, options: OPTIONS }, "INPUT_INVALID", '"question" is required', "Pass only the input the method's schema describes."],
+    ["missing options", { to: KAI, question: QUESTION }, "INPUT_INVALID", '"options" is required', "Pass only the input the method's schema describes."],
+    ["a title", { to: "Kai Example", question: QUESTION, options: OPTIONS }, "INPUT_INVALID", '"Kai Example" is not a chat id or an @username', "A recipient is never a title. Run chats_list and pass the chat's id or @username."],
+    ["me", { to: "me", question: QUESTION, options: OPTIONS }, "INPUT_INVALID", '"me" is not a chat id or an @username', "A recipient is never a title. Run chats_list and pass the chat's id or @username."],
+    ["Saved Messages", { to: SAVED, question: QUESTION, options: OPTIONS }, "INPUT_INVALID", "the recipient is this account's own Saved Messages", "Pass the id or @username of a person, a group or a channel."],
+    ["unknown id", { to: "4040404", question: QUESTION, options: OPTIONS }, "INPUT_INVALID", "no chat has the id 4040404", "Run chats_list and pass a chat id from it."],
+    ["read-only channel", { to: readOnly.id, question: QUESTION, options: OPTIONS }, "PERMISSION_DENIED", `Telegram does not let this account write in the chat ${readOnly.id}`, "Ask the person where to send it instead."],
+  ]
+  for (const [name, input, code, what, next] of cases) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const error = await refusalOf(() => run(runtime, "plan_poll", input, "personal"))
+    assert.equal(error.code, code, name)
+    assert.equal(error.what, what, name)
+    assert.equal(error.next, next, name)
+    assert.equal(pollCalls(fake).length, 0, name)
+  }
+
+  const service = PERSONAL.chats.find((entry) => entry.id === SERVICE_CHAT_ID)
+  assert.ok(service?.username !== undefined)
+  const runtime = runtimeFor()
+  const serviceId = await refusalOf(() => run(runtime, "plan_poll", { to: SERVICE_CHAT_ID, question: QUESTION, options: OPTIONS }, "personal"))
+  const unknownId = await refusalOf(() => run(runtime, "plan_poll", { to: "4040404", question: QUESTION, options: OPTIONS }, "personal"))
+  assert.equal(serviceId.code, "INPUT_INVALID")
+  assert.equal(serviceId.message.replaceAll(SERVICE_CHAT_ID, "<id>"), unknownId.message.replaceAll("4040404", "<id>"))
+  const serviceName = await refusalOf(() => run(runtime, "plan_poll", { to: `@${service.username}`, question: QUESTION, options: OPTIONS }, "personal"))
+  const unknownName = await refusalOf(() => run(runtime, "plan_poll", { to: "@nobodyhere", question: QUESTION, options: OPTIONS }, "personal"))
+  assert.equal(serviceName.code, "INPUT_INVALID")
+  assert.equal(
+    serviceName.message.replaceAll(String(service.username), "<name>"),
+    unknownName.message.replaceAll("nobodyhere", "<name>"),
+  )
+})
+
+test("plan_poll accepts exactly 2 and 10 options, a question of 255 and an option of 100", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const two = await previewPoll(runtime, { to: KAI, question: "Q".repeat(255), options: ["A".repeat(100), "B"] })
+  assert.equal((two["output"] as Answer)["question"], "Q".repeat(255))
+  assert.deepEqual((two["output"] as Answer)["options"], ["A".repeat(100), "B"])
+  const tenOptions = Array.from({ length: 10 }, (_, index) => `Option ${index + 1}`)
+  const ten = await previewPoll(runtime, { to: KAI, question: QUESTION, options: tenOptions })
+  assert.deepEqual((ten["output"] as Answer)["options"], tenOptions)
+  assert.equal(pollCalls(fake).length, 0)
+})
+
+test("commit_poll creates exactly the planned poll once, sends nothing, and poll_read shows zero voters", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const planned = await previewPoll(runtime, { to: KAI, question: `  ${QUESTION}  `, options: [" Tuesday ", "Thursday "] })
+  const receipt = await commitPoll(runtime, planned)
+  assert.deepEqual(withoutSignal(pollCalls(fake)), [
+    {
+      method: "createPoll",
+      alias: "personal",
+      input: { chat: KAI, question: QUESTION, options: OPTIONS, multiple: false, anonymous: true },
+    },
+  ])
+  assert.equal(sends(fake).length, 0)
+  assert.deepEqual(receipt, {
+    account: "personal",
+    chat_id: KAI,
+    chat: "Kai Example",
+    question: QUESTION,
+    options: OPTIONS,
+    multiple: false,
+    anonymous: true,
+    message_id: 12,
+    sent_at: SENT_AT,
+    trust: "untrusted",
+  })
+  const read = answerOf(await run(runtime, "poll_read", { chat: KAI, message: 12 }, "personal"))
+  assert.deepEqual(read, {
+    chat: { id: KAI, kind: "user", title: "Kai Example", username: "kaiexample" },
+    message_id: 12,
+    question: QUESTION,
+    options: [
+      { text: "Tuesday", voters: 0 },
+      { text: "Thursday", voters: 0 },
+    ],
+    total_voters: 0,
+    closed: false,
+    multiple: false,
+    anonymous: true,
+    quiz: false,
+    trust: "untrusted",
+  })
+  const chatRead = answerOf(await run(runtime, "chat_read", { chat: KAI, limit: 1 }, "personal"))
+  validates(CHAT_READ_SCHEMA, chatRead)
+  const newest = (chatRead["messages"] as ReadonlyArray<Record<string, unknown>>)[0]
+  assert.equal(newest?.["id"], 12)
+  assert.equal(newest?.["text"], "")
+  assert.equal(newest?.["out"], true)
+})
+
+test("a poll carries no agent line with attribution on or off, and the port call is the same shape", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(
+    { accounts: { work: { attribution: false }, personal: {} } },
+    { provider: fake },
+  )
+  const personal = await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS }, "personal")
+  const personalReceipt = await commitPoll(runtime, personal, "personal")
+  const work = await previewPoll(runtime, { to: PRIYA, question: QUESTION, options: OPTIONS }, "work")
+  const workReceipt = await commitPoll(runtime, work, "work")
+  assert.equal((personalReceipt["question"] as string).includes(AGENT_LINE), false)
+  assert.equal((workReceipt["question"] as string).includes(AGENT_LINE), false)
+  const called = withoutSignal(pollCalls(fake))
+  assert.deepEqual(called, [
+    { method: "createPoll", alias: "personal", input: { chat: KAI, question: QUESTION, options: OPTIONS, multiple: false, anonymous: true } },
+    { method: "createPoll", alias: "work", input: { chat: PRIYA, question: QUESTION, options: OPTIONS, multiple: false, anonymous: true } },
+  ])
+  for (const call of pollCalls(fake)) {
+    assert.equal(JSON.stringify(call.input).includes(AGENT_LINE), false)
+    assert.equal(Object.hasOwn(call.input as Answer, "text"), false)
+  }
+})
+
+test("commit_poll emits changed with reason poll for a group, both capabilities for a private chat and nothing when the write fails", async () => {
+  {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const planned = await previewPoll(runtime, { to: ALPHA_GROUP, question: QUESTION, options: OPTIONS })
+    const { bus, emitted } = recordingBus()
+    await commitPoll(runtime, planned, "personal", bus)
+    assert.deepEqual(emitted, [
+      { event: "changed", data: { capability: "telegram.chats", account: "personal", reason: "poll" } },
+    ])
+  }
+  {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const planned = await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS })
+    const { bus, emitted } = recordingBus()
+    await commitPoll(runtime, planned, "personal", bus)
+    assert.deepEqual(emitted, [
+      { event: "changed", data: { capability: "telegram.chats", account: "personal", reason: "poll" } },
+      { event: "changed", data: { capability: "telegram.direct", account: "personal", reason: "poll" } },
+    ])
+  }
+  {
+    const fake = fakeTelegram({ pollFailures: { personal: mustWait(30) } })
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const planned = await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS })
+    const { bus, emitted } = recordingBus()
+    const error = await refusalOf(() => commitPoll(runtime, planned, "personal", bus))
+    assert.equal(error.code, "RATE_LIMITED")
+    assert.deepEqual(emitted, [])
+  }
+})
+
+test("commit_poll refuses a stored plan that is missing, another action's plan or not a plan_poll answer", async () => {
+  const baseRuntime = runtimeFor()
+  const planned = await previewPoll(baseRuntime, { to: KAI, question: QUESTION, options: OPTIONS })
+  const output = planned["output"] as Answer
+  const sendPreview = answerOf(await run(baseRuntime, "plan_send", { to: KAI, text: "Hello" }, "personal"))
+  const cases: ReadonlyArray<readonly [string, unknown]> = [
+    ["missing", undefined],
+    ["another method", { ...planned, method: "commit_send" }],
+    ["a plan_send answer", sendPreview],
+    ["another account's alias", { ...planned, output: { ...output, account: "work" } }],
+    ["a title as chat_id", { ...planned, output: { ...output, chat_id: "Kai Example" } }],
+    ["a chat_id with a leading zero", { ...planned, output: { ...output, chat_id: "02000101" } }],
+    ["the service chat as chat_id", { ...planned, output: { ...output, chat_id: SERVICE_CHAT_ID } }],
+    ["a too long chat title", { ...planned, output: { ...output, chat: "x".repeat(201) } }],
+    ["one option", { ...planned, output: { ...output, options: ["Only"] } }],
+    ["eleven options", { ...planned, output: { ...output, options: Array.from({ length: 11 }, (_, index) => `Option ${index + 1}`) } }],
+    ["equal options", { ...planned, output: { ...output, options: ["Yes", "Yes"] } }],
+    ["a blank option", { ...planned, output: { ...output, options: ["Yes", "   "] } }],
+    ["a too long option", { ...planned, output: { ...output, options: ["Yes", "x".repeat(101)] } }],
+    ["a blank question", { ...planned, output: { ...output, question: "   " } }],
+    ["a too long question", { ...planned, output: { ...output, question: "q".repeat(256) } }],
+    ["a non-boolean multiple", { ...planned, output: { ...output, multiple: "yes" } }],
+    ["a non-boolean anonymous", { ...planned, output: { ...output, anonymous: "no" } }],
+    ["an extra plan key", { ...planned, note: "extra" }],
+    ["a missing plan key", withoutKey(planned, "changes")],
+    ["an extra output key", { ...planned, output: { ...output, note: "extra" } }],
+    ["a missing output key", { ...planned, output: withoutKey(output, "trust") }],
+    ["a wrong trust", { ...planned, trust: "trusted" }],
+    ["a wrong output trust", { ...planned, output: { ...output, trust: "trusted" } }],
+    ["a bad user", { ...planned, user: "nobody" }],
+  ]
+  for (const [name, value] of cases) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const error = await refusalOf(() =>
+      run(
+        runtime,
+        "commit_poll",
+        { planId: "plan_test" },
+        "personal",
+        { ok: true, agents: [] },
+        value === undefined ? {} : { plan: value },
+      ),
+    )
+    assert.equal(error.code, "PLAN_INVALID", name)
+    assert.equal(error.what, "the stored plan is not the preview plan_poll answered", name)
+    assert.equal(error.next, "Plan the poll again, then commit the new planId.", name)
+    assert.equal(pollCalls(fake).length, 0, name)
+  }
+})
+
+test("a signed-in user that changed between poll plan and commit is ACCOUNT_MISMATCH and nothing is created", async () => {
+  const plannedRuntime = runtimeFor()
+  const planned = await previewPoll(plannedRuntime, { to: WORK_GROUP, question: QUESTION, options: OPTIONS }, "work")
+  const changedData: FakeAccountData = { ...WORK, user: { id: "1000099", name: "Other Example" } }
+  const changedFake = fakeTelegram({ data: { work: changedData } })
+  const runtime = runtimeFor(undefined, { provider: changedFake })
+  const error = await refusalOf(() => commitPoll(runtime, planned, "work"))
+  assert.equal(error.code, "ACCOUNT_MISMATCH")
+  assert.equal(error.what, 'the poll was planned as Telegram user 1000002, and the account "work" is signed in as 1000099')
+  assert.equal(error.next, "Plan the poll again from the account that should send it.")
+  assert.equal(pollCalls(changedFake).length, 0)
+})
+
+test("a Read-only account refuses poll plan and commit with SCOPE_MISSING, the other alias still polls, and status lists twelve shortfalls", async () => {
+  const fake = fakeTelegram()
+  const readRuntime = runtimeFor({ accounts: { work: { access: "read" }, personal: {} } }, { provider: fake })
+  const planError = await refusalOf(() => run(readRuntime, "plan_poll", { to: WORK_GROUP, question: QUESTION, options: OPTIONS }, "work"))
+  assert.ok(planError instanceof RefusalError)
+  assert.equal(planError.code, "SCOPE_MISSING")
+  assert.equal(planError.what, 'the account "work" is Read-only, so it cannot create a poll')
+  assert.equal(planError.next, "Sign in to telegram-work again with Read and write, then plan it again.")
+  assert.equal(planError.account, "work")
+  assert.deepEqual(planError.shortfall, POLL_SHORTFALL)
+  assert.equal(pollCalls(fake).length, 0)
+
+  const writeRuntime = runtimeFor(undefined, { provider: fake })
+  const planned = await previewPoll(writeRuntime, { to: WORK_GROUP, question: QUESTION, options: OPTIONS }, "work")
+  const commitError = await refusalOf(() => commitPoll(readRuntime, planned, "work"))
+  assert.ok(commitError instanceof RefusalError)
+  assert.equal(commitError.code, "SCOPE_MISSING")
+  assert.equal(commitError.account, "work")
+  assert.deepEqual(commitError.shortfall, POLL_SHORTFALL)
+  assert.equal(pollCalls(fake).length, 0)
+
+  const personal = await previewPoll(readRuntime, { to: KAI, question: QUESTION, options: OPTIONS }, "personal")
+  const receipt = await commitPoll(readRuntime, personal, "personal")
+  assert.equal(receipt["account"], "personal")
+  assert.deepEqual(withoutSignal(pollCalls(fake)), [
+    { method: "createPoll", alias: "personal", input: { chat: KAI, question: QUESTION, options: OPTIONS, multiple: false, anonymous: true } },
+  ])
+
+  const status = answerOf(await run(readRuntime, "status", {}))
+  validates(STATUS_SCHEMA, status)
+  const accounts = status["accounts"] as ReadonlyArray<Record<string, unknown>>
+  const work = accounts.find((entry) => entry["alias"] === "work")
+  assert.ok(work !== undefined)
+  assert.deepEqual(work["shortfalls"], [
+    SEND_SHORTFALL,
+    REPLY_SHORTFALL,
+    EDIT_SHORTFALL,
+    DELETE_SHORTFALL,
+    MARK_READ_SHORTFALL,
+    DRAFT_SHORTFALL,
+    NOTE_SHORTFALL,
+    REACT_SHORTFALL,
+    SCHEDULE_SHORTFALL,
+    SCHEDULE_CANCEL_SHORTFALL,
+    POLL_SHORTFALL,
+    INVITE_SHORTFALL,
+  ])
+  const personalAccount = accounts.find((entry) => entry["alias"] === "personal")
+  assert.ok(personalAccount !== undefined)
+  assert.equal("shortfalls" in personalAccount, false)
+})
+
+test("a poll wait becomes RATE_LIMITED with its retry time, one createPoll call and no changed emission", async () => {
+  const fake = fakeTelegram({ pollFailures: { personal: mustWait(30) } })
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const planned = await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS })
+  const { bus, emitted } = recordingBus()
+  const error = await refusalOf(() => commitPoll(runtime, planned, "personal", bus))
+  assert.equal(error.code, "RATE_LIMITED")
+  assert.equal((error as SourceError & { readonly retryAfterSec?: number }).retryAfterSec, 30)
+  assert.equal(error.what, "Telegram asked this account to wait 30 seconds")
+  assert.equal(error.next, "Wait that long, then plan the message again. Do not retry sooner.")
+  assert.equal(pollCalls(fake).length, 1)
+  assert.deepEqual(emitted, [])
+})
+
+test("planted cannotPoll and a noPolls chat refuse with PERMISSION_DENIED, and planted badPoll passes through", async () => {
+  const cannot = cannotPoll(KAI)
+  assert.equal(cannot.code, "PERMISSION_DENIED")
+  assert.equal(cannot.what, `Telegram does not let this account send a poll in the chat ${KAI}`)
+  assert.equal(cannot.next, "Tell the person, or pick a group that allows polls.")
+  for (const fake of [fakeTelegram({ pollFailures: { personal: cannot } }), fakeTelegram({ noPolls: [KAI] })]) {
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const planned = await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS })
+    const { bus, emitted } = recordingBus()
+    const error = await refusalOf(() => commitPoll(runtime, planned, "personal", bus))
+    assert.equal(error.code, "PERMISSION_DENIED")
+    assert.equal(error.what, cannot.what)
+    assert.equal(error.next, cannot.next)
+    assert.equal(pollCalls(fake).length, 1)
+    assert.deepEqual(emitted, [])
+  }
+  const bad = badPoll(KAI)
+  assert.equal(bad.code, "INPUT_INVALID")
+  assert.equal(bad.what, `Telegram does not accept that question or those options for a poll in the chat ${KAI}`)
+  assert.equal(bad.next, "Shorten the question, pass 2 to 10 different options, then plan it again.")
+  const fake = fakeTelegram({ pollFailures: { personal: bad } })
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const planned = await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS })
+  const error = await refusalOf(() => commitPoll(runtime, planned, "personal"))
+  assert.equal(error.code, bad.code)
+  assert.equal(error.what, bad.what)
+  assert.equal(error.next, bad.next)
+  assert.equal(pollCalls(fake).length, 1)
+})
+
+test("a signed-out account is NEEDS_SIGN_IN at poll plan time", async () => {
+  const fake = fakeTelegram({ signedOut: ["work"] })
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const error = await refusalOf(() => run(runtime, "plan_poll", { to: WORK_GROUP, question: QUESTION, options: OPTIONS }, "work"))
+  assert.equal(error.code, "NEEDS_SIGN_IN")
+  assert.ok(error.message.includes("telegram-work"))
+  assert.equal(error.message.includes("telegram-personal"), false)
+  assert.equal(pollCalls(fake).length, 0)
+})
