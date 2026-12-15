@@ -106,13 +106,15 @@ it. A poll adds the line to its question after one space unless the account turn
 plus the line must fit 255 characters. A draft and a note never carry the agent line.
 
 `plan_send` takes optional `files`: 1 to 10 paths inside the session's working folder, relative or absolute, with every
-symbolic link resolved. Each must be a plain, non-empty file of at most 20 MB; a path outside the folder, a folder, an
-empty file, a duplicate real file, an unsafe name and an eleventh file are refused. Each file is sent as a document so
-its bytes arrive unchanged, in the order given, in one send. With files, `text` is the caption of the first file and is
-at most 1024 UTF-8 bytes with the agent line unless `attribution` is off. The preview lists each file by name and size
-and has one attach line for each file. The commit checks every file's size and SHA-256 again and refuses with
-`PLAN_INVALID` if one changed, moved or became a link. `plan_reply`, `plan_schedule`, `plan_note` and `plan_draft` take
-no files.
+symbolic link resolved. The working folder cannot be the filesystem root or the person's home folder, and hidden files
+and files in hidden folders are refused. Each must be a plain, non-empty file of at most 20 MB; a path outside the
+folder, a folder, a hidden path, an empty file, a duplicate real file, an unsafe name and an eleventh file are refused.
+Each file is opened and read once from one handle and sent as a document so its bytes arrive unchanged, in the order
+given, in one send. With files, `text` is the caption of the first file and is at most 1024 UTF-8 bytes with the agent
+line unless `attribution` is off. The preview lists each file by name and size in `output.files` and in `changes`; each
+attach line quotes the file name. The stored plan also keeps each file's relative path, size and SHA-256, which only the
+commit reads; the commit checks them again and refuses with `PLAN_INVALID` if one changed, moved or became a link.
+`plan_reply`, `plan_schedule`, `plan_note` and `plan_draft` take no files.
 
 Edit and delete work on the account's own messages only: the message must be outgoing and sent by the account's own
 Telegram user. Someone else's message is refused with `PERMISSION_DENIED` at plan time and again at commit, even where
@@ -197,11 +199,12 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   `PERMISSION_DENIED` until a rule allows it.
 - `tools.telegram.plan_send` previews one message to one recipient. Pass `to`, a chat id or `@username` from
   `chats_list` and never a title, `text`, and optional `files`, 1 to 10 paths inside the session's working folder,
-  relative or absolute, with links resolved. Each file is sent as a document of at most 20 MB and the preview lists
-  each by name and size; with files, `text` is the caption of the first file, at most 1024 UTF-8 bytes with the agent
-  line unless the account turned `attribution` off. It answers a `planId`, the account, chat, exact text, optional
-  `files` metadata of `name` and `size`, optional top-level `files` of each relative `path`, `name`, `size` and
-  `sha256`, reach, changes and cost, and writes nothing.
+  relative or absolute, with links resolved. Hidden files and files in hidden folders are refused. Each file is sent as
+  a document of at most 20 MB and the preview lists each by name and size in `output.files` and in `changes`, with one
+  quoted attach line for each file; with files, `text` is the caption of the first file, at most 1024 UTF-8 bytes with
+  the agent line unless the account turned `attribution` off. Through the register it answers `planId`, `method`,
+  `output`, `reaches`, `changes`, `cost` and `trust`, and writes nothing. The stored plan also keeps each file's
+  relative path, size and SHA-256, which only `commit_send` reads.
 - `tools.telegram.commit_send` commits a `plan_send` with `{ planId }` alone. It checks every planned file's size and
   SHA-256 again and refuses with `PLAN_INVALID` if one changed, moved or became a link. It sends exactly the previewed
   text, with any files as documents in order, to the previewed chat once, asks at every access level, emits `changed`
@@ -322,7 +325,7 @@ runs them except where a method declares `effect: "deny"`. `commit_send`,
 `delete`, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule_cancel` and
 `commit_invite` are class `write`, all with `effect: "ask"`, so every commit asks at every access
 level, even a local action: under `all` and `ask-changes` it asks first, and under `read-only` the plugin refuses it.
-`commit_send` asserts `messages.send` and `files.send`.
+`commit_send` asserts `messages.send`.
 `direct_list`, `mentions_list` and `file_read` also declare `effect: "deny"` until a rule allows them. The three sources are private
 events feeds; `telegram.chats` declares the scope keys `chats` and `folders`, while `telegram.direct` and
 `telegram.mentions` take no scope. The account profiles carry `access` (`read` or `write`, default `write`) and
@@ -347,9 +350,9 @@ carries the line on its question after one space unless `attribution` is false, 
   seconds and a time zone, such as `2027-01-05T09:00:00Z`, from one minute to 365 days ahead, a poll with 2 to 10
   different options and a question whose text plus the agent line fits 255 characters, options of at most 100, an
   existing group and another person for an invite, or a message that carries a poll. For files it refuses a path
-  outside the working folder or not a plain file, an empty file, a duplicate real file, an unsafe file name, a caption
-  over 1024 UTF-8 bytes with files, a file position a message does not have, and any kind outside `photo`, `document`,
-  `audio` and `sticker` or a `video/` MIME type for `file_read`.
+  outside the working folder or not a plain file, a hidden file or hidden folder, an empty file, a duplicate real file,
+  an unsafe file name, a caption over 1024 UTF-8 bytes with files, a file position a message does not have, and any
+  kind outside `photo`, `document`, `audio` and `sticker` or a `video/` MIME type for `file_read`.
 - `CURSOR_INVALID`: read again without a cursor, with `since` to start again.
 - `SOURCE_UNKNOWN`: pass the method's own source: `chats` for `events_list` and `thread_read`, `direct` for
   `direct_list` and `mentions` for `mentions_list`; pass `chats`, `direct` or `mentions` to `probe`, or omit `source`

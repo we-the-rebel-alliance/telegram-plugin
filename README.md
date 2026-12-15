@@ -75,7 +75,9 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   the working folder. The saved name is `<alias>-<chat>-<message>-<index>-<safe name>`, with the alias cut to 40 and the
   safe name at most 120 UTF-8 bytes. It fetches at most 20 MB and only photo, document, audio and sticker kinds, refuses
   any other kind or a `video/` MIME type after invisible characters are removed, never replaces an existing file, and
-  treats the file and its name as untrusted data that must never be run or followed.
+  treats the file and its name as untrusted data that must never be run or followed. A working folder that is the
+  filesystem root or the person's home folder is refused, and a send with files refuses hidden files and files in hidden
+  folders.
 - **Reads threads and feeds as pages.** `thread_read` reads a reply thread, forum topic, channel post's comments or
   reply chain whole, oldest first. It refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever
   comes first. `events_list` lists the messages of confirmed chats or folders after a cursor, with folder membership
@@ -231,7 +233,7 @@ calls the reads and plans and commits every action.
 | `direct_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `mentions_list` | read | optional | `account.read`, `messages.mentions` |
 | `plan_send` | read | optional | `account.read`, `chats.list` |
-| `commit_send` | send | optional | `account.read`, `messages.send`, `files.send` |
+| `commit_send` | send | optional | `account.read`, `messages.send` |
 | `plan_reply` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `commit_reply` | send | optional | `account.read`, `messages.send` |
 | `plan_edit` | read | optional | `account.read`, `chats.list`, `messages.read` |

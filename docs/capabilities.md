@@ -19,7 +19,7 @@ Every method, source, action and bus event the manifest declares.
 | `direct_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `mentions_list` | read | optional | `account.read`, `messages.mentions` |
 | `plan_send` | read | optional | `account.read`, `chats.list` |
-| `commit_send` | send | optional | `account.read`, `messages.send`, `files.send` |
+| `commit_send` | send | optional | `account.read`, `messages.send` |
 | `plan_reply` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `commit_reply` | send | optional | `account.read`, `messages.send` |
 | `plan_edit` | read | optional | `account.read`, `chats.list`, `messages.read` |
@@ -160,11 +160,14 @@ Every method, source, action and bus event the manifest declares.
   `photo`, `document`, `audio` and `sticker` kinds, refuses any other kind or a `video/` MIME type after invisible
   characters are removed, never replaces a file, and names the saved file
   `<alias>-<chat>-<message>-<index>-<safe name>` with the alias cut to 40 and the safe name at most 120 UTF-8 bytes. The
-  file and its name are untrusted data. `plan_send` takes optional `files` of 1 to 10 paths inside the working folder, with links resolved, each a
-  plain non-empty file of at most 20 MB, sent as a document in order with the text as the first file's caption of at
-  most 1024 UTF-8 bytes. The preview lists each file by name and size, and its top-level `files` hold each relative
-  path, name, size and SHA-256; `commit_send` checks them again and refuses with `PLAN_INVALID` if one changed. The
-  reply, schedule, note and draft plans take no files.
+  file and its name are untrusted data. The working folder cannot be the filesystem root or the home folder for
+  `file_read` or `plan_send`. `plan_send` takes optional `files` of 1 to 10 paths inside the working folder, with links
+  resolved, each a plain non-empty file of at most 20 MB; hidden files and files in hidden folders are refused. It opens
+  each file once and reads its bytes once from that handle, sent as a document in order with the text as the first
+  file's caption of at most 1024 UTF-8 bytes. The preview lists each file by name and size in `output.files` and in
+  `changes`, with each name quoted in its attach line; the stored plan also keeps each file's relative path, size and
+  SHA-256, which only `commit_send` reads. `commit_send` checks them again and refuses with `PLAN_INVALID` if one
+  changed. The reply, schedule, note and draft plans take no files.
 - **Three private events sources.** The manifest declares `telegram.chats` (`events_list`, input `source: "chats"`,
   scope keys `chats` and `folders`, `scope.suggest` `chats_list`, detail `telegram.chats.thread` via `thread_read`),
   `telegram.direct` (`direct_list`, `source: "direct"`) and `telegram.mentions` (`mentions_list`, `source:

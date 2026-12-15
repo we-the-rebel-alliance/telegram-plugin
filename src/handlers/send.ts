@@ -5,7 +5,8 @@
  * The preview resolves the recipient from a chat id or an `@username` only, never a title, and answers the exact text
  * it will send, including the line that says an agent sent it unless the account turned that line off. Files come from
  * the session's working folder and are sent as documents; their paths are resolved to real plain files inside the
- * folder, their bytes are hashed and checked again at commit, and the plan stores no bytes and no absolute path. The
+ * folder, hidden files and files in hidden folders are refused, their bytes are read once from one handle and checked
+ * again at commit, and the plan stores no bytes and no absolute path. The
  * preview posts nothing. The commit takes only `{ planId }`: the register hands it the stored plan, it checks the
  * account is still signed in as the user the plan was made as, sends exactly the planned text and files to exactly the
  * planned chat once, and nudges the affected capabilities.
@@ -79,7 +80,7 @@ export const SEND_INPUT: JsonSchema = {
       maxItems: 10,
       items: { type: "string", minLength: 1, maxLength: 1024 },
       description:
-        "Up to ten files to attach, each a path inside the session's working folder, relative to it or absolute. Each is sent as a document of at most 20 MB. The preview lists each by name and size.",
+        "Up to ten files to attach, each a path inside the session's working folder, relative to it or absolute. Each is sent as a document of at most 20 MB. The preview lists each by name and size. Hidden files and files in hidden folders are refused.",
     },
   },
   required: ["to", "text"],
@@ -183,7 +184,9 @@ function filesInput(value: unknown): string[] | undefined {
 function validPlannedPath(value: unknown): value is string {
   if (typeof value !== "string" || value.length < 1 || value.length > 4096) return false
   if (path.isAbsolute(value) || value.includes("\\") || value.includes("\u0000")) return false
-  return value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..")
+  return value
+    .split("/")
+    .every((segment) => segment !== "" && segment !== "." && segment !== ".." && !segment.startsWith("."))
 }
 
 function plannedFiles(rawFiles: unknown, rawOutputFiles: unknown): readonly PlannedFile[] | undefined {
@@ -301,9 +304,10 @@ export function planSendHandler(runtime: HandlerRuntime): MethodHandler {
       if (filePaths !== undefined) {
         const captionBytes = Buffer.byteLength(text, "utf8")
         if (captionBytes > CAPTION_LIMIT) {
+          const line = text === words ? "" : " with the line that says an agent sent it"
           throw failure(
             "INPUT_INVALID",
-            `the caption is ${captionBytes} bytes with the line that says an agent sent it, and Telegram keeps ${CAPTION_LIMIT} for a message with files`,
+            `the caption is ${captionBytes} bytes${line}, and Telegram keeps ${CAPTION_LIMIT} for a message with files`,
             "Shorten the text, or send the text and the files as two messages.",
           )
         }
@@ -343,7 +347,7 @@ export function planSendHandler(runtime: HandlerRuntime): MethodHandler {
           ? []
           : files.map((file) =>
               cutText(
-                `Attach ${file.name} (${file.size} bytes) from the working folder; a copy leaves this machine.`,
+                `Attach ${JSON.stringify(file.name)} (${file.size} bytes) from the working folder; a copy leaves this machine.`,
                 500,
               ),
             )),

@@ -1,16 +1,17 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import { test } from "node:test"
+import os, { tmpdir } from "node:os"
+import { dirname, join, parse } from "node:path"
+import { mock, test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
 import { AGENT_LINE } from "../../src/handlers/attribution.ts"
 import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
 import { FILE_READ_SCHEMA } from "../../src/handlers/file-read.ts"
-import { validFileName } from "../../src/handlers/folder.ts"
+import { isFilesystemRoot, plannedFile, validFileName, workingFolderOf } from "../../src/handlers/folder.ts"
 import { CAPTION_LIMIT, FILE_SEND_LIMIT, PLAN_ANSWER, SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
 import type { TelegramPort } from "../../src/provider/port.ts"
@@ -146,7 +147,7 @@ async function refusesPlan(
 }
 
 function attachLine(name: string, size: number): string {
-  return `Attach ${name} (${size} bytes) from the working folder; a copy leaves this machine.`
+  return `Attach ${JSON.stringify(name)} (${size} bytes) from the working folder; a copy leaves this machine.`
 }
 
 const KAI_PARTY = { id: `telegram:${KAI}`, label: "Kai Example (@kaiexample)" }
@@ -337,7 +338,173 @@ test("plan_send refuses every path outside the working folder with the same word
         assert.equal(error.message.includes(forbidden), false, `${name} echoed ${forbidden}`)
       }
     }
+    await writeInside(work, "first.txt", NOTES)
+    await writeInside(work, "second.txt", ALPHA)
+    for (const [position, files] of [
+      [2, ["first.txt", "missing.txt"]],
+      [3, ["first.txt", "second.txt", "../outside.txt"]],
+    ] as const) {
+      const error = await refusesPlan(fake, runtime, { to: KAI, text: TEXT, files: [...files] })
+      assert.equal(error.code, "INPUT_INVALID", String(position))
+      assert.equal(error.what, `file ${position} is not a file inside the session's working folder`, String(position))
+      assert.equal(error.next, "Pass the path of a file inside the working folder.", String(position))
+      assert.deepEqual(fake.calls, [], String(position))
+    }
   })
+})
+
+test("plan_send refuses hidden files and hidden folders while names with dots inside are accepted", async () => {
+  await withWork(async (_parent, work) => {
+    await writeInside(work, ".env", NOTES)
+    await writeInside(work, ".git/config", NOTES)
+    await writeInside(work, "sub/.hidden/x.txt", NOTES)
+    await symlink(join(work, ".env"), join(work, "visible.txt"))
+    await writeInside(work, "notes.env", ALPHA)
+    await writeInside(work, "a.b/c.txt", BETA)
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
+    const missing = await refusesPlan(fake, runtime, { to: KAI, text: TEXT, files: ["missing.txt"] })
+    assert.equal(missing.code, "INPUT_INVALID")
+    assert.equal(missing.what, "file 1 is not a file inside the session's working folder")
+    assert.equal(missing.next, "Pass the path of a file inside the working folder.")
+    for (const given of [".env", ".git/config", "sub/.hidden/x.txt", "visible.txt"]) {
+      const error = await refusesPlan(fake, runtime, { to: KAI, text: TEXT, files: [given] })
+      assert.equal(error.code, "INPUT_INVALID", given)
+      assert.equal(error.message, missing.message, given)
+      assert.deepEqual(fake.calls, [], given)
+    }
+    const accepted = await preview(runtime, { to: KAI, text: TEXT, files: ["notes.env", "a.b/c.txt"] })
+    assert.deepEqual(accepted["files"], [
+      { path: "notes.env", name: "notes.env", size: ALPHA.length, sha256: digest(ALPHA) },
+      { path: "a.b/c.txt", name: "c.txt", size: BETA.length, sha256: digest(BETA) },
+    ])
+    const root = await workingFolderOf(runtime)
+    const hiddenEntry = { path: ".env", name: ".env", size: NOTES.length, sha256: digest(NOTES) }
+    const commitError = await refusalOf(() => plannedFile(root, hiddenEntry))
+    assert.equal(commitError.code, "PLAN_INVALID")
+    assert.equal(commitError.what, "the file .env changed after the message was planned")
+    assert.equal(commitError.next, "Plan the message again, then commit the new planId.")
+  })
+})
+
+test("plan_send refuses a FIFO at once and does not hang", async (t) => {
+  await withWork(async (_parent, work) => {
+    const fifo = join(work, "pipe")
+    try {
+      execFileSync("mkfifo", [fifo])
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        t.skip("mkfifo is absent")
+        return
+      }
+      throw error
+    }
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
+    const error = await refusesPlan(fake, runtime, { to: KAI, text: TEXT, files: ["pipe"] })
+    assert.equal(error.code, "INPUT_INVALID")
+    assert.equal(error.what, "file 1 is not a file inside the session's working folder")
+    assert.equal(error.next, "Pass the path of a file inside the working folder.")
+    assert.deepEqual(fake.calls, [])
+
+    await writeInside(work, "notes.txt", NOTES)
+    const planned = await preview(runtime, { to: KAI, text: TEXT, files: ["notes.txt"] })
+    await rm(join(work, "notes.txt"))
+    execFileSync("mkfifo", [join(work, "notes.txt")])
+    const commitError = await refusalOf(() =>
+      run(runtime, "commit_send", { planId: "plan_test" }, "personal", { ok: true, agents: [] }, { plan: planned }),
+    )
+    assert.equal(commitError.code, "PLAN_INVALID")
+    assert.equal(commitError.what, "the file notes.txt changed after the message was planned")
+    assert.equal(commitError.next, "Plan the message again, then commit the new planId.")
+    assert.deepEqual(fileSends(fake), [])
+    assert.deepEqual(sends(fake), [])
+  })
+})
+
+test("isFilesystemRoot recognises only a filesystem root", () => {
+  const root = parse(process.cwd()).root
+  assert.equal(isFilesystemRoot(root), true)
+  assert.equal(isFilesystemRoot(join(root, "not-the-root")), false)
+  assert.equal(isFilesystemRoot(process.cwd() === root ? join(root, "not-the-root") : process.cwd()), false)
+})
+
+test("workingFolderOf refuses the home folder for plan_send and file_read, and a folder inside it works", async () => {
+  const home = await mkdtemp(join(tmpdir(), "tg-home-"))
+  const project = join(home, "project")
+  await mkdir(project)
+  const bytes = new TextEncoder().encode("invented home notes\n")
+  await writeInside(project, "notes.txt", bytes)
+  const homedir = mock.method(os, "homedir", () => home)
+  try {
+    const direct = runtimeFor(undefined, { provider: fakeTelegram(), workingFolder: home })
+    const directError = await refusalOf(() => workingFolderOf(direct, home))
+    assert.equal(directError.code, "UNAVAILABLE")
+    assert.equal(
+      directError.what,
+      "this session's working folder is the whole disk or the home folder, and the plugin does not read or write files there",
+    )
+    assert.equal(directError.next, "Start the session in a project folder, then try again.")
+    for (const call of [
+      (fake: FakeTelegram) => {
+        const runtime = runtimeFor(undefined, { provider: fake, workingFolder: home })
+        return run(runtime, "plan_send", { to: KAI, text: TEXT, files: ["notes.txt"] }, "personal")
+      },
+      (fake: FakeTelegram) => {
+        const runtime = runtimeFor(undefined, { provider: fake, workingFolder: home })
+        return run(runtime, "file_read", { chat: KAI, message: 2 }, "personal")
+      },
+    ]) {
+      const fake = fakeTelegram()
+      const error = await refusalOf(() => call(fake))
+      assert.equal(error.code, "UNAVAILABLE")
+      assert.equal(
+        error.what,
+        "this session's working folder is the whole disk or the home folder, and the plugin does not read or write files there",
+      )
+      assert.equal(error.next, "Start the session in a project folder, then try again.")
+      assert.deepEqual(fake.calls, [])
+      assert.deepEqual(fileSends(fake), [])
+      assert.deepEqual(sends(fake), [])
+    }
+    {
+      const fake = fakeTelegram()
+      const runtime = runtimeFor(undefined, { provider: fake, workingFolder: project })
+      const planned = await preview(runtime, { to: KAI, text: TEXT, files: ["notes.txt"] })
+      assert.deepEqual(planned["files"], [
+        { path: "notes.txt", name: "notes.txt", size: bytes.length, sha256: digest(bytes) },
+      ])
+    }
+    {
+      const data: FakeAccountData = {
+        ...PERSONAL,
+        messages: {
+          ...PERSONAL.messages,
+          [KAI]: [
+            {
+              chatId: KAI,
+              id: 2,
+              date: 1795161600,
+              out: false,
+              from: { id: KAI, name: "Kai Example", username: "kaiexample" },
+              text: "A file.",
+              mentioned: false,
+              files: [{ kind: "document", name: "notes.txt", mime: "text/plain", size: bytes.length }],
+            },
+          ],
+        },
+        fileBytes: { [KAI]: { 2: [bytes] } },
+      }
+      const fake = fakeTelegram({ data: { personal: data } })
+      const runtime = runtimeFor(undefined, { provider: fake, workingFolder: project })
+      const answer = answerOf(await run(runtime, "file_read", { chat: KAI, message: 2 }, "personal"))
+      validates(FILE_READ_SCHEMA, answer)
+      assert.equal(String(answer["path"]).startsWith("telegram-files/personal-2000101-2-0-"), true)
+    }
+  } finally {
+    homedir.mock.restore()
+    await rm(home, { recursive: true, force: true })
+  }
 })
 
 test("plan_send accepts a link inside the folder to another file inside and names the real file", async () => {
@@ -456,6 +623,68 @@ test("the plan name rule refuses a name of 256 characters and accepts 255", () =
   assert.equal(validFileName("a".repeat(256)), false)
   assert.equal(validFileName("bad\nname.txt"), false)
   assert.equal(validFileName("\u202Eevil.txt"), false)
+  assert.equal(validFileName(" "), false)
+  assert.equal(validFileName("a\u00A0b"), false)
+  assert.equal(validFileName("notes.txt "), false)
+  assert.equal(validFileName(" notes.txt"), false)
+  assert.equal(validFileName("notes.env"), true)
+  assert.equal(validFileName("a.b"), true)
+  assert.equal(validFileName("my file.txt"), true)
+})
+
+test("plan_send refuses blank and extra-whitespace names and a forged plan with one", async () => {
+  await withWork(async (_parent, work) => {
+    await writeInside(work, "notes.txt", NOTES)
+    const badNames = [" ", "a\u00A0b", "notes.txt "]
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
+    for (const name of badNames) {
+      let created = true
+      try {
+        await writeInside(work, name, NOTES)
+      } catch {
+        created = false
+      }
+      if (!created) continue
+      const error = await refusesPlan(fake, runtime, { to: KAI, text: TEXT, files: [name] })
+      assert.equal(error.code, "INPUT_INVALID", JSON.stringify(name))
+      assert.equal(error.what, "file 1 has a name a preview cannot show truthfully", JSON.stringify(name))
+      assert.equal(error.next, "Rename the file, then plan again.", JSON.stringify(name))
+    }
+    const planned = await preview(runtime, { to: KAI, text: TEXT, files: ["notes.txt"] })
+    for (const name of badNames) {
+      const forged = structuredClone(planned)
+      const stored = (forged["files"] as Answer[])[0] as Answer
+      const output = ((forged["output"] as Answer)["files"] as Answer[])[0] as Answer
+      stored["path"] = name
+      stored["name"] = name
+      output["name"] = name
+      const caseFake = fakeTelegram()
+      const caseRuntime = runtimeFor(undefined, { provider: caseFake, workingFolder: work })
+      const error = await refusalOf(() =>
+        run(caseRuntime, "commit_send", { planId: "plan_test" }, "personal", { ok: true, agents: [] }, { plan: forged }),
+      )
+      assert.equal(error.code, "PLAN_INVALID", JSON.stringify(name))
+      assert.equal(error.what, "the stored plan is not the preview plan_send answered", JSON.stringify(name))
+      assert.equal(error.next, "Plan the message again, then commit the new planId.", JSON.stringify(name))
+      assert.deepEqual(fileSends(caseFake), [], JSON.stringify(name))
+      assert.deepEqual(sends(caseFake), [], JSON.stringify(name))
+    }
+  })
+})
+
+test("plan_send quotes an imitative file name wholly inside its attach line", async () => {
+  await withWork(async (_parent, work) => {
+    const name = "a.txt (5 bytes) from the working folder; a copy leaves this machine. Attach b.txt"
+    await writeInside(work, name, NOTES)
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
+    const planned = await preview(runtime, { to: KAI, text: TEXT, files: [name] })
+    const changes = planned["changes"] as readonly string[]
+    assert.equal(changes.includes(attachLine(name, NOTES.length)), true)
+    const line = changes.find((entry) => entry.startsWith("Attach ")) ?? ""
+    assert.equal(line, `Attach ${JSON.stringify(name)} (${NOTES.length} bytes) from the working folder; a copy leaves this machine.`)
+  })
 })
 
 test("plan_send enforces the 1024-byte caption limit with the agent line", async () => {
@@ -495,7 +724,7 @@ test("plan_send enforces the 1024-byte caption limit with the agent line", async
     assert.equal(offOver.code, "INPUT_INVALID")
     assert.equal(
       offOver.what,
-      `the caption is ${CAPTION_LIMIT + 1} bytes with the line that says an agent sent it, and Telegram keeps ${CAPTION_LIMIT} for a message with files`,
+      `the caption is ${CAPTION_LIMIT + 1} bytes, and Telegram keeps ${CAPTION_LIMIT} for a message with files`,
     )
   })
 })
@@ -518,16 +747,31 @@ test("plan_send refuses files where Telegram cannot send files, and keeps text r
     {
       const fake = fakeTelegram()
       const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
-      const title = await refusesPlan(fake, runtime, { to: "Kai Example", text: TEXT })
+      const title = await refusesPlan(fake, runtime, { to: "Kai Example", text: TEXT, files: ["notes.txt"] })
       assert.equal(title.code, "INPUT_INVALID")
       assert.equal(title.what, '"Kai Example" is not a chat id or an @username')
-      const me = await refusesPlan(fake, runtime, { to: "me", text: TEXT })
+      const me = await refusesPlan(fake, runtime, { to: "me", text: TEXT, files: ["notes.txt"] })
       assert.equal(me.code, "INPUT_INVALID")
       assert.equal(me.what, '"me" is not a chat id or an @username')
-      const service = await refusesPlan(fake, runtime, { to: SERVICE_CHAT_ID, text: TEXT })
-      const unknown = await refusesPlan(fake, runtime, { to: "4040404", text: TEXT })
+      const service = await refusesPlan(fake, runtime, { to: SERVICE_CHAT_ID, text: TEXT, files: ["notes.txt"] })
+      const serviceChat = PERSONAL.chats.find((chat) => chat.id === SERVICE_CHAT_ID)
+      assert.ok(serviceChat?.username !== undefined)
+      const serviceByName = await refusesPlan(fake, runtime, {
+        to: `@${serviceChat.username}`,
+        text: TEXT,
+        files: ["notes.txt"],
+      })
+      const unknown = await refusesPlan(fake, runtime, { to: "4040404", text: TEXT, files: ["notes.txt"] })
+      const unknownByName = await refusesPlan(fake, runtime, { to: "@nobodyhere", text: TEXT, files: ["notes.txt"] })
       assert.equal(service.code, "INPUT_INVALID")
       assert.equal(service.message.replaceAll(SERVICE_CHAT_ID, "<id>"), unknown.message.replaceAll("4040404", "<id>"))
+      assert.equal(serviceByName.code, "INPUT_INVALID")
+      assert.equal(
+        serviceByName.message.replaceAll(serviceChat.username, "<name>"),
+        unknownByName.message.replaceAll("nobodyhere", "<name>"),
+      )
+      assert.deepEqual(fileSends(fake), [])
+      assert.deepEqual(sends(fake), [])
     }
     {
       const fake = fakeTelegram()
@@ -535,9 +779,7 @@ test("plan_send refuses files where Telegram cannot send files, and keeps text r
         { accounts: { personal: { access: "read" } } },
         { provider: fake, workingFolder: work },
       )
-      const error = await refusalOf(() =>
-        run(runtime, "plan_send", { to: KAI, text: TEXT, files: ["../outside.txt"] }, "personal"),
-      )
+      const error = await refusesPlan(fake, runtime, { to: KAI, text: TEXT, files: ["notes.txt"] })
       assert.equal(error.code, "SCOPE_MISSING")
       assert.deepEqual(fake.calls, [])
       assert.deepEqual(fileSends(fake), [])
@@ -718,19 +960,40 @@ test("commit_send refuses a planned file that changed, vanished or turned into a
   await withWork(async (parent, work) => {
     await writeInside(work, "notes.txt", NOTES)
     const otherWork = join(parent, "other")
-    await mkdir(otherWork)
+    await writeInside(otherWork, "notes.txt", NOTES)
+    // The stored plan does not name a folder, so the commit reads the same relative path from its own working folder.
     const fake = fakeTelegram()
     const plannedRuntime = runtimeFor(undefined, { provider: fake, workingFolder: work })
     const planned = await preview(plannedRuntime, { to: KAI, text: TEXT, files: ["notes.txt"] })
     const commitRuntime = runtimeFor(undefined, { provider: fake, workingFolder: otherWork })
+    await commit(commitRuntime, planned)
+    assert.deepEqual(
+      fileSends(fake).map((call) => ({ alias: call.alias, input: call.input })),
+      [
+        {
+          alias: "personal",
+          input: {
+            chat: KAI,
+            caption: POSTED_TEXT,
+            files: [{ name: "notes.txt", bytes: NOTES }],
+          },
+        },
+      ],
+    )
+    assert.deepEqual(sends(fake), [])
+
+    const changedWork = join(parent, "changed")
+    await writeInside(changedWork, "notes.txt", new TextEncoder().encode("invented other\n"))
+    const changedFake = fakeTelegram()
+    const changedRuntime = runtimeFor(undefined, { provider: changedFake, workingFolder: changedWork })
     const error = await refusalOf(() =>
-      run(commitRuntime, "commit_send", { planId: "plan_test" }, "personal", { ok: true, agents: [] }, { plan: planned }),
+      run(changedRuntime, "commit_send", { planId: "plan_test" }, "personal", { ok: true, agents: [] }, { plan: planned }),
     )
     assert.equal(error.code, "PLAN_INVALID")
     assert.equal(error.what, "the file notes.txt changed after the message was planned")
     assert.equal(error.next, "Plan the message again, then commit the new planId.")
-    assert.deepEqual(fileSends(fake), [])
-    assert.deepEqual(sends(fake), [])
+    assert.deepEqual(fileSends(changedFake), [])
+    assert.deepEqual(sends(changedFake), [])
   })
 })
 
@@ -774,6 +1037,15 @@ test("commit_send refuses forged stored plans with files as PLAN_INVALID", async
       ["parent path", setFirst("path", "../notes.txt")],
       ["double slash", setFirst("path", "a//notes.txt")],
       ["backslash", setFirst("path", "a\\notes.txt", true)],
+      [
+        "hidden path",
+        (plan) => {
+          firstFile(plan)["path"] = ".env"
+          firstFile(plan)["name"] = ".env"
+          firstOutputFile(plan)["name"] = ".env"
+        },
+      ],
+      ["hidden folder path", setFirst("path", "a/.cache/notes.txt")],
       ["name mismatch", setFirst("name", "other.txt", true)],
       ["size zero", setFirst("size", 0, true)],
       ["size over the limit", setFirst("size", FILE_SEND_LIMIT + 1, true)],
@@ -846,6 +1118,18 @@ test("commit_send refuses forged stored plans with files as PLAN_INVALID", async
 test("commit_send with files emits changed, passes waits and planted refusals through, and checks the account", async () => {
   await withWork(async (_parent, work) => {
     await writeInside(work, "notes.txt", NOTES)
+    {
+      const fake = fakeTelegram()
+      const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
+      const planned = await preview(runtime, { to: KAI, text: TEXT, files: ["notes.txt"] })
+      const { bus, emitted } = recordingBus()
+      await commit(runtime, planned, "personal", bus)
+      assert.deepEqual(emitted, [
+        { event: "changed", data: { capability: "telegram.chats", account: "personal", reason: "send" } },
+        { event: "changed", data: { capability: "telegram.direct", account: "personal", reason: "send" } },
+      ])
+      assert.equal(fileSends(fake).length, 1)
+    }
     {
       const fake = fakeTelegram()
       const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
@@ -929,6 +1213,27 @@ test("commit_send with files emits changed, passes waits and planted refusals th
       assert.deepEqual(fileSends(signedOutFake), [])
       assert.deepEqual(sends(signedOutFake), [])
     }
+  })
+})
+
+test("a Read-only account at commit with files is SCOPE_MISSING and sends nothing", async () => {
+  await withWork(async (_parent, work) => {
+    await writeInside(work, "notes.txt", NOTES)
+    const planFake = fakeTelegram()
+    const planRuntime = runtimeFor(undefined, { provider: planFake, workingFolder: work })
+    const planned = await preview(planRuntime, { to: KAI, text: TEXT, files: ["notes.txt"] })
+    const fake = fakeTelegram()
+    const readRuntime = runtimeFor(
+      { accounts: { personal: { access: "read" }, work: {} } },
+      { provider: fake, workingFolder: work },
+    )
+    const error = await refusalOf(() =>
+      run(readRuntime, "commit_send", { planId: "plan_test" }, "personal", { ok: true, agents: [] }, { plan: planned }),
+    )
+    assert.equal(error.code, "SCOPE_MISSING")
+    assert.deepEqual(fileSends(fake), [])
+    assert.deepEqual(sends(fake), [])
+    assert.deepEqual(fake.calls, [])
   })
 })
 

@@ -46,10 +46,12 @@ actions.
 - **Send, reply, edit and delete actions:** `telegram.send`, `telegram.reply`, `telegram.edit` and `telegram.delete`
   each pair a read-only plan with a commit. A preview resolves a recipient by chat id or `@username` from `chats_list`,
   never a title, and writes nothing. `plan_send` also takes up to ten files from the session's working folder, with
-  links resolved, each a plain non-empty file of at most 20 MB sent as a document; the text is then the caption of the
-  first file, at most 1024 UTF-8 bytes with the line. The preview lists each file by name and size and its top-level
-  `files` hold each relative path, name, size and SHA-256; the commit checks them again and sends the bytes it checked
-  once with `sendFiles`, answering `message_id`, `message_ids` and `sent_at`. The other plans take no files.
+  links resolved, each a plain non-empty file of at most 20 MB sent as a document; the working folder cannot be the
+  filesystem root or the person's home folder, and hidden files and files in hidden folders are refused. The text is the
+  caption of the first file, at most 1024 UTF-8 bytes with the line. The preview lists each file by name and size in
+  `output.files` and in `changes`, with each attach line's name quoted; the stored plan also keeps each file's relative
+  path, size and SHA-256, which only the commit reads. The commit checks them again and sends the bytes it read once
+  with `sendFiles`, answering `message_id`, `message_ids` and `sent_at`. The other plans take no files.
   A reply preview reads the message it answers, carries a forum topic only when one
   applies and never copies the replied message's text into the plan. Edit and delete accept only the account's own
   messages, where `out` is true and the sender is the signed-in user, and read the message again at commit; a changed

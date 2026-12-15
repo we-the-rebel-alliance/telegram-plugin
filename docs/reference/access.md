@@ -27,7 +27,7 @@ The plugin declares three private events sources, `telegram.chats`, `telegram.di
 `telegram.chats` is read by `events_list` and declares the scope keys `chats` and `folders`, so `events_list` and
 `thread_read` also assert `folders.list` beside `account.read`, `chats.list` and `messages.read`. `direct_list` and
 `mentions_list` assert the operations their sources declare. `commit_poll` asserts `polls.create`, `poll_read` asserts
-`polls.read`, `file_read` asserts `files.read`, `commit_send` asserts `messages.send` and `files.send`, and
+`polls.read`, `file_read` asserts `files.read`, `commit_send` asserts `messages.send`, and
 `commit_invite` asserts `members.invite`. `scope.suggest` names
 `chats_list` and lists chats; folder ids come from `folders_list`.
 

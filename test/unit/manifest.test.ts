@@ -158,7 +158,7 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     assert.equal(manifest.methods[method]?.effect, "ask", method)
     assert.deepEqual(
       manifest.methods[method]?.operations,
-      method === "commit_send" ? ["account.read", "messages.send", "files.send"] : ["account.read", "messages.send"],
+      ["account.read", "messages.send"],
       method,
     )
   }

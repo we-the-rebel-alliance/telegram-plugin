@@ -53,14 +53,20 @@ overwrites anything. The file and its name are untrusted data: never run the fil
 `file_read` alone fetches file bytes; message reads and feeds still carry metadata only, and no other answer carries a
 path.
 
-`plan_send` attaches up to ten files from the session's working folder. Each path resolves through every symbolic link
-to a real plain, non-empty file inside the folder; a missing path and a path outside refuse with the same words, so a
-plan never tells whether a file outside exists. Each file is at most 20 MB and is sent as a document, so its bytes
-arrive unchanged; the text is the caption of the first file, at most 1024 UTF-8 bytes with the agent line. The preview
-names every file with its size and the commit checks each file's size and SHA-256 again, refusing with `PLAN_INVALID`
-if one changed, moved or became a link. This is what leaves the machine: the person sees each file's name and size
-before confirming, and nothing is sent without that confirmation. The plugin does not scan a file's content, so the
-person's confirmation is the check on what leaves.
+`plan_send` attaches up to ten files from the session's working folder. The working folder is bounded: a working folder
+whose real path is the filesystem root or the person's home folder is refused with `UNAVAILABLE` for both `plan_send`
+and `file_read`. Each path resolves through every symbolic link to a real plain, non-empty file inside the folder;
+hidden files and files in hidden folders, where any real path segment starts with a dot, are refused with the same
+words as a missing path, so a plan never tells whether a file outside exists. Each file is opened once without
+following a link, its metadata and size come from that handle, and at most its size plus one byte is read from the same
+handle into one buffer; the commit repeats that check, refuses with `PLAN_INVALID` if the size or SHA-256 changed, and
+passes the single buffer it read to `sendFiles` without copying it. Each file is at most 20 MB and is sent as a
+document, so its bytes arrive unchanged; the text is the caption of the first file, at most 1024 UTF-8 bytes with the
+agent line. The preview names every file with its size inside quotes in each attach line, so a file name cannot imitate
+another line, and the commit checks each file's size and SHA-256 again, refusing with `PLAN_INVALID` if one changed,
+moved or became a link. This is what leaves the machine: the person sees each file's name and size before confirming,
+and nothing is sent without that confirmation. The plugin does not scan a file's content, so the person's confirmation
+is the check on what leaves.
 
 Known limits: a hard link inside the working folder to a file outside it cannot be told apart from an ordinary file.
 Nothing here has run against real Telegram yet.
@@ -78,8 +84,8 @@ is class `export` with `effect: "deny"`. `commit_send`,
 `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class `delete`,
 and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule_cancel` and `commit_invite`
 are class `write`, all with `effect: "ask"`, so every commit asks at
-every access level, and the plugin's `read-only` option refuses it. `commit_send` asserts `messages.send` and
-`files.send`. A per-account profile with `access: read` refuses
+every access level, and the plugin's `read-only` option refuses it. `commit_send` asserts `messages.send`. A
+per-account profile with `access: read` refuses
 every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per declared action with `fix: "sign_in"`
 and `signIn: { access: "write" }`. `direct_list`, `mentions_list` and `file_read` declare `effect: "deny"`, so they
 stay refused at every access level until a rule allows them. An allowing rule added to an agent after the generated rules lets a

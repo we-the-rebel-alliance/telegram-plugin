@@ -123,8 +123,8 @@ poll. `file_read` fetches one file of one message into `telegram-files` in the w
 `document`, `audio` and `sticker` kinds, refuses any other kind or a `video/` MIME type after invisible characters are
 removed, and refuses a declared size over 20 MB. It never replaces an existing file or follows a link, and answers a
 relative path inside the working folder as `telegram-files/<alias>-<chat>-<message>-<index>-<safe name>`; it is off
-until a rule allows it. The file and its name are untrusted data, and `folder.ts` resolves the working folder and
-checks that every file path stays inside it.
+until a rule allows it. The file and its name are untrusted data, and `folder.ts` resolves the working folder, refuses
+the filesystem root and the home folder, and checks that every file path stays inside it.
 
 The four feed reads answer contract pages with `messageEvent` and `eventsListResult` from the contract's events module.
 Every page names the plugin, the account, the owner, `asOf` from the clock and the scope when the call named one. A
@@ -195,11 +195,15 @@ Twelve actions pair a plan with a commit: `telegram.send`, `telegram.reply`, `te
 draft refuse Saved Messages and a chat with `canSend: false`; mark read and react allow both; note has no chat input and
 goes only to the signed-in user's own Saved Messages. `plan_send` previews the exact text, account and reach, plus
 optional `files`: 1 to 10 paths inside the session's working folder. `workingFolderOf` resolves the folder's real
-path, then `fileInFolder` resolves each path through every link to a real plain file inside it; a missing path and a
-path outside refuse with the same words. An empty file, a file over 20 MB, a duplicate real file and a name over 255
-UTF-16 code units or with control, separator or invisible format characters are refused. It reads each file's bytes
-once, answers the relative real path, name, size and SHA-256, and the plan stores no bytes and no absolute path. The
-output lists each file by name and size and `changes` adds one attach line per file. `plan_reply` reads the target message through `port.message`, sets `topic` only in a forum topic other than General or
+path and refuses the filesystem root and the person's home folder; `fileInFolder` resolves each path through every link
+to a real plain file inside it and refuses a hidden path, a missing path and a path outside with the same words. It
+opens the real path once without following a link, takes metadata from that handle, and reads at most its size plus one
+byte from the same handle into one buffer. An empty file, a file over 20 MB, a duplicate real file and a name that is
+blank, starts or ends with whitespace, holds other whitespace than inner spaces, is over 255 UTF-16 code units or has
+control, separator or invisible format characters are refused. It answers the relative real path, name, size and
+SHA-256, and the plan stores no bytes and no absolute path. The output lists each file by name and size and `changes`
+adds one quoted attach line per file; the stored plan also keeps each file's relative path, size and SHA-256, which only
+the commit reads. `plan_reply` reads the target message through `port.message`, sets `topic` only in a forum topic other than General or
 the message's own top message, and copies none of the replied message's text into the plan. `postedText`,
 `editedText` and `pollQuestion` in `src/handlers/attribution.ts` add `Sent by an agent on my behalf.` unless the
 account's profile sets `attribution: false`, and an edit does not double the line. A draft and a note carry no line; a
@@ -230,9 +234,9 @@ values. `commit_edit` and `commit_delete` read the message again and refuse a ch
 `commit_schedule_cancel` rereads the queue through `ownScheduled` and refuses a gone, changed or no-longer-own entry;
 `commit_invite` rereads the group and refuses a gone chat, a changed kind or a group that no longer allows invites;
 `commit_note` requires the plan's `chat_id` to match the signed-in user; `commit_send` with files calls `plannedFile`
-for each planned entry, which requires the joined path to be its own real path inside the working folder and a plain
-file whose bytes match the planned size and SHA-256, then calls `port.sendFiles` once with the bytes it read and never
-calls `port.send`. A rejection from the port passes through
+for each planned entry, which reopens the joined path once without following a link, refuses a hidden path or a plain
+file whose bytes do not match the planned size and SHA-256, and calls `port.sendFiles` once with the one buffer it read
+and never calls `port.send`. A rejection from the port passes through
 unchanged and is never retried. After the write each commit emits `changed` with reason `send`, `reply`, `edit`,
 `delete`, `mark_read`, `draft`, `note`, `react`, `schedule`, `schedule_cancel`, `poll` or `invite` for `telegram.chats`
 and also for `telegram.direct` when the chat id is private and is not the user's own Saved Messages. Each commit answers

@@ -25020,14 +25020,18 @@ function eventsListHandler(runtime) {
 }
 
 // src/handlers/file-read.ts
-import { lstat, mkdir, open as open2, realpath as realpath2, unlink } from "node:fs/promises";
+import { lstat, mkdir, open as open3, realpath as realpath2, unlink } from "node:fs/promises";
 import path2 from "node:path";
 
 // src/handlers/folder.ts
 import { createHash as createHash7 } from "node:crypto";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open as open2, realpath, stat } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 var UNSAFE_FILE_NAME = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+var EXTRA_WHITESPACE = /(?!\u0020)[\s\p{Zs}]/u;
+var READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 function noWorkingFolder() {
   return failure3(
     "UNAVAILABLE",
@@ -25035,7 +25039,17 @@ function noWorkingFolder() {
     "Start the session in a folder, then try again."
   );
 }
-async function workingFolderOf(runtime) {
+function boundedWorkingFolder() {
+  return failure3(
+    "UNAVAILABLE",
+    "this session's working folder is the whole disk or the home folder, and the plugin does not read or write files there",
+    "Start the session in a project folder, then try again."
+  );
+}
+function isFilesystemRoot(value) {
+  return path.parse(value).root === value;
+}
+async function workingFolderOf(runtime, homeFolder = os.homedir()) {
   const folder = runtime.workingFolder;
   if (folder === void 0 || !path.isAbsolute(folder)) throw noWorkingFolder();
   let real;
@@ -25051,6 +25065,13 @@ async function workingFolderOf(runtime) {
     throw noWorkingFolder();
   }
   if (!info.isDirectory()) throw noWorkingFolder();
+  let homeReal;
+  try {
+    homeReal = await realpath(homeFolder);
+  } catch {
+    homeReal = void 0;
+  }
+  if (isFilesystemRoot(real) || homeReal !== void 0 && real === homeReal) throw boundedWorkingFolder();
   return real;
 }
 function isInside(root, target) {
@@ -25060,7 +25081,14 @@ function isInside(root, target) {
   return true;
 }
 function validFileName(name) {
-  return name.length >= 1 && name.length <= 255 && !UNSAFE_FILE_NAME.test(name);
+  if (name.length < 1 || name.length > 255) return false;
+  if (name.trim() === "") return false;
+  if (name !== name.trimStart() || name !== name.trimEnd()) return false;
+  if (UNSAFE_FILE_NAME.test(name) || EXTRA_WHITESPACE.test(name)) return false;
+  return true;
+}
+function hiddenRelative(relative) {
+  return relative.split("/").some((segment) => segment.startsWith("."));
 }
 function notAFile(position) {
   throw failure3(
@@ -25068,6 +25096,22 @@ function notAFile(position) {
     `file ${position} is not a file inside the session's working folder`,
     "Pass the path of a file inside the working folder."
   );
+}
+async function readAtMost(handle, size) {
+  if (!Number.isInteger(size) || size < 1) return void 0;
+  const buffer = Buffer.alloc(size + 1);
+  let filled = 0;
+  try {
+    while (filled < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, null);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+  } catch {
+    return void 0;
+  }
+  if (filled !== size) return void 0;
+  return buffer.subarray(0, size);
 }
 async function fileInFolder(root, given, limit, position = 1) {
   let real;
@@ -25077,41 +25121,47 @@ async function fileInFolder(root, given, limit, position = 1) {
     return notAFile(position);
   }
   if (!isInside(root, real)) return notAFile(position);
-  let info;
-  try {
-    info = await stat(real);
-  } catch {
-    return notAFile(position);
-  }
-  if (!info.isFile()) return notAFile(position);
-  const name = path.basename(real);
-  if (!validFileName(name)) {
-    throw failure3(
-      "INPUT_INVALID",
-      `file ${position} has a name a preview cannot show truthfully`,
-      "Rename the file, then plan again."
-    );
-  }
-  if (info.size === 0) {
-    throw failure3("INPUT_INVALID", `the file ${name} is empty`, "Pass a file that has content.");
-  }
-  if (info.size > limit) {
-    throw failure3(
-      "TOO_LARGE",
-      `the file ${name} is ${info.size} bytes, and this plugin sends at most 20 MB (${limit} bytes) a file`,
-      "Tell the person; they can send it in Telegram themselves."
-    );
-  }
-  let bytes;
-  try {
-    bytes = await readFile(real);
-  } catch {
-    return notAFile(position);
-  }
-  if (bytes.length !== info.size) return notAFile(position);
-  const sha256 = createHash7("sha256").update(bytes).digest("hex");
   const relative = path.relative(root, real).split(path.sep).join("/");
-  return { path: relative, name, size: info.size, sha256, bytes: new Uint8Array(bytes) };
+  if (hiddenRelative(relative)) return notAFile(position);
+  let handle;
+  try {
+    handle = await open2(real, READ_FLAGS);
+  } catch {
+    return notAFile(position);
+  }
+  try {
+    let info;
+    try {
+      info = await handle.stat();
+    } catch {
+      return notAFile(position);
+    }
+    if (!info.isFile()) return notAFile(position);
+    const name = path.basename(real);
+    if (!validFileName(name)) {
+      throw failure3(
+        "INPUT_INVALID",
+        `file ${position} has a name a preview cannot show truthfully`,
+        "Rename the file, then plan again."
+      );
+    }
+    if (info.size === 0) {
+      throw failure3("INPUT_INVALID", `the file ${name} is empty`, "Pass a file that has content.");
+    }
+    if (info.size > limit) {
+      throw failure3(
+        "TOO_LARGE",
+        `the file ${name} is ${info.size} bytes, and this plugin sends at most 20 MB (${limit} bytes) a file`,
+        "Tell the person; they can send it in Telegram themselves."
+      );
+    }
+    const bytes = await readAtMost(handle, info.size);
+    if (bytes === void 0) return notAFile(position);
+    const sha256 = createHash7("sha256").update(bytes).digest("hex");
+    return { path: relative, name, size: info.size, sha256, bytes };
+  } finally {
+    await handle.close().catch(() => void 0);
+  }
 }
 async function plannedFile(root, entry) {
   const refuse2 = () => failure3(
@@ -25128,22 +25178,30 @@ async function plannedFile(root, entry) {
     throw refuse2();
   }
   if (real !== joined) throw refuse2();
-  let info;
+  const relative = path.relative(root, real).split(path.sep).join("/");
+  if (hiddenRelative(relative)) throw refuse2();
+  let handle;
   try {
-    info = await stat(real);
+    handle = await open2(real, READ_FLAGS);
   } catch {
     throw refuse2();
   }
-  if (!info.isFile()) throw refuse2();
-  let bytes;
   try {
-    bytes = await readFile(real);
-  } catch {
-    throw refuse2();
+    let info;
+    try {
+      info = await handle.stat();
+    } catch {
+      throw refuse2();
+    }
+    if (!info.isFile()) throw refuse2();
+    if (info.size === 0 || info.size !== entry.size) throw refuse2();
+    const bytes = await readAtMost(handle, entry.size);
+    if (bytes === void 0) throw refuse2();
+    if (createHash7("sha256").update(bytes).digest("hex") !== entry.sha256) throw refuse2();
+    return bytes;
+  } finally {
+    await handle.close().catch(() => void 0);
   }
-  if (bytes.length !== entry.size) throw refuse2();
-  if (createHash7("sha256").update(bytes).digest("hex") !== entry.sha256) throw refuse2();
-  return new Uint8Array(bytes);
 }
 
 // src/handlers/file-read.ts
@@ -25313,7 +25371,7 @@ async function writeSafely(root, savedName, relativePath, bytes) {
   }
   let handle;
   try {
-    handle = await open2(target, "wx", 384);
+    handle = await open3(target, "wx", 384);
   } catch (error2) {
     if (isErrno(error2, "EEXIST")) {
       throw failure3(
@@ -27486,7 +27544,7 @@ var SEND_INPUT = {
       minItems: 1,
       maxItems: 10,
       items: { type: "string", minLength: 1, maxLength: 1024 },
-      description: "Up to ten files to attach, each a path inside the session's working folder, relative to it or absolute. Each is sent as a document of at most 20 MB. The preview lists each by name and size."
+      description: "Up to ten files to attach, each a path inside the session's working folder, relative to it or absolute. Each is sent as a document of at most 20 MB. The preview lists each by name and size. Hidden files and files in hidden folders are refused."
     }
   },
   required: ["to", "text"],
@@ -27576,7 +27634,7 @@ function filesInput(value) {
 function validPlannedPath(value) {
   if (typeof value !== "string" || value.length < 1 || value.length > 4096) return false;
   if (path3.isAbsolute(value) || value.includes("\\") || value.includes("\0")) return false;
-  return value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+  return value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== ".." && !segment.startsWith("."));
 }
 function plannedFiles(rawFiles, rawOutputFiles) {
   if (!Array.isArray(rawFiles) || rawFiles.length < 1 || rawFiles.length > MAX_FILES) return void 0;
@@ -27653,9 +27711,10 @@ function planSendHandler(runtime) {
       if (filePaths !== void 0) {
         const captionBytes = Buffer.byteLength(text3, "utf8");
         if (captionBytes > CAPTION_LIMIT) {
+          const line = text3 === words ? "" : " with the line that says an agent sent it";
           throw failure3(
             "INPUT_INVALID",
-            `the caption is ${captionBytes} bytes with the line that says an agent sent it, and Telegram keeps ${CAPTION_LIMIT} for a message with files`,
+            `the caption is ${captionBytes} bytes${line}, and Telegram keeps ${CAPTION_LIMIT} for a message with files`,
             "Shorten the text, or send the text and the files as two messages."
           );
         }
@@ -27690,7 +27749,7 @@ function planSendHandler(runtime) {
         cutText("Everyone in the chat can read it and is notified. It cannot be unsent from here.", 500),
         ...files === void 0 ? [] : files.map(
           (file3) => cutText(
-            `Attach ${file3.name} (${file3.size} bytes) from the working folder; a copy leaves this machine.`,
+            `Attach ${JSON.stringify(file3.name)} (${file3.size} bytes) from the working folder; a copy leaves this machine.`,
             500
           )
         )
