@@ -27,7 +27,8 @@ The plugin declares three private events sources, `telegram.chats`, `telegram.di
 `telegram.chats` is read by `events_list` and declares the scope keys `chats` and `folders`, so `events_list` and
 `thread_read` also assert `folders.list` beside `account.read`, `chats.list` and `messages.read`. `direct_list` and
 `mentions_list` assert the operations their sources declare. `commit_poll` asserts `polls.create`, `poll_read` asserts
-`polls.read`, `file_read` asserts `files.read`, and `commit_invite` asserts `members.invite`. `scope.suggest` names
+`polls.read`, `file_read` asserts `files.read`, `commit_send` asserts `messages.send` and `files.send`, and
+`commit_invite` asserts `members.invite`. `scope.suggest` names
 `chats_list` and lists chats; folder ids come from `folders_list`.
 
 ## Account profiles
@@ -40,7 +41,8 @@ Each account profile carries two fields:
   that account carry only the person's words, without the agent line, and a poll's question goes without the line too.
   When it is `true`, a poll adds the line to its question after one space, and the question plus the line must fit 255
   characters. Line breaks and repeated spaces in a question or an option become one space. A draft and a note never carry
-  the line.
+  the line. A send with files adds the line to its caption in the same way, and the caption must fit 1024 UTF-8 bytes
+  with the line.
 
 ## Permissions
 

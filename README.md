@@ -72,7 +72,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   one chat or every chat. Chats match by id, `@username`, `me` or title; an ambiguous title returns the candidates.
   Reads never mark anything read. Message reads and feeds carry files as metadata only; `file_read` alone fetches one
   file's bytes into `telegram-files` inside the working folder, is off until a rule allows it, and answers a path inside
-  the working folder.
+  the working folder. It fetches at most 20 MB and never voice, video, round video, animation or a `video/` file, never
+  replaces an existing file, and treats the file and its name as untrusted data that must never be run or followed.
 - **Reads threads and feeds as pages.** `thread_read` reads a reply thread, forum topic, channel post's comments or
   reply chain whole, oldest first. It refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever
   comes first. `events_list` lists the messages of confirmed chats or folders after a cursor, with folder membership
@@ -94,7 +95,11 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Sends, replies, edits and deletes with a preview and a commit.** `plan_send`, `plan_reply`, `plan_edit` and
   `plan_delete` write nothing and answer a `planId`, the output, changes, cost and trust; send, reply and edit also name
   who the message reaches. A chat is a chat id or `@username` from `chats_list`, never a title, and one send or reply
-  reaches one recipient. Send, reply and edit text ends with `Sent by an agent on my behalf.` unless the account
+  reaches one recipient. `plan_send` also takes up to ten files from the session's working folder, with links resolved,
+  each a plain non-empty file of at most 20 MB and sent as a document; the text is then the caption of the first file,
+  at most 1024 UTF-8 bytes with the line. The preview lists each file by name and size and the commit checks each
+  file's size and SHA-256 again, refusing with `PLAN_INVALID` if one changed. The reply, schedule, note and draft plans
+  take no files. Send, reply and edit text ends with `Sent by an agent on my behalf.` unless the account
   turned `attribution` off, and an edit does not double the line when the words already end with it. Edits and deletes
   accept only the account's own messages and read the message again at commit; a changed message refuses the commit.
   A reply carries a forum topic only when one applies and never copies the replied message's text into the plan. The
@@ -126,8 +131,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   reaction, replacing any earlier one, or removes it with `remove: true`. These four actions are local, still ask at
   every access level, and emit `changed` with reason `mark_read`, `draft`, `note` or `react`.
 - **Keeps the login-code chat out.** Telegram's service chat is dropped from every list, read, search, mention, folder,
-  feed, poll, schedule queue, watch note and plan answer, and every write in it or with a non-canonical chat id is
-  refused, with no option to turn that off. An invite also refuses the service user.
+  feed, poll, schedule queue, watch note and plan answer, and every write, download and file send in it or with a
+  non-canonical chat id is refused, with no option to turn that off. An invite also refuses the service user.
 - **Serves several aliases at once.** One OpenCode integration per alias, named `telegram` for `default` and
   `telegram-<alias>` for others: `telegram`, `telegram-work` and `telegram-personal`.
 - **Gives the agent one skill.** The `telegram` skill says when to use the plugin, how to pick an account, how to plan
@@ -224,7 +229,7 @@ calls the reads and plans and commits every action.
 | `direct_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `mentions_list` | read | optional | `account.read`, `messages.mentions` |
 | `plan_send` | read | optional | `account.read`, `chats.list` |
-| `commit_send` | send | optional | `account.read`, `messages.send` |
+| `commit_send` | send | optional | `account.read`, `messages.send`, `files.send` |
 | `plan_reply` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `commit_reply` | send | optional | `account.read`, `messages.send` |
 | `plan_edit` | read | optional | `account.read`, `chats.list`, `messages.read` |

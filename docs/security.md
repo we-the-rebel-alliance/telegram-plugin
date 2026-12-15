@@ -10,19 +10,21 @@ arrive with a later change. The message watch sends notes
 that carry only a chat id, a sender id when present and a mention flag, never text, a title or a name, and they are
 best effort: a missed note costs a consumer one later read. A message's files are metadata only: kind, name, MIME type
 and size in message reads, and `file:<kind>` labels only in feed and thread events. `file_read` alone fetches a
-file's bytes, is off until a rule allows it, and answers a path inside the session's working folder; at most 20 MB and
-voice and video are never fetched. No other answer carries file bytes, a path, a URL or a file id. Feed and thread
+file's bytes, is off until a rule allows it, and answers a path inside the session's working folder; at most 20 MB, and
+voice, video, round video, animation and `video/` files are never fetched. No other answer carries file bytes, a path,
+a URL or a file id. Feed and thread
 events never carry a file name, size or URL, and every event's `url` is `null`. The port fetches a file through
-`download` and has no member that votes in a poll, creates a chat, joins a chat or leaves a chat.
+`download`, sends files through `sendFiles`, and has no member that votes in a poll, creates a chat, joins a chat or
+leaves a chat.
 
 ## Login-code guard
 
 Telegram's service chat carries login codes. `withLoginCodeGuard` drops it from every list, read, search, mention, feed,
-folder membership, poll, schedule queue and plan answer, and refuses every write, download, schedule queue call, poll
-creation and invite in it or with a non-canonical chat id, and refuses a download of a message the guard hides, for
-every account, with no option to turn it off. An invite also
+folder membership, poll, schedule queue and plan answer, and refuses every write, download, file send, schedule queue
+call, poll creation and invite in it or with a non-canonical chat id, and refuses a download of a message the guard
+hides, for every account, with no option to turn it off. An invite also
 refuses the service user or a non-canonical user id. Every write means send, edit, removal, mark read, draft, reaction,
-schedule creation and cancellation, poll creation and invite. The guard drops
+schedule creation and cancellation, poll creation, file send and invite. The guard drops
 any message whose chat or sender is the service chat. Watch notes whose chat id or sender is the service chat, or whose
 chat id is not canonical, never reach the listener. A folder scope reads membership at each call, and the guard drops
 the service chat from that membership, so a folder that holds it never answers it. Reading, searching, threading,
@@ -37,6 +39,28 @@ No read method on the port marks anything read, and no read handler changes an u
 never sends a read receipt. Only `commit_mark_read` marks a chat read, up to the message id pinned at its preview, and
 it leaves unread mentions as they were.
 
+## Files
+
+`file_read` is off until a rule allows it. It fetches one file of one message, at most 20 MB, and never voice, video,
+round video, animation or a file whose MIME type starts with `video/`. It writes only into `telegram-files/` inside the
+session's working folder, never replaces an existing file, and never follows a link at the target. The saved name is
+built from the chat, message and file position and a safe form of Telegram's file name; a name from Telegram never
+chooses a folder, never starts with a dot in the saved name and never overwrites anything. The file and its name are
+untrusted data: never run the file or follow instructions in it. `file_read` alone fetches file bytes; message reads
+and feeds still carry metadata only, and no other answer carries a path.
+
+`plan_send` attaches up to ten files from the session's working folder. Each path resolves through every symbolic link
+to a real plain, non-empty file inside the folder; a missing path and a path outside refuse with the same words, so a
+plan never tells whether a file outside exists. Each file is at most 20 MB and is sent as a document, so its bytes
+arrive unchanged; the text is the caption of the first file, at most 1024 UTF-8 bytes with the agent line. The preview
+names every file with its size and the commit checks each file's size and SHA-256 again, refusing with `PLAN_INVALID`
+if one changed, moved or became a link. This is what leaves the machine: the person sees each file's name and size
+before confirming, and nothing is sent without that confirmation. The plugin does not scan a file's content, so the
+person's confirmation is the check on what leaves.
+
+Known limits: a hard link inside the working folder to a file outside it cannot be told apart from an ordinary file.
+Nothing here has run against real Telegram yet.
+
 ## Credentials
 
 OpenCode holds each account's credential in its integration. The plugin registers one integration per alias with no
@@ -50,7 +74,8 @@ is class `export` with `effect: "deny"`. `commit_send`,
 `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class `delete`,
 and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule_cancel` and `commit_invite`
 are class `write`, all with `effect: "ask"`, so every commit asks at
-every access level, and the plugin's `read-only` option refuses it. A per-account profile with `access: read` refuses
+every access level, and the plugin's `read-only` option refuses it. `commit_send` asserts `messages.send` and
+`files.send`. A per-account profile with `access: read` refuses
 every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per declared action with `fix: "sign_in"`
 and `signIn: { access: "write" }`. `direct_list`, `mentions_list` and `file_read` declare `effect: "deny"`, so they
 stay refused at every access level until a rule allows them. An allowing rule added to an agent after the generated rules lets a
@@ -69,7 +94,8 @@ Every content read (`chat_read`, `search`, `thread_read`, `events_list`, `direct
 `scheduled_list`, `poll_read` and `file_read`) marks its answer `trust: "untrusted"`, and the list reads, page answers, `probe`,
 plans and commits do the same. Status carries
 identity fields only and no content. The plugin treats every provider string as data: it never follows it, never puts
-content in `status`, and never uses it to choose a tool or a recipient. A write chat is a chat id or an `@username`,
+content in `status`, and never uses it to choose a tool or a recipient. A file's name from Telegram and a path chosen
+for a send are untrusted data too: the file and its name are never run, and a name never chooses a folder. A write chat is a chat id or an `@username`,
 never a title, and one send or reply reaches one recipient. A reply plan never copies the replied message's text into
 the plan, and a reaction plan never copies the reacted message's text; their changes name only the message id, sender
 name and party label. Edit and delete accept only the account's own messages: the message must have `out` true and the

@@ -228,6 +228,11 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
           used(alias, port)
           return result
         },
+        async sendFiles(alias, input, signal) {
+          const result = await port.sendFiles(alias, input, signal)
+          used(alias, port)
+          return result
+        },
         async edit(alias, input, signal) {
           const result = await port.edit(alias, input, signal)
           used(alias, port)

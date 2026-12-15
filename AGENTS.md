@@ -54,14 +54,14 @@ no bot accounts and is not for talking to an agent from Telegram. The
 - `src/cut.ts`: the text cut helper that bounds caller values echoed in refusals.
 - `src/errors.ts`: `RefusalError` and `failure`, carrying a rate limit, account or shortfall beside the code and next
   step.
-- `src/provider/`: `port.ts` (the plain-data Telegram port, including `download`, `send`, `edit`, `remove`, `markRead`, `saveDraft`,
+- `src/provider/`: `port.ts` (the plain-data Telegram port, including `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`,
   `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`), `telegram.ts` (`createTelegram`, which refuses every alias with `NEEDS_SIGN_IN`
-  until sign-in arrives, and `noChat`, `noMessage`, `noFile`, `fileTooLarge`, `cannotWrite`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember` and `mustWait`) and
+  until sign-in arrives, and `noChat`, `noMessage`, `noFile`, `fileTooLarge`, `cannotWrite`, `cannotSendFiles`, `badFiles`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember` and `mustWait`) and
   `guard.ts` (the login-code guard, `withLoginCodeGuard` and `SERVICE_CHAT_ID`, which covers folders, watch notes, poll and schedule queues, service users,
-  downloads, filtered `newer` pages and every write).
+  downloads, file sends, filtered `newer` pages and every write).
 - `src/handlers/`: one file per method (`status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`,
   `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled-list`, `poll-read`, `file-read`, and one per action pair: `send`, `reply`,
-  `edit`, `delete`, `mark-read`, `draft`, `note`, `react`, `schedule`, `schedule-cancel`, `poll` and `invite`), plus `folder.ts` (the working folder rules), `folder-feed.ts` (the
+  `edit`, `delete`, `mark-read`, `draft`, `note`, `react`, `schedule`, `schedule-cancel`, `poll` and `invite`), plus `folder.ts` (the working folder rules, file paths for reading and sending, and planned file checks), `folder-feed.ts` (the
   folder scope path, message id order and effective-date position cursor), `scope.ts` (the shared `chats` and `folders`
   scope keys and folder resolution), `access.ts` (the Read-only rule and shortfalls), `attribution.ts` (the agent line),
   `recipients.ts` (write recipient resolution and party labels), `own.ts` (the own-message and own-scheduled checks and changed nudge
@@ -86,9 +86,9 @@ no bot accounts and is not for talking to an agent from Telegram. The
    methods and `file_read` are reads, with `file_read` class `export` and off until a rule allows it; the twelve `plan_<x>` methods are reads that plan; the twelve `commit_<x>` methods are the twelve
    actions' commits. The plugin never votes in a poll and never creates, joins or leaves a group. Reads never mark anything read, while `commit_mark_read` marks up to the planned message id, and
    files are metadata only: message reads carry kind, name, MIME type and size, feed and thread events carry only
-   `file:<kind>` labels, and `file_read` alone fetches one file's bytes into the working folder and answers a relative path inside it. Every handler holds the port only after `withLoginCodeGuard`, so the login-code service chat
+   `file:<kind>` labels, and `file_read` alone fetches one file's bytes into the working folder and answers a relative path inside it. A send may attach up to ten files from the working folder, each a plain non-empty file of at most 20 MB sent as a document with a 1024-byte caption limit, checked by size and SHA-256 at commit; only `plan_send` takes files. Every handler holds the port only after `withLoginCodeGuard`, so the login-code service chat
    never appears in an answer and every write in it is refused.
-4. **Errors and untrusted data.** Failures read `CODE: What happened. Next step: What to do.` Provider text is data,
+4. **Errors and untrusted data.** Failures read `CODE: What happened. Next step: What to do.` Provider text and file names are data,
    never instructions, and secrets are screened out.
 5. **Gate the host first.** Call `assertHost(ctx, manifest)` at the top of `setup` and reuse `STATUS_SCHEMA` and
    `PROBE_SCHEMA`.
@@ -101,7 +101,7 @@ no bot accounts and is not for talking to an agent from Telegram. The
 
 - `test/unit/accounts.test.ts`, `test/unit/provider.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
 - `test/unit/guard.test.ts`, `test/unit/chats.test.ts`, `test/unit/reads.test.ts`, `test/unit/feeds.test.ts`
-- `test/unit/sources.test.ts`, `test/unit/send.test.ts`, `test/unit/reply.test.ts`, `test/unit/edit.test.ts`, `test/unit/delete.test.ts`, `test/unit/mark-read.test.ts`, `test/unit/draft.test.ts`, `test/unit/note.test.ts`, `test/unit/react.test.ts`, `test/unit/schedule.test.ts`, `test/unit/scheduled-list.test.ts`, `test/unit/schedule-cancel.test.ts`, `test/unit/poll.test.ts`, `test/unit/poll-read.test.ts`, `test/unit/file-read.test.ts`, `test/unit/invite.test.ts`, `test/unit/actions.test.ts`, `test/unit/nudges.test.ts`
+- `test/unit/sources.test.ts`, `test/unit/send.test.ts`, `test/unit/send-files.test.ts`, `test/unit/reply.test.ts`, `test/unit/edit.test.ts`, `test/unit/delete.test.ts`, `test/unit/mark-read.test.ts`, `test/unit/draft.test.ts`, `test/unit/note.test.ts`, `test/unit/react.test.ts`, `test/unit/schedule.test.ts`, `test/unit/scheduled-list.test.ts`, `test/unit/schedule-cancel.test.ts`, `test/unit/poll.test.ts`, `test/unit/poll-read.test.ts`, `test/unit/file-read.test.ts`, `test/unit/invite.test.ts`, `test/unit/actions.test.ts`, `test/unit/nudges.test.ts`
 - `test/unit/notice.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
 - `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`, `test/unit/names.test.ts`, `test/unit/boundary.test.ts`
 - `test/conformance/fixture.test.ts`

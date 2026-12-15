@@ -33,6 +33,8 @@ export interface TelegramChat {
   readonly forum?: boolean
   /** False when the signed-in user may not send a message there, such as a channel they cannot post in or a group that restricts them. Absent means they may. */
   readonly canSend?: boolean
+  /** False when the signed-in user may not send a file there. Absent means they may, as far as the port knows. */
+  readonly canSendFiles?: boolean
   /** False when the signed-in user may not add members there. Absent means they may, as far as the port knows. */
   readonly canInvite?: boolean
 }
@@ -207,6 +209,22 @@ export interface TelegramPort {
     input: { readonly chat: string; readonly text: string; readonly replyToId?: number; readonly topicId?: number },
     signal?: AbortSignal,
   ): Promise<{ readonly id: number; readonly date: number }>
+  /**
+   * Sends 1 to 10 files to one chat as the signed-in user in one send, each as a document with its bytes unchanged and
+   * its name, in the order given, with the caption on the first file. It answers the new messages' ids in the same order
+   * and the time in Unix seconds. It sends each file once and never retries. Refuses with NEEDS_SIGN_IN when the alias
+   * has no session, INPUT_INVALID for a chat it cannot see and for files Telegram does not accept, PERMISSION_DENIED
+   * when Telegram does not let the user write or send a file there, and RATE_LIMITED with `retryAfterSec`.
+   */
+  sendFiles(
+    alias: string,
+    input: {
+      readonly chat: string
+      readonly caption: string
+      readonly files: readonly { readonly name: string; readonly bytes: Uint8Array }[]
+    },
+    signal?: AbortSignal,
+  ): Promise<{ readonly ids: readonly number[]; readonly date: number }>
   /**
    * Replaces the text of one message and answers the edit time in Unix seconds. It never retries. Refuses with
    * NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat it cannot see or a message the chat does not

@@ -156,7 +156,11 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     assert.equal(manifest.methods[method]?.accounts, "optional", method)
     assert.equal(manifest.methods[method]?.commits, plan, method)
     assert.equal(manifest.methods[method]?.effect, "ask", method)
-    assert.deepEqual(manifest.methods[method]?.operations, ["account.read", "messages.send"], method)
+    assert.deepEqual(
+      manifest.methods[method]?.operations,
+      method === "commit_send" ? ["account.read", "messages.send", "files.send"] : ["account.read", "messages.send"],
+      method,
+    )
   }
   assert.equal(manifest.methods.commit_edit?.class, "send")
   assert.equal(manifest.methods.commit_edit?.accounts, "optional")
@@ -387,6 +391,7 @@ test("no method votes, joins, leaves or creates a group, and the port members ar
     "scheduled",
     "search",
     "send",
+    "sendFiles",
     "setFolderChats",
     "thread",
     "user",

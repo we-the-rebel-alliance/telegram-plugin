@@ -47,6 +47,24 @@ export function cannotWrite(chat: string): SourceError {
   })
 }
 
+/** The refusal for a chat Telegram does not let the signed-in user send a file in, in the contract's one form. */
+export function cannotSendFiles(chat: string): SourceError {
+  return new SourceError({
+    code: "PERMISSION_DENIED",
+    what: `Telegram does not let this account send a file in the chat ${cutText(chat, 60)}`,
+    next: "Send the text alone, or tell the person.",
+  })
+}
+
+/** The refusal for files Telegram does not accept in a chat, in the contract's one form. */
+export function badFiles(chat: string): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `Telegram does not accept those files in the chat ${cutText(chat, 60)}`,
+    next: "Tell the person; nothing was sent.",
+  })
+}
+
 /** The refusal for a message a chat does not have, in the contract's one form. */
 export function noMessage(chat: string, id: number): SourceError {
   return new SourceError({
@@ -226,6 +244,9 @@ export function createTelegram(): TelegramPort {
       throw needsSignIn(alias)
     },
     async send(alias: string): Promise<{ readonly id: number; readonly date: number }> {
+      throw needsSignIn(alias)
+    },
+    async sendFiles(alias: string): Promise<{ readonly ids: readonly number[]; readonly date: number }> {
       throw needsSignIn(alias)
     },
     async edit(alias: string): Promise<{ readonly date: number }> {

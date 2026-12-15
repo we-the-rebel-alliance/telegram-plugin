@@ -2,8 +2,9 @@
 
 ## 0.0.0 (unreleased)
 
-The repository becomes the Telegram plugin skeleton with reads and confirmed send, reply, edit, delete, mark read,
-draft, note, react, schedule, cancel a scheduled message, create a poll and invite actions.
+The repository becomes the Telegram plugin skeleton with reads, file download and send with files, and confirmed send,
+reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite
+actions.
 
 - **Integration accounts:** `accounts.via` is `integration`, with one OpenCode integration per alias named `telegram`
   for `default` and `telegram-<alias>` for others. The profile declares `access` (`read` or `write`, default `write`)
@@ -11,22 +12,26 @@ draft, note, react, schedule, cancel a scheduled message, create a poll and invi
   `attribution: false` removes the agent line. Sign-in arrives with a later change; until then each integration
   registers with no auth method and every alias reports `needs_sign_in`.
 - **The Telegram port and the login-code guard:** `src/provider/port.ts` is a plain-data port with the reads,
-  `send`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`,
-  `poll`, `invite`, `folderChats` and `watch`, and no member that votes, creates a chat, joins a chat or leaves a chat.
+  `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`,
+  `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`, and no member that votes, creates a
+  chat, joins a chat or leaves a chat.
   `createTelegram` refuses every
   method with `NEEDS_SIGN_IN` and a next step that names the alias's integration. `withLoginCodeGuard` drops the
-  service chat from every answer, poll and schedule queue and refuses every write, poll creation, schedule queue call
-  and invite in it or with a non-canonical chat id, and an invite of the service user. The fake in
+  service chat from every answer, poll and schedule queue and refuses every write, download, file send, poll creation,
+  schedule queue call and invite in it or with a non-canonical chat id, and an invite of the service user. The fake in
   `test/support/fake.ts` holds two synthetic accounts, `personal` and `work`, records every call, changes per-instance
-  copies for writes and refuses missing targets, reactions outside its list, disallowed polls, existing members and
-  privacy-refused invites. The plugin names no Telegram library
-  and no Telegram address.
+  copies for writes, holds seeded and sent file bytes, and refuses missing targets, reactions outside its list,
+  disallowed polls, files it cannot send, existing members and privacy-refused invites. The plugin names no Telegram
+  library and no Telegram address.
 - **Reads:** `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`,
-  `events_list`, `direct_list`, `mentions_list`, `scheduled_list` and `poll_read`. Reads never mark a chat read, list
-  files as metadata only, screen secrets in feeds, bind cursors to their account and scope, and keep the login-code
-  service chat out. `scheduled_list` reads one chat's whole schedule queue soonest first with scheduled ids that are
-  not message ids, and `poll_read` answers one poll's results, leaving voters and totals out when Telegram hides them
-  and never voting. `direct_list` and `mentions_list` declare `effect: "deny"` until a rule allows them.
+  `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`. Reads never mark a chat
+  read, list files as metadata only, screen secrets in feeds, bind cursors to their account and scope, and keep the
+  login-code service chat out. `scheduled_list` reads one chat's whole schedule queue soonest first with scheduled ids
+  that are not message ids, and `poll_read` answers one poll's results, leaving voters and totals out when Telegram
+  hides them and never voting. `file_read` fetches one file of one message into `telegram-files/` inside the working
+  folder, is off until a rule allows it, fetches at most 20 MB, never voice, video, round video, animation or a
+  `video/` MIME type, never replaces a file, and treats the file and its name as untrusted data. `direct_list`,
+  `mentions_list` and `file_read` declare `effect: "deny"` until a rule allows them.
 - **Sources and nudges:** the manifest declares three private events sources, `telegram.chats` read by `events_list`,
   `telegram.direct` read by `direct_list` and `telegram.mentions` read by `mentions_list`. `events_list` and
   `thread_read` accept `scope.chats`, `scope.folders` or both; a folder means the chats in it at each call, confirming a
@@ -40,7 +45,12 @@ draft, note, react, schedule, cancel a scheduled message, create a poll and invi
   `probe` accepts a declared source name and refuses any other with `SOURCE_UNKNOWN`.
 - **Send, reply, edit and delete actions:** `telegram.send`, `telegram.reply`, `telegram.edit` and `telegram.delete`
   each pair a read-only plan with a commit. A preview resolves a recipient by chat id or `@username` from `chats_list`,
-  never a title, and writes nothing. A reply preview reads the message it answers, carries a forum topic only when one
+  never a title, and writes nothing. `plan_send` also takes up to ten files from the session's working folder, with
+  links resolved, each a plain non-empty file of at most 20 MB sent as a document; the text is then the caption of the
+  first file, at most 1024 UTF-8 bytes with the line. The preview lists each file by name and size and its top-level
+  `files` hold each relative path, name, size and SHA-256; the commit checks them again and sends the bytes it checked
+  once with `sendFiles`, answering `message_id`, `message_ids` and `sent_at`. The other plans take no files.
+  A reply preview reads the message it answers, carries a forum topic only when one
   applies and never copies the replied message's text into the plan. Edit and delete accept only the account's own
   messages, where `out` is true and the sender is the signed-in user, and read the message again at commit; a changed
   message refuses the commit. The previewed text ends with `Sent by an agent on my behalf.` unless the account sets
@@ -72,5 +82,5 @@ draft, note, react, schedule, cancel a scheduled message, create a poll and invi
 - **Tests, fixture and docs:** the unit, conformance and host suites cover the reads, the three sources, the watch and
   all twelve action pairs through the fake with two accounts, the provider boundary, the fixed terms, the pinned port
   members and fixture safety. The fixture records status, probe, the three sources' pages, probes, detail and suggest
-  answers, scheduled list and poll read answers, account cursor refusals, every action's preview and commit, the
-  non-local grant cases and the `changed` event. The docs, skill and README describe only what the plugin does now.
+  answers, scheduled list, poll read and file read answers, account cursor refusals, every action's preview and commit,
+  the non-local grant cases and the `changed` event. The docs, skill and README describe only what the plugin does now.
