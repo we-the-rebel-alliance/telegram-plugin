@@ -8,5 +8,7 @@ timer recipe for each source when later changes add them.
 
 ## What exists now
 
-The three methods declared now are reads of the plugin's state and accounts: `status`, `accounts_list` and `probe`.
-They read no content and answer no cursor, so an automation has nothing to page or store yet.
+The plugin declares no source yet, so there is no feed to poll on a timer. It declares fifteen methods: eleven reads,
+the two plans `plan_send` and `plan_reply`, and the two commits `commit_send` and `commit_reply`, which are class `send`
+with `effect: "ask"`. It also declares two actions, send and reply, and the `changed` bus event. With no source, an
+automation has no feed cursor to page or store yet.

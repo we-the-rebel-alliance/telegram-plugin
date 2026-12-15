@@ -10,7 +10,7 @@
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { MethodCall, MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
-import { cutText } from "../cut.ts"
+import { cutText, oneLine } from "../cut.ts"
 import { failure } from "../errors.ts"
 import { SERVICE_CHAT_ID } from "../provider/guard.ts"
 import { refuseReadOnly } from "./access.ts"
@@ -180,7 +180,7 @@ export function planSendHandler(runtime: HandlerRuntime): MethodHandler {
       const chat = await resolveRecipient(port, call.account, to, call.signal)
       const party = partyOf(chat)
       const changes = [
-        cutText(`Send the message to ${party.label}, as the account's own Telegram user ${ownerOf(user).label}.`, 500),
+        cutText(`Send the message to ${party.label}, as the account's own Telegram user ${oneLine(ownerOf(user).label, 60)}.`, 500),
         cutText("Everyone in the chat can read it and is notified. It cannot be unsent from here.", 500),
       ]
       return {
@@ -188,7 +188,7 @@ export function planSendHandler(runtime: HandlerRuntime): MethodHandler {
         output: {
           account: call.account,
           chat_id: chat.id,
-          chat: cutText(chat.title, 200),
+          chat: oneLine(chat.title, 200),
           text,
           trust: "untrusted" as const,
         },

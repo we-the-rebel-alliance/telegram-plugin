@@ -175,6 +175,16 @@ test("plan_send answers the whole preview for a group with its member count and 
   assert.equal(sends(fake).length, 0)
 })
 
+test("a chat title with a line break gives a one-line label and preview chat", async () => {
+  const group = { id: "-4000992", kind: "group" as const, title: "Team\nChat", unread: 0, mentions: 0, members: 2 }
+  const data: FakeAccountData = { ...WORK, chats: [...WORK.chats, group] }
+  const runtime = runtimeFor(undefined, { provider: fakeTelegram({ data: { work: data } }) })
+  const planned = await preview(runtime, { to: group.id, text: TEXT }, "work")
+  assert.equal((planned["output"] as Answer)["chat"], "Team Chat")
+  assert.deepEqual(planned["reaches"], [{ id: `telegram:${group.id}`, label: "Team Chat (group, 2 members)" }])
+  assert.equal((planned["changes"] as readonly string[])[0]?.includes("\n"), false)
+})
+
 test("after any number of previews the fake received no send call", async () => {
   const fake = fakeTelegram()
   const runtime = runtimeFor(undefined, { provider: fake })

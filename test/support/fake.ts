@@ -498,7 +498,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
           )
         }
         if (replied.threadId !== undefined) threadId = replied.threadId
-        else if (chat.kind === "supergroup" && replied.replyToId === undefined) threadId = replied.id
+        else if (chat.kind === "supergroup" && chat.forum !== true && replied.replyToId === undefined) threadId = replied.id
       }
       let id: number
       if (chat.kind === "supergroup" || chat.kind === "channel") {

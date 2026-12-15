@@ -350,6 +350,7 @@
               "type": "integer",
               "title": "Message id",
               "minimum": 1,
+              "maximum": 2147483647,
               "description": "The id of the message to reply to, from chat_read, search or thread_read."
             },
             "text": {
@@ -394,12 +395,14 @@
               "type": "integer",
               "title": "Reply to",
               "minimum": 1,
+              "maximum": 2147483647,
               "description": "The id of the message this reply answers."
             },
             "topic": {
               "type": "integer",
               "title": "Topic",
               "minimum": 2,
+              "maximum": 2147483647,
               "description": "The forum topic the reply sits in, when one applies."
             },
             "message_id": {

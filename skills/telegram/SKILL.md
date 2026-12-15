@@ -39,9 +39,10 @@ aliases. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`. `tools.telegra
 Always plan first with `plan_send` or `plan_reply`, show the person the preview, then commit with the `planId` the
 preview answered and `{ planId }` alone. A preview writes nothing. Every commit asks at every access level, even when
 the plugin's access is `all`. A recipient is a chat id or `@username` from `chats_list`, never a title, and one send or
-reply reaches one recipient. A plan lasts 15 minutes and commits once; an unknown, expired, used or other method's
-`planId` is refused and sends nothing. The text in the preview is the exact text sent: it ends with the line
-`Sent by an agent on my behalf.` unless the account turned `attribution` off. A Read-only account cannot send or reply:
+reply reaches one recipient. A plan lasts 15 minutes and commits once. An unknown or expired `planId`, or another
+method's plan, is `PLAN_INVALID`; a `planId` whose commit completed answers the first result again and sends nothing
+more; a `planId` whose commit started and failed is `PLAN_USED`. The text in the preview is the exact text sent: it ends
+with the line `Sent by an agent on my behalf.` unless the account turned `attribution` off. A Read-only account cannot send or reply:
 its plan and commit refuse with `SCOPE_MISSING`, and `status` lists both shortfalls. On `RATE_LIMITED`, report
 Telegram's wait time and do not retry.
 
@@ -127,6 +128,6 @@ Eleven reads and the two plans are class `read`, so `access` at every level runs
 - `PERMISSION_DENIED`: use a thread chat the scope confirms, wait for a rule that allows the denied method, or tell the
   person a declined change was not done. Do not retry a declined change.
 - `PLAN_INVALID`: plan again and commit the new `planId`; an unknown, expired or other method's plan is refused.
-- `PLAN_USED`: the plan already ran or failed after starting; plan again.
+- `PLAN_USED`: the plan's commit started and failed; plan again.
 - `RATE_LIMITED`: report Telegram's wait in `retryAfterSec` to the person and do not retry sooner.
 - `TOO_LARGE`: read again with a later `since`, or read the chat with `chat_read` in smaller pages.

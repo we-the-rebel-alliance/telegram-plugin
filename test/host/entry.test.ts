@@ -230,6 +230,7 @@ test("each new read resolves an unknown alias and a missing alias through the re
       events_list: { scope: { chats: ["2000101"] } },
       thread_read: { chat: "2000101", message: 2 },
       plan_send: { to: "2000101", text: "Hello" },
+      plan_reply: { chat: "2000101", message: 10, text: "Hello" },
     }
     for (const [method, input] of Object.entries(inputs)) {
       await assert.rejects(

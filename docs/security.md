@@ -63,9 +63,10 @@ malformed code, gives `The account could not be read.`. `status.nextStep` still 
 
 Every write is previewed and then committed by the plan's id alone. `plan_send` and `plan_reply` write nothing and
 answer the exact text, recipient and reach a person confirms. `commit_send` and `commit_reply` take only `{ planId }`,
-ask at every access level, and send once. Plans last 15 minutes; an unknown or expired plan is `PLAN_INVALID`, and a
-plan that already ran or failed after starting is `PLAN_USED`. A commit checks that the account is still signed in as
-the same Telegram user. The recipient must be a chat id or `@username` from `chats_list`, never a title, and one send
+ask at every access level, and send once. Plans last 15 minutes; an unknown or expired plan is `PLAN_INVALID`; a plan
+whose commit completed answers the first result again and sends nothing more; a plan whose commit started and failed is
+`PLAN_USED`. A commit checks that the account is still signed in as the same Telegram user. The recipient must be a chat
+id or `@username` from `chats_list`, never a title, and one send
 or reply reaches one recipient. Every previewed text ends with `Sent by an agent on my behalf.` unless the account's
 profile sets `attribution: false`. A Read-only account refuses every plan and commit with `SCOPE_MISSING`. On
 `RATE_LIMITED`, the refusal carries Telegram's wait in `retryAfterSec` and the plugin never retries. The login-code

@@ -7,7 +7,7 @@
  */
 import type { TelegramChat, TelegramPort } from "../provider/port.ts"
 import { cannotWrite, noChat } from "../provider/telegram.ts"
-import { cutText } from "../cut.ts"
+import { cutText, oneLine } from "../cut.ts"
 import { failure } from "../errors.ts"
 
 const CHAT_ID = /^-?\d{1,20}$/
@@ -57,18 +57,20 @@ function checkedRecipient(chat: TelegramChat): TelegramChat {
 
 /** The one party a message reaches, with the label a person confirms. */
 export function partyOf(chat: TelegramChat): Party {
+  const title = oneLine(chat.title, 200)
   let label: string
   if (chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel") {
     const kind = chat.kind === "channel" ? "channel" : "group"
-    if (chat.title.trim() === "") {
+    if (title === "") {
       label = kind === "channel" ? "an untitled channel" : "an untitled group"
     } else {
       const count =
         chat.members === undefined ? "" : chat.members === 1 ? ", 1 member" : `, ${chat.members} members`
-      label = `${chat.title} (${kind}${count})`
+      label = `${title} (${kind}${count})`
     }
   } else {
-    label = `${chat.title}${chat.username === undefined || chat.username === "" ? "" : ` (@${chat.username})`}`
+    const username = oneLine(chat.username ?? "", 60)
+    label = `${title}${username === "" ? "" : ` (@${username})`}`
   }
   return { id: `telegram:${chat.id}`, label: cutText(label, 200) }
 }
