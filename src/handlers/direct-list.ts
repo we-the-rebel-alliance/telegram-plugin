@@ -77,6 +77,7 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
       let offset: string | undefined
       let pages = 0
       let reachedBelow = false
+      let exhausted = false
       while (pages < 5) {
         const answer = await runtime.provider.chats(
           call.account,
@@ -92,14 +93,17 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
           candidates.push(chat)
         }
         const last = answer.chats[answer.chats.length - 1]
-        if (last !== undefined && (last.lastMessageAt === undefined || last.lastMessageAt < floor)) {
+        if (last !== undefined && last.lastMessageAt !== undefined && last.lastMessageAt < floor) {
           reachedBelow = true
           break
         }
-        if (answer.next === undefined) break
+        if (answer.next === undefined) {
+          exhausted = true
+          break
+        }
         offset = answer.next
       }
-      if (pages === 5 && !reachedBelow) {
+      if (pages === 5 && !reachedBelow && !exhausted) {
         throw new SourceError({
           code: "TOO_LARGE",
           what: "direct_list did not reach its window start within five chat pages",
@@ -116,6 +120,7 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
 
       const listed: Array<{ readonly message: TelegramMessage; readonly event: SourceEvent }> = []
       let anyFull = false
+      let ceiling: number | undefined
       for (const chat of candidates) {
         const found = await runtime.provider.newer(
           call.account,
@@ -126,7 +131,16 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
           },
           call.signal,
         )
-        if (found.length > request.limit) anyFull = true
+        if (found.length > request.limit) {
+          anyFull = true
+          let lastFetched: number | undefined
+          for (const message of found) {
+            if (lastFetched === undefined || message.id > lastFetched) lastFetched = message.id
+          }
+          if (lastFetched !== undefined) {
+            ceiling = ceiling === undefined ? lastFetched : Math.min(ceiling, lastFetched)
+          }
+        }
         for (const message of found) {
           listed.push({ message, event: messageEvent(DIRECT_SOURCE, call.account, message, true) })
         }
@@ -144,8 +158,9 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
       let farthest: TelegramMessage | undefined
       let consumed = 0
       for (const item of listed) {
+        if (fits > 0 && events.length === fits) break
+        if (ceiling !== undefined && item.message.id > ceiling) break
         const drop = refusedById.get(item.event.external_id)
-        if (drop === undefined && events.length === fits) break
         if (drop === undefined) events.push(item.event)
         else refused.push(drop)
         farthest = item.message

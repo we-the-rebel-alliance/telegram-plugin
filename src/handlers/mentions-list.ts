@@ -1,9 +1,10 @@
 /**
  * `mentions_list` for the `mentions` source: the messages that mention the signed-in user, oldest first.
  *
- * The person's own messages are not mentions and are dropped. The cursor keeps the Unix second of the last consumed
- * message and the external ids consumed at that second, so same-second mentions across chats are neither skipped nor
- * repeated. A message holding a secret is refused for good and the cursor moves past it.
+ * The person's own messages are not mentions and are dropped. The cursor keeps a position in the total order of
+ * mentions: date, numeric chat id, then message id. A mention dated in the current second is held back for the next
+ * call, so a late mention in that second is not skipped. A message holding a secret is refused for good and the cursor
+ * moves past it.
  */
 import {
   EVENTS_LIST_INPUT_SCHEMA,
@@ -25,6 +26,7 @@ import {
   cursorFailure,
   decodeCursor,
   encodeCursor,
+  isMessageId,
   isSecond,
   messageEvent,
   pageExtras,
@@ -35,6 +37,26 @@ import { ownerOf } from "./shared.ts"
 
 const MENTION_PAGES = 5
 const MENTION_PAGE_SIZE = 100
+const CHAT_ID = /^-?\d+$/
+
+type Position = {
+  readonly t: number
+  readonly c?: string
+  readonly i?: number
+}
+
+function compareChat(left: string, right: string): number {
+  const a = BigInt(left)
+  const b = BigInt(right)
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+function compareMessages(left: TelegramMessage, right: TelegramMessage): number {
+  if (left.date !== right.date) return left.date - right.date
+  const chat = compareChat(left.chatId, right.chatId)
+  if (chat !== 0) return chat
+  return left.id - right.id
+}
 
 /** `mentions_list`: the messages that mention the signed-in user, across chats, oldest first. */
 export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
@@ -53,40 +75,54 @@ export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
       }
       const state = decodeCursor(binding, request.cursor, "mentions_list")
       const now = (runtime.now ?? Date.now)()
-      let floor: number
-      let oldK: string[]
+      const currentSecond = Math.floor(now / 1000)
+      let position: Position
       if (state === undefined) {
-        floor = Math.floor(startTime(request, now) / 1000)
-        oldK = []
+        position = { t: Math.floor(startTime(request, now) / 1000) }
       } else {
         const keys = Object.keys(state)
-        const k = state["k"]
+        const t = state["t"]
         if (
-          !keys.every((key) => key === "t" || key === "k") ||
-          !isSecond(state["t"]) ||
-          !Array.isArray(k) ||
-          !k.every((value) => typeof value === "string")
+          !keys.every((key) => key === "t" || key === "c" || key === "i") ||
+          !isSecond(t)
         ) {
           throw cursorFailure("mentions_list")
         }
-        floor = state["t"]
-        oldK = [...(k as string[])]
+        const hasC = Object.hasOwn(state, "c")
+        const hasI = Object.hasOwn(state, "i")
+        if (hasC !== hasI) throw cursorFailure("mentions_list")
+        if (hasC) {
+          const c = state["c"]
+          const i = state["i"]
+          if (typeof c !== "string" || !CHAT_ID.test(c) || !isMessageId(i)) throw cursorFailure("mentions_list")
+          position = { t, c, i }
+        } else {
+          position = { t }
+        }
+      }
+      const isNew = (message: TelegramMessage): boolean => {
+        if (message.date < position.t) return false
+        if (message.date > position.t) return true
+        if (position.c === undefined || position.i === undefined) return true
+        const chat = compareChat(message.chatId, position.c)
+        if (chat !== 0) return chat > 0
+        return message.id > position.i
       }
 
       const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
-      const known = new Set(oldK)
       const found = new Map<string, TelegramMessage>()
       let offset: string | undefined
       for (let page = 0; page < MENTION_PAGES; page += 1) {
         const answer = await runtime.provider.mentions(
           call.account,
-          { since: floor, limit: MENTION_PAGE_SIZE, ...(offset === undefined ? {} : { offset }) },
+          { since: position.t, limit: MENTION_PAGE_SIZE, ...(offset === undefined ? {} : { offset }) },
           call.signal,
         )
         for (const message of answer.messages) {
           if (message.out) continue
+          if (message.date >= currentSecond) continue
+          if (!isNew(message)) continue
           const externalId = `${message.chatId}:${message.id}`
-          if (known.has(externalId)) continue
           found.set(externalId, message)
         }
         offset = answer.next
@@ -102,16 +138,7 @@ export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
 
       const listed: Array<{ readonly message: TelegramMessage; readonly event: SourceEvent }> = [...found.values()]
         .map((message) => ({ message, event: messageEvent(MENTIONS_SOURCE, call.account, message) }))
-        .sort(
-          (left, right) =>
-            left.message.date - right.message.date ||
-            (left.message.chatId < right.message.chatId
-              ? -1
-              : left.message.chatId > right.message.chatId
-                ? 1
-                : 0) ||
-            left.message.id - right.message.id,
-        )
+        .sort((left, right) => compareMessages(left.message, right.message))
       const screened = screenEvents(listed.map((item) => item.event))
       const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]))
       const fits = fitPage(screened.events, request.limit, 65536)
@@ -119,19 +146,20 @@ export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
       const refused: RefusedEvent[] = []
       const consumedItems: Array<{ readonly message: TelegramMessage; readonly event: SourceEvent }> = []
       for (const item of listed) {
+        if (fits > 0 && events.length === fits) break
         const drop = refusedById.get(item.event.external_id)
-        if (drop === undefined && events.length === fits) break
         if (drop === undefined) events.push(item.event)
         else refused.push(drop)
         consumedItems.push(item)
       }
       const last = consumedItems[consumedItems.length - 1]
-      const nextT = last === undefined ? floor : last.message.date
-      const atT = consumedItems
-        .filter((item) => item.message.date === nextT)
-        .map((item) => item.event.external_id)
-      const nextK = nextT === floor ? [...new Set([...oldK, ...atT])] : [...new Set(atT)]
-      const cursor = encodeCursor(binding, { t: nextT, k: nextK }, "mentions_list")
+      const nextState: Record<string, unknown> =
+        last !== undefined
+          ? { t: last.message.date, c: last.message.chatId, i: last.message.id }
+          : position.c !== undefined && position.i !== undefined
+            ? { t: position.t, c: position.c, i: position.i }
+            : { t: position.t }
+      const cursor = encodeCursor(binding, nextState, "mentions_list")
       const more = consumedItems.length < listed.length
       const extras = pageExtras(packageName, now, undefined, refused)
       return eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, events, cursor, more, extras)

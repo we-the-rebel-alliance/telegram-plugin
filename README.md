@@ -63,7 +63,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   one chat or every chat. Chats match by id, `@username`, `me` or title; an ambiguous title returns the candidates.
   Reads never mark anything read, and files appear as metadata only in message reads.
 - **Reads threads and feeds as pages.** `thread_read` reads a reply thread, forum topic, channel post's comments or
-  reply chain whole, oldest first, and refuses a thread over 500 replies or 65,536 bytes whole. `events_list` lists
+  reply chain whole, oldest first. It refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever
+  comes first. `events_list` lists
   the messages of confirmed chats after a cursor, `direct_list` lists the private chats both ways with own messages
   marked `self: true`, and `mentions_list` lists the mentions of the signed-in user. Feed events carry files as
   `file:<kind>` labels only, screen secrets into `refused`, and bind their cursors to the plugin, source, account and

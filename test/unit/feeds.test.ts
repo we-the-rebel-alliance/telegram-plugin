@@ -4,6 +4,7 @@ import { decodeBoundCursor, encodeBoundCursor } from "@we-the-rebel-alliance/plu
 import { eventHash, PAGE_SCHEMA, SourceError, type SourceEvent } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
+import { handlersFor } from "../../src/handlers/index.ts"
 import { cursorBinding, cursorFor } from "../../src/handlers/inputs.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
 import type { TelegramChat, TelegramMessage, TelegramPort, TelegramSender } from "../../src/provider/port.ts"
@@ -167,6 +168,7 @@ async function drain(
 const TIE = Date.parse("2026-12-01T10:00:00Z") / 1000
 const TIE_NEXT = TIE + 1
 const TIE_SINCE = "2026-12-01T00:00:00Z"
+const TIE_NOW = Date.parse("2026-12-02T12:00:00Z")
 
 const EVENTS_TIE_A = "2000501"
 const EVENTS_TIE_B = "2000502"
@@ -516,8 +518,10 @@ test("thread_read takes fields.thread from an events_list event and refuses a sc
   assert.deepEqual(page.scope, { chats: [DESIGN] })
   assert.equal(page.more, false)
 
-  const emptyScope = await pageOf(runtime, "thread_read", { fields: { thread }, scope: { chats: [] } }, "personal")
-  assert.deepEqual(externalIdsOf(emptyScope), [`${DESIGN}:1`, `${DESIGN}:2`, `${DESIGN}:3`])
+  const emptyScope = await refusalOf(() =>
+    run(runtime, "thread_read", { fields: { thread }, scope: { chats: [] } }, "personal"),
+  )
+  assert.equal(emptyScope.code, "INPUT_INVALID")
 
   for (const input of [
     { fields: { thread }, scope: { chats: [KAI] } },
@@ -525,7 +529,9 @@ test("thread_read takes fields.thread from an events_list event and refuses a sc
   ]) {
     const error = await refusalOf(() => run(runtime, "thread_read", input, "personal"))
     assert.equal(error.code, "PERMISSION_DENIED")
-    assert.equal(error.what, `the thread is in ${DESIGN}, which the scope does not confirm`)
+    assert.equal(error.what, "the thread holds messages of a chat the scope does not confirm")
+    assert.equal(error.next, "Confirm that chat too, or read the thread without a scope.")
+    assert.equal(error.message.includes(DESIGN), false)
     assert.match(error.message, /^PERMISSION_DENIED: .+\. Next step: .+\.$/)
   }
 
@@ -610,7 +616,7 @@ test("direct_list pages same-second private messages once in order, then lists o
 test("mentions_list pages same-second mentions across chats once in order, then lists only the new message", async () => {
   const expected = [`${MENTIONS_TIE_A}:30`, `${MENTIONS_TIE_A}:31`, `${MENTIONS_TIE_B}:32`, `${MENTIONS_TIE_B}:33`]
   for (const limit of [1, 2]) {
-    const runtime = runtimeWith(providerWith(MENTIONS_TIE_DATA))
+    const runtime = runtimeWith(providerWith(MENTIONS_TIE_DATA), TIE_NOW)
     const drained = await drain(runtime, "mentions_list", { since: TIE_SINCE }, limit)
     assert.deepEqual(drained.seen, expected, `limit ${limit}`)
     assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
@@ -630,7 +636,7 @@ test("mentions_list pages same-second mentions across chats once in order, then 
       },
     })
     const later = await pageOf(
-      runtimeWith(providerWith(updated)),
+      runtimeWith(providerWith(updated), TIE_NOW),
       "mentions_list",
       { cursor: drained.cursor, limit: 10 },
       "personal",
@@ -661,7 +667,12 @@ test("mentions_list interleaves mentions from two chats by date and leaves the p
       ],
     },
   })
-  const page = await pageOf(runtimeWith(providerWith(data)), "mentions_list", { since: TIE_SINCE, limit: 100 }, "personal")
+  const page = await pageOf(
+    runtimeWith(providerWith(data), TIE_NOW),
+    "mentions_list",
+    { since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
   assert.deepEqual(externalIdsOf(page), [`${A}:40`, `${B}:41`, `${A}:42`, `${B}:43`])
 })
 
@@ -739,7 +750,7 @@ test("a cursor wins over since on every list read", async () => {
   assert.notDeepEqual(externalIdsOf(directFirst), externalIdsOf(directSecond))
   assert.equal(directSecond.events.length, 1)
 
-  const mentionsRuntime = runtimeWith(providerWith(MENTIONS_TIE_DATA))
+  const mentionsRuntime = runtimeWith(providerWith(MENTIONS_TIE_DATA), TIE_NOW)
   const mentionsFirst = await pageOf(mentionsRuntime, "mentions_list", { since: TIE_SINCE, limit: 1 }, "personal")
   const mentionsSecond = await pageOf(
     mentionsRuntime,
@@ -761,7 +772,7 @@ test("feed cursors are bound to account, method, scope and state shape", async (
   )
   const directPage = await pageOf(runtime, "direct_list", { since: "2026-11-18T00:00:00Z", limit: 1 }, "personal")
   const mentionsPage = await pageOf(
-    runtimeWith(providerWith(MENTIONS_TIE_DATA)),
+    runtimeWith(providerWith(MENTIONS_TIE_DATA), TIE_NOW),
     "mentions_list",
     { since: TIE_SINCE, limit: 1 },
     "personal",
@@ -1097,38 +1108,43 @@ test("direct_list refuses more than 50 candidate chats and five full pages above
 
 test("thread_read refuses a thread over 500 replies and a page over 65536 bytes whole", async () => {
   const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
-  const bigChat = "-1000000500000098"
-  const bigMessages = [messageOf(bigChat, 1, T0, KAI_SENDER, "Big thread top", { replies: 501 })]
-  for (let index = 2; index <= 502; index += 1) {
-    bigMessages.push(
-      messageOf(bigChat, index, T0 + index, KAI_SENDER, `Reply ${index}`, { replyToId: 1, threadId: 1 }),
-    )
+  const replyData = (chatId: string, replyCount: number, text: string) => {
+    const messages = [messageOf(chatId, 1, T0, KAI_SENDER, "Thread top", { replies: replyCount })]
+    for (let index = 2; index <= replyCount + 1; index += 1) {
+      messages.push(
+        messageOf(chatId, index, T0 + index, KAI_SENDER, text, { replyToId: 1, threadId: 1 }),
+      )
+    }
+    return personalWith({
+      chats: [chatOf(chatId, "supergroup", "Thread", T0 + replyCount + 1)],
+      messages: { [chatId]: messages },
+    })
   }
-  const bigData = personalWith({
-    chats: [chatOf(bigChat, "supergroup", "Big Thread", T0 + 502)],
-    messages: { [bigChat]: bigMessages },
-  })
+
+  const bigChat = "-1000000500000098"
   const bigError = await refusalOf(() =>
-    run(runtimeWith(providerWith(bigData)), "thread_read", { chat: bigChat, message: 1 }, "personal"),
+    run(runtimeWith(providerWith(replyData(bigChat, 501, "Short reply"))), "thread_read", { chat: bigChat, message: 1 }, "personal"),
   )
   assert.equal(bigError.code, "TOO_LARGE")
+  assert.equal(bigError.what, "the thread has more than 500 replies")
+  assert.equal(bigError.next, "Read the chat with chat_read in smaller pages.")
   assert.match(bigError.message, /^TOO_LARGE: .+\. Next step: .+\.$/)
 
+  const exactChat = "-1000000500000096"
+  const exactError = await refusalOf(() =>
+    run(runtimeWith(providerWith(replyData(exactChat, 500, "Short reply"))), "thread_read", { chat: exactChat, message: 1 }, "personal"),
+  )
+  assert.equal(exactError.code, "TOO_LARGE")
+  assert.match(exactError.what, /^the thread page is \d+ bytes, over the 65536-byte limit$/)
+  assert.equal(exactError.what.includes("500 replies"), false)
+  assert.equal(exactError.next, "Read the chat with chat_read in smaller pages.")
+
   const longChat = "-1000000500000097"
-  const longMessages = [messageOf(longChat, 1, T0, KAI_SENDER, "Long thread top", { replies: 20 })]
-  for (let index = 2; index <= 21; index += 1) {
-    longMessages.push(
-      messageOf(longChat, index, T0 + index, KAI_SENDER, "a".repeat(4000), { replyToId: 1, threadId: 1 }),
-    )
-  }
-  const longData = personalWith({
-    chats: [chatOf(longChat, "supergroup", "Long Thread", T0 + 21)],
-    messages: { [longChat]: longMessages },
-  })
   const longError = await refusalOf(() =>
-    run(runtimeWith(providerWith(longData)), "thread_read", { chat: longChat, message: 1 }, "personal"),
+    run(runtimeWith(providerWith(replyData(longChat, 20, "a".repeat(4000)))), "thread_read", { chat: longChat, message: 1 }, "personal"),
   )
   assert.equal(longError.code, "TOO_LARGE")
+  assert.match(longError.what, /^the thread page is \d+ bytes, over the 65536-byte limit$/)
   assert.equal(longError.next, "Read the chat with chat_read in smaller pages.")
 })
 
@@ -1229,4 +1245,356 @@ test("feed reads never change unread counts and the fake receives only reads", a
     assert.ok(readMethods.has(call.method), `unexpected call ${call.method}`)
     assert.equal(call.alias, "personal")
   }
+})
+
+const SECRET_TOKEN = ["9f8e7d6c5b4a39", "281706f5e4d3c2b1a0"].join("")
+const SECRET_TEXT = `the migration key is token: ${SECRET_TOKEN}`
+
+test("direct_list pages past refused messages without jumping over unfetched messages", async () => {
+  const A = "2001101"
+  const B = "2001102"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Alpha Person", T0 + 3), chatOf(B, "user", "Beta Person", T0 + 4)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, SECRET_TEXT),
+        messageOf(A, 2, T0 + 1, KAI_SENDER, "A two"),
+        messageOf(A, 3, T0 + 2, KAI_SENDER, "A three"),
+        messageOf(A, 4, T0 + 3, KAI_SENDER, "A four"),
+      ],
+      [B]: [messageOf(B, 5, T0 + 4, KAI_SENDER, SECRET_TEXT)],
+    },
+  })
+  for (const limit of [1, 2]) {
+    const runtime = runtimeWith(providerWith(data), TIE_NOW)
+    const events: string[] = []
+    const refused: string[] = []
+    let cursor: string | undefined
+    let lastMore = true
+    for (let page = 0; page < 20; page += 1) {
+      const answer = await pageOf(
+        runtime,
+        "direct_list",
+        { since: TIE_SINCE, limit, ...(cursor === undefined ? {} : { cursor }) },
+        "personal",
+      )
+      events.push(...externalIdsOf(answer))
+      refused.push(...(answer.refused ?? []).map((entry) => String(entry["external_id"])))
+      cursor = answer.cursor
+      lastMore = answer.more
+      if (!answer.more) break
+    }
+    assert.equal(lastMore, false, `limit ${limit}`)
+    assert.deepEqual(events, [`${A}:2`, `${A}:3`, `${A}:4`], `limit ${limit}`)
+    assert.deepEqual(refused, [`${A}:1`, `${B}:5`], `limit ${limit}`)
+  }
+})
+
+test("events_list does not consume a refused message after the page is full", async () => {
+  const C = "2001201"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(C, "user", "Edge Chat", T0 + 3)],
+    messages: {
+      [C]: [
+        messageOf(C, 1, T0, KAI_SENDER, "one"),
+        messageOf(C, 2, T0 + 1, KAI_SENDER, SECRET_TEXT),
+        messageOf(C, 3, T0 + 2, KAI_SENDER, "three"),
+        messageOf(C, 4, T0 + 3, KAI_SENDER, "four"),
+      ],
+    },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [C] }, since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${C}:1`])
+  assert.equal(first.refused, undefined)
+  assert.equal(first.more, true)
+  const events = externalIdsOf(first)
+  const refused: string[] = []
+  let cursor = first.cursor
+  let last = first
+  for (let page = 0; page < 20 && last.more; page += 1) {
+    const answer = await pageOf(
+      runtime,
+      "events_list",
+      { scope: { chats: [C] }, cursor, limit: 1 },
+      "personal",
+    )
+    events.push(...externalIdsOf(answer))
+    refused.push(...(answer.refused ?? []).map((entry) => String(entry["external_id"])))
+    cursor = answer.cursor
+    last = answer
+  }
+  assert.equal(last.more, false)
+  assert.deepEqual(events, [`${C}:1`, `${C}:3`, `${C}:4`])
+  assert.deepEqual(refused, [`${C}:2`])
+})
+
+test("mentions_list does not consume a refused message after the page is full", async () => {
+  const C = "2001301"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(C, "user", "Edge Chat", T0 + 3)],
+    messages: {
+      [C]: [
+        messageOf(C, 1, T0, KAI_SENDER, "one", { mentioned: true }),
+        messageOf(C, 2, T0 + 1, KAI_SENDER, SECRET_TEXT, { mentioned: true }),
+        messageOf(C, 3, T0 + 2, KAI_SENDER, "three", { mentioned: true }),
+        messageOf(C, 4, T0 + 3, KAI_SENDER, "four", { mentioned: true }),
+      ],
+    },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const first = await pageOf(
+    runtime,
+    "mentions_list",
+    { since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${C}:1`])
+  assert.equal(first.refused, undefined)
+  assert.equal(first.more, true)
+  const events = externalIdsOf(first)
+  const refused: string[] = []
+  let cursor = first.cursor
+  let last = first
+  for (let page = 0; page < 20 && last.more; page += 1) {
+    const answer = await pageOf(runtime, "mentions_list", { cursor, limit: 1 }, "personal")
+    events.push(...externalIdsOf(answer))
+    refused.push(...(answer.refused ?? []).map((entry) => String(entry["external_id"])))
+    cursor = answer.cursor
+    last = answer
+  }
+  assert.equal(last.more, false)
+  assert.deepEqual(events, [`${C}:1`, `${C}:3`, `${C}:4`])
+  assert.deepEqual(refused, [`${C}:2`])
+})
+
+test("mentions_list keeps a fixed cursor with 60 mentions sharing one second", async () => {
+  const S = "-1000000500000200"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const now = Date.parse("2026-12-01T10:00:10Z")
+  const messages = Array.from({ length: 60 }, (_, index) =>
+    messageOf(S, index + 1, T0, KAI_SENDER, `Mention ${index + 1}`, { mentioned: true }),
+  )
+  const data = personalWith({
+    chats: [chatOf(S, "supergroup", "Many Mentions", T0)],
+    messages: { [S]: messages },
+  })
+  for (const limit of [1, 10, 100]) {
+    const runtime = runtimeWith(providerWith(data), now)
+    const seen: string[] = []
+    let cursor: string | undefined
+    let last: PagedAnswer | undefined
+    for (let page = 0; page < 100; page += 1) {
+      const answer = await pageOf(
+        runtime,
+        "mentions_list",
+        { since: TIE_SINCE, limit, ...(cursor === undefined ? {} : { cursor }) },
+        "personal",
+      )
+      seen.push(...externalIdsOf(answer))
+      assert.equal(answer.refused, undefined)
+      cursor = answer.cursor
+      last = answer
+      if (!answer.more) break
+    }
+    assert.equal(last?.more, false, `limit ${limit}`)
+    assert.deepEqual(
+      seen,
+      Array.from({ length: 60 }, (_, index) => `${S}:${index + 1}`),
+      `limit ${limit}`,
+    )
+  }
+})
+
+test("mentions_list orders chats in one second by numeric chat id", async () => {
+  const A = "900"
+  const B = "1000"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Nine Hundred", T0), chatOf(B, "user", "One Thousand", T0)],
+    messages: {
+      [A]: [
+        messageOf(A, 6, T0, KAI_SENDER, "A six", { mentioned: true }),
+        messageOf(A, 7, T0, KAI_SENDER, "A seven", { mentioned: true }),
+      ],
+      [B]: [messageOf(B, 5, T0, KAI_SENDER, "B five", { mentioned: true })],
+    },
+  })
+  const page = await pageOf(
+    runtimeWith(providerWith(data), Date.parse("2026-12-01T10:00:10Z")),
+    "mentions_list",
+    { since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(page), [`${A}:6`, `${A}:7`, `${B}:5`])
+})
+
+test("mentions_list holds back a mention dated in the current second", async () => {
+  const C = "2001401"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(C, "user", "Current Second", T0)],
+    messages: { [C]: [messageOf(C, 1, T0, KAI_SENDER, "Current second", { mentioned: true })] },
+  })
+  const first = await pageOf(
+    runtimeWith(providerWith(data), T0 * 1000),
+    "mentions_list",
+    { since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [])
+  assert.equal(first.more, false)
+  const second = await pageOf(
+    runtimeWith(providerWith(data), (T0 + 1) * 1000),
+    "mentions_list",
+    { cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${C}:1`])
+})
+
+test("mentions_list cursor holds a total-order position and refuses wrong shape", async () => {
+  const runtime = runtimeWith()
+  const invalidStates: ReadonlyArray<Record<string, unknown>> = [
+    { t: "not a second" },
+    { t: 1, c: 200, i: 1 },
+    { t: 1, c: "abc", i: 1 },
+    { t: 1, c: "200", i: 0 },
+    { t: 1, c: "200" },
+    { t: 1, i: 2 },
+    { t: 1, c: "200", i: 1, k: [] },
+    { t: 1, k: ["x"] },
+  ]
+  for (const state of invalidStates) {
+    const cursor = cursorFor(cursorBinding("telegram", "mentions", "personal"), state)
+    const error = await refusalOf(() => run(runtime, "mentions_list", { cursor }, "personal"))
+    assert.equal(error.code, "CURSOR_INVALID", JSON.stringify(state))
+    assert.equal(error.next, "Read again without a cursor, with since, to start again.")
+  }
+  const valid = cursorFor(cursorBinding("telegram", "mentions", "personal"), { t: 1, c: "200", i: 1 })
+  const page = await pageOf(runtime, "mentions_list", { cursor: valid, limit: 100 }, "personal")
+  assert.deepEqual(externalIdsOf(page), [`${DESIGN}:4`])
+})
+
+test("thread_read refuses a channel post whose comments are outside the scope and hides ids in refusals", async () => {
+  const runtime = runtimeWith()
+  const onlyChannel = await refusalOf(() =>
+    run(runtime, "thread_read", { chat: CHANNEL, message: 1, scope: { chats: [CHANNEL] } }, "personal"),
+  )
+  assert.equal(onlyChannel.code, "PERMISSION_DENIED")
+  assert.equal(onlyChannel.what, "the thread holds messages of a chat the scope does not confirm")
+  assert.equal(onlyChannel.next, "Confirm that chat too, or read the thread without a scope.")
+  assert.equal(onlyChannel.message.includes(CHANNEL), false)
+  assert.equal(onlyChannel.message.includes(DISCUSSION), false)
+
+  const both = await pageOf(
+    runtime,
+    "thread_read",
+    { chat: CHANNEL, message: 1, scope: { chats: [CHANNEL, DISCUSSION] } },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(both), [`${CHANNEL}:1`, `${DISCUSSION}:1`, `${DISCUSSION}:2`])
+  assert.deepEqual(both.scope, { chats: [CHANNEL, DISCUSSION].sort() })
+  const decoded = decodeBoundCursor(
+    { plugin: "telegram", source: "chats.thread", account: "personal", scope: { chats: [CHANNEL, DISCUSSION] } },
+    both.cursor,
+  )
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: 1 })
+
+  const titleError = await refusalOf(() =>
+    run(runtime, "thread_read", { chat: "Project Alpha Design", message: 1, scope: { chats: [KAI] } }, "personal"),
+  )
+  assert.equal(titleError.code, "PERMISSION_DENIED")
+  assert.equal(titleError.what, "the thread holds messages of a chat the scope does not confirm")
+  assert.equal(titleError.message.includes(DESIGN), false)
+  assert.equal(titleError.message.includes("Project Alpha Design"), false)
+
+  const open = await pageOf(runtime, "thread_read", { chat: DESIGN, message: 1, scope: {} }, "personal")
+  assert.deepEqual(externalIdsOf(open), [`${DESIGN}:1`, `${DESIGN}:2`, `${DESIGN}:3`])
+})
+
+test("events_list keeps the highest consumed id as a chat bound when ids and dates disagree", async () => {
+  const C = "2001501"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(C, "user", "Out of Order", T0 + 2)],
+    messages: {
+      [C]: [
+        messageOf(C, 5, T0 + 2, KAI_SENDER, "five last"),
+        messageOf(C, 6, T0, KAI_SENDER, "six first"),
+        messageOf(C, 7, T0 + 1, KAI_SENDER, "seven middle"),
+      ],
+    },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [C] }, since: TIE_SINCE, limit: 10 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${C}:6`, `${C}:7`, `${C}:5`])
+  assert.equal(first.more, false)
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [C] }, cursor: first.cursor, limit: 10 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [])
+})
+
+test("thread_read bounds message to a 32-bit integer in input and schema", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeWith(fake)
+  for (const message of [1e308, 2 ** 53, 2147483648]) {
+    const error = await refusalOf(() => run(runtime, "thread_read", { chat: DESIGN, message }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", String(message))
+    assert.equal(error.what, '"message" must be an integer from 1 to 2147483647')
+  }
+  assert.deepEqual(fake.calls, [])
+  const handler = handlersFor(runtime)["thread_read"]
+  assert.ok(handler !== undefined)
+  const schema = handler.input as {
+    readonly properties?: { readonly message?: { readonly minimum?: unknown; readonly maximum?: unknown } }
+  }
+  assert.equal(schema.properties?.message?.minimum, 1)
+  assert.equal(schema.properties?.message?.maximum, 2147483647)
+})
+
+test("direct_list keeps paging when a page's last chat has no lastMessageAt", async () => {
+  const C = "2001601"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(C, "user", "Late Chat", T0)],
+    messages: { [C]: [messageOf(C, 1, T0, KAI_SENDER, "late message")] },
+  })
+  const base = providerWith(data)
+  const port: TelegramPort = {
+    ...base,
+    async chats(alias, input, signal) {
+      if (alias !== "personal") return base.chats(alias, input, signal)
+      if (input.offset === undefined) {
+        return { chats: [chatOf("2999999", "user", "No Time", undefined)], next: "v1:1" }
+      }
+      if (input.offset === "v1:1") return { chats: [chatOf(C, "user", "Late Chat", T0)] }
+      return { chats: [] }
+    },
+  }
+  const page = await pageOf(
+    runtimeWith(port, TIE_NOW),
+    "direct_list",
+    { since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(page), [`${C}:1`])
 })

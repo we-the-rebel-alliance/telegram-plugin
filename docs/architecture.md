@@ -64,12 +64,15 @@ Every page names the plugin, the account, the owner, `asOf` from the clock and t
 message holding a secret is screened out into `refused` and the cursor moves past it. `events_list` reads the chats in
 `scope.chats`, asking each chat for `limit + 1` messages after its own bound, and orders same-second messages by date,
 scope order and message id. `direct_list` finds the private chats of kind `user` and `bot` whose newest message is in
-the window, reads each one both ways, marks own messages with `self: true` and orders messages by the shared private
-message id. `mentions_list` reads up to five mention pages, drops own messages and the ids already consumed at the
-cursor's second, and orders by date, chat id and message id. `thread_read` reads the top message, up to five reply
-pages, or a reply chain of at most 20 steps in a private chat, and refuses whole over 500 replies or 65,536 bytes.
-Feed cursors are bound to the plugin, source, account and scope; the thread cursor is bound to `chats.thread` and the
-thread's chat. The plugin declares no source, action or bus event yet; the three sources stay for a later change.
+the window, reads each one both ways, marks own messages with `self: true`, orders messages by the shared private
+message id and holds back messages above the lowest last fetched id of any chat that answered `limit + 1` messages.
+`mentions_list` reads up to five mention pages, drops own messages and those at or after the current second, and orders
+by date, numeric chat id and message id; its cursor is a position in that order. `thread_read` reads the top message, up
+to five reply pages, or a reply chain of at most 20 steps in a private chat. It refuses a thread whole when it is over
+65,536 bytes or over 500 replies, whichever comes first, and a scope must hold every chat of the messages the page
+would answer. Feed cursors are bound to the plugin, source, account and scope; the thread cursor is bound to
+`chats.thread` and the scope the call gave, or the thread's chat when it gave none. The plugin declares no source,
+action or bus event yet; the three sources stay for a later change.
 
 ## OpenCode APIs
 

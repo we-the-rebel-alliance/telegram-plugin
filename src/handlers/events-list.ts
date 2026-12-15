@@ -163,11 +163,12 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
       const nextBounds = new Map(bounds)
       let consumed = 0
       for (const item of listed) {
+        if (fits > 0 && events.length === fits) break
         const drop = refusedById.get(item.event.external_id)
-        if (drop === undefined && events.length === fits) break
         if (drop === undefined) events.push(item.event)
         else refused.push(drop)
-        nextBounds.set(item.chatId, item.message.id)
+        const previous = nextBounds.get(item.chatId)
+        if (previous === undefined || item.message.id > previous) nextBounds.set(item.chatId, item.message.id)
         consumed += 1
       }
       const cursor = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list")

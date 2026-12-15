@@ -51,7 +51,8 @@ The four feed reads answer contract pages now. `thread_read` reads a reply threa
 or reply chain whole, oldest first. `events_list` lists the messages of the chats in `scope.chats`, oldest first.
 `direct_list` lists the private chats both ways with own messages marked `self: true`, and `mentions_list` lists the
 mentions of the signed-in user. The three list feeds page with `limit` and `cursor`; `thread_read` has no pages and
-refuses an oversized thread whole. `direct_list` and `mentions_list` stay denied until a rule allows them.
+refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever comes first. `direct_list` and
+`mentions_list` stay denied until a rule allows them.
 
 The plugin declares no source, action or bus event yet, so no source is bound yet. The login-code service chat is never
 listed, read, searched, mentioned or fed. Reads never mark anything read. Files appear as metadata only in message

@@ -3,9 +3,10 @@
  * whole, oldest first.
  *
  * A call enters either with `chat` and `message` (an agent read) or with `fields.thread` (the listed event's own
- * thread field). The thread is read back to its oldest reply at most five pages deep and is never cut: a thread over
- * 500 replies or a page over 65,536 bytes is refused whole. Comments on a channel post keep the discussion group's
- * chat id in their events. The cursor is bound to the thread's chat and top message id.
+ * thread field). The thread is read back to its oldest reply and is never cut: it refuses a thread whole when it is
+ * over 65,536 bytes or over 500 replies, whichever comes first. Comments on a channel post keep the discussion group's
+ * chat id in their events. A scope must hold every chat of the messages the page would answer. The cursor is bound to
+ * the scope the call gave, or the thread's chat when it gave none.
  */
 import {
   PAGE_SCHEMA,
@@ -38,14 +39,21 @@ import { ownerOf, refuseInput } from "./shared.ts"
 
 const THREAD_PAGES = 5
 const THREAD_PAGE_SIZE = 100
+const MAX_REPLIES = THREAD_PAGES * THREAD_PAGE_SIZE
 const MAX_BYTES = 65536
 const MAX_CHAIN_STEPS = 20
+const MAX_MESSAGE_ID = 2147483647
 
 const INPUT: JsonSchema = {
   type: "object",
   properties: {
     chat: { type: "string", minLength: 1, description: "The chat id, @username, title or me, with message." },
-    message: { type: "integer", minimum: 1, description: "The message id to read the thread of, with chat." },
+    message: {
+      type: "integer",
+      minimum: 1,
+      maximum: MAX_MESSAGE_ID,
+      description: "The message id to read the thread of, with chat.",
+    },
     fields: {
       type: "object",
       properties: { thread: { type: "string", description: "The listed event's own thread field." } },
@@ -62,14 +70,18 @@ const INPUT: JsonSchema = {
   additionalProperties: false,
 }
 
-function checkScope(scopeChats: readonly string[] | undefined, chatId: string): void {
-  if (scopeChats === undefined || scopeChats.length === 0) return
-  if (scopeChats.includes(chatId)) return
-  throw new SourceError({
+function scopeRefusal(): SourceError {
+  return new SourceError({
     code: "PERMISSION_DENIED",
-    what: `the thread is in ${cutText(chatId, 60)}, which the scope does not confirm`,
-    next: "Confirm that chat for this source, or read only threads of the confirmed chats.",
+    what: "the thread holds messages of a chat the scope does not confirm",
+    next: "Confirm that chat too, or read the thread without a scope.",
   })
+}
+
+function checkScope(scopeChats: readonly string[] | undefined, chatId: string): void {
+  if (scopeChats === undefined) return
+  if (scopeChats.includes(chatId)) return
+  throw scopeRefusal()
 }
 
 function tooLarge(what: string): never {
@@ -84,7 +96,7 @@ function tooLarge(what: string): never {
 export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
   return {
     description:
-      "Read one Telegram reply thread, forum topic, channel post's comments or reply chain whole, oldest first, as events. Pass chat with message, or fields.thread from a listed event. It never cuts a thread: a thread over 500 replies or 65,536 bytes is refused whole.",
+      "Read one Telegram reply thread, forum topic, channel post's comments or reply chain whole, oldest first, as events. Pass chat with message, or fields.thread from a listed event. It never cuts a thread: a thread over 65,536 bytes or over 500 replies is refused whole, whichever comes first.",
     input: INPUT,
     output: PAGE_SCHEMA,
     async run(input, call) {
@@ -97,8 +109,13 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
       let messageId: number | undefined
       const rawMessage = data["message"]
       if (rawMessage !== undefined) {
-        if (typeof rawMessage !== "number" || !Number.isInteger(rawMessage) || rawMessage < 1) {
-          refuseInput(['"message" must be an integer of at least 1'])
+        if (
+          typeof rawMessage !== "number" ||
+          !Number.isSafeInteger(rawMessage) ||
+          rawMessage < 1 ||
+          rawMessage > MAX_MESSAGE_ID
+        ) {
+          refuseInput([`"message" must be an integer from 1 to ${MAX_MESSAGE_ID}`])
         }
         messageId = rawMessage
       }
@@ -129,6 +146,7 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
             refuseInput(['"scope.chats" must be a list of chat ids'])
           }
           scopeChats = [...(value as string[])]
+          if (scopeChats.length === 0) refuseInput(['"scope.chats" must name at least one chat id'])
         }
       }
 
@@ -191,17 +209,22 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
 
       const replies: TelegramMessage[] = []
       let beforeId: number | undefined
-      for (let page = 0; page < THREAD_PAGES; page += 1) {
+      for (let page = 0; page <= THREAD_PAGES; page += 1) {
+        const probe = page === THREAD_PAGES
         const found = await provider.thread(
           call.account,
           {
             chat: chatId,
             rootId: topId,
-            limit: THREAD_PAGE_SIZE,
+            limit: probe ? 1 : THREAD_PAGE_SIZE,
             ...(beforeId === undefined ? {} : { beforeId }),
           },
           signal,
         )
+        if (probe) {
+          if (found.length > 0) tooLarge(`the thread has more than ${MAX_REPLIES} replies`)
+          break
+        }
         replies.push(...found)
         if (found.length < THREAD_PAGE_SIZE) break
         let lowest = beforeId
@@ -209,9 +232,6 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
           if (lowest === undefined || message.id < lowest) lowest = message.id
         }
         beforeId = lowest
-        if (page === THREAD_PAGES - 1) {
-          tooLarge(`thread_read found more than ${THREAD_PAGES * THREAD_PAGE_SIZE} replies in this thread`)
-        }
       }
 
       const primary = messageWay ? namedMessage : topMessage
@@ -260,6 +280,11 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
       }
       if (topForPage !== undefined) add(topForPage)
       for (const message of orderedRest) add(message)
+      if (scopeChats !== undefined) {
+        for (const message of pageMessages) {
+          if (!scopeChats.includes(message.chatId)) throw scopeRefusal()
+        }
+      }
 
       const screened = screenEvents(pageMessages.map((message) => messageEvent(CHATS_SOURCE, call.account, message, true)))
       const pageScope: Scope | undefined = scopeNamed
@@ -270,7 +295,7 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
         plugin: runtime.manifest.plugin.name,
         source: THREAD_SOURCE,
         account: call.account,
-        scope: { chats: [chatId] },
+        scope: pageScope ?? { chats: [chatId] },
       }
       const cursor = encodeCursor(binding, { t: topId }, "thread_read")
       const page = eventsListResult(

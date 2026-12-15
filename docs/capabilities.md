@@ -59,10 +59,12 @@ None.
   `{ messages, next?, trust: "untrusted" }`. `from` needs `chat`. Files are metadata only.
 - **`thread_read`** takes an optional account and reads one reply thread, forum topic, channel post's comments or reply
   chain whole, oldest first, as a page with `more: false`. Enter with `chat` and `message`, or with `fields.thread`
-  from a listed event. A non-empty `scope.chats` must hold the thread's chat id, else `PERMISSION_DENIED`. A thread
-  over 500 replies or a page over 65,536 bytes is refused whole with `TOO_LARGE`. Each comment event keeps its own
-  chat id, so comments on a channel post carry the discussion group's id. The cursor is bound to `chats.thread` and the
-  thread's chat.
+  from a listed event. When `scope.chats` is given, every chat of the messages the page would answer must sit in it,
+  else the refusal is `PERMISSION_DENIED` and names no chat id; an empty `scope.chats` list is `INPUT_INVALID`, while
+  `scope: {}` or no scope stays unrestricted. It refuses a thread whole when it is over 65,536 bytes or over 500
+  replies, whichever comes first, with `TOO_LARGE`. Each comment event keeps its own chat id, so comments on a channel
+  post carry the discussion group's id. The page's `scope` extra and cursor binding hold the scope the call gave when it
+  gave one; otherwise the cursor binds to the thread's chat under `chats.thread`.
 - **`events_list`** takes an optional account and lists the messages of `scope.chats` (1 to 16 chat ids, no repeats)
   after a cursor, oldest first, as a page. It accepts `source: "chats"`, pages with `limit` and `cursor`, and starts
   at `since` or 24 hours before now without a cursor. A message holding a secret is listed in `refused`, not `events`,
@@ -72,8 +74,9 @@ None.
   `actors[0].self: true`; Saved Messages, groups and channels are left out. More than 50 candidate chats, or five chat
   pages that do not reach the window start, is `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
 - **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
-  oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and same-second
-  mentions across chats are ordered by date, chat id and message id. It declares `effect: "deny"` until a rule allows
+  oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
+  are ordered by date, numeric chat id and message id. The cursor keeps that position rather than a list of ids, and a
+  mention dated in the current second is held back for the next call. It declares `effect: "deny"` until a rule allows
   it.
 - **Feed events carry files as labels only.** `messageEvent` builds one contract event per message: the external id is
   `<chat id>:<message id>`, the thread is the thread key when the message has one, labels name the chat, thread

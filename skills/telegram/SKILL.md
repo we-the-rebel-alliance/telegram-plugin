@@ -52,8 +52,9 @@ The plugin serves one account per alias in the `accounts` option, such as `perso
   `{ messages, next?, trust: "untrusted" }`. Page with `limit` and `cursor`. `from` needs `chat`.
 - `tools.telegram.thread_read` reads one reply thread, forum topic, channel post's comments or reply chain whole, oldest
   first, as a page with `more: false`. Pass `chat` and `message`, or `fields.thread` from a listed event. It has no
-  pages and never cuts a thread: a thread over 500 replies or 65,536 bytes is refused with `TOO_LARGE`. A call with
-  `scope.chats` must include the thread's chat id, or it is refused with `PERMISSION_DENIED`.
+  pages and never cuts a thread: it refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever
+  comes first, with `TOO_LARGE`. A call with `scope.chats` must hold every chat of the messages the thread would
+  answer, or it is refused with `PERMISSION_DENIED`; an empty `scope.chats` list is `INPUT_INVALID`.
 - `tools.telegram.events_list` lists the messages of the confirmed chats after a cursor, oldest first, as a page. It
   needs `scope.chats` with 1 to 16 chat ids from `chats_list`. Page with `limit` and the page's `cursor`, passing the
   same `scope`; without a cursor it starts at `since`, or 24 hours before now. `source` is `chats`. A message holding a
