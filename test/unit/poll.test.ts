@@ -231,7 +231,7 @@ test("plan_poll refuses bad options, questions, booleans, keys and recipients, c
     ["empty option", { to: KAI, question: QUESTION, options: ["Yes", "   "] }, "INPUT_INVALID", "the poll's option 2 is empty", "Pass 2 to 10 different options."],
     ["invisible option", { to: KAI, question: QUESTION, options: ["\u200B", "No"] }, "INPUT_INVALID", "the poll's option 1 is empty", "Pass 2 to 10 different options."],
     ["option of 101", { to: KAI, question: QUESTION, options: ["Yes", "x".repeat(101)] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
-    ["option of 101 after cleaning", { to: KAI, question: QUESTION, options: ["Yes", `  ${"x".repeat(99)}`] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
+    ["raw option of 101 with leading spaces", { to: KAI, question: QUESTION, options: ["Yes", `  ${"x".repeat(99)}`] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
     ["blank-looking option", { to: KAI, question: QUESTION, options: ["\u3164", "No"] }, "INPUT_INVALID", "the poll's option 1 is empty", "Pass 2 to 10 different options."],
     ["options equal after a variation selector", { to: KAI, question: QUESTION, options: ["Yes", "Yes\uFE0F"] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
     ["options equal after a grapheme joiner", { to: KAI, question: QUESTION, options: ["Yes", "Y\u034Fes"] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
@@ -304,6 +304,31 @@ test("plan_poll accepts two options that differ only by case", async () => {
   const accepted = await previewPoll(runtime, { to: KAI, question: QUESTION, options: ["Yes", "yes"] })
   assert.deepEqual((accepted["output"] as Answer)["options"], ["Yes", "yes"])
   assert.equal(pollCalls(fake).length, 0)
+})
+
+test("poll options keep tag characters and ideographic variation selectors distinct", async () => {
+  const england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+  const scotland = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}"
+  const base = "\u845B"
+  const variant = "\u845B\u{E0100}"
+  for (const options of [
+    [england, scotland],
+    [base, variant],
+  ]) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const planned = await previewPoll(runtime, { to: KAI, question: QUESTION, options })
+    assert.deepEqual((planned["output"] as Answer)["options"], options)
+    const receipt = await commitPoll(runtime, planned)
+    assert.deepEqual(receipt["options"], options)
+    assert.deepEqual(withoutSignal(pollCalls(fake)), [
+      {
+        method: "createPoll",
+        alias: "personal",
+        input: { chat: KAI, question: POSTED_QUESTION, options, multiple: false, anonymous: true },
+      },
+    ])
+  }
 })
 
 test("commit_poll creates exactly the planned poll once, sends nothing, and poll_read shows zero voters", async () => {
@@ -595,7 +620,7 @@ test("line breaks and repeated spaces in a poll question become one space", asyn
   ])
 })
 
-test("a tab or a no-break space before a typed line counts as present after cleaning", async () => {
+test("a tab or a no-break space before a typed line counts as present once cleaned", async () => {
   for (const gap of ["\t", "\u00A0"]) {
     const fake = fakeTelegram()
     const runtime = runtimeFor(undefined, { provider: fake })

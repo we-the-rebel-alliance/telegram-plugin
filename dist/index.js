@@ -25715,8 +25715,13 @@ var MAX_OPTIONS = 10;
 function visibleText(text3) {
   return text3.replace(INVISIBLE_TEXT, "");
 }
+function keptInKey(character) {
+  const code = character.codePointAt(0) ?? 0;
+  return code >= 917536 && code <= 917631 || code >= 917760 && code <= 917999;
+}
 function pollOptionKey(value) {
-  return value.replace(HIDDEN_TEXT, "").normalize("NFC").replace(WHITESPACE_RUN, " ").trim();
+  const withoutHidden = value.replace(HIDDEN_TEXT, (character) => keptInKey(character) ? character : "");
+  return withoutHidden.normalize("NFC").replace(WHITESPACE_RUN, " ").trim();
 }
 function cleanQuestion(value) {
   return value.replace(POLL_INVISIBLE, "").replace(WHITESPACE_RUN, " ").trim();

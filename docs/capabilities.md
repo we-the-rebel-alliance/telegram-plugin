@@ -140,7 +140,7 @@ Every method, source, action and bus event the manifest declares.
   planned time under 30 seconds away, and a
   scheduled message carries the agent line as a sent message does. `plan_schedule_cancel` and `commit_schedule_cancel`
   cancel only the account's own scheduled messages. `plan_poll` and `commit_poll` create a poll with 2 to 10 different
-  options, a raw question of at most 255 UTF-16 code units and cleaned options of at most 100 each, anonymous unless asked
+  options, a raw question of at most 255 UTF-16 code units and raw options of at most 100 each, anonymous unless asked
   otherwise; the line that says an agent sent it is added to the question after one space unless the account turned
   `attribution` off, and the question plus the line must fit 255 characters. Line breaks and repeated spaces in a question
   or an option become one space. `poll_read` reads its results and the plugin
@@ -208,10 +208,10 @@ Every method, source, action and bus event the manifest declares.
   under 30 seconds away, and the scheduled
   message carries the agent line as a sent message does. `plan_schedule_cancel` reads the chat's queue and accepts only
   the account's own scheduled messages. `plan_poll` checks that the raw question is at most 255 UTF-16 code units and
-  the 2 to 10 options are at most 100 each after cleaning, trims them to non-blank text, refuses options with equal
-  comparison keys, is anonymous unless asked otherwise, allows optional multiple answers, and adds the line that says an
-  agent sent it to the question after one space unless the account turned `attribution` off, with the question plus the
-  line fitting 255 characters. Line breaks and repeated spaces in a question or an option become one space. `plan_invite`
+  each raw option is at most 100, cleans them to non-blank text, refuses options with equal comparison keys, is
+  anonymous unless asked otherwise, allows optional multiple answers, and adds the line that says an agent sent it to
+  the question after one space unless the account turned `attribution` off, with the cleaned question plus the line
+  fitting 255 characters. Line breaks and repeated spaces in a question or an option become one space. `plan_invite`
   adds one person to one existing group or supergroup, never to a channel, never a bot and never this
   account's own user; a group the account cannot invite to is `PERMISSION_DENIED`. The
   plugin never votes in a poll and never creates, joins or leaves a group.

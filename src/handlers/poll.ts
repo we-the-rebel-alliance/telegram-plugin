@@ -46,9 +46,15 @@ export function visibleText(text: string): string {
   return text.replace(INVISIBLE_TEXT, "")
 }
 
+function keptInKey(character: string): boolean {
+  const code = character.codePointAt(0) ?? 0
+  return (code >= 0xe0020 && code <= 0xe007f) || (code >= 0xe0100 && code <= 0xe01ef)
+}
+
 /** The comparison key for one poll option: no hidden characters, NFC, one space per whitespace run, trimmed. */
 export function pollOptionKey(value: string): string {
-  return value.replace(HIDDEN_TEXT, "").normalize("NFC").replace(WHITESPACE_RUN, " ").trim()
+  const withoutHidden = value.replace(HIDDEN_TEXT, (character) => (keptInKey(character) ? character : ""))
+  return withoutHidden.normalize("NFC").replace(WHITESPACE_RUN, " ").trim()
 }
 
 /**
