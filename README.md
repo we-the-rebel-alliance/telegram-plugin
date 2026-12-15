@@ -104,12 +104,13 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   chat keeps its own schedule queue and the scheduled ids are not message ids; `scheduled_list` lists one chat's queue
   soonest first. `plan_schedule_cancel` and `commit_schedule_cancel` cancel only the account's own scheduled messages, and
   the commit reads the queue again. These actions emit `changed` with reason `schedule` or `schedule_cancel`.
-- **Creates polls and reads their results.** `plan_poll` and `commit_poll` create one poll in one chat: a question of
-  at most 255 characters and 2 to 10 different options of at most 100 characters each, anonymous unless asked otherwise,
-  with optional multiple answers. A poll carries no agent line. `poll_read` answers the question, each option with its
-  voter count, the total when Telegram gives it, and the closed, multiple, anonymous and quiz flags; `voters` and
-  `total_voters` are left out when Telegram hides the results. The plugin never votes. Poll creation emits `changed`
-  with reason `poll`.
+- **Creates polls and reads their results.** `plan_poll` and `commit_poll` create one poll in one chat: a raw question
+  of at most 255 characters and 2 to 10 different options of at most 100 characters each, anonymous unless asked
+  otherwise, with optional multiple answers. The line that says an agent sent it is added to the question after one
+  space unless the account turned `attribution` off, and the question plus the line must fit 255 characters. `poll_read`
+  answers the question, each option with its voter count, the total when Telegram gives it, and the closed, multiple,
+  anonymous and quiz flags; `voters` and `total_voters` are left out when Telegram hides the results. The plugin never
+  votes. Poll creation emits `changed` with reason `poll`.
 - **Invites one person to a group.** `plan_invite` and `commit_invite` add one person to one existing group or
   supergroup, never to a channel and never a bot. A group the account cannot invite to is `PERMISSION_DENIED`, and the
   commit reads the group again. The plugin never creates, joins or leaves a group. Inviting emits `changed` with reason

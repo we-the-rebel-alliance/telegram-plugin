@@ -24,6 +24,9 @@ const DESIGN = "-1000000500000001"
 const SAVED = PERSONAL_USER.id
 const WORK_GROUP = "-1000000700000001"
 const QUESTION = "Which day works for the release?"
+const POSTED_QUESTION = `${QUESTION} ${AGENT_LINE}`
+const POLL_CHANGE =
+  "Everyone in the chat can vote and is notified. The question ends with the line that says an agent sent it, unless the account turned that line off. The poll cannot be changed from here. This plugin never votes."
 const OPTIONS = ["Tuesday", "Thursday"]
 const SENT_AT = new Date(DEFAULT_SENT_DATE * 1000).toISOString()
 const POLL_SHORTFALL = { what: "Telegram: create a poll", fix: "sign_in", signIn: { access: "write" } }
@@ -133,7 +136,7 @@ test("plan_poll answers the whole preview for a group, a supergroup by id and @u
       account: "personal",
       chat_id: KAI,
       chat: "Kai Example",
-      question: QUESTION,
+      question: POSTED_QUESTION,
       options: OPTIONS,
       multiple: false,
       anonymous: true,
@@ -142,7 +145,7 @@ test("plan_poll answers the whole preview for a group, a supergroup by id and @u
     reaches: [{ id: `telegram:${KAI}`, label: "Kai Example (@kaiexample)" }],
     changes: [
       "Create a poll in Kai Example (@kaiexample), as the account's own Telegram user Ana Example: an anonymous poll with 2 options, one answer each.",
-      "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes.",
+      POLL_CHANGE,
     ],
     cost: "Creating a poll is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -156,7 +159,7 @@ test("plan_poll answers the whole preview for a group, a supergroup by id and @u
       account: "personal",
       chat_id: ALPHA_GROUP,
       chat: "Project Alpha",
-      question: QUESTION,
+      question: POSTED_QUESTION,
       options: OPTIONS,
       multiple: false,
       anonymous: true,
@@ -165,7 +168,7 @@ test("plan_poll answers the whole preview for a group, a supergroup by id and @u
     reaches: [{ id: `telegram:${ALPHA_GROUP}`, label: "Project Alpha (group, 3 members)" }],
     changes: [
       "Create a poll in Project Alpha (group, 3 members), as the account's own Telegram user Ana Example: an anonymous poll with 2 options, one answer each.",
-      "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes.",
+      POLL_CHANGE,
     ],
     cost: "Creating a poll is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -177,7 +180,7 @@ test("plan_poll answers the whole preview for a group, a supergroup by id and @u
       account: "personal",
       chat_id: DESIGN,
       chat: "Project Alpha Design",
-      question: QUESTION,
+      question: POSTED_QUESTION,
       options: OPTIONS,
       multiple: false,
       anonymous: true,
@@ -186,7 +189,7 @@ test("plan_poll answers the whole preview for a group, a supergroup by id and @u
     reaches: [{ id: `telegram:${DESIGN}`, label: "Project Alpha Design (group, 12 members)" }],
     changes: [
       "Create a poll in Project Alpha Design (group, 12 members), as the account's own Telegram user Ana Example: an anonymous poll with 2 options, one answer each.",
-      "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes.",
+      POLL_CHANGE,
     ],
     cost: "Creating a poll is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -200,7 +203,7 @@ test("plan_poll answers the whole preview for a group, a supergroup by id and @u
     output: { ...(privateExpected["output"] as Answer), multiple: true, anonymous: false },
     changes: [
       "Create a poll in Kai Example (@kaiexample), as the account's own Telegram user Ana Example: a public poll with 2 options, several answers allowed.",
-      "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes.",
+      POLL_CHANGE,
     ],
   }
   assert.deepEqual(
@@ -279,11 +282,12 @@ test("plan_poll refuses bad options, questions, booleans, keys and recipients, c
   )
 })
 
-test("plan_poll accepts exactly 2 and 10 options, a question of 255 and an option of 100", async () => {
+test("plan_poll accepts exactly 2 and 10 options, a question of 255 with the line and an option of 100", async () => {
   const fake = fakeTelegram()
   const runtime = runtimeFor(undefined, { provider: fake })
-  const two = await previewPoll(runtime, { to: KAI, question: "Q".repeat(255), options: ["A".repeat(100), "B"] })
-  assert.equal((two["output"] as Answer)["question"], "Q".repeat(255))
+  const longest = "Q".repeat(255 - AGENT_LINE.length - 1)
+  const two = await previewPoll(runtime, { to: KAI, question: longest, options: ["A".repeat(100), "B"] })
+  assert.equal((two["output"] as Answer)["question"], `${longest} ${AGENT_LINE}`)
   assert.deepEqual((two["output"] as Answer)["options"], ["A".repeat(100), "B"])
   const tenOptions = Array.from({ length: 10 }, (_, index) => `Option ${index + 1}`)
   const ten = await previewPoll(runtime, { to: KAI, question: QUESTION, options: tenOptions })
@@ -308,7 +312,7 @@ test("commit_poll creates exactly the planned poll once, sends nothing, and poll
     {
       method: "createPoll",
       alias: "personal",
-      input: { chat: KAI, question: QUESTION, options: OPTIONS, multiple: false, anonymous: true },
+      input: { chat: KAI, question: POSTED_QUESTION, options: OPTIONS, multiple: false, anonymous: true },
     },
   ])
   assert.equal(sends(fake).length, 0)
@@ -316,7 +320,7 @@ test("commit_poll creates exactly the planned poll once, sends nothing, and poll
     account: "personal",
     chat_id: KAI,
     chat: "Kai Example",
-    question: QUESTION,
+    question: POSTED_QUESTION,
     options: OPTIONS,
     multiple: false,
     anonymous: true,
@@ -328,7 +332,7 @@ test("commit_poll creates exactly the planned poll once, sends nothing, and poll
   assert.deepEqual(read, {
     chat: { id: KAI, kind: "user", title: "Kai Example", username: "kaiexample" },
     message_id: 12,
-    question: QUESTION,
+    question: POSTED_QUESTION,
     options: [
       { text: "Tuesday", voters: 0 },
       { text: "Thursday", voters: 0 },
@@ -348,27 +352,84 @@ test("commit_poll creates exactly the planned poll once, sends nothing, and poll
   assert.equal(newest?.["out"], true)
 })
 
-test("a poll carries no agent line with attribution on or off, and the port call is the same shape", async () => {
+test("the default poll question ends with the agent line after one space, and attribution false turns it off for that alias alone", async () => {
   const fake = fakeTelegram()
   const runtime = runtimeFor(
     { accounts: { work: { attribution: false }, personal: {} } },
     { provider: fake },
   )
-  const personal = await previewPoll(runtime, { to: KAI, question: QUESTION, options: OPTIONS }, "personal")
+  const personal = await previewPoll(runtime, { to: KAI, question: `  ${QUESTION}  `, options: OPTIONS }, "personal")
+  assert.equal((personal["output"] as Answer)["question"], POSTED_QUESTION)
+  assert.deepEqual((personal["output"] as Answer)["options"], OPTIONS)
   const personalReceipt = await commitPoll(runtime, personal, "personal")
+  assert.equal(personalReceipt["question"], POSTED_QUESTION)
   const work = await previewPoll(runtime, { to: PRIYA, question: QUESTION, options: OPTIONS }, "work")
+  assert.equal((work["output"] as Answer)["question"], QUESTION)
   const workReceipt = await commitPoll(runtime, work, "work")
-  assert.equal((personalReceipt["question"] as string).includes(AGENT_LINE), false)
-  assert.equal((workReceipt["question"] as string).includes(AGENT_LINE), false)
+  assert.equal(workReceipt["question"], QUESTION)
   const called = withoutSignal(pollCalls(fake))
   assert.deepEqual(called, [
-    { method: "createPoll", alias: "personal", input: { chat: KAI, question: QUESTION, options: OPTIONS, multiple: false, anonymous: true } },
+    { method: "createPoll", alias: "personal", input: { chat: KAI, question: POSTED_QUESTION, options: OPTIONS, multiple: false, anonymous: true } },
     { method: "createPoll", alias: "work", input: { chat: PRIYA, question: QUESTION, options: OPTIONS, multiple: false, anonymous: true } },
   ])
   for (const call of pollCalls(fake)) {
-    assert.equal(JSON.stringify(call.input).includes(AGENT_LINE), false)
+    const options = (call.input as Answer)["options"] as readonly string[]
+    assert.equal(options.some((option) => option.includes(AGENT_LINE)), false)
     assert.equal(Object.hasOwn(call.input as Answer, "text"), false)
   }
+})
+
+test("a poll question that already ends with the agent line is not doubled, also after a zero-width space", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const plain = await previewPoll(runtime, { to: KAI, question: POSTED_QUESTION, options: OPTIONS })
+  assert.equal((plain["output"] as Answer)["question"], POSTED_QUESTION)
+  const spaced = await previewPoll(runtime, { to: KAI, question: `  ${POSTED_QUESTION}  `, options: OPTIONS })
+  assert.equal((spaced["output"] as Answer)["question"], POSTED_QUESTION)
+  const hidden = await previewPoll(runtime, { to: KAI, question: `${POSTED_QUESTION}\u200B`, options: OPTIONS })
+  assert.equal((hidden["output"] as Answer)["question"], POSTED_QUESTION)
+  assert.equal(pollCalls(fake).length, 0)
+})
+
+test("the question with the agent line must fit 255 UTF-16 code units", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const longest = "q".repeat(255 - AGENT_LINE.length - 1)
+  const accepted = await previewPoll(runtime, { to: KAI, question: longest, options: OPTIONS })
+  assert.equal((accepted["output"] as Answer)["question"], `${longest} ${AGENT_LINE}`)
+  assert.equal(((accepted["output"] as Answer)["question"] as string).length, 255)
+  const overWord = "q".repeat(255 - AGENT_LINE.length)
+  const error = await refusalOf(() => run(runtime, "plan_poll", { to: KAI, question: overWord, options: OPTIONS }, "personal"))
+  assert.equal(error.code, "INPUT_INVALID")
+  assert.equal(
+    error.what,
+    "the poll's question is 256 characters with the line that says an agent sent it, and this plugin keeps 255",
+  )
+  assert.equal(error.next, "Shorten the question, then plan it again.")
+  const raw255 = "q".repeat(255)
+  const rawError = await refusalOf(() => run(runtime, "plan_poll", { to: KAI, question: raw255, options: OPTIONS }, "personal"))
+  assert.equal(rawError.code, "INPUT_INVALID")
+  assert.equal(
+    rawError.what,
+    "the poll's question is 286 characters with the line that says an agent sent it, and this plugin keeps 255",
+  )
+  assert.equal(rawError.next, "Shorten the question, then plan it again.")
+  const offRuntime = runtimeFor({ accounts: { work: { attribution: false }, personal: {} } }, { provider: fake })
+  const offAccepted = await previewPoll(offRuntime, { to: PRIYA, question: raw255, options: OPTIONS }, "work")
+  assert.equal((offAccepted["output"] as Answer)["question"], raw255)
+  assert.equal(pollCalls(fake).length, 0)
+})
+
+test("commit_poll posts the planned question unchanged when attribution is off at commit time", async () => {
+  const fake = fakeTelegram()
+  const planRuntime = runtimeFor(undefined, { provider: fake })
+  const planned = await previewPoll(planRuntime, { to: KAI, question: QUESTION, options: OPTIONS }, "personal")
+  const commitRuntime = runtimeFor({ accounts: { personal: { attribution: false }, work: {} } }, { provider: fake })
+  const receipt = await commitPoll(commitRuntime, planned, "personal")
+  assert.equal(receipt["question"], POSTED_QUESTION)
+  assert.deepEqual(withoutSignal(pollCalls(fake)), [
+    { method: "createPoll", alias: "personal", input: { chat: KAI, question: POSTED_QUESTION, options: OPTIONS, multiple: false, anonymous: true } },
+  ])
 })
 
 test("commit_poll answers when the port returns a bad date or id, calls createPoll once and still emits changed", async () => {
@@ -574,7 +635,7 @@ test("a Read-only account refuses poll plan and commit with SCOPE_MISSING, the o
   const receipt = await commitPoll(readRuntime, personal, "personal")
   assert.equal(receipt["account"], "personal")
   assert.deepEqual(withoutSignal(pollCalls(fake)), [
-    { method: "createPoll", alias: "personal", input: { chat: KAI, question: QUESTION, options: OPTIONS, multiple: false, anonymous: true } },
+    { method: "createPoll", alias: "personal", input: { chat: KAI, question: POSTED_QUESTION, options: OPTIONS, multiple: false, anonymous: true } },
   ])
 
   const status = answerOf(await run(readRuntime, "status", {}))

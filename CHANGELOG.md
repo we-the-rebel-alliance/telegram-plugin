@@ -59,7 +59,9 @@ draft, note, react, schedule, cancel a scheduled message, create a poll and invi
   scheduled message carries the agent line as a sent message does. `scheduled_list` lists a chat's own queue, and
   `telegram.schedule-cancel` cancels only the account's own scheduled messages. `telegram.poll` creates a poll with 2 to
   10 different options, a question of at most 255 characters and options of at most 100, anonymous unless asked
-  otherwise, carrying no agent line; `poll_read` reads its results and the plugin never votes. `telegram.invite` adds
+  otherwise; the line that says an agent sent it is added to the question after one space unless the account turned it
+  off, and the question plus the line must fit 255 characters. `poll_read` reads its results and the plugin never votes.
+  `telegram.invite` adds
   one person to one existing group or supergroup, never to a channel and never a bot, and the plugin never creates,
   joins or leaves a group. All three pairs plan first, commit once by `{ planId }`, ask at every access level and emit
   `changed` with reason `schedule`, `schedule_cancel`, `poll` or `invite`.

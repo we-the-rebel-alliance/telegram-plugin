@@ -175,9 +175,10 @@ Twelve actions pair a plan with a commit: `telegram.send`, `telegram.reply`, `te
 draft refuse Saved Messages and a chat with `canSend: false`; mark read and react allow both; note has no chat input and
 goes only to the signed-in user's own Saved Messages. `plan_send` previews the exact text, account and reach.
 `plan_reply` reads the target message through `port.message`, sets `topic` only in a forum topic other than General or
-the message's own top message, and copies none of the replied message's text into the plan. `postedText` and
-`editedText` in `src/handlers/attribution.ts` add `Sent by an agent on my behalf.` unless the account's profile sets
-`attribution: false`, and an edit does not double the line. A draft and a note carry no line. `plan_edit` and
+the message's own top message, and copies none of the replied message's text into the plan. `postedText`,
+`editedText` and `pollQuestion` in `src/handlers/attribution.ts` add `Sent by an agent on my behalf.` unless the
+account's profile sets `attribution: false`, and an edit does not double the line. A draft and a note carry no line; a
+poll adds the line to its question after one space, and the question plus the line must fit 255 characters. `plan_edit` and
 `plan_delete` read the message through `ownMessage` in `src/handlers/own.ts` and accept it only when `out` is true and
 the sender is the signed-in user; a message carrying a file is refused for edit. `plan_mark_read` reads the newest
 message and pins its id and the chat's unread count. `plan_react` validates one standard emoji or a removal, reads the
@@ -187,8 +188,8 @@ the agent line, and `commit_schedule` refuses a planned time under 30
 seconds away. `plan_schedule_cancel` reads the chat's queue through `ownScheduled` in `src/handlers/own.ts` and accepts
 only the account's own scheduled message. `plan_poll` checks that the raw question is at most 255 UTF-16 code units and
 the 2 to 10 raw options are at most 100 each, trims them to non-blank text, refuses options with equal comparison keys,
-is anonymous unless asked otherwise, and never adds the agent line because a poll has no message
-text. `plan_invite` resolves one existing group or supergroup and one other person by user id or `@username`, never a
+is anonymous unless asked otherwise, and adds the line to the question after one space unless the account turned
+`attribution` off, with the question plus the line fitting 255 characters. `plan_invite` resolves one existing group or supergroup and one other person by user id or `@username`, never a
 channel, bot or this account, and refuses a group the account cannot invite to. The plugin never votes in a poll and never
 creates, joins or leaves a group. Send, reply, edit, draft and note apply the 4096-character limit to the final text,
 counted as UTF-16 code units.

@@ -24458,6 +24458,13 @@ function editedText(words, accounts, alias) {
   const stripped = words.replace(TRAILING, "");
   return stripped.endsWith(AGENT_LINE) ? stripped : postedText(words, accounts, alias);
 }
+function pollQuestion(words, accounts, alias) {
+  const question = words.trim();
+  const profile = accounts.find((entry) => entry.alias === alias)?.profile;
+  if (profile?.["attribution"] === false) return question;
+  const stripped = question.replace(TRAILING, "");
+  return stripped.endsWith(AGENT_LINE) ? stripped : `${question} ${AGENT_LINE}`;
+}
 
 // src/handlers/edit.ts
 var ACTION3 = "telegram.edit";
@@ -25726,7 +25733,7 @@ var POLL_INPUT = {
       title: "Question",
       minLength: 1,
       maxLength: 255,
-      description: "The poll's question: at most 255 UTF-16 code units as passed, sent trimmed and non-blank."
+      description: "The poll's question. The line that says an agent sent it is added after it unless the account turned that line off, and the whole must fit 255 characters."
     },
     options: {
       type: "array",
@@ -25788,7 +25795,7 @@ var POLL_PLAN_ANSWER = {
   required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
   additionalProperties: false
 };
-function pollQuestion(value) {
+function questionInput(value) {
   if (value === void 0) refuseInput(['"question" is required']);
   if (typeof value !== "string") refuseInput(['"question" must be text']);
   if (value.length > QUESTION_LIMIT) {
@@ -25869,18 +25876,26 @@ function planned8(value, account) {
 }
 function planPollHandler(runtime) {
   return {
-    description: "Preview creating one Telegram poll in one chat: who it reaches, the account, the question, the options and whether it is anonymous or allows several answers, with nothing created. Pass a chat id from chats_list or an @username, never a title. It answers the planId commit_poll commits and never votes.",
+    description: "Preview creating one Telegram poll in one chat: who it reaches, the account, the question, the options and whether it is anonymous or allows several answers, with nothing created. Pass a chat id from chats_list or an @username, never a title. The question ends with the line that says an agent sent it unless the account turned that line off, and the whole must fit 255 characters. It answers the planId commit_poll commits and never votes.",
     input: POLL_INPUT,
     output: POLL_PLAN_ANSWER,
     async run(raw, call) {
       const input = inputObject(raw, "plan_poll");
       checkKeys(input, ["to", "question", "options", "multiple", "anonymous"], "plan_poll");
       const to = requiredText(input, "to", 1, 34);
-      const question = pollQuestion(input["question"]);
+      const words = questionInput(input["question"]);
       const options = pollOptions(input["options"]);
       const multiple = booleanOf(input["multiple"], "multiple", false);
       const anonymous = booleanOf(input["anonymous"], "anonymous", true);
       refuseReadOnly(runtime, call.account, ACTION8);
+      const question = pollQuestion(words, runtime.accounts, call.account);
+      if (question.length > QUESTION_LIMIT) {
+        throw failure3(
+          "INPUT_INVALID",
+          `the poll's question is ${question.length} characters with the line that says an agent sent it, and this plugin keeps ${QUESTION_LIMIT}`,
+          "Shorten the question, then plan it again."
+        );
+      }
       const port = runtime.provider;
       const user = await port.user(call.account, call.signal);
       const chat = await resolveRecipient(port, call.account, to, call.signal);
@@ -25891,7 +25906,7 @@ function planPollHandler(runtime) {
           500
         ),
         cutText(
-          "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes.",
+          "Everyone in the chat can vote and is notified. The question ends with the line that says an agent sent it, unless the account turned that line off. The poll cannot be changed from here. This plugin never votes.",
           500
         )
       ];

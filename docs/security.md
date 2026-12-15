@@ -103,8 +103,10 @@ Messages. A note goes only to the signed-in user's own Saved Messages, and its c
 is not that user. A draft sends nothing. A reaction is one standard emoji and replaces the account's earlier reaction
 on that message, or `remove: true` removes it. A scheduled message carries the agent line as a sent message does; its
 `at` needs seconds and a time zone, such as `2027-01-05T09:00:00Z`, is at least one minute and at most 365 days ahead,
-and the commit refuses a planned time under 30 seconds away. A poll carries no agent line; it has 2 to 10 different options, a question of at most 255 characters,
-options of at most 100, and is anonymous unless asked otherwise. An invite adds one person to one existing group or
+and the commit refuses a planned time under 30 seconds away. A poll adds the line that says an agent sent it to its
+question after one space unless the account sets `attribution: false`, and the question plus the line must fit 255
+characters; it has 2 to 10 different options, options of at most 100, and is anonymous unless asked otherwise. An invite
+adds one person to one existing group or
 supergroup, never to a channel and never a bot. The plugin never votes in a poll and never creates, joins or leaves a
 group. Edit and delete read the message again at commit; a message whose text
 or files changed after the plan refuses the commit with `PLAN_INVALID`, and a message that is no longer the account's

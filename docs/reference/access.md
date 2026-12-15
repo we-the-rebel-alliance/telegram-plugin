@@ -36,8 +36,9 @@ Each account profile carries two fields:
 - `access` is `read` or `write`, default `write`. A `read` account is Read-only and refuses every plan and commit with
   `SCOPE_MISSING`; `status` lists one shortfall per action. Sign-in arrives with a later change.
 - `attribution` is a boolean, default `true`. When it is `false`, messages sent, replied, edited or scheduled through
-  that account carry only the person's words, without the agent line. A poll and a draft or a note never carry the
-  line.
+  that account carry only the person's words, without the agent line, and a poll's question goes without the line too.
+  When it is `true`, a poll adds the line to its question after one space, and the question plus the line must fit 255
+  characters. A draft and a note never carry the line.
 
 ## Permissions
 

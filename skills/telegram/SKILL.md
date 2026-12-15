@@ -98,7 +98,8 @@ nothing more; a `planId` whose commit started and failed is `PLAN_USED`.
 
 Send, reply, edit and schedule previews carry the exact final text: it ends with the line `Sent by an agent on my
 behalf.` unless the account turned `attribution` off. An edit does not double that line when the words already end with
-it. A draft, a note and a poll never carry the agent line.
+it. A poll adds the line to its question after one space unless the account turned `attribution` off, and the question
+plus the line must fit 255 characters. A draft and a note never carry the agent line.
 
 Edit and delete work on the account's own messages only: the message must be outgoing and sent by the account's own
 Telegram user. Someone else's message is refused with `PERMISSION_DENIED` at plan time and again at commit, even where
@@ -125,8 +126,9 @@ reads the queue again; a gone entry is `INPUT_INVALID`, a changed one is `PLAN_I
 Polls: `plan_poll` takes `to`, `question`, `options`, and optional `multiple` (default false) and `anonymous` (default
 true). The raw question is at most 255 UTF-16 code units and the raw `options` are 2 to 10 strings of at most 100 code
 units each; the trimmed text must be non-blank, and options that match after Unicode NFC, invisible-character removal,
-whitespace collapse and trim are duplicates. A poll carries no agent line. `commit_poll` creates it once and answers
-`message_id` and `sent_at`.
+whitespace collapse and trim are duplicates. The line that says an agent sent it is added to the question after one
+space unless the account turned `attribution` off, and the question plus the line must fit 255 UTF-16 code units.
+`commit_poll` creates the poll once with the planned question unchanged and answers `message_id` and `sent_at`.
 `poll_read` takes `chat` and `message` and answers the question, each option with its `voters` when Telegram gives
 them, `total_voters` when given, and `closed`, `multiple`, `anonymous` and `quiz`. When Telegram hides the results,
 `voters` and `total_voters` are left out. The plugin never votes in a poll and has no vote method.
@@ -259,8 +261,10 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
 - `tools.telegram.plan_poll` previews one poll. Pass `to` (a chat id or `@username`, never a title), `question` (at
   most 255 UTF-16 code units), `options` (2 to 10 strings of at most 100 code units each, all different after Unicode
   NFC, invisible-character removal, whitespace collapse and trim), and optional `multiple`
-  (default false) and `anonymous` (default true). It answers a `planId`, the account, chat, question, options,
-  `multiple`, `anonymous`, reach, changes and cost, and writes nothing. A poll carries no agent line.
+  (default false) and `anonymous` (default true). The line that says an agent sent it is added to the question after one
+  space unless the account turned `attribution` off, and the question plus the line must fit 255 characters. It answers
+  a `planId`, the account, chat, question, options, `multiple`, `anonymous`, reach, changes and cost, and writes
+  nothing.
 - `tools.telegram.commit_poll` commits a `plan_poll` with `{ planId }` alone. It creates the poll once, asks at every
   access level, emits `changed` with `reason: "poll"` and answers `message_id` and `sent_at`. It never votes.
 - `tools.telegram.poll_read` reads one poll and its results as they stand. Pass `chat` (a chat id, `@username`, title
@@ -307,9 +311,8 @@ draft, a note or a poll never carries it.
   title, a message id the chat has, a non-empty text of at most 4096 characters, one standard emoji for a reaction with
   either `emoji` or `remove: true`, a valid scope with canonical folder ids from `folders_list`, a scheduled time with
   seconds and a time zone, such as `2027-01-05T09:00:00Z`, from one minute to 365 days ahead, a poll with 2 to 10
-  different options and a question of at most 255
-  characters and options of at most 100, an existing group and another person for an invite, or a message that carries
-  a poll.
+  different options and a question whose text plus the agent line fits 255 characters, options of at most 100, an
+  existing group and another person for an invite, or a message that carries a poll.
 - `CURSOR_INVALID`: read again without a cursor, with `since` to start again.
 - `SOURCE_UNKNOWN`: pass the method's own source: `chats` for `events_list` and `thread_read`, `direct` for
   `direct_list` and `mentions` for `mentions_list`; pass `chats`, `direct` or `mentions` to `probe`, or omit `source`

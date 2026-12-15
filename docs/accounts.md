@@ -58,5 +58,6 @@ action's shortfall, and `status` reports
 the shortfalls. `attribution` is a boolean (default `true`): every previewed text of a send, reply, edit or scheduled
 message ends with
 `Sent by an agent on my behalf.` unless the account sets `attribution: false`, when the words go alone. An edit does
-not double the line when the words already end with it, and a draft, a note or a poll never carries it. Sign-in still
-arrives with a later change.
+not double the line when the words already end with it. A poll adds the line to its question after one space unless the
+account sets `attribution: false`, and the question plus the line must fit 255 characters. A draft and a note never
+carry it. Sign-in still arrives with a later change.

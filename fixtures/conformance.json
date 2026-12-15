@@ -95,7 +95,7 @@
         "username": "bo_team"
       },
       "message_id": 3,
-      "question": "Which day works for the release?",
+      "question": "Which day works for the release? Sent by an agent on my behalf.",
       "options": [
         {
           "text": "Tuesday",
@@ -1016,7 +1016,7 @@
             "account": "work",
             "chat_id": "-1000000700000001",
             "chat": "Bo Team",
-            "question": "Which day works for the release?",
+            "question": "Which day works for the release? Sent by an agent on my behalf.",
             "options": [
               "Tuesday",
               "Thursday"
@@ -1033,7 +1033,7 @@
           ],
           "changes": [
             "Create a poll in Bo Team (group, 8 members), as the account's own Telegram user Bo Example: an anonymous poll with 2 options, one answer each.",
-            "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes."
+            "Everyone in the chat can vote and is notified. The question ends with the line that says an agent sent it, unless the account turned that line off. The poll cannot be changed from here. This plugin never votes."
           ],
           "cost": "Creating a poll is free. Telegram's own limits apply.",
           "trust": "untrusted"
@@ -1044,7 +1044,7 @@
           "account": "work",
           "chat_id": "-1000000700000001",
           "chat": "Bo Team",
-          "question": "Which day works for the release?",
+          "question": "Which day works for the release? Sent by an agent on my behalf.",
           "options": [
             "Tuesday",
             "Thursday"
@@ -1105,7 +1105,7 @@
     "cases": [
       {
         "name": "valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMSIsImNmbSI6dHJ1ZX0.f6ZgDwgrwlfy230Tj3-SzjRiDEQi8awQdPyuYiwNw616WBUBYgL5KzvxStaE_BEMz1BofzX4qTVfy3XagDcuDg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMSIsImNmbSI6dHJ1ZX0.VqfVt91FuvgsbdIeaQSIMQMsw7clcSh1SY3xzzd1x7bNM3CIIpXXbOedJgVLIvdJaJmLbgFjTgIjath4QfjtAQ",
         "input": {
           "planId": "plan_fixture_send_1"
         },
@@ -1119,7 +1119,7 @@
           "capability": "telegram.commit_send",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1131,7 +1131,7 @@
       },
       {
         "name": "wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMiIsImNmbSI6dHJ1ZX0.skH__TXhOj5ofS25YboLHfLzumSjCxsvnfGRN5D6QqjYH96aRJDRZEO9avbtwzh45j42LUxq_ECMUEcvdILDDg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMiIsImNmbSI6dHJ1ZX0.TAG_ViJ0Jq63Lh-Jetz2qzbOTNayxTMzLxbsQZXdVtj96THvNNzLwxiBHwIlVazSq3ciIclpvz5rb7CB2m6zDA",
         "input": {
           "planId": "plan_fixture_send_1"
         },
@@ -1145,7 +1145,7 @@
           "capability": "telegram.commit_send",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1158,7 +1158,7 @@
       },
       {
         "name": "digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMyIsImNmbSI6dHJ1ZX0.YeMwqWKOC2ZIp3R3aBJK1xwm7xdwzvevCHyrdRnhPpn6q22pumWRep-RpZf5SZw5YJDPR5jlZ0USsS29ERqTBQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMyIsImNmbSI6dHJ1ZX0.mmHcrStEwfT163qDrmezYDQk8l7QPYAFVkXAzqe6EDoSeaYoTc_z-SW-CDOqobE9yw6UTI4ZPtSChwHzmk5KCg",
         "input": {
           "planId": "plan_fixture_other"
         },
@@ -1172,7 +1172,7 @@
           "capability": "telegram.commit_send",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1185,7 +1185,7 @@
       },
       {
         "name": "expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6InRlbGVncmFtX3NlbmRfNCIsImNmbSI6dHJ1ZX0.nSTx-2AAsn8SNWCdKxGNA1wdCYEOelIjduu7zBxLwTHlfEwqjSsEvq5Yv3Y0gWCjfJbfv2acKNOAji7WQeVFCA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6InRlbGVncmFtX3NlbmRfNCIsImNmbSI6dHJ1ZX0.HIERBMEbLLpE6R2LXJWV6j37x5UM11A6w24wnvrq6O3_cQpg3GqRi0B7jWcaghKLUmWbDpF4eIHOOWqYt_q0Cg",
         "input": {
           "planId": "plan_fixture_send_1"
         },
@@ -1199,7 +1199,7 @@
           "capability": "telegram.commit_send",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1212,7 +1212,7 @@
       },
       {
         "name": "replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfNSIsImNmbSI6dHJ1ZX0.CsEddcPy-njmRbL-D1dg_ktGxxsIirkyNtW3cZFaJXOx48wYE-lEEuU-PwNat88E55DG-LgpZkSd8hySbv-fAg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfNSIsImNmbSI6dHJ1ZX0.z29G1Sr1bkGPvqAtNTyrz7smHnpRNXwPtP2gS7Uw9NLSrCZ-UkjEaNzSEVuYEOFKp04eMI4f8sCMJN6A6kYaDw",
         "input": {
           "planId": "plan_fixture_send_1"
         },
@@ -1226,7 +1226,7 @@
           "capability": "telegram.commit_send",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1241,7 +1241,7 @@
       },
       {
         "name": "reply-valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjdhNTJiMmU4ZTM4MDY4YmViMTRiMWEzMGQzODkzOTI2ODk2Y2Y3ZDc3M2VkZDY5Njk0MmI0MmFjNmQzMmMxY2MiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF82IiwiY2ZtIjp0cnVlfQ.VzuJBjWNz1UZ1mDJD0QFFD8ZSNtZqGeAm0IKjU17ez0nIUfFKLt1V7sM20KBYQBeR6b_bmcUesy9NA591OjxBA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjdkYmQzYTJkNWVkYTVhMTk4MDk5MDE3MzM3MGI4NDRkNTc5NGZhZDM4YjcwNjMyOTIwZDMwZmNmYWE5NGQ0ZWMiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF82IiwiY2ZtIjp0cnVlfQ.KQIKpw_Cp1b6WUcdDFk9JFo8jNYKQLLhKUG9tDDAJwhkgK0SJfMvHaTtqhB7D0deqK2WNhfcqZlFUjeQifK5AQ",
         "input": {
           "planId": "plan_fixture_reply_1"
         },
@@ -1255,7 +1255,7 @@
           "capability": "telegram.commit_reply",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1267,7 +1267,7 @@
       },
       {
         "name": "reply-wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjdhNTJiMmU4ZTM4MDY4YmViMTRiMWEzMGQzODkzOTI2ODk2Y2Y3ZDc3M2VkZDY5Njk0MmI0MmFjNmQzMmMxY2MiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF83IiwiY2ZtIjp0cnVlfQ.6mvcOi62oDtIUcDrZlmraSF7qrZg_nRlemCzQ2kGvtFu-GiwRiWSEIFF5ukBNpEK08AuJ8_OIGS0ySja5FkQDw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjdkYmQzYTJkNWVkYTVhMTk4MDk5MDE3MzM3MGI4NDRkNTc5NGZhZDM4YjcwNjMyOTIwZDMwZmNmYWE5NGQ0ZWMiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF83IiwiY2ZtIjp0cnVlfQ.v6s4FKZgtK7fYbtO6cCo07sVUu99QFUPxSuV-CwXwkYcNxs7WN4PaPQ-BlbishvuQK2Unk_L-ygHYkxSqo2sAg",
         "input": {
           "planId": "plan_fixture_reply_1"
         },
@@ -1281,7 +1281,7 @@
           "capability": "telegram.commit_reply",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1294,7 +1294,7 @@
       },
       {
         "name": "reply-digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjdhNTJiMmU4ZTM4MDY4YmViMTRiMWEzMGQzODkzOTI2ODk2Y2Y3ZDc3M2VkZDY5Njk0MmI0MmFjNmQzMmMxY2MiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF84IiwiY2ZtIjp0cnVlfQ.rZCmNT-qRL5Y67hp1tadeWXPiSvH5upAW_n5DwBT0oDHv0yfKZ-du5YeZVlULVio-C12Ph8rS2mMTi2yKHpFAw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjdkYmQzYTJkNWVkYTVhMTk4MDk5MDE3MzM3MGI4NDRkNTc5NGZhZDM4YjcwNjMyOTIwZDMwZmNmYWE5NGQ0ZWMiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF84IiwiY2ZtIjp0cnVlfQ.Kars1kCv7z4g7avgaJhLVnlrFN44rH0XJVS3pX715YSJjNy3ntEXFalXZxqH0KqOGLKy-24Ib-RQn0SRLfBqAQ",
         "input": {
           "planId": "plan_fixture_other"
         },
@@ -1308,7 +1308,7 @@
           "capability": "telegram.commit_reply",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1321,7 +1321,7 @@
       },
       {
         "name": "reply-expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjdhNTJiMmU4ZTM4MDY4YmViMTRiMWEzMGQzODkzOTI2ODk2Y2Y3ZDc3M2VkZDY5Njk0MmI0MmFjNmQzMmMxY2MiLCJpYXQiOjE3OTk5OTk4ODAsImV4cCI6MTc5OTk5OTk0MCwianRpIjoidGVsZWdyYW1fc2VuZF85IiwiY2ZtIjp0cnVlfQ.wuIBawrYEAd0Qx6VgTe1MLkjKwpFE1Ew0gdGzGtdOFrWr-ZYikKDtE9D_63HabVLiHK9Rxcruwq6w2lrhtO4BA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjdkYmQzYTJkNWVkYTVhMTk4MDk5MDE3MzM3MGI4NDRkNTc5NGZhZDM4YjcwNjMyOTIwZDMwZmNmYWE5NGQ0ZWMiLCJpYXQiOjE3OTk5OTk4ODAsImV4cCI6MTc5OTk5OTk0MCwianRpIjoidGVsZWdyYW1fc2VuZF85IiwiY2ZtIjp0cnVlfQ.xpfGMJhDOk_d2Qrk6kEQUxjSg2_hcwhJlJU50tRrIVV3wKrlQtuTlJdr2mIwzbE-Oqzd_wDTx1lxpOnVlucYBQ",
         "input": {
           "planId": "plan_fixture_reply_1"
         },
@@ -1335,7 +1335,7 @@
           "capability": "telegram.commit_reply",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1348,7 +1348,7 @@
       },
       {
         "name": "reply-replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjdhNTJiMmU4ZTM4MDY4YmViMTRiMWEzMGQzODkzOTI2ODk2Y2Y3ZDc3M2VkZDY5Njk0MmI0MmFjNmQzMmMxY2MiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8xMCIsImNmbSI6dHJ1ZX0._srXVsqy29m5a6F3XDhLt4mm0EgBEWbFaBLh8guEVMBOvGANcLiVSQIL8u2UUQFyggnP5tn5bgFwHicpPRxgCw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcmVwbHkiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ucmVwbHkiLCJkaWdlc3QiOiJzaGEyNTY6NmUyMjhiYzZiNGQxMjI2OTMyMjRmZjg4YTk4NDdhZDJlNWU1MGVhMzBiNzI2Mzk2Zjg3NjMwNWI3ZWI1ZTVjNCIsIm1hbmlmZXN0Ijoic2hhMjU2OjdkYmQzYTJkNWVkYTVhMTk4MDk5MDE3MzM3MGI4NDRkNTc5NGZhZDM4YjcwNjMyOTIwZDMwZmNmYWE5NGQ0ZWMiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8xMCIsImNmbSI6dHJ1ZX0.R_wW6xm4V6ikuGqAtDUMBjmCtoMKEC3ELyiTJxcRDhbiycjnEPcMDJXrkw5AvU1JbPgLvCwM4VoijXmJ9gwWCQ",
         "input": {
           "planId": "plan_fixture_reply_1"
         },
@@ -1362,7 +1362,7 @@
           "capability": "telegram.commit_reply",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1377,7 +1377,7 @@
       },
       {
         "name": "edit-valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTEiLCJjZm0iOnRydWV9.-EH5GyWPjqr4c333SQrBNBYNDOknv2A_wPBiJmfBk-WdbtB-bwk4sIsGKoUyX1lKPS43jLHFqQyHkUJKFIUgDA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTEiLCJjZm0iOnRydWV9.NJE88NoioqLYQKBwxVGR2HT7BxGZSSXeo9_jTQHwUkzX1f-UojI5y1IHugxl4O9p31zTX87Z-e_jz3jvMCH7Cw",
         "input": {
           "planId": "plan_fixture_edit_1"
         },
@@ -1391,7 +1391,7 @@
           "capability": "telegram.commit_edit",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1403,7 +1403,7 @@
       },
       {
         "name": "edit-wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTIiLCJjZm0iOnRydWV9.QLK5dVUMPVouW6RK6RL9RBj6isnNuM6X2aJBPKbbqXPUd_mgaPUvzwEOMJXJBRycNgiRtZy6hWJgWqQhtGmVCQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTIiLCJjZm0iOnRydWV9.1Vjd3iaaGI6cb72c1wOja951uKSyhhkqKzkZgtLFNKGEQoqJn2DdUsBUrsfMex57zV_DJvVHgQtHnosmMjF3BQ",
         "input": {
           "planId": "plan_fixture_edit_1"
         },
@@ -1417,7 +1417,7 @@
           "capability": "telegram.commit_edit",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1430,7 +1430,7 @@
       },
       {
         "name": "edit-digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTMiLCJjZm0iOnRydWV9.aeQY5i5OXx0G-_2ZWFMHf5a52eB7aqyfSaVDiLbRr5GS49MpFrIFselr1RCeOoyZYmOyyrCXeuIIZZ_RVi_cCg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTMiLCJjZm0iOnRydWV9.DBjBz_c_VtgbdHDE5_YBJLZEkSRhWodDAlx6Qs_m9LtijgCKJXTqzIBWloZxnUuDsUvI1ZAnTZeE5c5zG-NxBA",
         "input": {
           "planId": "plan_fixture_other"
         },
@@ -1444,7 +1444,7 @@
           "capability": "telegram.commit_edit",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1457,7 +1457,7 @@
       },
       {
         "name": "edit-expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6InRlbGVncmFtX3NlbmRfMTQiLCJjZm0iOnRydWV9.fTEWCgcq5RKw2yx3HuhDQOWkwuicCsRAeAoPraiKUD0OIvk-XOf5lMkSabkfuIZ9PdswufK1GRVGxsfKBHV8AQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6InRlbGVncmFtX3NlbmRfMTQiLCJjZm0iOnRydWV9.Dn6AVT74XEeeYPlApph8-sbWopGhFXE-USuxiN-i4lodbsNNTXXZZXOhud-nBA1sCxyCxdwDxhmCg5sJLAXiAg",
         "input": {
           "planId": "plan_fixture_edit_1"
         },
@@ -1471,7 +1471,7 @@
           "capability": "telegram.commit_edit",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1484,7 +1484,7 @@
       },
       {
         "name": "edit-replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTUiLCJjZm0iOnRydWV9.WIQHclimRXeJsh34kCYEjXeCImfzAxGegJ4Z0QLPAidgn9MFBxnF0HVu8lUUI5JtpycvDPN9rHcLV1mXeF7lAQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZWRpdCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5lZGl0IiwiZGlnZXN0Ijoic2hhMjU2OjliODY4YzI1YTllMzBhY2FiZGQ3Zjc4ZTVjNjA0ZTViYmNiZTQ3NTY4NTgwMmYxOWUzY2Q3MTZiNzg3MmYwNTgiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMTUiLCJjZm0iOnRydWV9.tWr4AEkapucsm8-v5xoEBGtRjN914qdmExd6H3zwi50zXlvlhmhaObn57-3WFygbZrnMBYBpx4ZFqYIMr3h_BQ",
         "input": {
           "planId": "plan_fixture_edit_1"
         },
@@ -1498,7 +1498,7 @@
           "capability": "telegram.commit_edit",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1513,7 +1513,7 @@
       },
       {
         "name": "delete-valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2E1MmIyZThlMzgwNjhiZWIxNGIxYTMwZDM4OTM5MjY4OTZjZjdkNzczZWRkNjk2OTQyYjQyYWM2ZDMyYzFjYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE2IiwiY2ZtIjp0cnVlfQ.IQicgVLNaGjtmSQofHwHUpb50h5N2RiaHP9y4q3lO_jBOo5guRaOi9gwCSUrcBdVPHSVYr73TI2eXcM-1CTuAA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2RiZDNhMmQ1ZWRhNWExOTgwOTkwMTczMzcwYjg0NGQ1Nzk0ZmFkMzhiNzA2MzI5MjBkMzBmY2ZhYTk0ZDRlYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE2IiwiY2ZtIjp0cnVlfQ.0omuTcjeIWeVG-JiZTuc47h9HssGypHirs8uxUGLTuM1hrCFrUauY2HpC5hQvcRLLUAYP1un1Xn67nUVY6EkDQ",
         "input": {
           "planId": "plan_fixture_delete_1"
         },
@@ -1527,7 +1527,7 @@
           "capability": "telegram.commit_delete",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1539,7 +1539,7 @@
       },
       {
         "name": "delete-wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2E1MmIyZThlMzgwNjhiZWIxNGIxYTMwZDM4OTM5MjY4OTZjZjdkNzczZWRkNjk2OTQyYjQyYWM2ZDMyYzFjYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE3IiwiY2ZtIjp0cnVlfQ.Ugwk573zbkFQPJbkYl0VN5KCtWL1KFGEJpuFvbX3vG-vfMM3QMjJEnMSbgoGKbifihn6JagBWAsW6cxeHuVUDQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2RiZDNhMmQ1ZWRhNWExOTgwOTkwMTczMzcwYjg0NGQ1Nzk0ZmFkMzhiNzA2MzI5MjBkMzBmY2ZhYTk0ZDRlYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE3IiwiY2ZtIjp0cnVlfQ.t8ZdgwVR7wlSt_2WBlfCg7zAsoVeIG98ta9ZTgaXMptOGfT1VmwlWFwFolsVh6TOIhLvMhvAln5V05IRGMujAg",
         "input": {
           "planId": "plan_fixture_delete_1"
         },
@@ -1553,7 +1553,7 @@
           "capability": "telegram.commit_delete",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1566,7 +1566,7 @@
       },
       {
         "name": "delete-digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2E1MmIyZThlMzgwNjhiZWIxNGIxYTMwZDM4OTM5MjY4OTZjZjdkNzczZWRkNjk2OTQyYjQyYWM2ZDMyYzFjYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE4IiwiY2ZtIjp0cnVlfQ.uowKv0QxC_ZX86vZGWHuT213jKClaZhUPEaOYbk6exAz3JGb5Rk4z6DX0_Ghx3RzY5EkcWmr-hR3nRZRuamSAA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2RiZDNhMmQ1ZWRhNWExOTgwOTkwMTczMzcwYjg0NGQ1Nzk0ZmFkMzhiNzA2MzI5MjBkMzBmY2ZhYTk0ZDRlYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE4IiwiY2ZtIjp0cnVlfQ.rI0SIQDTYVNWV_4gwO1dcwZTIfMrC5gLbgH3RKVnpz7-Szyh0lhtbHktHbyU1PD1RejJQQxvDnaj2Tq9DH92BA",
         "input": {
           "planId": "plan_fixture_other"
         },
@@ -1580,7 +1580,7 @@
           "capability": "telegram.commit_delete",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1593,7 +1593,7 @@
       },
       {
         "name": "delete-expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2E1MmIyZThlMzgwNjhiZWIxNGIxYTMwZDM4OTM5MjY4OTZjZjdkNzczZWRkNjk2OTQyYjQyYWM2ZDMyYzFjYyIsImlhdCI6MTc5OTk5OTg4MCwiZXhwIjoxNzk5OTk5OTQwLCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE5IiwiY2ZtIjp0cnVlfQ.JAbYR4O5SkgeELLlwwqQ4bHIsnjfdGRZ8XoNu6_fMBvIeaAYJFJCSUcKTDdks397a5BeZaYevJT7PSBQ4aVxBA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2RiZDNhMmQ1ZWRhNWExOTgwOTkwMTczMzcwYjg0NGQ1Nzk0ZmFkMzhiNzA2MzI5MjBkMzBmY2ZhYTk0ZDRlYyIsImlhdCI6MTc5OTk5OTg4MCwiZXhwIjoxNzk5OTk5OTQwLCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzE5IiwiY2ZtIjp0cnVlfQ.8SWOlIZqYUkqZaRjC8809yCtHzmSgbBbFztKXo_u0CtYILS2WB47mS6CFbWif1JR-7MzGtO9PT4MSE5BAom3DQ",
         "input": {
           "planId": "plan_fixture_delete_1"
         },
@@ -1607,7 +1607,7 @@
           "capability": "telegram.commit_delete",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1620,7 +1620,7 @@
       },
       {
         "name": "delete-replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2E1MmIyZThlMzgwNjhiZWIxNGIxYTMwZDM4OTM5MjY4OTZjZjdkNzczZWRkNjk2OTQyYjQyYWM2ZDMyYzFjYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzIwIiwiY2ZtIjp0cnVlfQ.XjMA7PA0lf1ttHujfbCpp-C42GrBNRK0c6CH9A3jck1t4wJyQ3VbURZbDwAgvfQp1GToaObwXBB_NSeYF-aiAg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfZGVsZXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmRlbGV0ZSIsImRpZ2VzdCI6InNoYTI1Njo0MWIyODUyNDEwMDE4Y2EzNDkxOTc4ODY0ZGFlMzIyZjIzZWI1ZjNmMWExY2UxODU5NDU0NTA3ZjI5NDdmMzkxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2RiZDNhMmQ1ZWRhNWExOTgwOTkwMTczMzcwYjg0NGQ1Nzk0ZmFkMzhiNzA2MzI5MjBkMzBmY2ZhYTk0ZDRlYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzIwIiwiY2ZtIjp0cnVlfQ.P_A6kW32zpLPbUbaNT97r1xiTjQtdkMHpVFbxAH0HoyUgeurBw95QPVxswt_hDuJTxnp1qrpS4d-FsJSzymmDw",
         "input": {
           "planId": "plan_fixture_delete_1"
         },
@@ -1634,7 +1634,7 @@
           "capability": "telegram.commit_delete",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1649,7 +1649,7 @@
       },
       {
         "name": "schedule-valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2NoZWR1bGUiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0uc2NoZWR1bGUiLCJkaWdlc3QiOiJzaGEyNTY6NGY5YzkxNzk4MjMzZTE2MjAzODI4NzhmZGQ0ZGIxNmIxZWQ0NzQ5YTQzZjQ2ZDg0MzU0NmNmZWRjMDkxZjNmYyIsIm1hbmlmZXN0Ijoic2hhMjU2OjdhNTJiMmU4ZTM4MDY4YmViMTRiMWEzMGQzODkzOTI2ODk2Y2Y3ZDc3M2VkZDY5Njk0MmI0MmFjNmQzMmMxY2MiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8yMSIsImNmbSI6dHJ1ZX0.E3ywrPU7X8cwFqvMq_Urxb94Jro8zXLgdJwI1suY0KsvopyVsb7DuTavgDbiea83a6oZy-fFzWe72_ibG_b9Dw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2NoZWR1bGUiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0uc2NoZWR1bGUiLCJkaWdlc3QiOiJzaGEyNTY6NGY5YzkxNzk4MjMzZTE2MjAzODI4NzhmZGQ0ZGIxNmIxZWQ0NzQ5YTQzZjQ2ZDg0MzU0NmNmZWRjMDkxZjNmYyIsIm1hbmlmZXN0Ijoic2hhMjU2OjdkYmQzYTJkNWVkYTVhMTk4MDk5MDE3MzM3MGI4NDRkNTc5NGZhZDM4YjcwNjMyOTIwZDMwZmNmYWE5NGQ0ZWMiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8yMSIsImNmbSI6dHJ1ZX0.Sca7ufwpXAZU2OI6M9-PQ1eu6znDJFWEulX3SN3MbRbmV3EhdLu3fgrs3rOXcASK8W_ZlplksX7wrxcVH9EeCw",
         "input": {
           "planId": "plan_fixture_schedule_1"
         },
@@ -1663,7 +1663,7 @@
           "capability": "telegram.commit_schedule",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1675,7 +1675,7 @@
       },
       {
         "name": "schedule-wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2NoZWR1bGUiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0uc2NoZWR1bGUiLCJkaWdlc3QiOiJzaGEyNTY6NGY5YzkxNzk4MjMzZTE2MjAzODI4NzhmZGQ0ZGIxNmIxZWQ0NzQ5YTQzZjQ2ZDg0MzU0NmNmZWRjMDkxZjNmYyIsIm1hbmlmZXN0Ijoic2hhMjU2OjdhNTJiMmU4ZTM4MDY4YmViMTRiMWEzMGQzODkzOTI2ODk2Y2Y3ZDc3M2VkZDY5Njk0MmI0MmFjNmQzMmMxY2MiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8yMiIsImNmbSI6dHJ1ZX0.IroRewhsqIhsxaVD76ocW87kM3HBZmJH3oWie9tU6iRq_EO8eMgZOEb4xFGJe2TUbB_dc44kz2uU8BLQo4qQDw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2NoZWR1bGUiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0uc2NoZWR1bGUiLCJkaWdlc3QiOiJzaGEyNTY6NGY5YzkxNzk4MjMzZTE2MjAzODI4NzhmZGQ0ZGIxNmIxZWQ0NzQ5YTQzZjQ2ZDg0MzU0NmNmZWRjMDkxZjNmYyIsIm1hbmlmZXN0Ijoic2hhMjU2OjdkYmQzYTJkNWVkYTVhMTk4MDk5MDE3MzM3MGI4NDRkNTc5NGZhZDM4YjcwNjMyOTIwZDMwZmNmYWE5NGQ0ZWMiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8yMiIsImNmbSI6dHJ1ZX0.bMp3QSZR9Tr_-Zk98aYJIfTxowvmO8I1KMgz-VC14D_mCIwvTjLKUO04QqoNTReAX07wMMcBCEe6tCGGICvpBA",
         "input": {
           "planId": "plan_fixture_schedule_1"
         },
@@ -1689,7 +1689,7 @@
           "capability": "telegram.commit_schedule",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1702,7 +1702,7 @@
       },
       {
         "name": "schedule-digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2NoZWR1bGUiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0uc2NoZWR1bGUiLCJkaWdlc3QiOiJzaGEyNTY6NGY5YzkxNzk4MjMzZTE2MjAzODI4NzhmZGQ0ZGIxNmIxZWQ0NzQ5YTQzZjQ2ZDg0MzU0NmNmZWRjMDkxZjNmYyIsIm1hbmlmZXN0Ijoic2hhMjU2OjdhNTJiMmU4ZTM4MDY4YmViMTRiMWEzMGQzODkzOTI2ODk2Y2Y3ZDc3M2VkZDY5Njk0MmI0MmFjNmQzMmMxY2MiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8yMyIsImNmbSI6dHJ1ZX0.WdgZlSUARvlTkNbR2Il2pa1UPy9sG2Z5x-z9EurRgH_lV1UyA7NYUN-GCqMSuUZRW0iO1D_44dfi35Co_wO6Cw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2NoZWR1bGUiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0uc2NoZWR1bGUiLCJkaWdlc3QiOiJzaGEyNTY6NGY5YzkxNzk4MjMzZTE2MjAzODI4NzhmZGQ0ZGIxNmIxZWQ0NzQ5YTQzZjQ2ZDg0MzU0NmNmZWRjMDkxZjNmYyIsIm1hbmlmZXN0Ijoic2hhMjU2OjdkYmQzYTJkNWVkYTVhMTk4MDk5MDE3MzM3MGI4NDRkNTc5NGZhZDM4YjcwNjMyOTIwZDMwZmNmYWE5NGQ0ZWMiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8yMyIsImNmbSI6dHJ1ZX0.hy81BwcvLyOCbTeAjH00-zttfH-ZDr853MmtnR_Hg2RLlDzWVzc7Jp_I6sxnFRw-8tDC8pr6d01JRpWYrtEABQ",
         "input": {
           "planId": "plan_fixture_other"
         },
@@ -1716,7 +1716,7 @@
           "capability": "telegram.commit_schedule",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1729,7 +1729,7 @@
       },
       {
         "name": "schedule-expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2NoZWR1bGUiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0uc2NoZWR1bGUiLCJkaWdlc3QiOiJzaGEyNTY6NGY5YzkxNzk4MjMzZTE2MjAzODI4NzhmZGQ0ZGIxNmIxZWQ0NzQ5YTQzZjQ2ZDg0MzU0NmNmZWRjMDkxZjNmYyIsIm1hbmlmZXN0Ijoic2hhMjU2OjdhNTJiMmU4ZTM4MDY4YmViMTRiMWEzMGQzODkzOTI2ODk2Y2Y3ZDc3M2VkZDY5Njk0MmI0MmFjNmQzMmMxY2MiLCJpYXQiOjE3OTk5OTk4ODAsImV4cCI6MTc5OTk5OTk0MCwianRpIjoidGVsZWdyYW1fc2VuZF8yNCIsImNmbSI6dHJ1ZX0.5oLOlYKncaMRO0J1-8AUIa88OzqT9Qd-1Zuosarh0QhC_1TjeIdwDQYMt-v0Ggh8OnXS0H1pzjB9jJpoCPI9CQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2NoZWR1bGUiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0uc2NoZWR1bGUiLCJkaWdlc3QiOiJzaGEyNTY6NGY5YzkxNzk4MjMzZTE2MjAzODI4NzhmZGQ0ZGIxNmIxZWQ0NzQ5YTQzZjQ2ZDg0MzU0NmNmZWRjMDkxZjNmYyIsIm1hbmlmZXN0Ijoic2hhMjU2OjdkYmQzYTJkNWVkYTVhMTk4MDk5MDE3MzM3MGI4NDRkNTc5NGZhZDM4YjcwNjMyOTIwZDMwZmNmYWE5NGQ0ZWMiLCJpYXQiOjE3OTk5OTk4ODAsImV4cCI6MTc5OTk5OTk0MCwianRpIjoidGVsZWdyYW1fc2VuZF8yNCIsImNmbSI6dHJ1ZX0.-nx-c1UQDqSx9rQpZJicP6FLYZTPJ1nTGyUSy42bpRqhL_2EpEGiK6vQe2epgdRmShywoOCoZDpZQefvL4QbDw",
         "input": {
           "planId": "plan_fixture_schedule_1"
         },
@@ -1743,7 +1743,7 @@
           "capability": "telegram.commit_schedule",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1756,7 +1756,7 @@
       },
       {
         "name": "schedule-replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2NoZWR1bGUiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0uc2NoZWR1bGUiLCJkaWdlc3QiOiJzaGEyNTY6NGY5YzkxNzk4MjMzZTE2MjAzODI4NzhmZGQ0ZGIxNmIxZWQ0NzQ5YTQzZjQ2ZDg0MzU0NmNmZWRjMDkxZjNmYyIsIm1hbmlmZXN0Ijoic2hhMjU2OjdhNTJiMmU4ZTM4MDY4YmViMTRiMWEzMGQzODkzOTI2ODk2Y2Y3ZDc3M2VkZDY5Njk0MmI0MmFjNmQzMmMxY2MiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8yNSIsImNmbSI6dHJ1ZX0.eUpXqcXQzaAgsRcAHSFqbUch4lJnoEV-yDSSxjW9uvc_biykgNRwsUY-mmLAkYUYWtMQ68C8RgGAApxJBbf2BA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2NoZWR1bGUiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0uc2NoZWR1bGUiLCJkaWdlc3QiOiJzaGEyNTY6NGY5YzkxNzk4MjMzZTE2MjAzODI4NzhmZGQ0ZGIxNmIxZWQ0NzQ5YTQzZjQ2ZDg0MzU0NmNmZWRjMDkxZjNmYyIsIm1hbmlmZXN0Ijoic2hhMjU2OjdkYmQzYTJkNWVkYTVhMTk4MDk5MDE3MzM3MGI4NDRkNTc5NGZhZDM4YjcwNjMyOTIwZDMwZmNmYWE5NGQ0ZWMiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoidGVsZWdyYW1fc2VuZF8yNSIsImNmbSI6dHJ1ZX0.w1um3Q7oTTTq98pqUPCrhV9C0dZVtTXZXYvGIUZ6J-H8H0lCvu_DU0O9YCtPI4th1avcoB7AiMXPPSzcTyUNDQ",
         "input": {
           "planId": "plan_fixture_schedule_1"
         },
@@ -1770,7 +1770,7 @@
           "capability": "telegram.commit_schedule",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1785,7 +1785,7 @@
       },
       {
         "name": "poll-valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcG9sbCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5wb2xsIiwiZGlnZXN0Ijoic2hhMjU2OjgwY2M1OWQ0MDJlZmZlMWM4ZjVjYTk2Y2UzMzk4NGE3MDFjOWMxNDE3MmZhMGZlMDA4MzhjZjY1MjUwODg3YmEiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMjYiLCJjZm0iOnRydWV9.a8X34ErXH-0YVH0b2kBtIBz3bL8J10PQgas3cmt9gxud4BHXsxlNAyBN18byuvqpuGq8MLjKEAAykDs52aHlAg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcG9sbCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5wb2xsIiwiZGlnZXN0Ijoic2hhMjU2OjgwY2M1OWQ0MDJlZmZlMWM4ZjVjYTk2Y2UzMzk4NGE3MDFjOWMxNDE3MmZhMGZlMDA4MzhjZjY1MjUwODg3YmEiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMjYiLCJjZm0iOnRydWV9.Osse_s3OgWur4u57vNvppuMjSdvnh2n6TjAAXINsh3hcZ8jtTA3Kw0Wh4MOSRB7txkpA_JqPt_ecSTWrv0c6Dw",
         "input": {
           "planId": "plan_fixture_poll_1"
         },
@@ -1799,7 +1799,7 @@
           "capability": "telegram.commit_poll",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1811,7 +1811,7 @@
       },
       {
         "name": "poll-wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcG9sbCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5wb2xsIiwiZGlnZXN0Ijoic2hhMjU2OjgwY2M1OWQ0MDJlZmZlMWM4ZjVjYTk2Y2UzMzk4NGE3MDFjOWMxNDE3MmZhMGZlMDA4MzhjZjY1MjUwODg3YmEiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMjciLCJjZm0iOnRydWV9.RPIKmVN0Tay3MIrOpw4veV6m0WtUixn7cFHL6apG0rtheYQBsvxrmcUS3iGaQR9TJcns-pcP-WHKpgyXcZRCBw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcG9sbCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5wb2xsIiwiZGlnZXN0Ijoic2hhMjU2OjgwY2M1OWQ0MDJlZmZlMWM4ZjVjYTk2Y2UzMzk4NGE3MDFjOWMxNDE3MmZhMGZlMDA4MzhjZjY1MjUwODg3YmEiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMjciLCJjZm0iOnRydWV9.SrpkycuBaF_POEI-XT88zjBatscVajHrxrrnb4S-25K3QG2nnc2nKFUyUGVjwUMS2fker5unqtwV8pzlMCS8Cw",
         "input": {
           "planId": "plan_fixture_poll_1"
         },
@@ -1825,7 +1825,7 @@
           "capability": "telegram.commit_poll",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1838,7 +1838,7 @@
       },
       {
         "name": "poll-digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcG9sbCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5wb2xsIiwiZGlnZXN0Ijoic2hhMjU2OjgwY2M1OWQ0MDJlZmZlMWM4ZjVjYTk2Y2UzMzk4NGE3MDFjOWMxNDE3MmZhMGZlMDA4MzhjZjY1MjUwODg3YmEiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMjgiLCJjZm0iOnRydWV9.CCOGmpJMR43aw3EuMP3zkqPEiJ5l_QUFsQzniT3K2-t-V9x6wJaVDGAr6_Rnmmh6ZtzNcNstPQ2NTBGERi_kDw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcG9sbCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5wb2xsIiwiZGlnZXN0Ijoic2hhMjU2OjgwY2M1OWQ0MDJlZmZlMWM4ZjVjYTk2Y2UzMzk4NGE3MDFjOWMxNDE3MmZhMGZlMDA4MzhjZjY1MjUwODg3YmEiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMjgiLCJjZm0iOnRydWV9.fdbMy8LDeFD9he52BBl77O2NbeJWLGsN4MKtijjAaJEVlA-Dmj0xFTR70VvF8Tk2s5bG_rOVoh1AEGWV-XJFCQ",
         "input": {
           "planId": "plan_fixture_other"
         },
@@ -1852,7 +1852,7 @@
           "capability": "telegram.commit_poll",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1865,7 +1865,7 @@
       },
       {
         "name": "poll-expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcG9sbCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5wb2xsIiwiZGlnZXN0Ijoic2hhMjU2OjgwY2M1OWQ0MDJlZmZlMWM4ZjVjYTk2Y2UzMzk4NGE3MDFjOWMxNDE3MmZhMGZlMDA4MzhjZjY1MjUwODg3YmEiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6InRlbGVncmFtX3NlbmRfMjkiLCJjZm0iOnRydWV9.69decT4rYrtnktOUFH9qc33Rs8Qv8u3EpFj_Ed_FVpPKgFYD7f7Uf0iMFNGSaC23IgZyUUkUq7JnwDnP2BwfDA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcG9sbCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5wb2xsIiwiZGlnZXN0Ijoic2hhMjU2OjgwY2M1OWQ0MDJlZmZlMWM4ZjVjYTk2Y2UzMzk4NGE3MDFjOWMxNDE3MmZhMGZlMDA4MzhjZjY1MjUwODg3YmEiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6InRlbGVncmFtX3NlbmRfMjkiLCJjZm0iOnRydWV9.R8YZOj92Pcw16-sNpeWKEpg1HnLNjWHiwbEaIKuSLTxKMUgMmzkzhk3ClLwMfw984ST3l1pt9HSmatdlWhO-CA",
         "input": {
           "planId": "plan_fixture_poll_1"
         },
@@ -1879,7 +1879,7 @@
           "capability": "telegram.commit_poll",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1892,7 +1892,7 @@
       },
       {
         "name": "poll-replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcG9sbCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5wb2xsIiwiZGlnZXN0Ijoic2hhMjU2OjgwY2M1OWQ0MDJlZmZlMWM4ZjVjYTk2Y2UzMzk4NGE3MDFjOWMxNDE3MmZhMGZlMDA4MzhjZjY1MjUwODg3YmEiLCJtYW5pZmVzdCI6InNoYTI1Njo3YTUyYjJlOGUzODA2OGJlYjE0YjFhMzBkMzg5MzkyNjg5NmNmN2Q3NzNlZGQ2OTY5NDJiNDJhYzZkMzJjMWNjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMzAiLCJjZm0iOnRydWV9.u-HwiG2FPnIT2V6rvURdaZvSNuQzm0bo7NSrOxiYJbRLgm94cYvkOZmy0kOkTlDMPyApPErL1ebfo39qwzfcDA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfcG9sbCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5wb2xsIiwiZGlnZXN0Ijoic2hhMjU2OjgwY2M1OWQ0MDJlZmZlMWM4ZjVjYTk2Y2UzMzk4NGE3MDFjOWMxNDE3MmZhMGZlMDA4MzhjZjY1MjUwODg3YmEiLCJtYW5pZmVzdCI6InNoYTI1Njo3ZGJkM2EyZDVlZGE1YTE5ODA5OTAxNzMzNzBiODQ0ZDU3OTRmYWQzOGI3MDYzMjkyMGQzMGZjZmFhOTRkNGVjIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMzAiLCJjZm0iOnRydWV9.A9e8ZSDB9VOLD_fl1UZKz62Ym8EHSD_qNpzhOEoOeEE0eXKuutQl48mtfj8MtQuLTs6RayBKxZ5SzqITBNO2Ag",
         "input": {
           "planId": "plan_fixture_poll_1"
         },
@@ -1906,7 +1906,7 @@
           "capability": "telegram.commit_poll",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1921,7 +1921,7 @@
       },
       {
         "name": "invite-valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfaW52aXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmludml0ZSIsImRpZ2VzdCI6InNoYTI1NjpjZTFmMDA3ODY0MGY5OTFiMzU5YmE3ZTYxZTJkZGM3NzQxZTVkMWViMzQ2NjM2NDFkMDAxMjM5OGFiNGE5NDcxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2E1MmIyZThlMzgwNjhiZWIxNGIxYTMwZDM4OTM5MjY4OTZjZjdkNzczZWRkNjk2OTQyYjQyYWM2ZDMyYzFjYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzMxIiwiY2ZtIjp0cnVlfQ.RE-ozrv-k4V4PTDz9WxQwnc18eG6sydujsCzKfB9pV9gvVChnfrDJfWeyyYv8NAvRL8ujC8C3rJ4FsfJ3aLJBA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfaW52aXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmludml0ZSIsImRpZ2VzdCI6InNoYTI1NjpjZTFmMDA3ODY0MGY5OTFiMzU5YmE3ZTYxZTJkZGM3NzQxZTVkMWViMzQ2NjM2NDFkMDAxMjM5OGFiNGE5NDcxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2RiZDNhMmQ1ZWRhNWExOTgwOTkwMTczMzcwYjg0NGQ1Nzk0ZmFkMzhiNzA2MzI5MjBkMzBmY2ZhYTk0ZDRlYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzMxIiwiY2ZtIjp0cnVlfQ.kwzWSdHecV1GyDgHi-2M_YwFAhjjjM7PJZhS09lgRREyoKMEOMokFeivh4skgC_LhlbBRSztitMS5zbri_vHCQ",
         "input": {
           "planId": "plan_fixture_invite_1"
         },
@@ -1935,7 +1935,7 @@
           "capability": "telegram.commit_invite",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1947,7 +1947,7 @@
       },
       {
         "name": "invite-wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfaW52aXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmludml0ZSIsImRpZ2VzdCI6InNoYTI1NjpjZTFmMDA3ODY0MGY5OTFiMzU5YmE3ZTYxZTJkZGM3NzQxZTVkMWViMzQ2NjM2NDFkMDAxMjM5OGFiNGE5NDcxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2E1MmIyZThlMzgwNjhiZWIxNGIxYTMwZDM4OTM5MjY4OTZjZjdkNzczZWRkNjk2OTQyYjQyYWM2ZDMyYzFjYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzMyIiwiY2ZtIjp0cnVlfQ.rE4-m9oVp0mHPZSuylfSV2yWY8YEgpyis4TOJPKaz4i1fvVnX4mGOfcEaE5yfjeSL-SHtMshGZ9og1aHE0MUCA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfaW52aXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmludml0ZSIsImRpZ2VzdCI6InNoYTI1NjpjZTFmMDA3ODY0MGY5OTFiMzU5YmE3ZTYxZTJkZGM3NzQxZTVkMWViMzQ2NjM2NDFkMDAxMjM5OGFiNGE5NDcxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2RiZDNhMmQ1ZWRhNWExOTgwOTkwMTczMzcwYjg0NGQ1Nzk0ZmFkMzhiNzA2MzI5MjBkMzBmY2ZhYTk0ZDRlYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzMyIiwiY2ZtIjp0cnVlfQ.RPMozByTweA8e3JGMMgyDOEAGXQvfqqaWFgTQu1PNk7nJfPxzE3cpgx-WzX8wiruui6YG2DHpuFBD1KbdygJCg",
         "input": {
           "planId": "plan_fixture_invite_1"
         },
@@ -1961,7 +1961,7 @@
           "capability": "telegram.commit_invite",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -1974,7 +1974,7 @@
       },
       {
         "name": "invite-digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfaW52aXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmludml0ZSIsImRpZ2VzdCI6InNoYTI1NjpjZTFmMDA3ODY0MGY5OTFiMzU5YmE3ZTYxZTJkZGM3NzQxZTVkMWViMzQ2NjM2NDFkMDAxMjM5OGFiNGE5NDcxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2E1MmIyZThlMzgwNjhiZWIxNGIxYTMwZDM4OTM5MjY4OTZjZjdkNzczZWRkNjk2OTQyYjQyYWM2ZDMyYzFjYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzMzIiwiY2ZtIjp0cnVlfQ.FXcg7BNZY1hQ4I6nga8x2OzfrQIkpWRkarW3wxLfJNj0AQ7lghATWwPjnf8rUXMrwsgGVUt6kzmGmiLNcrytAw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfaW52aXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmludml0ZSIsImRpZ2VzdCI6InNoYTI1NjpjZTFmMDA3ODY0MGY5OTFiMzU5YmE3ZTYxZTJkZGM3NzQxZTVkMWViMzQ2NjM2NDFkMDAxMjM5OGFiNGE5NDcxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2RiZDNhMmQ1ZWRhNWExOTgwOTkwMTczMzcwYjg0NGQ1Nzk0ZmFkMzhiNzA2MzI5MjBkMzBmY2ZhYTk0ZDRlYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzMzIiwiY2ZtIjp0cnVlfQ.SeAXYIDXWVySp7nTdz2L5nVryjsTcLwnWbTNUFOWckOPXoZpa0w2rUjmepcN0gsed3tEEN144FJ5TvHFPoFVCw",
         "input": {
           "planId": "plan_fixture_other"
         },
@@ -1988,7 +1988,7 @@
           "capability": "telegram.commit_invite",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -2001,7 +2001,7 @@
       },
       {
         "name": "invite-expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfaW52aXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmludml0ZSIsImRpZ2VzdCI6InNoYTI1NjpjZTFmMDA3ODY0MGY5OTFiMzU5YmE3ZTYxZTJkZGM3NzQxZTVkMWViMzQ2NjM2NDFkMDAxMjM5OGFiNGE5NDcxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2E1MmIyZThlMzgwNjhiZWIxNGIxYTMwZDM4OTM5MjY4OTZjZjdkNzczZWRkNjk2OTQyYjQyYWM2ZDMyYzFjYyIsImlhdCI6MTc5OTk5OTg4MCwiZXhwIjoxNzk5OTk5OTQwLCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzM0IiwiY2ZtIjp0cnVlfQ.E68-dNmvYvUP8lAy5fBHtMGeHA2sQwbMdExiqLlWTAePf5ZrPNu8NDL7kTrieRmaHm1xZjskP24b3R5SNTqdAA",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfaW52aXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmludml0ZSIsImRpZ2VzdCI6InNoYTI1NjpjZTFmMDA3ODY0MGY5OTFiMzU5YmE3ZTYxZTJkZGM3NzQxZTVkMWViMzQ2NjM2NDFkMDAxMjM5OGFiNGE5NDcxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2RiZDNhMmQ1ZWRhNWExOTgwOTkwMTczMzcwYjg0NGQ1Nzk0ZmFkMzhiNzA2MzI5MjBkMzBmY2ZhYTk0ZDRlYyIsImlhdCI6MTc5OTk5OTg4MCwiZXhwIjoxNzk5OTk5OTQwLCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzM0IiwiY2ZtIjp0cnVlfQ.L4RwTiQm6ErWcze_M2NX6Cnd6Fl0pxHQZeHipS4qEhGAZqXVos1HSNJUk0b-4AUwJJIrRsfQixsC6YTSAw8eBw",
         "input": {
           "planId": "plan_fixture_invite_1"
         },
@@ -2015,7 +2015,7 @@
           "capability": "telegram.commit_invite",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {
@@ -2028,7 +2028,7 @@
       },
       {
         "name": "invite-replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfaW52aXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmludml0ZSIsImRpZ2VzdCI6InNoYTI1NjpjZTFmMDA3ODY0MGY5OTFiMzU5YmE3ZTYxZTJkZGM3NzQxZTVkMWViMzQ2NjM2NDFkMDAxMjM5OGFiNGE5NDcxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2E1MmIyZThlMzgwNjhiZWIxNGIxYTMwZDM4OTM5MjY4OTZjZjdkNzczZWRkNjk2OTQyYjQyYWM2ZDMyYzFjYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzM1IiwiY2ZtIjp0cnVlfQ.qZwQmn0DoX0_8nZIKe03RYPwXTE7N02WwW_5QDjWrqIE58Csk2V-iIP1SH9fPt8jCeDIdlHD2_-3Jcv7oSGVDg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfaW52aXRlIiwiYWNjb3VudCI6IndvcmsiLCJzY29wZSI6e30sImFjdCI6InRlbGVncmFtLmludml0ZSIsImRpZ2VzdCI6InNoYTI1NjpjZTFmMDA3ODY0MGY5OTFiMzU5YmE3ZTYxZTJkZGM3NzQxZTVkMWViMzQ2NjM2NDFkMDAxMjM5OGFiNGE5NDcxIiwibWFuaWZlc3QiOiJzaGEyNTY6N2RiZDNhMmQ1ZWRhNWExOTgwOTkwMTczMzcwYjg0NGQ1Nzk0ZmFkMzhiNzA2MzI5MjBkMzBmY2ZhYTk0ZDRlYyIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJ0ZWxlZ3JhbV9zZW5kXzM1IiwiY2ZtIjp0cnVlfQ.NzPUfLRAhib-q9t1VZk2XvR5bmKWzYhxXdl4ynZSWVnq_DG-KXoSHfhCqZF-8l_XC8cqdvFq9jw_wtguIatICA",
         "input": {
           "planId": "plan_fixture_invite_1"
         },
@@ -2042,7 +2042,7 @@
           "capability": "telegram.commit_invite",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:7a52b2e8e38068beb14b1a30d3893926896cf7d773edd696942b42ac6d32c1cc",
+          "manifest": "sha256:7dbd3a2d5eda5a1980990173370b844d5794fad38b70632920d30fcfaa94d4ec",
           "now": 1800000000
         },
         "store": {

@@ -2,10 +2,11 @@
  * `plan_poll` and `commit_poll`: one poll in one chat, previewed and then committed (contract §8).
  *
  * The preview resolves the recipient from a chat id or an `@username` only, never a title, checks the raw question and
- * options against Telegram's limits, trims them, refuses blank text and two options whose comparison keys match. It
- * creates no poll and casts no vote. A poll carries no message text, so it carries no line that says an agent sent it.
- * The commit takes only `{ planId }`, checks the account is still signed in as the user the plan was made as, creates
- * exactly the planned poll once and nudges the affected capabilities. This plugin never votes in a poll.
+ * options against Telegram's limits, trims them, refuses blank text and two options whose comparison keys match. The
+ * question ends with the line that says an agent sent it, after one space, unless the account turned that line off, and
+ * the whole must fit 255 characters. Options never carry the line. It creates no poll and casts no vote. The commit
+ * takes only `{ planId }`, checks the account is still signed in as the user the plan was made as, creates exactly the
+ * planned poll once and nudges the affected capabilities. This plugin never votes in a poll.
  */
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -14,6 +15,7 @@ import { cutText, oneLine } from "../cut.ts"
 import { failure } from "../errors.ts"
 import { SERVICE_CHAT_ID } from "../provider/guard.ts"
 import { refuseReadOnly } from "./access.ts"
+import { pollQuestion } from "./attribution.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
@@ -57,7 +59,7 @@ export const POLL_INPUT: JsonSchema = {
       title: "Question",
       minLength: 1,
       maxLength: 255,
-      description: "The poll's question: at most 255 UTF-16 code units as passed, sent trimmed and non-blank.",
+      description: "The poll's question. The line that says an agent sent it is added after it unless the account turned that line off, and the whole must fit 255 characters.",
     },
     options: {
       type: "array",
@@ -124,7 +126,7 @@ export const POLL_PLAN_ANSWER: JsonSchema = {
   additionalProperties: false,
 }
 
-function pollQuestion(value: unknown): string {
+function questionInput(value: unknown): string {
   if (value === undefined) refuseInput(['"question" is required'])
   if (typeof value !== "string") refuseInput(['"question" must be text'])
   if (value.length > QUESTION_LIMIT) {
@@ -253,18 +255,27 @@ export function planPollHandler(runtime: HandlerRuntime): MethodHandler {
     description:
       "Preview creating one Telegram poll in one chat: who it reaches, the account, the question, the options and " +
       "whether it is anonymous or allows several answers, with nothing created. Pass a chat id from chats_list or an " +
-      "@username, never a title. It answers the planId commit_poll commits and never votes.",
+      "@username, never a title. The question ends with the line that says an agent sent it unless the account turned " +
+      "that line off, and the whole must fit 255 characters. It answers the planId commit_poll commits and never votes.",
     input: POLL_INPUT,
     output: POLL_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
       const input = inputObject(raw, "plan_poll")
       checkKeys(input, ["to", "question", "options", "multiple", "anonymous"], "plan_poll")
       const to = requiredText(input, "to", 1, 34)
-      const question = pollQuestion(input["question"])
+      const words = questionInput(input["question"])
       const options = pollOptions(input["options"])
       const multiple = booleanOf(input["multiple"], "multiple", false)
       const anonymous = booleanOf(input["anonymous"], "anonymous", true)
       refuseReadOnly(runtime, call.account, ACTION)
+      const question = pollQuestion(words, runtime.accounts, call.account)
+      if (question.length > QUESTION_LIMIT) {
+        throw failure(
+          "INPUT_INVALID",
+          `the poll's question is ${question.length} characters with the line that says an agent sent it, and this plugin keeps ${QUESTION_LIMIT}`,
+          "Shorten the question, then plan it again.",
+        )
+      }
       const port = runtime.provider
       const user = await port.user(call.account, call.signal)
       const chat = await resolveRecipient(port, call.account, to, call.signal)
@@ -275,7 +286,7 @@ export function planPollHandler(runtime: HandlerRuntime): MethodHandler {
           500,
         ),
         cutText(
-          "Everyone in the chat can vote and is notified. The poll carries no line that says an agent sent it, and it cannot be changed from here. This plugin never votes.",
+          "Everyone in the chat can vote and is notified. The question ends with the line that says an agent sent it, unless the account turned that line off. The poll cannot be changed from here. This plugin never votes.",
           500,
         ),
       ]
