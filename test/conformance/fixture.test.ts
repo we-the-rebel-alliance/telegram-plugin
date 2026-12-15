@@ -1,9 +1,21 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
+import { verifyGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
+import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
+import { SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName } from "../../src/manifest.ts"
-import { fakeTelegram } from "../support/fake.ts"
-import { run, runtimeFor } from "../support/handlers.ts"
+import { fakeTelegram, sends } from "../support/fake.ts"
+import { recordingBus, run, runtimeFor } from "../support/handlers.ts"
+
+interface RecordedGrantCase {
+  readonly name: string
+  readonly token: string
+  readonly input: unknown
+  readonly request: Readonly<Record<string, unknown>>
+  readonly store?: { readonly used?: readonly string[] }
+  readonly expect: { readonly ok: boolean; readonly code?: string }
+}
 
 interface Fixture {
   readonly plugin: string
@@ -18,6 +30,13 @@ interface Fixture {
   readonly accounts_list: { readonly accounts: readonly unknown[]; readonly trust: string }
   readonly probe_refusal: { readonly account: string; readonly refuses: string }
   readonly events: { readonly emitted: readonly string[]; readonly status: unknown }
+  readonly actions?: ReadonlyArray<{
+    readonly id: string
+    readonly preview?: { readonly answer?: unknown }
+    readonly commit?: { readonly answer?: unknown }
+  }>
+  readonly grants?: { readonly publicKey: string; readonly cases: readonly RecordedGrantCase[] }
+  readonly rpc?: { readonly inputs?: Readonly<Record<string, Readonly<Record<string, unknown>>>> }
 }
 
 const fixture = JSON.parse(readFileSync(new URL("../../fixtures/conformance.json", import.meta.url), "utf8")) as Fixture
@@ -29,12 +48,26 @@ const ALLOWED_VALUES: Readonly<Record<string, string>> = {
   "1000002": "the work account's synthetic Telegram user id",
   "telegram:1000001": "the personal account's synthetic owner id",
   "telegram:1000002": "the work account's synthetic owner id",
+  "-1000000700000001": "the work account's synthetic supergroup id",
+  "telegram:-1000000700000001": "the work account's synthetic supergroup party id",
+  ...(fixture.grants?.publicKey === undefined ? {} : { [fixture.grants.publicKey]: "the fixture's public host key, public only" }),
 }
 
 /** Paths the fixture may hold a long value at, with the reason each is legitimate. */
 const ALLOWED_PATHS: Readonly<Record<string, string>> = {
   "fixture.accounts.required.code": "the conformance fixture's error code name",
   "fixture.accounts.unknown.code": "the conformance fixture's error code name",
+  ...Object.fromEntries(
+    (fixture.grants?.cases ?? []).flatMap((entry, index) => {
+      const paths: Array<readonly [string, string]> = [
+        [`fixture.grants.cases[${index}].token`, "the recorded grant token for its case"],
+        [`fixture.grants.cases[${index}].request.now`, "the fixed time the grant case verifies at"],
+        [`fixture.grants.cases[${index}].request.manifest`, "the manifest hash the grant was signed for"],
+      ]
+      if (entry.expect.code !== undefined) paths.push([`fixture.grants.cases[${index}].expect.code`, "the contract error code the grant case expects"])
+      return paths
+    }),
+  ),
 }
 
 const FORBIDDEN_KEYS = new Set([
@@ -65,12 +98,13 @@ const FORBIDDEN_KEYS = new Set([
 export function fixtureSafetyFindings(value: unknown): string[] {
   const findings: string[] = []
   const visit = (entry: unknown, path: string): void => {
+    if (Object.hasOwn(ALLOWED_PATHS, path)) return
     if (typeof entry === "number") {
       if (String(Math.abs(entry)).replace(/[^0-9]/g, "").length >= 7) findings.push(`${path} is a number of 7 or more digits`)
       return
     }
     if (typeof entry === "string") {
-      if (Object.hasOwn(ALLOWED_VALUES, entry) || Object.hasOwn(ALLOWED_PATHS, path)) return
+      if (Object.hasOwn(ALLOWED_VALUES, entry)) return
       const iso = /\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g
       const withoutDates = entry.replace(iso, " ")
       const plusJoined = withoutDates.replace(/\+(?=\d)[\d\s\-.()[\]]*/g, (run) => run.replace(/[\s\-.()[\]]+/g, ""))
@@ -131,9 +165,96 @@ test("the recorded probe refusal is what the handler answers today", async () =>
   assert.equal(message, fixture.probe_refusal.refuses)
 })
 
-test("the fixture declares no bus event", () => {
-  assert.deepEqual(fixture.events.emitted, [])
-  assert.deepEqual(manifest.events, {})
+test("the fixture declares the changed event and no other", () => {
+  assert.deepEqual(fixture.events.emitted, ["changed"])
+  assert.deepEqual(manifest.events, { changed: {} })
+})
+
+test("the recorded send preview replays through plan_send, which writes nothing", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.send")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.send action")
+  const recorded = action.preview?.answer
+  assert.ok(recorded !== undefined, "the action records no preview")
+  const plan = recorded as Record<string, unknown>
+  const sendInput = fixture.rpc?.inputs?.["plan_send"]
+  assert.ok(sendInput !== undefined, "the fixture records no plan_send input")
+  const fake = fakeTelegram()
+  const replayRuntime = runtimeFor(undefined, { provider: fake })
+  const preview = (await run(replayRuntime, "plan_send", sendInput, "work")) as Record<string, unknown>
+  assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["reaches"], plan["reaches"])
+  assert.deepEqual(preview["changes"], plan["changes"])
+  assert.equal(preview["cost"], plan["cost"])
+  assert.equal(preview["trust"], "untrusted")
+  assert.equal((preview["output"] as Record<string, unknown>)["message_id"], undefined)
+  assert.equal(sends(fake).length, 0)
+})
+
+test("the recorded send commit replays through commit_send, answers the action's output and nudges changed", async () => {
+  const action = fixture.actions?.find((entry) => entry.id === "telegram.send")
+  assert.ok(action !== undefined)
+  const recorded = action.commit?.answer
+  assert.ok(recorded !== undefined, "the action records no commit")
+  const sendInput = fixture.rpc?.inputs?.["plan_send"]
+  assert.ok(sendInput !== undefined)
+  const replayRuntime = runtimeFor()
+  const plan = (await run(replayRuntime, "plan_send", sendInput, "work")) as Record<string, unknown>
+  const { bus, emitted } = recordingBus()
+  const committed = (await run(
+    replayRuntime,
+    "commit_send",
+    { planId: "plan_fixture_send_1" },
+    "work",
+    { ok: true, agents: [] },
+    { plan, bus },
+  )) as Record<string, unknown>
+  assert.deepEqual(committed, recorded)
+  assert.deepEqual(emitted, [
+    { event: "changed", data: { capability: "telegram.chats", account: "work", reason: "send" } },
+  ])
+  const compiled = inlineOutputSchema(SEND_OUTPUT)
+  assert.equal(compiled.problem, undefined, compiled.problem)
+  assert.ok(compiled.check !== undefined)
+  const checked = compiled.check(committed)
+  assert.equal(checked.ok, true, checked.ok ? "" : checked.problems.join("; "))
+  const read = (await run(replayRuntime, "chat_read", { chat: String(committed["chat_id"]), limit: 1 }, "work")) as Record<string, unknown>
+  const newest = (read["messages"] as ReadonlyArray<Record<string, unknown>>)[0]
+  assert.equal(newest?.["id"], committed["message_id"])
+  assert.equal(newest?.["out"], true)
+  assert.equal(newest?.["text"], committed["text"])
+})
+
+test("the recorded grant cases verify and refuse with their recorded codes", async () => {
+  const grants = fixture.grants
+  assert.ok(grants !== undefined, "the fixture records no grants")
+  assert.match(grants.publicKey, /^-----BEGIN PUBLIC KEY-----/)
+  assert.equal(grants.publicKey.includes("PRIVATE KEY"), false)
+  assert.deepEqual(
+    grants.cases.map((entry) => entry.name),
+    ["valid", "wrong-audience", "digest-mismatch", "expired", "replayed"],
+  )
+  for (const entry of grants.cases) {
+    const header = JSON.parse(Buffer.from(entry.token.split(".")[0] ?? "", "base64url").toString("utf8")) as { readonly kid?: string }
+    const kid = header.kid ?? "host"
+    const used = new Set(entry.store?.used ?? [])
+    const outcome = await verifyGrant({
+      ...entry.request,
+      grant: entry.token,
+      input: entry.input,
+      keys: { keys: { [kid]: grants.publicKey } },
+      store: {
+        consume: async (claims: { readonly jti: string }) => {
+          if (used.has(claims.jti)) return false
+          used.add(claims.jti)
+          return true
+        },
+      },
+    } as unknown as Parameters<typeof verifyGrant>[0])
+    assert.equal(outcome.ok, entry.expect.ok, entry.name)
+    if (!entry.expect.ok) {
+      assert.equal(outcome.ok ? undefined : outcome.code, entry.expect.code, entry.name)
+    }
+  }
 })
 
 test("the fixture holds nothing shaped like a phone number, a session or a registration value", () => {

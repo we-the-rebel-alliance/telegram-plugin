@@ -100,6 +100,7 @@ test("the guard refuses the service chat id exactly as it refuses an unknown cha
     ["message", (port) => port.message(ALIAS, { chat: SERVICE_CHAT_ID, id: serviceMessage().id })],
     ["thread", (port) => port.thread(ALIAS, { chat: SERVICE_CHAT_ID, rootId: serviceMessage().id, limit: 1 })],
     ["search", (port) => port.search(ALIAS, { query: SHARED_WORD, chat: SERVICE_CHAT_ID, limit: 1 })],
+    ["send", (port) => port.send(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello" })],
   ]
   const expected = noChat(SERVICE_CHAT_ID)
   for (const [name, action] of actions) {

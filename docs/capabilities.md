@@ -18,6 +18,8 @@ Every method, source, action and bus event the manifest declares.
 | `events_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `direct_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `mentions_list` | read | optional | `account.read`, `messages.mentions` |
+| `plan_send` | read | optional | `account.read`, `chats.list` |
+| `commit_send` | send | optional | `account.read`, `messages.send` |
 
 ### Sources
 
@@ -26,11 +28,13 @@ Every method, source, action and bus event the manifest declares.
 
 ### Actions
 
-None.
+| Action | Effect | Preview | Commit |
+|---|---|---|---|
+| `telegram.send` | notify | `plan_send` | `commit_send` |
 
 ### Bus events
 
-None.
+`rpc.telegram.changed`
 <!-- /generated:capabilities -->
 
 ## Notes

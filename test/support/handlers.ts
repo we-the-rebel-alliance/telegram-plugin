@@ -1,7 +1,7 @@
 /** The handlers, driven through their real entry, with a fake Telegram port and no host. */
 import { accountsOf, type AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { UnguardedAgentsResult } from "@we-the-rebel-alliance/plugin-contract/access"
-import type { Bus } from "@we-the-rebel-alliance/plugin-contract/bus"
+import type { Bus, BusEmitResult } from "@we-the-rebel-alliance/plugin-contract/bus"
 import type { MethodCall } from "@we-the-rebel-alliance/plugin-contract/register"
 import { handlersFor, type HandlerRuntime } from "../../src/handlers/index.ts"
 import { manifest, version } from "../../src/manifest.ts"
@@ -32,8 +32,33 @@ export function runtimeFor(options: Readonly<Record<string, unknown>> = OPTIONS,
 /** The bus `register` gives every call; a test that does not read emissions gets a silent one. */
 const silentBus: Bus = { name: manifest.plugin.name, emit: async () => ({ ok: true }) }
 
+/** One emitted bus event, as a test reads it. */
+export interface Emitted {
+  readonly event: string
+  readonly data: unknown
+}
+
+/** A bus writer that records every nudge and accepts it. */
+export function recordingBus(): { readonly bus: Bus; readonly emitted: Emitted[] } {
+  const emitted: Emitted[] = []
+  const bus: Bus = {
+    name: manifest.plugin.name,
+    async emit(event, data): Promise<BusEmitResult> {
+      emitted.push({ event, data })
+      return { ok: true }
+    },
+  }
+  return { bus, emitted }
+}
+
+/** What a commit call carries beside its input: the stored plan and the bus writer. */
+export interface RunOptions {
+  readonly plan?: unknown
+  readonly bus?: Bus
+}
+
 /** The call context a handler sees, as `register` builds it. */
-function callFor(account: string, unguardedAgents: UnguardedAgentsResult): MethodCall {
+function callFor(account: string, unguardedAgents: UnguardedAgentsResult, options: RunOptions = {}): MethodCall {
   return {
     sessionID: "ses_test",
     agent: "build",
@@ -42,10 +67,11 @@ function callFor(account: string, unguardedAgents: UnguardedAgentsResult): Metho
     signal: new AbortController().signal,
     progress: async () => undefined,
     account,
-    bus: silentBus,
+    bus: options.bus ?? silentBus,
     unguardedAgents: async () => unguardedAgents,
     door: "tool",
     traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    ...(options.plan === undefined ? {} : { plan: options.plan }),
   }
 }
 
@@ -62,6 +88,8 @@ export type Method =
   | "events_list"
   | "direct_list"
   | "mentions_list"
+  | "plan_send"
+  | "commit_send"
 
 /** Run one handler with an account and the input `register` would pass. */
 export async function run(
@@ -70,8 +98,9 @@ export async function run(
   input: Readonly<Record<string, unknown>> = {},
   account = "work",
   unguardedAgents: UnguardedAgentsResult = { ok: true, agents: [] },
+  options: RunOptions = {},
 ): Promise<unknown> {
   const handler = handlersFor(runtime)[method]
   if (handler === undefined) throw new Error(`the handler table has no ${method}`)
-  return handler.run(input, callFor(account, unguardedAgents))
+  return handler.run(input, callFor(account, unguardedAgents, options))
 }

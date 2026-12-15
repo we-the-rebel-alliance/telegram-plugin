@@ -1,10 +1,10 @@
 /**
  * The login-code guard: Telegram's service chat carries login codes and never leaves the port.
  *
- * `withLoginCodeGuard` wraps a port and drops the service chat from every list, read, search and mention answer, for
- * every account, with no option to turn it off. The wrapper is idempotent, so a guarded port is never wrapped twice.
- * A message whose chat or sender is the service chat is dropped as well. This module is the only place the service
- * chat id appears in the handlers' path.
+ * `withLoginCodeGuard` wraps a port and drops the service chat from every list, read, search and mention answer, and
+ * refuses a send to it, for every account, with no option to turn it off. The wrapper is idempotent, so a guarded port
+ * is never wrapped twice. A message whose chat or sender is the service chat is dropped as well. This module is the
+ * only place the service chat id appears in the handlers' path.
  */
 import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramPort, TelegramUser } from "./port.ts"
 import { noChat } from "./telegram.ts"
@@ -94,6 +94,14 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
     },
     async folders(alias: string, signal?: AbortSignal): Promise<readonly TelegramFolder[]> {
       return port.folders(alias, signal)
+    },
+    async send(
+      alias: string,
+      input: { readonly chat: string; readonly text: string; readonly replyToId?: number; readonly topicId?: number },
+      signal?: AbortSignal,
+    ): Promise<{ readonly id: number; readonly date: number }> {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat)
+      return port.send(alias, input, signal)
     },
   }
   guarded.add(wrapped)

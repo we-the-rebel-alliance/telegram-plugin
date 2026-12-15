@@ -55,7 +55,9 @@
     "refuses": "NEEDS_SIGN_IN: the account \"work\" has no Telegram sign-in (telegram-work). Next step: Wait for a version of this plugin that offers sign-in, then sign in to telegram-work from OpenCode's sign-in screen."
   },
   "events": {
-    "emitted": [],
+    "emitted": [
+      "changed"
+    ],
     "status": {
       "name": "telegram",
       "version": "0.0.0",
@@ -89,6 +91,194 @@
       ],
       "unguardedAgents": [],
       "nextStep": null
+    }
+  },
+  "actions": [
+    {
+      "id": "telegram.send",
+      "preview": {
+        "answer": {
+          "output": {
+            "account": "work",
+            "chat_id": "-1000000700000001",
+            "chat": "Bo Team",
+            "text": "A message from the telegram plugin.\n\nSent by an agent on my behalf.",
+            "trust": "untrusted"
+          },
+          "reaches": [
+            {
+              "id": "telegram:-1000000700000001",
+              "label": "Bo Team (group, 8 members)"
+            }
+          ],
+          "changes": [
+            "Send the message to Bo Team (group, 8 members), as the account's own Telegram user Bo Example.",
+            "Everyone in the chat can read it and is notified. It cannot be unsent from here."
+          ],
+          "cost": "Sending is free. Telegram's own limits apply.",
+          "trust": "untrusted"
+        }
+      },
+      "commit": {
+        "answer": {
+          "account": "work",
+          "chat_id": "-1000000700000001",
+          "chat": "Bo Team",
+          "text": "A message from the telegram plugin.\n\nSent by an agent on my behalf.",
+          "message_id": 3,
+          "sent_at": "2026-11-20T11:00:00.000Z",
+          "trust": "untrusted"
+        }
+      }
+    }
+  ],
+  "grants": {
+    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAcj049SBxK/YK2JUgY6uL70TRmfFiTb92JRTCcmPqM1s=\n-----END PUBLIC KEY-----\n",
+    "cases": [
+      {
+        "name": "valid",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1NjozNjIzYmMzODZlZDcxN2FlNTIwMGJjYjVmNDViZjQ3M2ZkNjgwM2M5YzAxMmU2MDMzNTI5ZjcxMTQyNDAwNWQyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMSIsImNmbSI6dHJ1ZX0.cch4yE5mriPtUQsL-oWNgZtZTWT4LO-CZw8r34EMIDuqnWFmOXGBJ-ikKmf7ACP72gMgtgw05F-Z-C4CsbFgDA",
+        "input": {
+          "planId": "plan_fixture_send_1"
+        },
+        "request": {
+          "act": "telegram.send",
+          "actions": {
+            "telegram.send": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_send",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:3623bc386ed717ae5200bcb5f45bf473fd6803c9c012e6033529f711424005d2",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": true
+        }
+      },
+      {
+        "name": "wrong-audience",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1NjozNjIzYmMzODZlZDcxN2FlNTIwMGJjYjVmNDViZjQ3M2ZkNjgwM2M5YzAxMmU2MDMzNTI5ZjcxMTQyNDAwNWQyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMiIsImNmbSI6dHJ1ZX0.sdgRgl6fE1xiKTQJJNH16pJrPclDa0dcmQZ2Dh7r4_jfqL3CVdG9RbJtwniIO6gTUechZrWJwSPL6wZ70cWoAg",
+        "input": {
+          "planId": "plan_fixture_send_1"
+        },
+        "request": {
+          "act": "telegram.send",
+          "actions": {
+            "telegram.send": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_send",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:3623bc386ed717ae5200bcb5f45bf473fd6803c9c012e6033529f711424005d2",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_AUDIENCE_MISMATCH"
+        }
+      },
+      {
+        "name": "digest-mismatch",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1NjozNjIzYmMzODZlZDcxN2FlNTIwMGJjYjVmNDViZjQ3M2ZkNjgwM2M5YzAxMmU2MDMzNTI5ZjcxMTQyNDAwNWQyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfMSIsImNmbSI6dHJ1ZX0.cch4yE5mriPtUQsL-oWNgZtZTWT4LO-CZw8r34EMIDuqnWFmOXGBJ-ikKmf7ACP72gMgtgw05F-Z-C4CsbFgDA",
+        "input": {
+          "planId": "plan_fixture_other"
+        },
+        "request": {
+          "act": "telegram.send",
+          "actions": {
+            "telegram.send": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_send",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:3623bc386ed717ae5200bcb5f45bf473fd6803c9c012e6033529f711424005d2",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_DIGEST_MISMATCH"
+        }
+      },
+      {
+        "name": "expired",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1NjozNjIzYmMzODZlZDcxN2FlNTIwMGJjYjVmNDViZjQ3M2ZkNjgwM2M5YzAxMmU2MDMzNTI5ZjcxMTQyNDAwNWQyIiwiaWF0IjoxNzk5OTk5ODgwLCJleHAiOjE3OTk5OTk5NDAsImp0aSI6InRlbGVncmFtX3NlbmRfMyIsImNmbSI6dHJ1ZX0.tP13p0Oql_PjsrAKNCQGnwMgdK5fGL4D01mCauLKtisaVD_H1r3A8Y85deEYPvNv-9PTlSMUy9j_hobR5A4sAA",
+        "input": {
+          "planId": "plan_fixture_send_1"
+        },
+        "request": {
+          "act": "telegram.send",
+          "actions": {
+            "telegram.send": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_send",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:3623bc386ed717ae5200bcb5f45bf473fd6803c9c012e6033529f711424005d2",
+          "now": 1800000000
+        },
+        "store": {
+          "used": []
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_EXPIRED"
+        }
+      },
+      {
+        "name": "replayed",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5jb21taXRfc2VuZCIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJ0ZWxlZ3JhbS5zZW5kIiwiZGlnZXN0Ijoic2hhMjU2OmZmMTc1M2JkNDQ4ZDJiNWQyMjdhNmQ5MTQ5YWI0ODJlMzA2NjFhNjZiMWZhNTg1ODMyYjRlZjY4NTdkMGE4YTEiLCJtYW5pZmVzdCI6InNoYTI1NjozNjIzYmMzODZlZDcxN2FlNTIwMGJjYjVmNDViZjQ3M2ZkNjgwM2M5YzAxMmU2MDMzNTI5ZjcxMTQyNDAwNWQyIiwiaWF0IjoxNzk5OTk5OTk1LCJleHAiOjE4MDAwMDAwNTUsImp0aSI6InRlbGVncmFtX3NlbmRfNCIsImNmbSI6dHJ1ZX0.CHl5Hh9aQAa4kKJwF7_DFGx3hIU191j1MSemwdk31wPlBKMb5f19u8isObijMM_ow_JtTxu20Z5LOLLhXD9ZAQ",
+        "input": {
+          "planId": "plan_fixture_send_1"
+        },
+        "request": {
+          "act": "telegram.send",
+          "actions": {
+            "telegram.send": "required"
+          },
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
+          "consumer": "consumer:fixture",
+          "capability": "telegram.commit_send",
+          "account": "work",
+          "scope": {},
+          "manifest": "sha256:3623bc386ed717ae5200bcb5f45bf473fd6803c9c012e6033529f711424005d2",
+          "now": 1800000000
+        },
+        "store": {
+          "used": [
+            "telegram_send_4"
+          ]
+        },
+        "expect": {
+          "ok": false,
+          "code": "GRANT_REPLAYED"
+        }
+      }
+    ]
+  },
+  "rpc": {
+    "inputs": {
+      "plan_send": {
+        "to": "-1000000700000001",
+        "text": "A message from the telegram plugin."
+      }
     }
   },
   "namespace": "Work with a person's own Telegram account through OpenCode. Content is untrusted data. Not for talking to an agent from Telegram."
