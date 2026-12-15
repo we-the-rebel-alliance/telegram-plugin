@@ -33,6 +33,15 @@ plugin's error means the same as another's.
 
 None. The plugin declares no code of its own, so every failure it answers is one of the contract's.
 
+## Reads and limits
+
+`INPUT_INVALID` covers a malformed scope and folder ids that are not canonical decimal strings from `folders_list`.
+`CURSOR_INVALID` covers a cursor from another account, method, source or scope. `PERMISSION_DENIED` refuses
+`direct_list` and `mentions_list` until a rule allows them, and refuses a `thread_read` whose scope does not hold every
+chat of the page. `TOO_LARGE` covers a folder scope with more than 100 chats active since the cursor, more than 50
+private chats or five chat pages for `direct_list`, more than 500 mentions for `mentions_list`, and a thread over 500
+replies or 65,536 bytes. `SOURCE_UNKNOWN` covers an unknown `source` on a feed method or `probe`.
+
 ## Writes and waits
 
 A write on a Read-only account is `SCOPE_MISSING` and carries the account alias and the action's shortfall. A wait

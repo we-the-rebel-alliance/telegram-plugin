@@ -37,7 +37,7 @@ import {
 } from "./events.ts"
 import { folderEventsList } from "./folder-feed.ts"
 import type { HandlerRuntime } from "./index.ts"
-import { parseScopeKeys, refuseEmptyScopeKeys } from "./scope.ts"
+import { SCOPE_KEYS, parseScopeKeys, refuseEmptyScopeKeys } from "./scope.ts"
 import { ownerOf } from "./shared.ts"
 
 const CHAT_ID = /^-?\d+$/
@@ -50,7 +50,7 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
     input: EVENTS_LIST_INPUT_SCHEMA,
     output: PAGE_SCHEMA,
     async run(input, call) {
-      const request = parsePageInput(input, { scopeKeys: ["chats", "folders"] }, "events_list")
+      const request = parsePageInput(input, { scopeKeys: SCOPE_KEYS }, "events_list")
       checkSource(request.source, "events_list", CHATS_SOURCE)
       const rawInput = isPlainObject(input) ? input : {}
       const rawScope = isPlainObject(rawInput["scope"]) ? rawInput["scope"] : undefined

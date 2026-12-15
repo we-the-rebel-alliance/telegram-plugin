@@ -35,6 +35,8 @@ export interface Registered {
   rpc(method: string, input: Readonly<Record<string, unknown>>): Promise<unknown>
   /** Every permission the gate was asked for. */
   readonly asked: readonly Asked[]
+  /** Append one permission rule to the agent after the generated rules, as an agent's own rule sits there. */
+  addAgentRule(rule: PermissionRule): void
   dispose(): Promise<void>
 }
 
@@ -179,6 +181,11 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
   const wired = await wireTelegram(context, runtime)
   return {
     asked,
+    addAgentRule(rule) {
+      const agent = agents.find((held) => held.id === "build")
+      if (agent === undefined) throw new Error("the support host has no build agent")
+      agent.permissions.push(rule)
+    },
     async call(method, input) {
       const tool = tools.get(method)
       if (tool === undefined) throw new Error(`no tool ${method}: ${[...tools.keys()].join(", ")}`)

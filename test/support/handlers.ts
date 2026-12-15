@@ -11,6 +11,9 @@ import { fakeTelegram } from "./fake.ts"
 /** The options the fixture and the host tests use: two aliases. */
 const OPTIONS = { accounts: { work: {}, personal: {} } } as const
 
+/** The fixed clock the conformance fixture records pages at, and replays them with. */
+export const FIXTURE_NOW = Date.parse("2026-12-02T12:00:00Z")
+
 /** A recorder that writes nothing, so a test about an answer never touches the real event log. */
 const silent: AccountTelemetry = { record: () => undefined }
 

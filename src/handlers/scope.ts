@@ -11,6 +11,9 @@ import { noChat } from "../provider/telegram.ts"
 import { cutText } from "./inputs.ts"
 import { refuseInput } from "./shared.ts"
 
+/** The scope keys `events_list` and `thread_read` accept, in the manifest's order. */
+export const SCOPE_KEYS = ["chats", "folders"] as const
+
 /** The most ids one scope key may name. */
 export const MAX_SCOPE_IDS = 16
 

@@ -42,9 +42,10 @@ integration per alias and answers eleven reads: `status`, `accounts_list`, `prob
 reply actions, each previewed and then committed: `plan_send` and `commit_send`, `plan_reply` and `commit_reply`. Every
 handler asks the plain-data Telegram port in `src/provider/`, wrapped by the login-code guard. The tests and the
 conformance fixture use a deterministic fake port with two synthetic accounts, so they make no network call. Sign-in
-arrives with a later change, so until then every account reports `needs_sign_in`. The plugin declares the `changed`
-event and two actions, send and reply, and no source yet; the four feed reads answer the contract's page shape now, and
-`direct_list` and `mentions_list` declare `effect: "deny"` until a rule allows them.
+arrives with a later change, so until then every account reports `needs_sign_in`. The plugin declares three private
+events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, the `changed` event and two actions, send
+and reply. `events_list` reads confirmed chats or folders at each call, the watch emits content-free `changed` nudges,
+and `direct_list` and `mentions_list` declare `effect: "deny"` until a rule allows them.
 
 The plugin serves personal accounts only. It has no bot accounts and it is not for talking to an agent from Telegram;
 see the [decision record](docs/decisions/0001-personal-accounts-only.md).
@@ -65,11 +66,19 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   Reads never mark anything read, and files appear as metadata only in message reads.
 - **Reads threads and feeds as pages.** `thread_read` reads a reply thread, forum topic, channel post's comments or
   reply chain whole, oldest first. It refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever
-  comes first. `events_list` lists
-  the messages of confirmed chats after a cursor, `direct_list` lists the private chats both ways with own messages
-  marked `self: true`, and `mentions_list` lists the mentions of the signed-in user. Feed events carry files as
-  `file:<kind>` labels only, screen secrets into `refused`, and bind their cursors to the plugin, source, account and
-  scope. `direct_list` and `mentions_list` stay denied until a rule allows them.
+  comes first. `events_list` lists the messages of confirmed chats or folders after a cursor, with folder membership
+  resolved at each call; confirming a channel does not confirm its linked discussion group. `direct_list` lists the
+  private chats both ways with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in
+  user. Feed events carry files as `file:<kind>` labels only, screen secrets into `refused`, and bind their cursors to
+  the plugin, source, account and scope. A folder scope reads at most 100 active chats since the cursor, holds back
+  messages dated in the current second and keeps a 60 second floor behind the clock on a drained cursor. `direct_list`
+  and `mentions_list` stay denied until a rule allows them and refuse with `TOO_LARGE` after a long idle, over 50
+  private chats or 500 mentions. `scope.suggest` lists chats, and folder ids come from `folders_list`.
+- **Nudges on new messages.** After the first successful port call for an alias the plugin opens one guarded watch for
+  the account. A new message emits `changed` with reason `message` for `telegram.chats`, also `telegram.direct` for a
+  private chat and `telegram.mentions` when mentioned. Events carry only capability, account and reason, never message
+  text, and a two second window coalesces a burst to at most one emit a second. Notes are best effort, so read on the
+  source's cadence as well.
 - **Sends and replies with a preview and a commit.** `plan_send` and `plan_reply` write nothing and answer a `planId`,
   the account, the chat, the exact text and who it reaches. A recipient is a chat id or `@username` from `chats_list`,
   never a title, and one send or reply reaches one recipient. The previewed text ends with
@@ -78,8 +87,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   lasts 15 minutes and commits once. A Read-only account refuses every plan and commit, and `status` lists the
   shortfalls. On `RATE_LIMITED`, the plugin reports the wait and never retries. A reply names the message it answers
   and carries a forum topic only when one applies; the replied message's text never enters the plan.
-- **Keeps the login-code chat out.** Telegram's service chat is dropped from every list, read, search, mention, feed
-  and plan answer, and a send or reply to it is refused, with no option to turn that off.
+- **Keeps the login-code chat out.** Telegram's service chat is dropped from every list, read, search, mention, folder,
+  feed, watch note and plan answer, and a send or reply to it is refused, with no option to turn that off.
 - **Serves several aliases at once.** One OpenCode integration per alias, named `telegram` for `default` and
   `telegram-<alias>` for others: `telegram`, `telegram-work` and `telegram-personal`.
 - **Gives the agent one skill.** The `telegram` skill says when to use the plugin, how to pick an account, how to plan
@@ -88,8 +97,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 ## Contract
 
 - **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares the account
-  mechanism, the guarded Telegram port, eleven reads and two actions, send and reply; later changes add sign-in and
-  sources.
+  mechanism, the guarded Telegram port, eleven reads, three private events sources, two actions, send and reply, and
+  the `changed` nudge; sign-in arrives with a later change.
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
@@ -112,13 +121,13 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   shortfalls in `status`. `direct_list` and `mentions_list` declare `effect: "deny"` until a rule allows them.
 - **Untrusted data.** Every content read, feed page, list, preview and commit answer marks its answer
   `trust: "untrusted"`. Status carries no content, and provider text is data, never instructions. A reply plan never
-  copies the replied message's text, feed events screen secrets into `refused`, and the login-code service chat is
-  dropped from every answer and refused for sends.
+  copies the replied message's text, feed events screen secrets into `refused`, the `changed` nudge carries no content,
+  and the login-code service chat is dropped from every answer and watch note and refused for sends.
 - **A tested host range.** `>=2.4.5 <2.6.0`, tested on 2.5.1 and checked before anything registers, with
   `HOST_UNTESTED` outside it.
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
-- **One recorded fixture.** The conformance answers, send and reply previews and commits and their grant cases replay
-  through the handlers, so an answer cannot drift. The plugin declares no source yet, so the three sources stay unbound.
+- **One recorded fixture.** The conformance answers, the three sources' pages, probes, detail and suggest answers, the
+  send and reply previews and commits and their grant cases replay through the handlers, so an answer cannot drift.
 
 ## 30-second start
 
@@ -164,8 +173,8 @@ calls the reads and plans and commits sends and replies.
 | `folders_list` | read | optional | `folders.list` |
 | `chat_read` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `search` | read | optional | `account.read`, `chats.list`, `messages.search` |
-| `thread_read` | read | optional | `account.read`, `chats.list`, `messages.read` |
-| `events_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `thread_read` | read | optional | `account.read`, `chats.list`, `folders.list`, `messages.read` |
+| `events_list` | read | optional | `account.read`, `chats.list`, `folders.list`, `messages.read` |
 | `direct_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `mentions_list` | read | optional | `account.read`, `messages.mentions` |
 | `plan_send` | read | optional | `account.read`, `chats.list` |
@@ -177,6 +186,9 @@ calls the reads and plans and commits sends and replies.
 
 | Source | Kind | Reads or output | Method | Cost |
 |---|---|---|---|---|
+| `telegram.chats` | events | `message` | `events_list` | free |
+| `telegram.direct` | events | `message` | `direct_list` | free |
+| `telegram.mentions` | events | `message` | `mentions_list` | free |
 
 ### Actions
 

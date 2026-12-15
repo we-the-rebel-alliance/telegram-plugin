@@ -1,13 +1,14 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"
+import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { verifyGrant } from "@we-the-rebel-alliance/plugin-contract/grant"
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
 import { REPLY_OUTPUT } from "../../src/handlers/reply.ts"
 import { SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest, packageName } from "../../src/manifest.ts"
 import { fakeTelegram, sends } from "../support/fake.ts"
-import { recordingBus, run, runtimeFor } from "../support/handlers.ts"
+import { FIXTURE_NOW, recordingBus, run, runtimeFor, type Method } from "../support/handlers.ts"
 
 interface RecordedGrantCase {
   readonly name: string
@@ -18,6 +19,26 @@ interface RecordedGrantCase {
   readonly expect: { readonly ok: boolean; readonly code?: string }
 }
 
+interface RecordedPageCase {
+  readonly name: string
+  readonly input: Readonly<Record<string, unknown>>
+  readonly expect: string
+  readonly answer: Record<string, unknown>
+}
+
+interface RecordedDetail {
+  readonly id: string
+  readonly event: Record<string, unknown>
+  readonly answer: Record<string, unknown>
+}
+
+interface RecordedSource {
+  readonly cases: readonly RecordedPageCase[]
+  readonly probe?: { readonly answer?: Record<string, unknown> }
+  readonly details?: readonly RecordedDetail[]
+  readonly suggest?: { readonly answer?: Record<string, unknown> }
+}
+
 interface Fixture {
   readonly plugin: string
   readonly namespace: string
@@ -26,11 +47,18 @@ interface Fixture {
     readonly aliases: readonly string[]
     readonly required: { readonly method: string; readonly code: string }
     readonly unknown: { readonly method: string; readonly account: string; readonly code: string }
+    readonly cursors?: ReadonlyArray<{
+      readonly method: string
+      readonly account: string
+      readonly other: string
+      readonly code: string
+    }>
   }
   readonly probe: Readonly<Record<string, unknown>>
   readonly accounts_list: { readonly accounts: readonly unknown[]; readonly trust: string }
   readonly probe_refusal: { readonly account: string; readonly refuses: string }
   readonly events: { readonly emitted: readonly string[]; readonly status: unknown }
+  readonly sources?: Readonly<Record<string, RecordedSource>>
   readonly actions?: ReadonlyArray<{
     readonly id: string
     readonly preview?: { readonly answer?: unknown }
@@ -47,10 +75,25 @@ const runtime = runtimeFor()
 const ALLOWED_VALUES: Readonly<Record<string, string>> = {
   "1000001": "the personal account's synthetic Telegram user id",
   "1000002": "the work account's synthetic Telegram user id",
+  "2100101": "the work account's synthetic private chat id",
   "telegram:1000001": "the personal account's synthetic owner id",
   "telegram:1000002": "the work account's synthetic owner id",
+  "telegram:2000101": "the synthetic Kai sender id",
+  "telegram:2000104": "the synthetic Lee sender id",
+  "telegram:2100101": "the work account's synthetic Priya sender id",
   "-1000000700000001": "the work account's synthetic supergroup id",
   "telegram:-1000000700000001": "the work account's synthetic supergroup party id",
+  "chat:-1000000700000001": "the work synthetic supergroup label",
+  "chat:2100101": "the work synthetic private chat label",
+  "-1000000700000001:1": "a synthetic event id in the work supergroup",
+  "-1000000700000001:2": "a synthetic event id in the work supergroup",
+  "2100101:2": "a synthetic event id in the work private chat",
+  "-1000000500000001": "the personal account's synthetic design supergroup id",
+  "chat:-1000000500000001": "the personal synthetic design supergroup label",
+  "-1000000500000001:1": "a synthetic event id in the personal design supergroup",
+  "-1000000500000001:2": "a synthetic event id in the personal design supergroup",
+  "-1000000500000001:3": "a synthetic event id in the personal design supergroup",
+  "telegram-thread:-1000000500000001:1": "a synthetic thread key in the personal design supergroup",
 }
 
 const CONTRACT_CODE = /^[A-Z][A-Z0-9_]{2,39}$/
@@ -63,13 +106,19 @@ const UNIX_SECONDS_MAX = 4_102_444_800
 const isTokenPath = (path: string): boolean => /^fixture\.grants\.cases\[\d+\]\.token$/.test(path)
 const isPublicKeyPath = (path: string): boolean => path === "fixture.grants.publicKey"
 const isCodePath = (path: string): boolean =>
-  /^fixture\.(?:accounts\.(?:required|unknown)|grants\.cases\[\d+\]\.expect)\.code$/.test(path)
+  /^fixture\.(?:accounts\.(?:required|unknown|cursors\[\d+\])|grants\.cases\[\d+\]\.expect)\.code$/.test(path)
 const isManifestPath = (path: string): boolean =>
   /^fixture\.grants\.cases\[\d+\]\.request\.manifest$/.test(path) ||
   /^fixture\.grants\.cases\[\d+\]\.token\[payload\]\.(?:manifest|digest)$/.test(path)
 const isUnixSecondsPath = (path: string): boolean =>
   /^fixture\.grants\.cases\[\d+\]\.request\.now$/.test(path) ||
   /^fixture\.grants\.cases\[\d+\]\.token\[payload\]\.(?:iat|exp)$/.test(path)
+const isCursorPath = (path: string): boolean =>
+  /^fixture\.sources\.[A-Za-z0-9_.]+\.(?:cases\[\d+\]\.(?:input|answer)\.cursor|details\[\d+\]\.answer\.cursor)$/.test(path)
+const isEventHashPath = (path: string): boolean =>
+  /^fixture\.sources\.[A-Za-z0-9_.]+\.(?:cases\[\d+\]\.answer|details\[\d+\]\.answer)\.events\[\d+\]\.hash$/.test(path)
+const CURSOR_TOKEN = /^[A-Za-z0-9_-]{1,1024}$/
+const EVENT_HASH = /^sha256:[0-9a-f]{64}$/
 
 const isUnixSeconds = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= UNIX_SECONDS_MIN && value <= UNIX_SECONDS_MAX
@@ -89,6 +138,8 @@ function allowedAtPath(path: string, value: unknown): boolean {
   if (isCodePath(path)) return typeof value === "string" && CONTRACT_CODE.test(value)
   if (isManifestPath(path)) return typeof value === "string" && MANIFEST_HASH.test(value)
   if (isUnixSecondsPath(path)) return isUnixSeconds(value)
+  if (isCursorPath(path)) return typeof value === "string" && CURSOR_TOKEN.test(value)
+  if (isEventHashPath(path)) return typeof value === "string" && EVENT_HASH.test(value)
   return false
 }
 
@@ -146,6 +197,12 @@ export function fixtureSafetyFindings(value: unknown): string[] {
     } else if (isUnixSecondsPath(path)) {
       if (isUnixSeconds(entry)) return
       findings.push(`${path} is not a plausible Unix time in seconds`)
+    } else if (isCursorPath(path)) {
+      if (typeof entry === "string" && CURSOR_TOKEN.test(entry)) return
+      findings.push(`${path} is not a cursor token`)
+    } else if (isEventHashPath(path)) {
+      if (typeof entry === "string" && EVENT_HASH.test(entry)) return
+      findings.push(`${path} is not an event hash`)
     }
     if (typeof entry === "number") {
       if (String(Math.abs(entry)).replace(/[^0-9]/g, "").length >= 7) findings.push(`${path} is a number of 7 or more digits`)
@@ -325,6 +382,98 @@ test("the recorded reply commit replays through commit_reply, answers the action
   assert.equal(newest?.["out"], true)
   assert.equal(newest?.["text"], committed["text"])
   assert.equal(newest?.["replyTo"], committed["reply_to"])
+})
+
+async function refusalOf(action: () => Promise<unknown>): Promise<SourceError> {
+  try {
+    await action()
+  } catch (error) {
+    assert.ok(error instanceof SourceError, `expected a SourceError, got ${String(error)}`)
+    return error
+  }
+  assert.fail("expected a refusal")
+}
+
+test("the recorded source pages, probes, details and suggest replay through the handlers", async () => {
+  const recordedSources = fixture.sources
+  assert.ok(recordedSources !== undefined, "the fixture records no sources")
+  assert.deepEqual(
+    Object.keys(recordedSources),
+    manifest.sources.map((source) => source.id),
+  )
+  const sourceRuntime = runtimeFor(undefined, { now: () => FIXTURE_NOW })
+  for (const source of manifest.sources) {
+    const recorded: RecordedSource | undefined = recordedSources[source.id]
+    assert.ok(recorded !== undefined, `${source.id} records no answers`)
+    assert.ok(recorded.cases.length > 0, `${source.id} records no page`)
+    let sawEvent = false
+    for (const item of recorded.cases as readonly RecordedPageCase[]) {
+      const { account = "work", ...input } = item.input
+      const answer = (await run(sourceRuntime, source.method as Method, input, String(account))) as Record<string, unknown>
+      assert.deepEqual(answer, item.answer, `${source.id}: ${item.name}`)
+      assert.equal(answer["source"], source.input?.["source"], `${source.id}: ${item.name}`)
+      if (Array.isArray(answer["events"]) && answer["events"].length > 0) sawEvent = true
+    }
+    assert.equal(sawEvent, true, `${source.id} records no event`)
+    assert.ok(recorded.probe?.answer !== undefined, `${source.id} records no probe`)
+    assert.deepEqual(
+      await run(sourceRuntime, "probe", { source: source.input?.["source"] }, "work"),
+      recorded.probe.answer,
+      `${source.id} probe`,
+    )
+    for (const detail of recorded.details ?? []) {
+      const declared = source.details?.some((entry) => entry.id === detail.id)
+      assert.equal(declared, true, `${source.id} records undeclared detail ${detail.id}`)
+      const thread = detail.event["thread"]
+      assert.equal(typeof thread, "string", `${detail.id} has no thread field`)
+      const account = typeof detail.answer["account"] === "string" ? detail.answer["account"] : "work"
+      assert.deepEqual(
+        await run(sourceRuntime, "thread_read", { fields: { thread } }, account),
+        detail.answer,
+        detail.id,
+      )
+    }
+    if (source.scope?.suggest !== undefined) {
+      assert.ok(recorded.suggest?.answer !== undefined, `${source.id} records no suggest answer`)
+      assert.deepEqual(
+        await run(sourceRuntime, "chats_list", { limit: 64 }, "work"),
+        recorded.suggest.answer,
+        `${source.id} suggest`,
+      )
+    }
+  }
+  const chatsCases = recordedSources["telegram.chats"]?.cases ?? []
+  assert.ok(
+    chatsCases.some((item) => typeof item.input["cursor"] === "string"),
+    "telegram.chats records no second page by cursor",
+  )
+})
+
+test("the recorded account cursor refusal replays under the other alias", async () => {
+  const cursors = fixture.accounts.cursors
+  assert.ok(cursors !== undefined && cursors.length > 0, "the fixture records no account cursor")
+  const sourceRuntime = runtimeFor(undefined, { now: () => FIXTURE_NOW })
+  for (const entry of cursors) {
+    const source = manifest.sources.find((candidate) => candidate.method === entry.method)
+    assert.ok(source !== undefined, `no source uses ${entry.method}`)
+    const recorded = fixture.sources?.[source.id]
+    const caseWithCursor = recorded?.cases.find(
+      (item) =>
+        item.input["account"] === entry.account &&
+        typeof (item.answer as Record<string, unknown>)["cursor"] === "string",
+    )
+    assert.ok(caseWithCursor !== undefined, `no recorded page has a cursor for ${entry.method}`)
+    const { account: _account, ...input } = caseWithCursor.input
+    const error = await refusalOf(() =>
+      run(
+        sourceRuntime,
+        entry.method as Method,
+        { ...input, cursor: String(caseWithCursor.answer["cursor"]) },
+        entry.other,
+      ),
+    )
+    assert.equal(error.code, entry.code)
+  }
 })
 
 test("the recorded grant cases verify and refuse with their recorded codes", async () => {

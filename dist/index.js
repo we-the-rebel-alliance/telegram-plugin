@@ -23801,6 +23801,7 @@ function directListHandler(runtime) {
 }
 
 // src/handlers/scope.ts
+var SCOPE_KEYS = ["chats", "folders"];
 var MAX_SCOPE_IDS = 16;
 var CHAT_ID = /^-?\d+$/;
 var FOLDER_ID = /^(0|[1-9]\d{0,9})$/;
@@ -24038,7 +24039,7 @@ function eventsListHandler(runtime) {
     input: EVENTS_LIST_INPUT_SCHEMA,
     output: PAGE_SCHEMA,
     async run(input, call) {
-      const request = parsePageInput(input, { scopeKeys: ["chats", "folders"] }, "events_list");
+      const request = parsePageInput(input, { scopeKeys: SCOPE_KEYS }, "events_list");
       checkSource(request.source, "events_list", CHATS_SOURCE);
       const rawInput = isPlainObject3(input) ? input : {};
       const rawScope = isPlainObject3(rawInput["scope"]) ? rawInput["scope"] : void 0;
@@ -24261,7 +24262,7 @@ function mentionsListHandler(runtime) {
 // src/handlers/probe.ts
 var INPUT4 = {
   type: "object",
-  properties: { source: { type: "string", description: "The source to probe; this plugin has no source yet." } },
+  properties: { source: { type: "string", description: "The source to probe: chats, direct or mentions." } },
   additionalProperties: false
 };
 function probeHandler(runtime) {
@@ -24275,9 +24276,19 @@ function probeHandler(runtime) {
       if (!parsed.ok) refuseInput(parsed.problems);
       const extra = Object.keys(input).filter((key) => key !== "source");
       if (extra.length > 0) refuseInput(extra.map((key) => `"${cutText(key, 60)}" is not an input of probe`));
-      if (parsed.value.source !== void 0) refuseSource(runtime.manifest.plugin.name, parsed.value.source);
+      const sources = runtime.manifest.sources.flatMap(
+        (source2) => typeof source2.input?.["source"] === "string" ? [source2.input["source"]] : []
+      );
+      if (parsed.value.source !== void 0 && !sources.includes(parsed.value.source)) {
+        refuseSource(runtime.manifest.plugin.name, parsed.value.source);
+      }
       const user = await runtime.provider.user(call.account, call.signal);
-      return { account: call.account, owner: ownerOf(user), trust: TRUST };
+      return {
+        ...parsed.value.source === void 0 ? {} : { source: parsed.value.source },
+        account: call.account,
+        owner: ownerOf(user),
+        trust: TRUST
+      };
     }
   };
 }

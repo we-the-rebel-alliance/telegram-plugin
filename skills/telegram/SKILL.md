@@ -15,13 +15,14 @@ preview and a commit. Each account is signed in through its own OpenCode integra
 The plugin has fifteen methods: `status`, `accounts_list`, `probe`, eight more reads (`chats_list`, `folders_list`,
 `chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`), and the send and reply pairs
 (`plan_send`, `commit_send`, `plan_reply` and `commit_reply`). Sign-in arrives with a later change; until then every
-account reports `needs_sign_in` and the reads and writes refuse with `NEEDS_SIGN_IN`. The plugin declares the `changed`
-event and two actions, send and reply, and no source yet; the feed reads answer the contract's page shape now.
+account reports `needs_sign_in` and the reads and writes refuse with `NEEDS_SIGN_IN`. The plugin declares three events
+sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, the `changed` bus event and two actions, send and
+reply.
 
-The login-code service chat is never listed, read, searched, mentioned or fed, and a send or reply to it is refused,
-with no option to turn that off. Reads never mark a chat read, so unread counts stay true. A message's files appear as
-metadata only: kind, name, MIME type and size in message reads, and as `file:<kind>` labels only in feed and thread
-events.
+The login-code service chat is never listed, read, searched, mentioned, fed or watched, and a send or reply to it is
+refused, with no option to turn that off. Reads never mark a chat read, so unread counts stay true. A message's files
+appear as metadata only: kind, name, MIME type and size in message reads, and as `file:<kind>` labels only in feed and
+thread events.
 
 ## Pick an account
 
@@ -33,6 +34,32 @@ The plugin serves one account per alias in the `accounts` option, such as `perso
 aliases. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`. `tools.telegram.status` and
 `tools.telegram.accounts_list` take no account. `tools.telegram.commit_send` and `tools.telegram.commit_reply` take only
 `{ planId }`, and the register runs them as the account the plan named.
+
+## Feeds and changes
+
+The three sources are `telegram.chats` read by `events_list`, `telegram.direct` read by `direct_list` and
+`telegram.mentions` read by `mentions_list`. `events_list` takes `scope.chats` with 1 to 16 chat ids from `chats_list`,
+`scope.folders` with 1 to 16 folder ids from `folders_list`, or both; a folder means the chats in it at each read. A
+channel confirmed through a folder does not confirm its linked discussion group, so comments appear only when that
+group is also in scope. `scope.suggest` lists chats, and folder ids come from `folders_list`.
+
+A folder scope reads the chats that are in the folder at that call and keeps no membership between calls. It answers at
+most 100 chats that were active since the cursor and refuses more with `TOO_LARGE`. A folder scope holds back messages
+dated in the current second for a later call, and a drained cursor keeps a 60 second floor behind the clock so a message
+that becomes visible late is still answered. `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a
+long idle: over 50 private chats in the window, or more than 500 mentions since the cursor, is too large. Feed cursors
+belong to one account and scope; a cursor from another account, source or scope is refused with `CURSOR_INVALID`.
+
+`direct_list` and `mentions_list` are off until a rule allows them. An allowing rule added to an agent after the
+generated rules lets a tool call run; an RPC call to a denied method stays refused because the plugin's own access
+setting is final there.
+
+A `changed` event is a nudge to read again and carries only `capability`, `account` and `reason`. A new message emits
+`reason: "message"` for `telegram.chats`, for `telegram.direct` when the chat is private, and for `telegram.mentions`
+when the message mentions the signed-in user. The event carries no message text, title or sender name. The watch opens
+once per alias after the first successful port call and notes are best effort, so read on the source's cadence as well.
+A two second window coalesces a burst to at most one event per capability per second, and a note in the last second of
+the window emits once more 1000 milliseconds later.
 
 ## Sending and replying
 
@@ -54,8 +81,8 @@ Telegram's wait time and do not retry.
   `{ accounts: [{ account, userId, user?, username? }], trust: "untrusted" }`. An alias without a session is left out;
   `status` reports its state.
 - `tools.telegram.probe` reads one account's owner as `{ account, owner: { id, label }, trust: "untrusted" }`. It reads
-  no content. Pass `account` when the plugin serves several aliases, and omit `source`: the plugin has no source yet, so
-  any `source` is refused with `SOURCE_UNKNOWN`.
+  no content. Pass `source` as `chats`, `direct` or `mentions` to probe a declared source, naming it in the answer; any
+  other `source` is refused with `SOURCE_UNKNOWN`.
 - `tools.telegram.chats_list` lists the account's chats by recency as `{ options: [...], next?, trust: "untrusted" }`
   with unread and mention counts. It reads no message. Page with `limit` and pass `cursor` from `next`.
 - `tools.telegram.folders_list` lists the account's folders as
@@ -69,12 +96,15 @@ Telegram's wait time and do not retry.
 - `tools.telegram.thread_read` reads one reply thread, forum topic, channel post's comments or reply chain whole, oldest
   first, as a page with `more: false`. Pass `chat` and `message`, or `fields.thread` from a listed event. It has no
   pages and never cuts a thread: it refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever
-  comes first, with `TOO_LARGE`. A call with `scope.chats` must hold every chat of the messages the thread would
-  answer, or it is refused with `PERMISSION_DENIED`; an empty `scope.chats` list is `INPUT_INVALID`.
-- `tools.telegram.events_list` lists the messages of the confirmed chats after a cursor, oldest first, as a page. It
-  needs `scope.chats` with 1 to 16 chat ids from `chats_list`. Page with `limit` and the page's `cursor`, passing the
-  same `scope`; without a cursor it starts at `since`, or 24 hours before now. `source` is `chats`. A message holding a
-  secret is listed in `refused`, not in `events`, and the cursor moves past it.
+  comes first, with `TOO_LARGE`. A call with `scope.chats` or `scope.folders` must hold every chat of the messages the
+  thread would answer, or it is refused with `PERMISSION_DENIED`; a folder's chats are read at each call, and an empty
+  scope list is `INPUT_INVALID`.
+- `tools.telegram.events_list` lists the messages of the confirmed chats and folders after a cursor, oldest first, as a
+  page. It needs `scope.chats` with 1 to 16 chat ids from `chats_list`, `scope.folders` with 1 to 16 folder ids from
+  `folders_list`, or both. Page with `limit` and the page's `cursor`, passing the same `scope`; without a cursor it
+  starts at `since`, or 24 hours before now. `source` is `chats`. A message holding a secret is listed in `refused`,
+  not in `events`, and the cursor moves past it. A folder scope reads the chats in the folder at each call and answers
+  each message once.
 - `tools.telegram.direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest
   first, as a page; own messages carry `self: true`. It takes no scope. Page with `limit` and `cursor`; without a cursor
   it starts at `since`, or 24 hours before now. `source` is `direct`. It declares `effect: "deny"`, so the register
@@ -107,9 +137,11 @@ bound to the plugin, source, account and scope; a cursor from another account, m
 Eleven reads and the two plans are class `read`, so `access` at every level runs them. `commit_send` and
 `commit_reply` are class `send` with `effect: "ask"`, so every commit asks at every access level: under `all` and
 `ask-changes` it asks first, and under `read-only` the plugin refuses it. `direct_list` and `mentions_list` also declare
-`effect: "deny"` until a rule allows them. The account profiles carry `access` (`read` or `write`, default `write`) and
-`attribution` (default `true`). A `read` account is Read-only and refuses every plan and commit with `SCOPE_MISSING`;
-`status` lists the send and reply shortfalls. `attribution: false` removes the agent line from that account's messages.
+`effect: "deny"` until a rule allows them. The three sources are private events feeds; `telegram.chats` declares the
+scope keys `chats` and `folders`, while `telegram.direct` and `telegram.mentions` take no scope. The account profiles
+carry `access` (`read` or `write`, default `write`) and `attribution` (default `true`). A `read` account is Read-only
+and refuses every plan and commit with `SCOPE_MISSING`; `status` lists the send and reply shortfalls. `attribution:
+false` removes the agent line from that account's messages.
 
 ## Errors
 
@@ -121,13 +153,15 @@ Eleven reads and the two plans are class `read`, so `access` at every level runs
   `telegram-<alias>`, through OpenCode.
 - `SCOPE_MISSING`: the account is Read-only; sign in to the integration with Read and write, then plan it again.
 - `INPUT_INVALID`: pass only the input the method's schema describes, including a chat id or `@username` that is not a
-  title, a message id the chat has, or a valid scope.
+  title, a message id the chat has, or a valid scope with canonical folder ids from `folders_list`.
 - `CURSOR_INVALID`: read again without a cursor, with `since` to start again.
 - `SOURCE_UNKNOWN`: pass the method's own source: `chats` for `events_list` and `thread_read`, `direct` for
-  `direct_list` and `mentions` for `mentions_list`; omit `source` on `probe`.
+  `direct_list` and `mentions` for `mentions_list`; pass `chats`, `direct` or `mentions` to `probe`, or omit `source`
+  for the owner only.
 - `PERMISSION_DENIED`: use a thread chat the scope confirms, wait for a rule that allows the denied method, or tell the
   person a declined change was not done. Do not retry a declined change.
 - `PLAN_INVALID`: plan again and commit the new `planId`; an unknown, expired or other method's plan is refused.
 - `PLAN_USED`: the plan's commit started and failed; plan again.
 - `RATE_LIMITED`: report Telegram's wait in `retryAfterSec` to the person and do not retry sooner.
-- `TOO_LARGE`: read again with a later `since`, or read the chat with `chat_read` in smaller pages.
+- `TOO_LARGE`: read again with a later `since`, confirm fewer chats for a folder scope, or read the chat with
+  `chat_read` in smaller pages.

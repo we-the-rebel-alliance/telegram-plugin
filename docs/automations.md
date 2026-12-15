@@ -1,14 +1,37 @@
 # Automations
 
-The manifest declares no events source yet, so the plugin has no feed to poll on a timer. This page will describe the
-timer recipe for each source when later changes add them.
+The manifest declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, so a
+host automation can poll each with its read method and keep the page cursor. The plugin itself schedules nothing. The
+table below is generated from the manifest.
 
 <!-- generated:automations -->
+| Source | Method | Provider floor | Suggested | Signals |
+|---|---|---|---|---|
+| `telegram.chats` | `tools.telegram.events_list` | none | 2 min | `bus` |
+| `telegram.direct` | `tools.telegram.direct_list` | none | 2 min | `bus` |
+| `telegram.mentions` | `tools.telegram.mentions_list` | none | 5 min | `bus` |
 <!-- /generated:automations -->
 
 ## What exists now
 
-The plugin declares no source yet, so there is no feed to poll on a timer. It declares fifteen methods: eleven reads,
-the two plans `plan_send` and `plan_reply`, and the two commits `commit_send` and `commit_reply`, which are class `send`
-with `effect: "ask"`. It also declares two actions, send and reply, and the `changed` bus event. With no source, an
-automation has no feed cursor to page or store yet.
+`telegram.chats` is read by `events_list`, `telegram.direct` by `direct_list` and `telegram.mentions` by
+`mentions_list`. Their fixed input selects `source: "chats"`, `source: "direct"` and `source: "mentions"`; the suggested
+cadences are 2, 2 and 5 minutes, and all three signal `bus`. `events_list` takes `scope.chats` from `chats_list`,
+`scope.folders` from `folders_list` or both; a folder means the chats in it at each read. `scope.suggest` lists chats
+only, while folder ids come from `folders_list`. `direct_list` and `mentions_list` declare `effect: "deny"` until a rule
+allows them, and an RPC call to a denied method stays refused.
+
+The `changed` bus event is a nudge to read again and carries only capability, account and reason. A new message emits
+`reason: "message"` for `telegram.chats`, for `telegram.direct` on a private chat and for `telegram.mentions` when it
+mentions the signed-in user. The watch opens after the first successful port call for an alias, coalesces notes with a
+two second window and at most one emit a second, and carries no message content. Notes are best effort, so an
+automation still polls on its cadence as well.
+
+Known limits: a folder scope reads at most 100 chats that were active since the cursor and refuses with `TOO_LARGE`
+beyond that; it holds back messages dated in the current second, and a drained cursor keeps a 60 second floor behind the
+clock. `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats in the
+window or more than 500 mentions since the cursor.
+
+The plugin declares fifteen methods: eleven reads, the two plans `plan_send` and `plan_reply`, and the two commits
+`commit_send` and `commit_reply`, which are class `send` with `effect: "ask"`. It also declares two actions, send and
+reply, and the `changed` bus event. It does not declare sign-in, files, edit, delete or a scheduler.
