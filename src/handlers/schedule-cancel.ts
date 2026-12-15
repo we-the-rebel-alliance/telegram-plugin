@@ -21,9 +21,11 @@ import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor, ownScheduled } from "./own.ts"
 import { partyOf, resolveTarget } from "./recipients.ts"
 import {
+  canonicalSendAt,
   CHAT_ID,
   hasExactKeys,
   isRecord,
+  isoTimeOf,
   MAX_MESSAGE_ID,
   ownerOf,
   refuseInput,
@@ -91,15 +93,6 @@ export const SCHEDULE_CANCEL_PLAN_ANSWER: JsonSchema = {
   },
   required: ["method", "output", "changes", "cost", "trust", "user"],
   additionalProperties: false,
-}
-
-/** A stored `send_at` as canonical ISO with whole seconds, or undefined for any other value. */
-function canonicalSendAt(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return undefined
-  if (date.toISOString() !== value || date.getUTCMilliseconds() !== 0) return undefined
-  return value
 }
 
 /** The plan a preview stored, or a refusal when it is not one `plan_schedule_cancel` answered for this account. */
@@ -186,7 +179,7 @@ export function planScheduleCancelHandler(runtime: HandlerRuntime): MethodHandle
         )
       }
       const party = partyOf(chat)
-      const sendAtIso = new Date(original.sendAt * 1000).toISOString()
+      const sendAtIso = isoTimeOf(original.sendAt)
       const changes = [
         cutText(
           `Cancel the account's own scheduled message ${scheduled} in ${party.label}, which Telegram would send at ${sendAtIso}, as the account's own Telegram user ${oneLine(ownerOf(user).label, 60)}.`,
@@ -249,7 +242,7 @@ export function commitScheduleCancelHandler(runtime: HandlerRuntime): MethodHand
       if (
         current.text !== plan.text ||
         current.files.length !== plan.files ||
-        current.sendAt !== Date.parse(plan.send_at) / 1000
+        isoTimeOf(current.sendAt) !== plan.send_at
       ) {
         throw failure(
           "PLAN_INVALID",

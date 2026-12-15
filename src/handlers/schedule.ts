@@ -21,14 +21,15 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
 import { partyOf, resolveRecipient } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
+import { canonicalSendAt, CHAT_ID, hasExactKeys, isRecord, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.schedule"
 const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const OUTPUT_KEYS = ["account", "chat_id", "chat", "text", "send_at", "trust"]
-const SCHEDULE_AT =
-  /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.(?<fraction>\d{1,3}))?)?(?<zone>Z|(?<sign>[+-])(?<offsetHour>\d{2}):(?<offsetMinute>\d{2}))$/
+const SCHEDULE_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/
+const SCHEDULE_AT_PARTS =
+  /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<fraction>\d{1,3}))?(?<zone>Z|(?<sign>[+-])(?<offsetHour>\d{2}):(?<offsetMinute>\d{2}))$/
 
 /** The input the action, its preview and its tool all take. Every property carries a title and a description. */
 export const SCHEDULE_INPUT: JsonSchema = {
@@ -52,7 +53,7 @@ export const SCHEDULE_INPUT: JsonSchema = {
       type: "string",
       title: "Send at",
       minLength: 20,
-      maxLength: 35,
+      maxLength: 29,
       description: "When Telegram sends the message: an ISO date-time with a time zone, such as 2027-01-05T09:00:00Z or 2027-01-05T10:00:00+01:00. At least one minute and at most 365 days from now.",
     },
   },
@@ -96,8 +97,8 @@ export const SCHEDULE_PLAN_ANSWER: JsonSchema = {
 function parseScheduleAt(value: unknown): number {
   const refuse = () =>
     failure("INPUT_INVALID", '"at" is not an ISO date-time with a time zone', "Pass a time such as 2027-01-05T09:00:00Z.")
-  if (typeof value !== "string") throw refuse()
-  const match = SCHEDULE_AT.exec(value)
+  if (typeof value !== "string" || !SCHEDULE_AT.test(value)) throw refuse()
+  const match = SCHEDULE_AT_PARTS.exec(value)
   if (match === null || match.groups === undefined) throw refuse()
   if (Number.isNaN(Date.parse(value))) throw refuse()
   const groups = match.groups
@@ -106,7 +107,7 @@ function parseScheduleAt(value: unknown): number {
   const day = Number(groups.day)
   const hour = Number(groups.hour)
   const minute = Number(groups.minute)
-  const second = groups.second === undefined ? 0 : Number(groups.second)
+  const second = Number(groups.second)
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) throw refuse()
   let offsetMinutes = 0
   if (groups.zone !== "Z") {
@@ -134,13 +135,13 @@ function parseScheduleAt(value: unknown): number {
   return Math.floor(ms / 1000)
 }
 
-/** A stored `send_at` as canonical ISO with whole seconds, or undefined for any other value. */
-function canonicalSendAt(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return undefined
-  if (date.toISOString() !== value || date.getUTCMilliseconds() !== 0) return undefined
-  return value
+/** Refuse a stored plan that is not one `plan_schedule` answered for this account. */
+function refuseStoredPlan(): never {
+  throw failure(
+    "PLAN_INVALID",
+    "the stored plan is not the preview plan_schedule answered",
+    "Plan the scheduled message again, then commit the new planId.",
+  )
 }
 
 /** The plan a preview stored, or a refusal when it is not one `plan_schedule` answered for this account. */
@@ -154,8 +155,7 @@ function planned(
   readonly send_at: string
   readonly user: string
 } {
-  const refuse = () =>
-    failure("PLAN_INVALID", "the stored plan is not the preview plan_schedule answered", "Plan the scheduled message again, then commit the new planId.")
+  const refuse = refuseStoredPlan
   if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS)) throw refuse()
   const output = value["output"]
   if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS)) throw refuse()
@@ -212,14 +212,14 @@ export function planScheduleHandler(runtime: HandlerRuntime): MethodHandler {
       }
       const sendAtIso = new Date(sendAt * 1000).toISOString()
       const nowMs = runtime.now?.() ?? Date.now()
-      if (sendAt * 1000 < nowMs + 60_000) {
+      if (sendAt - Math.ceil(nowMs / 1000) < 60) {
         throw failure(
           "INPUT_INVALID",
           `the time ${sendAtIso} is less than one minute from now`,
           "Pass a later time, or send the message now with plan_send.",
         )
       }
-      if (sendAt * 1000 > nowMs + 365 * 86_400_000) {
+      if (sendAt - Math.floor(nowMs / 1000) > 365 * 86_400) {
         throw failure("INPUT_INVALID", `the time ${sendAtIso} is more than 365 days from now`, "Pass a nearer time.")
       }
       const port = runtime.provider
@@ -279,10 +279,11 @@ export function commitScheduleHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan the scheduled message again from the account that should send it.",
         )
       }
-      const sendAtMs = Date.parse(plan.send_at)
+      const sendAtSec = Date.parse(plan.send_at) / 1000
       const nowMs = runtime.now?.() ?? Date.now()
+      if (sendAtSec - Math.floor(nowMs / 1000) > 365 * 86_400) throw refuseStoredPlan()
       // Telegram sends at once under 10 seconds, and the person approved a scheduled message, not an immediate one.
-      if (sendAtMs < nowMs + 30_000) {
+      if (sendAtSec - Math.ceil(nowMs / 1000) < 30) {
         throw failure(
           "PLAN_INVALID",
           `the planned time ${plan.send_at} has passed or is less than 30 seconds away, and Telegram would send the message at once`,
@@ -291,7 +292,7 @@ export function commitScheduleHandler(runtime: HandlerRuntime): MethodHandler {
       }
       const sent = await port.schedule(
         call.account,
-        { chat: plan.chat_id, text: plan.text, sendAt: Math.floor(sendAtMs / 1000) },
+        { chat: plan.chat_id, text: plan.text, sendAt: sendAtSec },
         call.signal,
       )
       await changedFor(call, plan.chat_id, user.id, "schedule")

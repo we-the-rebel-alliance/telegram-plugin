@@ -13,6 +13,7 @@ import type { TelegramScheduled, TelegramUser } from "../provider/port.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { resolveChat } from "./chats.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
+import { isoTimeOf } from "./shared.ts"
 
 const INPUT: JsonSchema = {
   type: "object",
@@ -92,7 +93,7 @@ function scheduledOf(entry: TelegramScheduled, user: TelegramUser): Record<strin
   })
   return {
     id: entry.id,
-    send_at: new Date(entry.sendAt * 1000).toISOString(),
+    send_at: isoTimeOf(entry.sendAt),
     mine: entry.out === true && entry.from?.id === user.id,
     text: entry.text,
     ...(files.length === 0 ? {} : { files }),

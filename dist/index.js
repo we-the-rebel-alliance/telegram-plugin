@@ -22997,7 +22997,8 @@ function withLoginCodeGuard(port) {
     },
     async scheduled(alias, input, signal) {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.scheduled(alias, input, signal);
+      const entries = await port.scheduled(alias, input, signal);
+      return entries.filter((entry) => entry.chatId !== SERVICE_CHAT_ID && entry.from?.id !== SERVICE_CHAT_ID);
     },
     async cancelScheduled(alias, input, signal) {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
@@ -23042,6 +23043,29 @@ var STORED_TEXT_LIMIT = 32768;
 var MAX_MESSAGE_ID = 2147483647;
 var CHAT_ID = /^(?:-?[1-9]\d{0,19})$/;
 var USER_ID = /^\d{1,20}$/;
+var MAX_DATE_SECONDS = 864e10;
+function isoTextOf(value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_DATE_SECONDS) return void 0;
+  return new Date(Math.floor(value) * 1e3).toISOString();
+}
+function isoTimeOf(value) {
+  const text3 = isoTextOf(value);
+  if (text3 === void 0) {
+    throw failure3(
+      "SCHEMA_VIOLATION",
+      "Telegram answered a time this plugin cannot read",
+      "Try again later, and tell the person if it repeats."
+    );
+  }
+  return text3;
+}
+function canonicalSendAt(value) {
+  if (typeof value !== "string") return void 0;
+  const date5 = new Date(value);
+  if (Number.isNaN(date5.getTime())) return void 0;
+  if (date5.toISOString() !== value || date5.getUTCMilliseconds() !== 0) return void 0;
+  return value;
+}
 var PARTY = {
   type: "object",
   properties: {
@@ -26523,13 +26547,6 @@ var SCHEDULE_CANCEL_PLAN_ANSWER = {
   required: ["method", "output", "changes", "cost", "trust", "user"],
   additionalProperties: false
 };
-function canonicalSendAt(value) {
-  if (typeof value !== "string") return void 0;
-  const date5 = new Date(value);
-  if (Number.isNaN(date5.getTime())) return void 0;
-  if (date5.toISOString() !== value || date5.getUTCMilliseconds() !== 0) return void 0;
-  return value;
-}
 function planned11(value, account) {
   const refuse2 = () => failure3(
     "PLAN_INVALID",
@@ -26574,7 +26591,7 @@ function planScheduleCancelHandler(runtime) {
         );
       }
       const party = partyOf(chat);
-      const sendAtIso = new Date(original.sendAt * 1e3).toISOString();
+      const sendAtIso = isoTimeOf(original.sendAt);
       const changes = [
         cutText(
           `Cancel the account's own scheduled message ${scheduled} in ${party.label}, which Telegram would send at ${sendAtIso}, as the account's own Telegram user ${oneLine2(ownerOf(user).label, 60)}.`,
@@ -26629,7 +26646,7 @@ function commitScheduleCancelHandler(runtime) {
         { chat: plan.chat_id, id: plan.scheduled_id },
         call.signal
       );
-      if (current.text !== plan.text || current.files.length !== plan.files || current.sendAt !== Date.parse(plan.send_at) / 1e3) {
+      if (current.text !== plan.text || current.files.length !== plan.files || isoTimeOf(current.sendAt) !== plan.send_at) {
         throw failure3(
           "PLAN_INVALID",
           `the scheduled message ${plan.scheduled_id} changed after the cancellation was planned`,
@@ -26657,7 +26674,8 @@ function commitScheduleCancelHandler(runtime) {
 var ACTION12 = "telegram.schedule";
 var PLAN_KEYS12 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
 var OUTPUT_KEYS11 = ["account", "chat_id", "chat", "text", "send_at", "trust"];
-var SCHEDULE_AT = /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2})(?::(?<second>\d{2})(?:\.(?<fraction>\d{1,3}))?)?(?<zone>Z|(?<sign>[+-])(?<offsetHour>\d{2}):(?<offsetMinute>\d{2}))$/;
+var SCHEDULE_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})$/;
+var SCHEDULE_AT_PARTS = /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})T(?<hour>\d{2}):(?<minute>\d{2}):(?<second>\d{2})(?:\.(?<fraction>\d{1,3}))?(?<zone>Z|(?<sign>[+-])(?<offsetHour>\d{2}):(?<offsetMinute>\d{2}))$/;
 var SCHEDULE_INPUT = {
   type: "object",
   properties: {
@@ -26679,7 +26697,7 @@ var SCHEDULE_INPUT = {
       type: "string",
       title: "Send at",
       minLength: 20,
-      maxLength: 35,
+      maxLength: 29,
       description: "When Telegram sends the message: an ISO date-time with a time zone, such as 2027-01-05T09:00:00Z or 2027-01-05T10:00:00+01:00. At least one minute and at most 365 days from now."
     }
   },
@@ -26716,8 +26734,8 @@ var SCHEDULE_PLAN_ANSWER = {
 };
 function parseScheduleAt(value) {
   const refuse2 = () => failure3("INPUT_INVALID", '"at" is not an ISO date-time with a time zone', "Pass a time such as 2027-01-05T09:00:00Z.");
-  if (typeof value !== "string") throw refuse2();
-  const match = SCHEDULE_AT.exec(value);
+  if (typeof value !== "string" || !SCHEDULE_AT.test(value)) throw refuse2();
+  const match = SCHEDULE_AT_PARTS.exec(value);
   if (match === null || match.groups === void 0) throw refuse2();
   if (Number.isNaN(Date.parse(value))) throw refuse2();
   const groups = match.groups;
@@ -26726,7 +26744,7 @@ function parseScheduleAt(value) {
   const day = Number(groups.day);
   const hour = Number(groups.hour);
   const minute = Number(groups.minute);
-  const second = groups.second === void 0 ? 0 : Number(groups.second);
+  const second = Number(groups.second);
   if (month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || minute > 59 || second > 59) throw refuse2();
   let offsetMinutes = 0;
   if (groups.zone !== "Z") {
@@ -26746,22 +26764,22 @@ function parseScheduleAt(value) {
   if (!Number.isFinite(ms)) throw refuse2();
   return Math.floor(ms / 1e3);
 }
-function canonicalSendAt2(value) {
-  if (typeof value !== "string") return void 0;
-  const date5 = new Date(value);
-  if (Number.isNaN(date5.getTime())) return void 0;
-  if (date5.toISOString() !== value || date5.getUTCMilliseconds() !== 0) return void 0;
-  return value;
+function refuseStoredPlan() {
+  throw failure3(
+    "PLAN_INVALID",
+    "the stored plan is not the preview plan_schedule answered",
+    "Plan the scheduled message again, then commit the new planId."
+  );
 }
 function planned12(value, account) {
-  const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_schedule answered", "Plan the scheduled message again, then commit the new planId.");
+  const refuse2 = refuseStoredPlan;
   if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS12)) throw refuse2();
   const output = value["output"];
   if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS11)) throw refuse2();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
-  const sendAt = canonicalSendAt2(output["send_at"]);
+  const sendAt = canonicalSendAt(output["send_at"]);
   const user = value["user"];
   if (value["method"] !== "commit_schedule" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT || typeof chat !== "string" || chat.length > 200 || sendAt === void 0 || typeof user !== "string" || !USER_ID.test(user)) {
     throw refuse2();
@@ -26790,14 +26808,14 @@ function planScheduleHandler(runtime) {
       }
       const sendAtIso = new Date(sendAt * 1e3).toISOString();
       const nowMs = runtime.now?.() ?? Date.now();
-      if (sendAt * 1e3 < nowMs + 6e4) {
+      if (sendAt - Math.ceil(nowMs / 1e3) < 60) {
         throw failure3(
           "INPUT_INVALID",
           `the time ${sendAtIso} is less than one minute from now`,
           "Pass a later time, or send the message now with plan_send."
         );
       }
-      if (sendAt * 1e3 > nowMs + 365 * 864e5) {
+      if (sendAt - Math.floor(nowMs / 1e3) > 365 * 86400) {
         throw failure3("INPUT_INVALID", `the time ${sendAtIso} is more than 365 days from now`, "Pass a nearer time.");
       }
       const port = runtime.provider;
@@ -26853,9 +26871,10 @@ function commitScheduleHandler(runtime) {
           "Plan the scheduled message again from the account that should send it."
         );
       }
-      const sendAtMs = Date.parse(plan.send_at);
+      const sendAtSec = Date.parse(plan.send_at) / 1e3;
       const nowMs = runtime.now?.() ?? Date.now();
-      if (sendAtMs < nowMs + 3e4) {
+      if (sendAtSec - Math.floor(nowMs / 1e3) > 365 * 86400) throw refuseStoredPlan();
+      if (sendAtSec - Math.ceil(nowMs / 1e3) < 30) {
         throw failure3(
           "PLAN_INVALID",
           `the planned time ${plan.send_at} has passed or is less than 30 seconds away, and Telegram would send the message at once`,
@@ -26864,7 +26883,7 @@ function commitScheduleHandler(runtime) {
       }
       const sent = await port.schedule(
         call.account,
-        { chat: plan.chat_id, text: plan.text, sendAt: Math.floor(sendAtMs / 1e3) },
+        { chat: plan.chat_id, text: plan.text, sendAt: sendAtSec },
         call.signal
       );
       await changedFor(call, plan.chat_id, user.id, "schedule");
@@ -26954,7 +26973,7 @@ function scheduledOf(entry, user) {
   });
   return {
     id: entry.id,
-    send_at: new Date(entry.sendAt * 1e3).toISOString(),
+    send_at: isoTimeOf(entry.sendAt),
     mine: entry.out === true && entry.from?.id === user.id,
     text: entry.text,
     ...files.length === 0 ? {} : { files }

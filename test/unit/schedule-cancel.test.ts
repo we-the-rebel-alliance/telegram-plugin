@@ -284,6 +284,31 @@ test("plan_schedule_cancel refuses an id not in the queue and every entry that i
   }
 })
 
+test("plan_schedule_cancel floors a fractional port time, commits the floored time and refuses a time a date cannot hold", async () => {
+  {
+    const data = withScheduled(PERSONAL, {
+      [KAI]: [scheduledEntry(KAI, 1, T1 + 0.4, "Later message.", { out: true, from: ANA_SENDER })],
+    })
+    const { fake, runtime } = runtimeWithPersonal(data)
+    const planned = await previewCancel(runtime, { chat: KAI, scheduled: 1 })
+    assert.equal((planned["output"] as Answer)["send_at"], SEND_AT_1)
+    const receipt = await commitCancel(runtime, planned)
+    assert.equal(receipt["send_at"], SEND_AT_1)
+    assert.equal(cancels(fake).length, 1)
+  }
+  for (const bad of [Number.NaN, -1, 8_640_000_000_001, "1800000200" as unknown as number]) {
+    const data = withScheduled(PERSONAL, {
+      [KAI]: [scheduledEntry(KAI, 1, bad, "Bad time.", { out: true, from: ANA_SENDER })],
+    })
+    const { fake, runtime } = runtimeWithPersonal(data)
+    const error = await refusalOf(() => run(runtime, "plan_schedule_cancel", { chat: KAI, scheduled: 1 }, "personal"))
+    assert.equal(error.code, "SCHEMA_VIOLATION", String(bad))
+    assert.equal(error.what, "Telegram answered a time this plugin cannot read", String(bad))
+    assert.equal(error.next, "Try again later, and tell the person if it repeats.", String(bad))
+    assert.equal(cancels(fake).length, 0, String(bad))
+  }
+})
+
 test("plan_schedule_cancel refuses a title, me, bad scheduled ids, bad keys and the service chat, cancelling nothing", async () => {
   const cases: ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>, string, string, string]> = [
     ["a title", { chat: "Kai Example", scheduled: 1 }, "INPUT_INVALID", '"Kai Example" is not a chat id or an @username', "A chat is never named by its title here. Run chats_list and pass the chat's id or @username."],

@@ -5,8 +5,8 @@
  * schedule queue answer, drops watch notes whose chat or sender is the service chat or whose chat id is not canonical,
  * and refuses every write, schedule queue call, poll creation and invite to it or with a non-canonical chat id, for
  * every account, with no option to turn it off. An invite also refuses the service user or a non-canonical user id.
- * The wrapper is idempotent, so a guarded port is never wrapped twice. A message whose chat or sender is the service
- * chat is dropped as well. This module is the only place the service chat id appears in the handlers' path.
+ * The wrapper is idempotent, so a guarded port is never wrapped twice. A message or scheduled entry whose chat or
+ * sender is the service chat is dropped as well. This module is the only place the service chat id appears in the handlers' path.
  */
 import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPoll, TelegramPort, TelegramScheduled, TelegramUser } from "./port.ts"
 import { noChat } from "./telegram.ts"
@@ -219,7 +219,8 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
       signal?: AbortSignal,
     ): Promise<readonly TelegramScheduled[]> {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
-      return port.scheduled(alias, input, signal)
+      const entries = await port.scheduled(alias, input, signal)
+      return entries.filter((entry) => entry.chatId !== SERVICE_CHAT_ID && entry.from?.id !== SERVICE_CHAT_ID)
     },
     async cancelScheduled(
       alias: string,

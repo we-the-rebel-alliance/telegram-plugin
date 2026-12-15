@@ -229,6 +229,39 @@ test("plan_schedule refuses a bare date, a time with no zone, words, a number, a
   }
 })
 
+test("plan_schedule requires seconds and refuses impossible times, bad offsets, fractions, wrong case, surrounding space and a trailing newline", async () => {
+  const input = SCHEDULE_INPUT["properties"] as Record<string, Record<string, unknown>>
+  assert.equal(input["at"]?.["minLength"], 20)
+  assert.equal(input["at"]?.["maxLength"], 29)
+  const bad = [
+    "2027-01-05T09:00Z",
+    "2027-01-05T09:00+01:00",
+    "2027-01-05T24:00:00Z",
+    "2027-13-05T09:00:00Z",
+    "2027-01-05T09:00:00+99:00",
+    "2027-01-05T09:00:60Z",
+    "2027-01-05T09:00:00.1234Z",
+    "2027-01-05t09:00:00Z",
+    "2027-01-05T09:00:00z",
+    " 2027-01-05T09:00:00Z",
+    "2027-01-05T09:00:00Z\n",
+  ]
+  for (const at of bad) {
+    const fake = fakeTelegram()
+    const runtime = fixedRuntime(fake)
+    const error = await refusalOf(() => run(runtime, "plan_schedule", { to: KAI, text: TEXT, at }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", JSON.stringify(at))
+    assert.equal(error.what, '"at" is not an ISO date-time with a time zone', JSON.stringify(at))
+    assert.equal(error.next, "Pass a time such as 2027-01-05T09:00:00Z.", JSON.stringify(at))
+    assert.equal(schedules(fake).length, 0, JSON.stringify(at))
+  }
+  const leapFake = fakeTelegram()
+  const leapRuntime = fixedRuntime(leapFake, Date.parse("2028-02-01T12:00:00Z"))
+  const accepted = await previewSchedule(leapRuntime, { to: KAI, text: TEXT, at: "2028-02-29T09:00:00Z" }, "personal")
+  assert.equal((accepted["output"] as Answer)["send_at"], "2028-02-29T09:00:00.000Z")
+  assert.equal(schedules(leapFake).length, 0)
+})
+
 test("plan_schedule refuses a time less than one minute away, a past time and a time more than 365 days away, and accepts exactly 60 seconds and 365 days", async () => {
   const cases: ReadonlyArray<readonly [string, number, string, string]> = [
     ["59 seconds", NOW + 59_000, "less than one minute from now", "Pass a later time, or send the message now with plan_send."],
@@ -258,6 +291,43 @@ test("plan_schedule refuses a time less than one minute away, a past time and a 
   const far = await previewSchedule(runtime, { to: KAI, text: TEXT, at: inOneYear })
   assert.equal((far["output"] as Answer)["send_at"], inOneYear)
   assert.equal(schedules(fake).length, 0)
+})
+
+test("plan_schedule bounds both edges against a clock that is not on a whole second", async () => {
+  {
+    const fake = fakeTelegram()
+    const runtime = fixedRuntime(fake, NOW + 500)
+    const at = new Date(NOW + 60_000).toISOString()
+    const error = await refusalOf(() => run(runtime, "plan_schedule", { to: KAI, text: TEXT, at }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID")
+    assert.equal(error.what, `the time ${at} is less than one minute from now`)
+    assert.equal(error.next, "Pass a later time, or send the message now with plan_send.")
+    const acceptedAt = new Date(NOW + 61_000).toISOString()
+    const accepted = await previewSchedule(runtime, { to: KAI, text: TEXT, at: acceptedAt }, "personal")
+    assert.equal((accepted["output"] as Answer)["send_at"], acceptedAt)
+    const fractional = await previewSchedule(runtime, { to: KAI, text: TEXT, at: new Date(NOW + 61_900).toISOString() }, "personal")
+    assert.equal((fractional["output"] as Answer)["send_at"], acceptedAt)
+    assert.equal(schedules(fake).length, 0)
+  }
+  {
+    const fake = fakeTelegram()
+    const runtime = fixedRuntime(fake, NOW + 500)
+    const exactly = new Date(NOW + 365 * 86_400_000).toISOString()
+    const accepted = await previewSchedule(runtime, { to: KAI, text: TEXT, at: exactly }, "personal")
+    assert.equal((accepted["output"] as Answer)["send_at"], exactly)
+    const fractionAccepted = await previewSchedule(
+      runtime,
+      { to: KAI, text: TEXT, at: new Date(NOW + 365 * 86_400_000 + 900).toISOString() },
+      "personal",
+    )
+    assert.equal((fractionAccepted["output"] as Answer)["send_at"], exactly)
+    const over = new Date(NOW + 365 * 86_400_000 + 1000).toISOString()
+    const error = await refusalOf(() => run(runtime, "plan_schedule", { to: KAI, text: TEXT, at: over }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID")
+    assert.equal(error.what, `the time ${over} is more than 365 days from now`)
+    assert.equal(error.next, "Pass a nearer time.")
+    assert.equal(schedules(fake).length, 0)
+  }
 })
 
 test("plan_schedule refuses a title, me, Saved Messages, unknown chats, a read-only channel, blank text, bad keys and the service chat, as plan_send does", async () => {
@@ -416,6 +486,25 @@ test("commit_schedule refuses a planned time that is now less than 30 seconds aw
   assert.equal(schedules(fake).length, 1)
 })
 
+test("commit_schedule checks the 30 second edge against a clock that is not on a whole second", async () => {
+  const fake = fakeTelegram()
+  const plannedRuntime = fixedRuntime(fake)
+  const planned = await previewSchedule(plannedRuntime, { to: KAI, text: TEXT, at: AT }, "personal")
+  const sendAtSec = SEND_AT_SECONDS
+  const tooNear = fixedRuntime(fake, (sendAtSec - 30) * 1000 + 500)
+  const error = await refusalOf(() => commitSchedule(tooNear, planned, "personal"))
+  assert.equal(error.code, "PLAN_INVALID")
+  assert.equal(
+    error.what,
+    `the planned time ${SEND_AT} has passed or is less than 30 seconds away, and Telegram would send the message at once`,
+  )
+  assert.equal(schedules(fake).length, 0)
+  const stillOk = fixedRuntime(fake, (sendAtSec - 31) * 1000 + 500)
+  const receipt = await commitSchedule(stillOk, planned, "personal")
+  assert.equal(receipt["scheduled_id"], 1)
+  assert.equal(schedules(fake).length, 1)
+})
+
 test("commit_schedule emits changed with reason schedule for a group and both capabilities for a private chat, and nothing when the write fails", async () => {
   {
     const fake = fakeTelegram()
@@ -495,6 +584,31 @@ test("commit_schedule refuses a stored plan that is missing, another action's pl
     assert.equal(error.what, "the stored plan is not the preview plan_schedule answered", name)
     assert.equal(error.next, "Plan the scheduled message again, then commit the new planId.", name)
     assert.equal(schedules(fake).length, 0, name)
+  }
+})
+
+test("commit_schedule refuses a stored plan whose time is more than 365 days away with the stored-plan words", async () => {
+  const baseRuntime = fixedRuntime()
+  const planned = await previewSchedule(baseRuntime, { to: KAI, text: TEXT, at: AT })
+  const output = planned["output"] as Answer
+  const twoYears = new Date(NOW + 2 * 365 * 86_400_000).toISOString()
+  for (const sendAt of [twoYears, "+275760-09-13T00:00:00.000Z"]) {
+    const fake = fakeTelegram()
+    const runtime = fixedRuntime(fake)
+    const error = await refusalOf(() =>
+      run(
+        runtime,
+        "commit_schedule",
+        { planId: "plan_test" },
+        "personal",
+        { ok: true, agents: [] },
+        { plan: { ...planned, output: { ...output, send_at: sendAt } } },
+      ),
+    )
+    assert.equal(error.code, "PLAN_INVALID", sendAt)
+    assert.equal(error.what, "the stored plan is not the preview plan_schedule answered", sendAt)
+    assert.equal(error.next, "Plan the scheduled message again, then commit the new planId.", sendAt)
+    assert.equal(schedules(fake).length, 0, sendAt)
   }
 })
 
@@ -611,6 +725,18 @@ test("a signed-out account is NEEDS_SIGN_IN at schedule plan time", async () => 
   const fake = fakeTelegram({ signedOut: ["work"] })
   const runtime = fixedRuntime(fake)
   const error = await refusalOf(() => run(runtime, "plan_schedule", { to: WORK_GROUP, text: TEXT, at: AT }, "work"))
+  assert.equal(error.code, "NEEDS_SIGN_IN")
+  assert.ok(error.message.includes("telegram-work"))
+  assert.equal(error.message.includes("telegram-personal"), false)
+  assert.equal(schedules(fake).length, 0)
+})
+
+test("a signed-out account is NEEDS_SIGN_IN at schedule commit time and nothing is scheduled", async () => {
+  const plannedRuntime = fixedRuntime()
+  const planned = await previewSchedule(plannedRuntime, { to: WORK_GROUP, text: TEXT, at: AT }, "work")
+  const fake = fakeTelegram({ signedOut: ["work"] })
+  const runtime = fixedRuntime(fake)
+  const error = await refusalOf(() => commitSchedule(runtime, planned, "work"))
   assert.equal(error.code, "NEEDS_SIGN_IN")
   assert.ok(error.message.includes("telegram-work"))
   assert.equal(error.message.includes("telegram-personal"), false)

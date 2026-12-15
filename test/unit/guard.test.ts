@@ -2,9 +2,10 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { SERVICE_CHAT_ID, withLoginCodeGuard } from "../../src/provider/guard.ts"
-import type { TelegramMessage, TelegramPort } from "../../src/provider/port.ts"
+import type { TelegramMessage, TelegramPort, TelegramScheduled } from "../../src/provider/port.ts"
 import { noChat } from "../../src/provider/telegram.ts"
 import { fakeTelegram, PERSONAL, PERSONAL_USER, SERVICE_TEXT, SHARED_WORD } from "../support/fake.ts"
+import { run, runtimeFor } from "../support/handlers.ts"
 
 const ALIAS = "personal"
 
@@ -395,6 +396,47 @@ test("the guard drops every service message from cross-chat search and mentions"
   )
   assert.equal(JSON.stringify(searchMessages).includes(SERVICE_TEXT), false)
   assert.equal(JSON.stringify(mentionMessages).includes(SERVICE_TEXT), false)
+})
+
+test("the guard drops a schedule queue entry for the service chat or from the service user", async () => {
+  const clean: TelegramScheduled = {
+    chatId: "2000101",
+    id: 1,
+    sendAt: 1_800_000_200,
+    out: true,
+    from: { id: "2000101", name: "Kai Example" },
+    text: "Clean entry.",
+    files: [],
+  }
+  const serviceChatEntry: TelegramScheduled = {
+    ...clean,
+    chatId: SERVICE_CHAT_ID,
+    id: 2,
+    text: "Service chat entry.",
+  }
+  const serviceSenderEntry: TelegramScheduled = {
+    ...clean,
+    id: 3,
+    from: { id: SERVICE_CHAT_ID, name: "Service Notices" },
+    text: "Service sender entry.",
+  }
+  const base = fakeTelegram()
+  const port: TelegramPort = {
+    ...base,
+    async scheduled() {
+      return [clean, serviceChatEntry, serviceSenderEntry]
+    },
+  }
+  const guarded = withLoginCodeGuard(port)
+  assert.deepEqual(await guarded.scheduled(ALIAS, { chat: "2000101" }), [clean])
+
+  const runtime = runtimeFor(undefined, { provider: guarded })
+  const answer = (await run(runtime, "scheduled_list", { chat: "2000101" }, "personal")) as Record<string, unknown>
+  assert.deepEqual(
+    (answer["scheduled"] as ReadonlyArray<Record<string, unknown>>).map((entry) => entry["id"]),
+    [1],
+  )
+  assert.equal(JSON.stringify(answer).includes("Service"), false)
 })
 
 test("the guard drops a service-attributed message even in another chat", async () => {

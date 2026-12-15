@@ -18,6 +18,36 @@ export const MAX_MESSAGE_ID = 2147483647
 export const CHAT_ID = /^(?:-?[1-9]\d{0,19})$/
 /** A Telegram user id as a decimal string. */
 export const USER_ID = /^\d{1,20}$/
+/** The largest Unix time in seconds a JavaScript date can hold. */
+const MAX_DATE_SECONDS = 8_640_000_000_000
+
+/** A port time in Unix seconds as ISO text with whole seconds, or undefined when a date cannot hold it. */
+export function isoTextOf(value: unknown): string | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_DATE_SECONDS) return undefined
+  return new Date(Math.floor(value) * 1000).toISOString()
+}
+
+/** A port time in Unix seconds as ISO text with whole seconds, refusing one this plugin cannot read. */
+export function isoTimeOf(value: unknown): string {
+  const text = isoTextOf(value)
+  if (text === undefined) {
+    throw failure(
+      "SCHEMA_VIOLATION",
+      "Telegram answered a time this plugin cannot read",
+      "Try again later, and tell the person if it repeats.",
+    )
+  }
+  return text
+}
+
+/** A stored `send_at` as canonical ISO with whole seconds, or undefined for any other value. */
+export function canonicalSendAt(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return undefined
+  if (date.toISOString() !== value || date.getUTCMilliseconds() !== 0) return undefined
+  return value
+}
 
 /** One party a message reaches, for the preview's `reaches`. */
 export const PARTY: JsonSchema = {

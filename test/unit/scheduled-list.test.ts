@@ -5,7 +5,7 @@ import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
 import { SCHEDULED_LIST_SCHEMA } from "../../src/handlers/scheduled-list.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
-import type { TelegramScheduled, TelegramSender } from "../../src/provider/port.ts"
+import type { TelegramPort, TelegramScheduled, TelegramSender } from "../../src/provider/port.ts"
 import { fakeTelegram, PERSONAL, PERSONAL_USER, type FakeAccountData } from "../support/fake.ts"
 import { run, runtimeFor } from "../support/handlers.ts"
 
@@ -95,15 +95,18 @@ test("scheduled_list answers an empty queue and marks nothing read", async () =>
 })
 
 test("scheduled_list answers three out of order entries soonest first with its whole answer pinned", async () => {
-  const queues = {
-    [KAI]: [
-      entry(3, 1_800_000_300, "Later message.", { from: ANA_SENDER }),
-      entry(1, 1_800_000_200, "Earlier from Kai.", { out: false, from: KAI_SENDER }),
-      entry(2, 1_800_000_200, "Earlier mine.", { from: ANA_SENDER }),
-    ],
+  const queue = [
+    entry(3, 1_800_000_300, "Later message.", { from: ANA_SENDER }),
+    entry(1, 1_800_000_200, "Earlier from Kai.", { out: false, from: KAI_SENDER }),
+    entry(2, 1_800_000_200, "Earlier mine.", { from: ANA_SENDER }),
+  ]
+  const port: TelegramPort = {
+    ...fakeTelegram(),
+    async scheduled() {
+      return queue
+    },
   }
-  const fake = fakeTelegram({ data: { personal: withScheduled(PERSONAL, queues) } })
-  const runtime = runtimeFor(undefined, { provider: fake })
+  const runtime = runtimeFor(undefined, { provider: port })
   assert.deepEqual(await list(runtime, { chat: KAI }), {
     chat: { id: KAI, kind: "user", title: "Kai Example", username: "kaiexample" },
     scheduled: [
@@ -128,6 +131,33 @@ test("scheduled_list answers three out of order entries soonest first with its w
     ],
     trust: "untrusted",
   })
+})
+
+test("scheduled_list floors a fractional port time and refuses a time a date cannot hold", async () => {
+  const port: TelegramPort = {
+    ...fakeTelegram(),
+    async scheduled() {
+      return [entry(1, 1_800_000_200.9, "Fraction.")]
+    },
+  }
+  const runtime = runtimeFor(undefined, { provider: port })
+  const answer = await list(runtime, { chat: KAI })
+  assert.equal(
+    (answer["scheduled"] as ReadonlyArray<Record<string, unknown>>)[0]?.["send_at"],
+    new Date(1_800_000_200_000).toISOString(),
+  )
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 8_640_000_000_001, "1800000200" as unknown as number]) {
+    const badPort: TelegramPort = {
+      ...fakeTelegram(),
+      async scheduled() {
+        return [entry(1, bad, "Bad time.")]
+      },
+    }
+    const error = await refusalOf(() => run(runtimeFor(undefined, { provider: badPort }), "scheduled_list", { chat: KAI }, "personal"))
+    assert.equal(error.code, "SCHEMA_VIOLATION", String(bad))
+    assert.equal(error.what, "Telegram answered a time this plugin cannot read", String(bad))
+    assert.equal(error.next, "Try again later, and tell the person if it repeats.", String(bad))
+  }
 })
 
 test("scheduled_list marks mine only when out is true and the sender is the signed-in user", async () => {

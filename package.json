@@ -1327,7 +1327,7 @@
               "type": "string",
               "title": "Send at",
               "minLength": 20,
-              "maxLength": 35,
+              "maxLength": 29,
               "description": "When Telegram sends the message: an ISO date-time with a time zone, such as 2027-01-05T09:00:00Z or 2027-01-05T10:00:00+01:00. At least one minute and at most 365 days from now."
             }
           },
