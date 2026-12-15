@@ -64,7 +64,8 @@ A `changed` event is a nudge to read again and carries only `capability`, `accou
 when the message mentions the signed-in user. The event carries no message text, title or sender name. The watch opens
 once per alias after the first successful port call and notes are best effort, so read on the source's cadence as well.
 A two second window coalesces a burst to at most one event per capability per second, and a note in the last second of
-the window emits once more 1000 milliseconds later.
+the window emits once more 1000 milliseconds later. `status` and `accounts_list` read every account and so start every
+account's watch, and a watch is not restarted after a session ends, which belongs with sign-in.
 
 ## Sending and replying
 

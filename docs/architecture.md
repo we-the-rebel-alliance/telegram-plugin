@@ -122,11 +122,14 @@ successful call tries again; an alias never used, or signed out, is never watche
 guarded note, selects `telegram.chats`, adds `telegram.direct` when the chat id does not start with `-` and adds
 `telegram.mentions` when `mentioned` is true, and coalesces per alias and capability. The first note arms a 2000
 millisecond timer; a note arriving less than 1000 milliseconds before it fires marks the key again, so the timer emits
-once and arms one more 1000 millisecond timer. Timers are unref'd, an emit that answers `ok: false` or throws is
-ignored, and a listener never throws into the port. `wireTelegram` binds the bus after `register` returns, so a nudge
-whose timer fires before binding is dropped, and `dispose` stops every watch once, clears every timer and emits nothing
-afterwards. A `changed` event carries only capability, account and reason `"message"`, never message content; notes are
-best effort and a consumer still reads on its source's cadence.
+once and arms one more 1000 millisecond timer. Timers are unref'd, an emit that answers `ok: false`, throws or rejects
+is ignored, and a listener never throws into the port. `wireTelegram` binds the bus after `register` returns, so a nudge
+whose timer fires before binding is dropped. `WiredTelegram.dispose` stops the nudges first and then the registration,
+and the entry calls it in a `finally` around the skills dispose; disposing stops every watch once, clears every timer
+and emits nothing afterwards. A watch is not restarted after a session ends, which belongs with sign-in, and `status`
+and `accounts_list` read every account and so start every account's watch. A `changed` event carries only capability,
+account and reason `"message"`, never message content; notes are best effort and a consumer still reads on its source's
+cadence.
 
 ## Writes
 
@@ -166,8 +169,8 @@ The plugin keeps no content cache and no credential. Every read asks the port at
 the caller; folder membership is resolved at each call and never stored. `register` keeps each live plan for 15 minutes
 in its per-instance plan store; a completed plan keeps its first answer for replay. `status` reads each alias from the
 Telegram port on demand and never reads content. Reads never mark anything read, and no answer carries file bytes.
-`setup` fills the watch's bus reference after `register` returns and disposes the watch before the registration;
-`status` takes the agents from `call.unguardedAgents()`.
+`setup` fills the watch's bus reference after `register` returns and disposes the watch and registration through the
+shared wiring in a `finally` around the skills dispose; `status` takes the agents from `call.unguardedAgents()`.
 
 ## Build
 

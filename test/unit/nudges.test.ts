@@ -51,6 +51,8 @@ test("a new group message emits one changed nudge after 2000 ms", async () => {
       data: { capability: "telegram.chats", account: "work", reason: "message" },
     },
   ])
+  timing.tick(2000)
+  assert.equal(emitted.length, 1)
 })
 
 test("a private chat adds telegram.direct, a mention adds telegram.mentions, and a plain group message emits only telegram.chats", async () => {
@@ -134,6 +136,47 @@ test("fifty messages inside one second coalesce, a note in the last second emits
   assert.equal(emitted.length, 6)
 })
 
+test("a second note at 999 or 1000 ms does not rearm, and one at 1001 ms does", async () => {
+  const cases: ReadonlyArray<readonly [number, number]> = [
+    [999, 1],
+    [1000, 1],
+    [1001, 2],
+  ]
+  for (const [offset, expected] of cases) {
+    const { provider, timing, emitted, call } = harness()
+    await call("chats_list", {}, "work")
+    provider.arrive("work", { chatId: GROUP, text: "First", from: KAI_SENDER, mentioned: false })
+    timing.tick(offset)
+    provider.arrive("work", { chatId: GROUP, text: "Second", from: KAI_SENDER, mentioned: false })
+    timing.tick(2000 - offset)
+    assert.equal(timing.now(), 2000, `offset ${offset}`)
+    assert.equal(emitted.length, 1, `offset ${offset}`)
+    timing.tick(1000)
+    assert.equal(timing.now(), 3000, `offset ${offset}`)
+    assert.equal(emitted.length, expected, `offset ${offset}`)
+    timing.tick(2000)
+    assert.equal(emitted.length, expected, `offset ${offset}`)
+  }
+})
+
+test("an early-only burst emits once and stays quiet past 4000 ms", async () => {
+  const { provider, timing, emitted, call } = harness()
+  await call("chats_list", {}, "work")
+  provider.arrive("work", { chatId: GROUP, text: "Early one", from: KAI_SENDER })
+  timing.tick(100)
+  provider.arrive("work", { chatId: GROUP, text: "Early two", from: KAI_SENDER })
+  timing.tick(100)
+  provider.arrive("work", { chatId: GROUP, text: "Early three", from: KAI_SENDER })
+  timing.tick(1800)
+  assert.equal(timing.now(), 2000)
+  assert.equal(emitted.length, 1)
+  timing.tick(2000)
+  assert.equal(timing.now(), 4000)
+  assert.equal(emitted.length, 1)
+  timing.tick(1000)
+  assert.equal(emitted.length, 1)
+})
+
 test("the service chat and a service sender emit no nudge", async () => {
   const { provider, timing, emitted, call } = harness()
   await call("chats_list", {}, "personal")
@@ -190,6 +233,101 @@ test("a signed-out alias is not watched and its failing call starts no watch", a
     ["personal"],
   )
   nudges.dispose()
+})
+
+test("a signed-in alias is watched only after the triggering call resolves", async () => {
+  const base = fakeTelegram()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const port: TelegramPort = {
+    ...base,
+    async chats(alias, input, signal) {
+      await gate
+      return base.chats(alias, input, signal)
+    },
+  }
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  nudges.bindBus(recordingBus().bus)
+  const runtime = runtimeFor(undefined, { provider: port })
+  const pending = run(runtime, "chats_list", {}, "work", { ok: true, agents: [] }, { nudges })
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(base.calls.filter((entry) => entry.method === "watch").length, 0)
+  release()
+  await pending
+  assert.deepEqual(
+    base.calls.filter((entry) => entry.method === "watch").map((entry) => entry.alias),
+    ["work"],
+  )
+  nudges.dispose()
+})
+
+test("concurrent first calls start one watch while it is pending", async () => {
+  const base = fakeTelegram()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let attempts = 0
+  const port: TelegramPort = {
+    ...base,
+    async watch(alias, listener, signal) {
+      attempts += 1
+      await gate
+      return base.watch(alias, listener, signal)
+    },
+  }
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  nudges.bindBus(recordingBus().bus)
+  const runtime = runtimeFor(undefined, { provider: port })
+  await Promise.all(
+    Array.from({ length: 4 }, () =>
+      run(runtime, "chats_list", {}, "work", { ok: true, agents: [] }, { nudges }),
+    ),
+  )
+  assert.equal(attempts, 1)
+  release()
+  await Promise.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.equal(attempts, 1)
+  nudges.dispose()
+})
+
+test("dispose stops a watch that resolves after dispose", async () => {
+  const base = fakeTelegram()
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let attempts = 0
+  const port: TelegramPort = {
+    ...base,
+    async watch(alias, listener, signal) {
+      attempts += 1
+      await gate
+      return base.watch(alias, listener, signal)
+    },
+  }
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  nudges.bindBus(recordingBus().bus)
+  const runtime = runtimeFor(undefined, { provider: port })
+  await run(runtime, "chats_list", {}, "work", { ok: true, agents: [] }, { nudges })
+  assert.equal(attempts, 1)
+  nudges.dispose()
+  release()
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  assert.equal(attempts, 1)
+  assert.deepEqual(
+    base.calls.filter((entry) => entry.method === "watch").map((entry) => entry.alias),
+    ["work"],
+  )
+  assert.equal(base.calls.filter((entry) => entry.method === "unwatch").length, 1)
 })
 
 test("a watch that rejects once leaves the answer intact and is retried on the next successful call", async () => {
@@ -292,6 +430,90 @@ test("an emit that refuses or throws does not break the next nudge", async () =>
   assert.deepEqual(delivered, [{ capability: "telegram.chats", account: "work", reason: "message" }])
   await Promise.resolve()
   nudges.dispose()
+})
+
+test("a successful probe starts the watch on its first port call", async () => {
+  const { call, watches } = harness()
+  await call("probe", {}, "work")
+  assert.deepEqual(
+    watches().map((entry) => entry.alias),
+    ["work"],
+  )
+})
+
+test("a successful commit_send and a direct observed send each start the watch", async () => {
+  {
+    const base = fakeTelegram()
+    const preview = await run(runtimeFor(undefined, { provider: base }), "plan_send", { to: GROUP, text: "Hello group" }, "work")
+    assert.equal(base.calls.filter((entry) => entry.method === "watch").length, 0)
+    const timing = manualTiming()
+    const nudges = createNudges(timing.timing)
+    nudges.bindBus(recordingBus().bus)
+    await run(
+      runtimeFor(undefined, { provider: base }),
+      "commit_send",
+      { planId: "plan_test" },
+      "work",
+      { ok: true, agents: [] },
+      { plan: preview, nudges },
+    )
+    assert.deepEqual(
+      base.calls.filter((entry) => entry.method === "watch").map((entry) => entry.alias),
+      ["work"],
+    )
+    nudges.dispose()
+  }
+  {
+    const base = fakeTelegram()
+    const timing = manualTiming()
+    const nudges = createNudges(timing.timing)
+    nudges.bindBus(recordingBus().bus)
+    await nudges.observe(base).send("work", { chat: GROUP, text: "Observed send" })
+    assert.deepEqual(
+      base.calls.filter((entry) => entry.method === "watch").map((entry) => entry.alias),
+      ["work"],
+    )
+    nudges.dispose()
+  }
+})
+
+test("an emit whose promise rejects does not break the next emit", async () => {
+  const fake = fakeTelegram()
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  const delivered: unknown[] = []
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason)
+  }
+  process.on("unhandledRejection", onUnhandled)
+  try {
+    let calls = 0
+    const bus: Bus = {
+      name: "telegram",
+      emit(_event, data): Promise<BusEmitResult> {
+        calls += 1
+        if (calls === 1) return Promise.reject(new Error("the bus rejected"))
+        delivered.push(data)
+        return Promise.resolve({ ok: true })
+      },
+    }
+    nudges.bindBus(bus)
+    const runtime = runtimeFor(undefined, { provider: fake })
+    await run(runtime, "chats_list", {}, "work", { ok: true, agents: [] }, { nudges })
+    fake.arrive("work", { chatId: GROUP, text: "One", from: KAI_SENDER })
+    timing.tick(2000)
+    assert.equal(calls, 1)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.deepEqual(unhandled, [])
+    fake.arrive("work", { chatId: GROUP, text: "Two", from: KAI_SENDER })
+    timing.tick(2000)
+    assert.equal(calls, 2)
+    assert.deepEqual(delivered, [{ capability: "telegram.chats", account: "work", reason: "message" }])
+  } finally {
+    process.off("unhandledRejection", onUnhandled)
+    nudges.dispose()
+  }
 })
 
 test("dispose stops each watch once, clears pending timers and emits nothing later", async () => {

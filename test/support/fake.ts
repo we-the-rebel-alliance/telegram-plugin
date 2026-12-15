@@ -623,9 +623,9 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return chatsOf(data).filter((chat) => members.has(chat.id))
     },
     async watch(alias, listener, signal) {
+      record("watch", alias, signal)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       baseOf(alias)
-      record("watch", alias, signal)
       const listeners = watchers.get(alias) ?? new Set()
       listeners.add(listener)
       watchers.set(alias, listeners)

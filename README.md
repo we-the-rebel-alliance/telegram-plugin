@@ -80,7 +80,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   the account. A new message emits `changed` with reason `message` for `telegram.chats`, also `telegram.direct` for a
   private chat and `telegram.mentions` when mentioned. Events carry only capability, account and reason, never message
   text, and a two second window coalesces a burst to at most one emit a second. Notes are best effort, so read on the
-  source's cadence as well.
+  source's cadence as well. `status` and `accounts_list` read every account and so start every account's watch, and a
+  watch is not restarted after a session ends, which belongs with sign-in.
 - **Sends and replies with a preview and a commit.** `plan_send` and `plan_reply` write nothing and answer a `planId`,
   the account, the chat, the exact text and who it reaches. A recipient is a chat id or `@username` from `chats_list`,
   never a title, and one send or reply reaches one recipient. The previewed text ends with

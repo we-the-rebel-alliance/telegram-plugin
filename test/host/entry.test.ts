@@ -325,6 +325,13 @@ test("a fake arrival through the shared wiring emits rpc.telegram.changed and di
         data: { capability: "telegram.chats", account: "work", reason: "message" },
       },
     ])
+    fake.arrive("work", {
+      chatId: "-1000000700000001",
+      text: "Pending before dispose",
+      from: { id: "2000101", name: "Kai Example" },
+    })
+    timing.tick(1999)
+    assert.equal(host.emitted.length, 1)
   } finally {
     await wired.dispose()
   }
@@ -336,4 +343,8 @@ test("a fake arrival through the shared wiring emits rpc.telegram.changed and di
   })
   timing.tick(5000)
   assert.equal(host.emitted.length, 1)
+  await assert.rejects(
+    () => host.call("ses_test", "chats_list", { account: "work" }),
+    /setup registered no RPC method chats_list/,
+  )
 })

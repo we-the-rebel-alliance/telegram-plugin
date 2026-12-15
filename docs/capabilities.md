@@ -113,8 +113,9 @@ Every method, source, action and bus event the manifest declares.
   later message of that chat. A drained folder cursor keeps a 60 second floor behind the clock. `direct_list` and
   `mentions_list` still refuse with `TOO_LARGE` after a
   long idle: over 50 private chats in the window, or more than 500 mentions since the cursor. The message watch is
-  best effort, so a consumer still reads on its cadence. `scope.suggest` lists chats, and folder ids come from
-  `folders_list`.
+  best effort, so a consumer still reads on its cadence. `status` and `accounts_list` read every account and so start
+  every account's watch; a watch is not restarted after a session ends, which belongs with sign-in. `scope.suggest`
+  lists chats, and folder ids come from `folders_list`.
 - **Feed events carry files as labels only.** `messageEvent` builds one contract event per message: the external id is
   `<chat id>:<message id>`, the thread is the thread key when the message has one, labels name the chat, thread
   position, mention and one `file:<kind>` per distinct file kind. No event carries a file name, size, path or URL, and

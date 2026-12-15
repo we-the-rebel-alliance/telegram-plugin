@@ -32,7 +32,8 @@ maximum of the dates so far in that chat's read. It reads at most 100 chats that
 refuses with `TOO_LARGE` beyond that; it holds back messages whose effective date is in the current second, with every
 later message of that chat, and a drained cursor keeps a 60 second floor behind the clock. `direct_list` and
 `mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats in the window or more than 500
-mentions since the cursor.
+mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
+is not restarted after a session ends, which belongs with sign-in.
 
 The plugin declares fifteen methods: eleven reads, the two plans `plan_send` and `plan_reply`, and the two commits
 `commit_send` and `commit_reply`, which are class `send` with `effect: "ask"`. It also declares two actions, send and

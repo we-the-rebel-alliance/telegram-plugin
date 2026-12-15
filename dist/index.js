@@ -25472,9 +25472,11 @@ var src_default = Plugin.define({
     );
     const skillRegistration = await registerSkills(context, skills);
     return async () => {
-      await skillRegistration.dispose();
-      wired.nudges.dispose();
-      await wired.registration.dispose();
+      try {
+        await skillRegistration.dispose();
+      } finally {
+        await wired.dispose();
+      }
     };
   }
 });
