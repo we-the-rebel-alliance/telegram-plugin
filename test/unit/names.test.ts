@@ -43,16 +43,22 @@ function splitSentences(text: string): string[] {
 
 /**
  * Prose sentences: paragraph lines are joined, blank lines end paragraphs, and table cells and rows split them.
- * Each list item and heading is its own unit, and fenced code lines are scanned one by one.
+ * Each heading, list item and fenced code line is its own unit; indented continuation lines join their list item.
  */
 function proseSentences(text: string): string[] {
   const sentences: string[] = []
   let paragraph: string[] = []
+  let listItem: string[] = []
   let inFence = false
   const flush = (): void => {
     if (paragraph.length === 0) return
     sentences.push(...splitSentences(paragraph.join(" ")))
     paragraph = []
+  }
+  const flushItem = (): void => {
+    if (listItem.length === 0) return
+    sentences.push(...splitSentences(listItem.join(" ")))
+    listItem = []
   }
   const addUnit = (line: string): void => {
     const trimmed = line.trim()
@@ -62,6 +68,7 @@ function proseSentences(text: string): string[] {
     const trimmed = line.trim()
     if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
       flush()
+      flushItem()
       inFence = !inFence
       continue
     }
@@ -71,13 +78,22 @@ function proseSentences(text: string): string[] {
     }
     if (trimmed === "") {
       flush()
+      flushItem()
       continue
     }
-    if (trimmed.startsWith("#") || /^(?:[-*+]|\d+\.)\s/.test(trimmed)) {
+    const listMarker = /^(?:[-*+]|\d+\.)\s/.test(trimmed)
+    if (trimmed.startsWith("#") || listMarker) {
       flush()
-      addUnit(line)
+      flushItem()
+      if (listMarker) listItem.push(trimmed)
+      else addUnit(line)
       continue
     }
+    if (listItem.length > 0 && /^[ \t]/.test(line)) {
+      listItem.push(trimmed)
+      continue
+    }
+    if (listItem.length > 0) flushItem()
     if (trimmed.startsWith("|")) {
       flush()
       for (const cell of line.split("|").slice(1, -1)) sentences.push(...splitSentences(cell.trim()))
@@ -86,6 +102,7 @@ function proseSentences(text: string): string[] {
     paragraph.push(trimmed)
   }
   flush()
+  flushItem()
   return sentences
 }
 
@@ -326,6 +343,14 @@ test("the names scan refuses planted prose misses and allows honest prose", () =
     `The ${w}lication host works with ${t}.`,
     `- Open the ${t} ${w}`,
     ["```", `open the ${t} ${w}`, "```"].join("\n"),
+    [
+      `- **Sign in.** Open ${t} on the phone, wait for the login code and then read it from the`,
+      `  ${w}lication before it expires.`,
+    ].join("\n"),
+    [
+      `1. **Sign in.** Open ${t} on the phone, wait for the login code and then read it from the`,
+      `  ${w}lication before it expires.`,
+    ].join("\n"),
   ]
   for (const line of refused) assert.ok(namesFindings(line, "prose").length > 0, line)
   const allowed = [
@@ -336,6 +361,11 @@ test("the names scan refuses planted prose misses and allows honest prose", () =
     [`- Sign in to the ${t} integration`, `- Restart the ${w}lication host`].join("\n"),
     [`## ${t}`, `The ${w}lication host starts.`].join("\n"),
     ["```json", "{", `  "name": "${t.toLowerCase()}-plugin",`, `  "${w}": { }`, "}", "```"].join("\n"),
+    [
+      `- Open ${t} on the phone`,
+      "  and wait for the login code.",
+      `- Restart the ${w}lication host`,
+    ].join("\n"),
   ]
   for (const line of allowed) assert.deepEqual(namesFindings(line, "prose"), [], line)
 })
