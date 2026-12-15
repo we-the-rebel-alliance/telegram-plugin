@@ -71,9 +71,11 @@ export function fixtureSafetyFindings(value: unknown): string[] {
     }
     if (typeof entry === "string") {
       if (Object.hasOwn(ALLOWED_VALUES, entry) || Object.hasOwn(ALLOWED_PATHS, path)) return
-      const phoneText = entry.replace(/(?<=\d)[\s\-.()[\]]+(?=\d)/g, "")
-      if (/\+\d{7,}/.test(phoneText) || /\d{8,}/.test(phoneText)) findings.push(`${path} holds a phone shape`)
-      else if (/\d{7,}/.test(phoneText)) findings.push(`${path} holds a run of 7 or more digits`)
+      const iso = /\b\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?\b/g
+      const withoutDates = entry.replace(iso, " ")
+      const plusJoined = withoutDates.replace(/\+(?=\d)[\d\s\-.()[\]]*/g, (run) => run.replace(/[\s\-.()[\]]+/g, ""))
+      if (/\+\d{7,}/.test(plusJoined) || /\d{8,}/.test(withoutDates)) findings.push(`${path} holds a phone shape`)
+      else if (/\d{7,}/.test(withoutDates)) findings.push(`${path} holds a run of 7 or more digits`)
       if (/[0-9a-fA-F]{32,}/.test(entry)) findings.push(`${path} holds a hex run of 32 or more`)
       if (/[A-Za-z0-9+/=_-]{40,}/.test(entry)) findings.push(`${path} holds an opaque word of 40 or more`)
       return
@@ -147,10 +149,13 @@ test("the fixture safety scan reports each planted shape", () => {
   const hexWord = ["0123456789abcdef", "0123456789abcdef"].join("")
   const opaque = ["abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij"].join("")
   const seven = ["123", "4567"].join("")
+  const ten = ["12345", "67890"].join("")
   const planted: ReadonlyArray<readonly [string, unknown]> = [
     ["label with a spaced phone", { label: `Bo Example ${phone}` }],
     ["label with a bracketed phone", { label: [country, "(7700)", "[900]", "123"].join(" ") }],
     ["label with a compact phone", { label: `Bo Example ${compact}` }],
+    ["spaced phone inside a sentence", { text: `Please call Bo on ${phone} before noon` }],
+    ["bare ten-digit run inside a sentence", { text: `Reference ${ten} is ready` }],
     ["bare phone string", { label: bare }],
     ["hex run", { value: hexWord }],
     ["seven-digit number", { value: Number(seven) }],
@@ -180,6 +185,16 @@ test("the fixture safety scan reports each planted shape", () => {
   ]
   for (const [name, value] of planted) {
     assert.ok(fixtureSafetyFindings(value).length > 0, `${name} was not reported`)
+  }
+  const honest: ReadonlyArray<readonly [string, unknown]> = [
+    ["an ISO date", { at: "2026-12-15" }],
+    ["an ISO date-time with Z", { at: "2026-12-15T10:30:00Z" }],
+    ["an ISO date-time with an offset", { at: "2026-12-15T10:30:00.000+01:00" }],
+    ["a dotted date and time in prose", { text: "Meet at 10.30 on 15.12.2026" }],
+    ["a hyphenated message id", { id: "msg-12-34-56-78" }],
+  ]
+  for (const [name, value] of honest) {
+    assert.deepEqual(fixtureSafetyFindings(value), [], `${name} was reported`)
   }
   assert.deepEqual(fixtureSafetyFindings({ label: "Telegram registration", count: 3 }), [])
 })

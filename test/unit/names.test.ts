@@ -41,26 +41,49 @@ function splitSentences(text: string): string[] {
   return sentences
 }
 
-/** Prose sentences: paragraph lines are joined, blank lines end paragraphs, and table cells and rows split them. */
+/**
+ * Prose sentences: paragraph lines are joined, blank lines end paragraphs, and table cells and rows split them.
+ * Each list item and heading is its own unit, and fenced code lines are scanned one by one.
+ */
 function proseSentences(text: string): string[] {
   const sentences: string[] = []
   let paragraph: string[] = []
+  let inFence = false
   const flush = (): void => {
     if (paragraph.length === 0) return
     sentences.push(...splitSentences(paragraph.join(" ")))
     paragraph = []
   }
+  const addUnit = (line: string): void => {
+    const trimmed = line.trim()
+    if (trimmed !== "") sentences.push(...splitSentences(trimmed))
+  }
   for (const line of text.split(/\r?\n/)) {
-    if (line.trim() === "") {
+    const trimmed = line.trim()
+    if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
+      flush()
+      inFence = !inFence
+      continue
+    }
+    if (inFence) {
+      addUnit(line)
+      continue
+    }
+    if (trimmed === "") {
       flush()
       continue
     }
-    if (line.trim().startsWith("|")) {
+    if (trimmed.startsWith("#") || /^(?:[-*+]|\d+\.)\s/.test(trimmed)) {
+      flush()
+      addUnit(line)
+      continue
+    }
+    if (trimmed.startsWith("|")) {
       flush()
       for (const cell of line.split("|").slice(1, -1)) sentences.push(...splitSentences(cell.trim()))
       continue
     }
-    paragraph.push(line.trim())
+    paragraph.push(trimmed)
   }
   flush()
   return sentences
@@ -301,6 +324,8 @@ test("the names scan refuses planted prose misses and allows honest prose", () =
     `${t} on a phone or desktop ${w}`,
     `the official client ${w} for ${t}`,
     `The ${w}lication host works with ${t}.`,
+    `- Open the ${t} ${w}`,
+    ["```", `open the ${t} ${w}`, "```"].join("\n"),
   ]
   for (const line of refused) assert.ok(namesFindings(line, "prose").length > 0, line)
   const allowed = [
@@ -308,6 +333,9 @@ test("the names scan refuses planted prose misses and allows honest prose", () =
     `The registration of each integration happens when the ${w}lication host starts.`,
     `The plugin uses ${t}. The ${w}lication host starts.`,
     `The ${w}lication host starts. The plugin uses ${t}.`,
+    [`- Sign in to the ${t} integration`, `- Restart the ${w}lication host`].join("\n"),
+    [`## ${t}`, `The ${w}lication host starts.`].join("\n"),
+    ["```json", "{", `  "name": "${t.toLowerCase()}-plugin",`, `  "${w}": { }`, "}", "```"].join("\n"),
   ]
   for (const line of allowed) assert.deepEqual(namesFindings(line, "prose"), [], line)
 })
