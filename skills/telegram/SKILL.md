@@ -295,8 +295,9 @@ events feeds; `telegram.chats` declares the scope keys `chats` and `folders`, wh
 `telegram.mentions` take no scope. The account profiles carry `access` (`read` or `write`, default `write`) and
 `attribution` (default `true`). A `read` account is Read-only and refuses every plan and commit with `SCOPE_MISSING`;
 `status` lists one shortfall per action. `attribution: false` removes the agent line from that account's sends,
-replies, edits and scheduled messages; an edit does not double the line when the words already end with it, and a
-draft, a note or a poll never carries it.
+replies, edits and scheduled messages; an edit does not double the line when the words already end with it. A poll
+carries the line on its question after one space unless `attribution` is false, and the question plus the line must fit
+255 characters; a draft and a note never carry it.
 
 ## Errors
 

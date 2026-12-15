@@ -15,7 +15,7 @@ import { cutText, oneLine } from "../cut.ts"
 import { failure } from "../errors.ts"
 import { SERVICE_CHAT_ID } from "../provider/guard.ts"
 import { refuseReadOnly } from "./access.ts"
-import { pollQuestion } from "./attribution.ts"
+import { AGENT_LINE, pollQuestion } from "./attribution.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
@@ -29,6 +29,8 @@ const OUTPUT_KEYS = ["account", "chat_id", "chat", "question", "options", "multi
 const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
 const ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g
 const WHITESPACE_RUN = /\s+/g
+const POLL_TRAILING = /[\s\u200B-\u200D\u2060\uFEFF\u00AD]+$/
+const DIRECTION_CONTROL = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
 const QUESTION_LIMIT = 255
 const OPTION_LIMIT = 100
 const MIN_OPTIONS = 2
@@ -41,6 +43,14 @@ export function pollOptionKey(value: string): string {
 
 function isBlank(value: string): boolean {
   return value.replace(INVISIBLE, "") === ""
+}
+
+function refuseDirectionControl(): never {
+  throw failure(
+    "INPUT_INVALID",
+    "the poll's question or an option holds a text direction control character",
+    "Remove it, then plan the poll again.",
+  )
 }
 
 /** The input the action, its preview and its tool all take. Every property carries a title and a description. */
@@ -129,14 +139,18 @@ export const POLL_PLAN_ANSWER: JsonSchema = {
 function questionInput(value: unknown): string {
   if (value === undefined) refuseInput(['"question" is required'])
   if (typeof value !== "string") refuseInput(['"question" must be text'])
+  if (DIRECTION_CONTROL.test(value)) refuseDirectionControl()
   if (value.length > QUESTION_LIMIT) {
     throw failure(
       "INPUT_INVALID",
-      `the poll's question is ${value.length} characters, and Telegram keeps ${QUESTION_LIMIT}`,
+      `the poll's question is ${value.length} characters, and this plugin keeps ${QUESTION_LIMIT}`,
       "Shorten the question, then plan it again.",
     )
   }
   if (isBlank(value)) {
+    throw failure("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.")
+  }
+  if (value.trim().replace(POLL_TRAILING, "") === AGENT_LINE) {
     throw failure("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.")
   }
   return value.trim()
@@ -152,6 +166,7 @@ function pollOptions(value: unknown): string[] {
   const seen = new Set<string>()
   value.forEach((entry, index) => {
     if (typeof entry !== "string") refuseInput([`"options[${index}]" must be text`])
+    if (DIRECTION_CONTROL.test(entry)) refuseDirectionControl()
     if (entry.length > OPTION_LIMIT) {
       throw failure(
         "INPUT_INVALID",
@@ -218,7 +233,13 @@ function planned(
     const stored = rawOptions as readonly string[]
     const keys = stored.map(pollOptionKey)
     if (
-      stored.every((item) => item.length <= OPTION_LIMIT && !isBlank(item) && item === item.trim()) &&
+      stored.every(
+        (item) =>
+          item.length <= OPTION_LIMIT &&
+          !isBlank(item) &&
+          item === item.trim() &&
+          !DIRECTION_CONTROL.test(item),
+      ) &&
       new Set(keys).size === keys.length
     ) {
       options = [...stored]
@@ -235,6 +256,7 @@ function planned(
     typeof chat !== "string" ||
     chat.length > 200 ||
     typeof question !== "string" ||
+    DIRECTION_CONTROL.test(question) ||
     question.length > QUESTION_LIMIT ||
     question !== question.trim() ||
     isBlank(question) ||

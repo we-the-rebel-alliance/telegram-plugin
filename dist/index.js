@@ -24454,6 +24454,7 @@ function postedText(words, accounts, alias) {
 ${AGENT_LINE}`;
 }
 var TRAILING = /[\s\u200B-\u200D\u2060\uFEFF]+$/;
+var POLL_TRAILING = /[\s\u200B-\u200D\u2060\uFEFF\u00AD]+$/;
 function editedText(words, accounts, alias) {
   const stripped = words.replace(TRAILING, "");
   return stripped.endsWith(AGENT_LINE) ? stripped : postedText(words, accounts, alias);
@@ -24462,8 +24463,10 @@ function pollQuestion(words, accounts, alias) {
   const question = words.trim();
   const profile = accounts.find((entry) => entry.alias === alias)?.profile;
   if (profile?.["attribution"] === false) return question;
-  const stripped = question.replace(TRAILING, "");
-  return stripped.endsWith(AGENT_LINE) ? stripped : `${question} ${AGENT_LINE}`;
+  const stripped = question.replace(POLL_TRAILING, "");
+  const beforeLine = stripped.length - AGENT_LINE.length - 1;
+  const already = stripped.endsWith(AGENT_LINE) && beforeLine >= 0 && /\s/.test(stripped.charAt(beforeLine));
+  return already ? stripped : `${question} ${AGENT_LINE}`;
 }
 
 // src/handlers/edit.ts
@@ -25708,6 +25711,8 @@ var OUTPUT_KEYS8 = ["account", "chat_id", "chat", "question", "options", "multip
 var INVISIBLE2 = /[\s\u200B-\u200D\u2060\uFEFF]/g;
 var ZERO_WIDTH = /[\u200B-\u200D\u2060\uFEFF]/g;
 var WHITESPACE_RUN = /\s+/g;
+var POLL_TRAILING2 = /[\s\u200B-\u200D\u2060\uFEFF\u00AD]+$/;
+var DIRECTION_CONTROL = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/;
 var QUESTION_LIMIT = 255;
 var OPTION_LIMIT = 100;
 var MIN_OPTIONS = 2;
@@ -25717,6 +25722,13 @@ function pollOptionKey(value) {
 }
 function isBlank(value) {
   return value.replace(INVISIBLE2, "") === "";
+}
+function refuseDirectionControl() {
+  throw failure3(
+    "INPUT_INVALID",
+    "the poll's question or an option holds a text direction control character",
+    "Remove it, then plan the poll again."
+  );
 }
 var POLL_INPUT = {
   type: "object",
@@ -25798,14 +25810,18 @@ var POLL_PLAN_ANSWER = {
 function questionInput(value) {
   if (value === void 0) refuseInput(['"question" is required']);
   if (typeof value !== "string") refuseInput(['"question" must be text']);
+  if (DIRECTION_CONTROL.test(value)) refuseDirectionControl();
   if (value.length > QUESTION_LIMIT) {
     throw failure3(
       "INPUT_INVALID",
-      `the poll's question is ${value.length} characters, and Telegram keeps ${QUESTION_LIMIT}`,
+      `the poll's question is ${value.length} characters, and this plugin keeps ${QUESTION_LIMIT}`,
       "Shorten the question, then plan it again."
     );
   }
   if (isBlank(value)) {
+    throw failure3("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.");
+  }
+  if (value.trim().replace(POLL_TRAILING2, "") === AGENT_LINE) {
     throw failure3("INPUT_INVALID", "the poll's question is empty", "Pass the poll's question.");
   }
   return value.trim();
@@ -25820,6 +25836,7 @@ function pollOptions(value) {
   const seen = /* @__PURE__ */ new Set();
   value.forEach((entry, index) => {
     if (typeof entry !== "string") refuseInput([`"options[${index}]" must be text`]);
+    if (DIRECTION_CONTROL.test(entry)) refuseDirectionControl();
     if (entry.length > OPTION_LIMIT) {
       throw failure3(
         "INPUT_INVALID",
@@ -25865,11 +25882,13 @@ function planned8(value, account) {
   if (Array.isArray(rawOptions) && rawOptions.length >= MIN_OPTIONS && rawOptions.length <= MAX_OPTIONS && rawOptions.every((item2) => typeof item2 === "string")) {
     const stored = rawOptions;
     const keys = stored.map(pollOptionKey);
-    if (stored.every((item2) => item2.length <= OPTION_LIMIT && !isBlank(item2) && item2 === item2.trim()) && new Set(keys).size === keys.length) {
+    if (stored.every(
+      (item2) => item2.length <= OPTION_LIMIT && !isBlank(item2) && item2 === item2.trim() && !DIRECTION_CONTROL.test(item2)
+    ) && new Set(keys).size === keys.length) {
       options = [...stored];
     }
   }
-  if (value["method"] !== "commit_poll" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof question !== "string" || question.length > QUESTION_LIMIT || question !== question.trim() || isBlank(question) || options === void 0 || typeof multiple !== "boolean" || typeof anonymous !== "boolean" || typeof user !== "string" || !USER_ID.test(user)) {
+  if (value["method"] !== "commit_poll" || output["account"] !== account || value["trust"] !== "untrusted" || output["trust"] !== "untrusted" || typeof chatId !== "string" || !CHAT_ID.test(chatId) || chatId === SERVICE_CHAT_ID || typeof chat !== "string" || chat.length > 200 || typeof question !== "string" || DIRECTION_CONTROL.test(question) || question.length > QUESTION_LIMIT || question !== question.trim() || isBlank(question) || options === void 0 || typeof multiple !== "boolean" || typeof anonymous !== "boolean" || typeof user !== "string" || !USER_ID.test(user)) {
     throw refuse2();
   }
   return { chat, chat_id: chatId, question, options, multiple, anonymous, user };

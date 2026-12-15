@@ -232,8 +232,8 @@ test("plan_poll refuses bad options, questions, booleans, keys and recipients, c
     ["invisible option", { to: KAI, question: QUESTION, options: ["\u200B", "No"] }, "INPUT_INVALID", "the poll's option 1 is empty", "Pass 2 to 10 different options."],
     ["option of 101", { to: KAI, question: QUESTION, options: ["Yes", "x".repeat(101)] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
     ["option of 101 with a leading space", { to: KAI, question: QUESTION, options: ["Yes", ` ${"x".repeat(100)}`] }, "INPUT_INVALID", "the poll's option 2 is 101 characters, and Telegram keeps 100", "Shorten the option, then plan it again."],
-    ["question of 256", { to: KAI, question: "q".repeat(256), options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and Telegram keeps 255", "Shorten the question, then plan it again."],
-    ["question of 256 with a leading space", { to: KAI, question: ` ${"q".repeat(255)}`, options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and Telegram keeps 255", "Shorten the question, then plan it again."],
+    ["question of 256", { to: KAI, question: "q".repeat(256), options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and this plugin keeps 255", "Shorten the question, then plan it again."],
+    ["question of 256 with a leading space", { to: KAI, question: ` ${"q".repeat(255)}`, options: OPTIONS }, "INPUT_INVALID", "the poll's question is 256 characters, and this plugin keeps 255", "Shorten the question, then plan it again."],
     ["empty question", { to: KAI, question: "   ", options: OPTIONS }, "INPUT_INVALID", "the poll's question is empty", "Pass the poll's question."],
     ["invisible question", { to: KAI, question: "\u200B", options: OPTIONS }, "INPUT_INVALID", "the poll's question is empty", "Pass the poll's question."],
     ["two equal options", { to: KAI, question: QUESTION, options: ["Yes", "Yes"] }, "INPUT_INVALID", 'the options "Yes" appears twice', "Pass 2 to 10 different options."],
@@ -380,15 +380,123 @@ test("the default poll question ends with the agent line after one space, and at
 })
 
 test("a poll question that already ends with the agent line is not doubled, also after a zero-width space", async () => {
+  const cases: ReadonlyArray<readonly [string, string, string]> = [
+    ["plain", POSTED_QUESTION, POSTED_QUESTION],
+    ["spaced", `  ${POSTED_QUESTION}  `, POSTED_QUESTION],
+    ["zero-width", `${POSTED_QUESTION}\u200B`, POSTED_QUESTION],
+    ["soft hyphen", `${POSTED_QUESTION}\u00AD`, POSTED_QUESTION],
+  ]
+  for (const [name, input, expected] of cases) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const planned = await previewPoll(runtime, { to: KAI, question: input, options: OPTIONS })
+    assert.equal((planned["output"] as Answer)["question"], expected, name)
+    const receipt = await commitPoll(runtime, planned)
+    assert.equal(receipt["question"], expected, name)
+    assert.deepEqual(
+      withoutSignal(pollCalls(fake)),
+      [
+        {
+          method: "createPoll",
+          alias: "personal",
+          input: { chat: KAI, question: expected, options: OPTIONS, multiple: false, anonymous: true },
+        },
+      ],
+      name,
+    )
+  }
+})
+
+test("a poll question ending with a space and the agent line at exactly 255 is accepted and posted unchanged", async () => {
+  const question = `${"q".repeat(255 - AGENT_LINE.length - 1)} ${AGENT_LINE}`
+  assert.equal(question.length, 255)
   const fake = fakeTelegram()
   const runtime = runtimeFor(undefined, { provider: fake })
-  const plain = await previewPoll(runtime, { to: KAI, question: POSTED_QUESTION, options: OPTIONS })
-  assert.equal((plain["output"] as Answer)["question"], POSTED_QUESTION)
-  const spaced = await previewPoll(runtime, { to: KAI, question: `  ${POSTED_QUESTION}  `, options: OPTIONS })
-  assert.equal((spaced["output"] as Answer)["question"], POSTED_QUESTION)
-  const hidden = await previewPoll(runtime, { to: KAI, question: `${POSTED_QUESTION}\u200B`, options: OPTIONS })
-  assert.equal((hidden["output"] as Answer)["question"], POSTED_QUESTION)
-  assert.equal(pollCalls(fake).length, 0)
+  const planned = await previewPoll(runtime, { to: KAI, question, options: OPTIONS })
+  assert.equal((planned["output"] as Answer)["question"], question)
+  const receipt = await commitPoll(runtime, planned)
+  assert.equal(receipt["question"], question)
+  assert.deepEqual(withoutSignal(pollCalls(fake)), [
+    {
+      method: "createPoll",
+      alias: "personal",
+      input: { chat: KAI, question, options: OPTIONS, multiple: false, anonymous: true },
+    },
+  ])
+})
+
+test("a poll question with the agent line glued to a word gets the real line appended", async () => {
+  const glued = `This poll was not${AGENT_LINE}`
+  const expected = `${glued} ${AGENT_LINE}`
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const planned = await previewPoll(runtime, { to: KAI, question: glued, options: OPTIONS })
+  assert.equal((planned["output"] as Answer)["question"], expected)
+  const receipt = await commitPoll(runtime, planned)
+  assert.equal(receipt["question"], expected)
+  assert.deepEqual(withoutSignal(pollCalls(fake)), [
+    {
+      method: "createPoll",
+      alias: "personal",
+      input: { chat: KAI, question: expected, options: OPTIONS, multiple: false, anonymous: true },
+    },
+  ])
+})
+
+test("a poll question that is only the agent line is refused as empty with attribution on or off", async () => {
+  {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const error = await refusalOf(() => run(runtime, "plan_poll", { to: KAI, question: AGENT_LINE, options: OPTIONS }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID")
+    assert.equal(error.what, "the poll's question is empty")
+    assert.equal(error.next, "Pass the poll's question.")
+    assert.equal(pollCalls(fake).length, 0)
+  }
+  {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor({ accounts: { work: { attribution: false }, personal: {} } }, { provider: fake })
+    const error = await refusalOf(() => run(runtime, "plan_poll", { to: PRIYA, question: AGENT_LINE, options: OPTIONS }, "work"))
+    assert.equal(error.code, "INPUT_INVALID")
+    assert.equal(error.what, "the poll's question is empty")
+    assert.equal(error.next, "Pass the poll's question.")
+    assert.equal(pollCalls(fake).length, 0)
+  }
+})
+
+test("plan_poll refuses a question or an option that holds a text direction control character", async () => {
+  const controls = [
+    "\u202A",
+    "\u202B",
+    "\u202C",
+    "\u202D",
+    "\u202E",
+    "\u2066",
+    "\u2067",
+    "\u2068",
+    "\u2069",
+    "\u200E",
+    "\u200F",
+    "\u061C",
+  ]
+  for (const control of controls) {
+    for (const input of [
+      { to: KAI, question: `Lunch?${control}`, options: OPTIONS },
+      { to: KAI, question: QUESTION, options: [`Yes${control}`, "No"] },
+    ]) {
+      const fake = fakeTelegram()
+      const runtime = runtimeFor(undefined, { provider: fake })
+      const error = await refusalOf(() => run(runtime, "plan_poll", input, "personal"))
+      assert.equal(error.code, "INPUT_INVALID", JSON.stringify(control))
+      assert.equal(
+        error.what,
+        "the poll's question or an option holds a text direction control character",
+        JSON.stringify(control),
+      )
+      assert.equal(error.next, "Remove it, then plan the poll again.", JSON.stringify(control))
+      assert.equal(pollCalls(fake).length, 0, JSON.stringify(control))
+    }
+  }
 })
 
 test("the question with the agent line must fit 255 UTF-16 code units", async () => {
@@ -564,6 +672,8 @@ test("commit_poll refuses a stored plan that is missing, another action's plan o
     ["a too long option", { ...planned, output: { ...output, options: ["Yes", "x".repeat(101)] } }],
     ["a blank question", { ...planned, output: { ...output, question: "   " } }],
     ["an invisible question", { ...planned, output: { ...output, question: "\u200B" } }],
+    ["a question with a direction control", { ...planned, output: { ...output, question: "Lunch?\u202E" } }],
+    ["an option with a direction control", { ...planned, output: { ...output, options: ["Yes\u2066", "No"] } }],
     ["a question with a leading space", { ...planned, output: { ...output, question: ` ${QUESTION}` } }],
     ["a question with a trailing space", { ...planned, output: { ...output, question: `${QUESTION} ` } }],
     ["a too long question", { ...planned, output: { ...output, question: "q".repeat(256) } }],
