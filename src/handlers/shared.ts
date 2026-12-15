@@ -2,10 +2,74 @@
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema, Owner } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { cutText } from "../cut.ts"
+import { failure } from "../errors.ts"
 import type { TelegramUser } from "../provider/port.ts"
 
 /** A method that takes no input. */
 export const EMPTY: JsonSchema = { type: "object", properties: {}, additionalProperties: false }
+
+/** The most characters one text message or draft carries, counted as UTF-16 code units. */
+export const TEXT_LIMIT = 4096
+/** The generous sanity bound for old message text this plugin stores in a plan, counted as UTF-16 code units. */
+export const STORED_TEXT_LIMIT = 32768
+/** The largest message id Telegram accepts in a chat. */
+export const MAX_MESSAGE_ID = 2147483647
+/** A canonical signed decimal chat id: one a port or a stored plan may name. */
+export const CHAT_ID = /^(?:-?[1-9]\d{0,19})$/
+/** A Telegram user id as a decimal string. */
+export const USER_ID = /^\d{1,20}$/
+
+/** One party a message reaches, for the preview's `reaches`. */
+export const PARTY: JsonSchema = {
+  type: "object",
+  properties: {
+    id: { type: "string", minLength: 1, maxLength: 320 },
+    label: { type: "string", maxLength: 200 },
+  },
+  required: ["id"],
+  additionalProperties: false,
+}
+
+/** True when a value is a plain JSON object. */
+export const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** True when a record holds exactly the named keys and no others. */
+export function hasExactKeys(record: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
+  return Object.keys(record).length === keys.length && keys.every((key) => Object.hasOwn(record, key))
+}
+
+const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
+
+/** The words of one text input, trimmed, or a refusal when they are missing, empty or too long. */
+export function wordsOf(
+  value: unknown,
+  noun: "message" | "draft" | "note" = "message",
+  emptyNext = `Pass the ${noun}'s text.`,
+): string {
+  if (value === undefined) refuseInput(['"text" is required'])
+  if (typeof value !== "string") refuseInput(['"text" must be text'])
+  if (value.length < 1 || value.length > TEXT_LIMIT) {
+    throw failure(
+      "INPUT_INVALID",
+      `the ${noun}'s text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
+      `Shorten the ${noun}, then plan it again.`,
+    )
+  }
+  if (value.replace(INVISIBLE, "") === "") {
+    throw failure("INPUT_INVALID", `the ${noun}'s text is empty`, emptyNext)
+  }
+  return value.trim()
+}
+
+/** The message id an input names, an integer from 1 to 2147483647. */
+export function messageIdOf(value: unknown): number {
+  if (value === undefined) refuseInput(['"message" is required'])
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MESSAGE_ID) {
+    refuseInput([`"message" must be an integer from 1 to ${MAX_MESSAGE_ID}`])
+  }
+  return value
+}
 
 /** Refuse an input the contract's parser rejected, in the contract's one form. */
 export function refuseInput(problems: readonly string[]): never {

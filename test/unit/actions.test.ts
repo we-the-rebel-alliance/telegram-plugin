@@ -38,7 +38,7 @@ test("every write the plugin owns is the commit of a declared action", () => {
 test("every action pairs a read-only plan with a write named plan_<x> and commit_<x>, and every input property has a title", () => {
   assert.deepEqual(
     manifest.actions.map((action) => action.id),
-    ["telegram.send", "telegram.reply"],
+    ["telegram.send", "telegram.reply", "telegram.edit", "telegram.delete", "telegram.mark-read", "telegram.draft", "telegram.note", "telegram.react"],
   )
   for (const action of manifest.actions) {
     const preview = manifest.methods[action.preview]
@@ -51,7 +51,11 @@ test("every action pairs a read-only plan with a write named plan_<x> and commit
     assert.match(action.preview, /^plan_/, `${action.id}'s preview is plan_<x>`)
     assert.match(action.commit, /^commit_/, `${action.id}'s commit is commit_<x>`)
     assert.equal(action.preview.slice("plan_".length), action.commit.slice("commit_".length), `${action.id}'s pair names one action`)
-    assert.equal(action.preview.slice("plan_".length), action.id.split(".").at(-1), `${action.id}'s method suffix names the action`)
+    assert.equal(
+      action.preview.slice("plan_".length),
+      action.id.split(".").at(-1)?.replaceAll("-", "_"),
+      `${action.id}'s method suffix names the action`,
+    )
     assert.deepEqual(untitled(action.input), [], `${action.id}'s input has a title and description on every property`)
   }
 })

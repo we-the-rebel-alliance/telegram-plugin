@@ -2,8 +2,9 @@
  * Recipient resolution for writes: a chat id or an `@username` only, never a title.
  *
  * A write never matches a title, because a similar name must not receive a message meant for someone else. The
- * reference is trimmed, a chat id or username is read through the guarded port, Saved Messages and a chat the user
- * cannot write in are refused, and every other reference is refused before any port call.
+ * reference is trimmed, a chat id or username is read through the guarded port, and every other reference is refused
+ * before any port call. `resolveRecipient` also refuses Saved Messages and a chat the user cannot write in;
+ * `resolveTarget` only resolves the chat id or username for an action that changes an existing message.
  */
 import type { TelegramChat, TelegramPort } from "../provider/port.ts"
 import { cannotWrite, noChat } from "../provider/telegram.ts"
@@ -19,13 +20,29 @@ export interface Party {
   readonly label: string
 }
 
+/** Resolve one chat id or `@username` target, without refusing Saved Messages or a chat the user cannot write in. */
+export async function resolveTarget(port: TelegramPort, alias: string, reference: string, signal?: AbortSignal): Promise<TelegramChat> {
+  return resolved(port, alias, reference, signal, "A chat is never named by its title here. Run chats_list and pass the chat's id or @username.")
+}
+
 /** Resolve one recipient from its chat id or `@username`; a title, `me` or an empty text is refused. */
 export async function resolveRecipient(port: TelegramPort, alias: string, reference: string, signal?: AbortSignal): Promise<TelegramChat> {
+  const chat = await resolved(port, alias, reference, signal, "A recipient is never a title. Run chats_list and pass the chat's id or @username.")
+  return checkedRecipient(chat)
+}
+
+async function resolved(
+  port: TelegramPort,
+  alias: string,
+  reference: string,
+  signal: AbortSignal | undefined,
+  titleNext: string,
+): Promise<TelegramChat> {
   const ref = reference.trim()
   if (CHAT_ID.test(ref)) {
     const chat = await port.chat(alias, { id: ref }, signal)
     if (chat === undefined) throw noChat(ref)
-    return checkedRecipient(chat)
+    return chat
   }
   if (USERNAME.test(ref)) {
     const username = ref.slice(1).toLowerCase()
@@ -33,12 +50,12 @@ export async function resolveRecipient(port: TelegramPort, alias: string, refere
     if (chat === undefined) {
       throw failure("INPUT_INVALID", `no chat has the username @${cutText(username, 60)}`, "Run chats_list and pass a chat id or @username from it.")
     }
-    return checkedRecipient(chat)
+    return chat
   }
   throw failure(
     "INPUT_INVALID",
     `${JSON.stringify(cutText(ref, 60))} is not a chat id or an @username`,
-    "A recipient is never a title. Run chats_list and pass the chat's id or @username.",
+    titleNext,
   )
 }
 

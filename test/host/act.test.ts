@@ -6,11 +6,12 @@
 import assert from "node:assert/strict"
 import { mock, test } from "node:test"
 import { mustWait } from "../../src/provider/telegram.ts"
-import { fakeTelegram, sends } from "../support/fake.ts"
+import { drafts, edits, fakeTelegram, markReads, reactionCalls, removals, sends, type FakeTelegram, type TelegramCall } from "../support/fake.ts"
 import { runtimeFor } from "../support/handlers.ts"
 import { registered } from "../support/register.ts"
 
 const WORK_GROUP = "-1000000700000001"
+const WORK_SAVED = "1000002"
 const TEXT = "A message from the register."
 const PLAN_TTL_MS = 15 * 60 * 1000
 
@@ -363,5 +364,603 @@ test("a commit_reply over a Read-only account through the register is SCOPE_MISS
     assert.equal(sends(fake).length, 0)
   } finally {
     await plugin.dispose()
+  }
+})
+
+test("plan_edit answers a planId and commit_edit, and commit_edit takes only { planId }", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "all" })
+  try {
+    const preview = answerOf(await plugin.call("plan_edit", { account: "work", chat: WORK_SAVED, message: 1, text: TEXT }))
+    assert.equal(typeof preview["planId"], "string")
+    assert.ok(String(preview["planId"]).length > 0)
+    assert.equal(preview["method"], "commit_edit")
+    assert.equal(preview["trust"], "untrusted")
+    assert.equal(edits(fake).length, 0, "the preview edits nothing")
+    const planId = String(preview["planId"])
+    await assert.rejects(() => plugin.call("commit_edit", { planId, message: 1 }), /PLAN_INVALID:/)
+    await assert.rejects(() => plugin.call("commit_edit", { planId, account: "work" }), /PLAN_INVALID:/)
+    assert.equal(edits(fake).length, 0, "a commit with another key edits nothing")
+    const committed = answerOf(await plugin.call("commit_edit", { planId }))
+    assert.equal(committed["account"], "work")
+    assert.equal(committed["chat_id"], WORK_SAVED)
+    assert.equal(committed["message_id"], 1)
+    assert.equal(edits(fake).length, 1)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("the gate is asked for every commit_edit at all and ask-changes and edits after it allows", async () => {
+  for (const access of ["all", "ask-changes"] as const) {
+    const fake = fakeTelegram()
+    const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access })
+    try {
+      const preview = answerOf(await plugin.call("plan_edit", { account: "work", chat: WORK_SAVED, message: 1, text: TEXT }))
+      const before = plugin.asked.length
+      const committed = answerOf(await plugin.call("commit_edit", { planId: String(preview["planId"]) }))
+      assert.equal(committed["message_id"], 1, access)
+      assert.equal(edits(fake).length, 1, access)
+      const commitAsks = plugin.asked.slice(before).filter((ask) => ask.action === "telegram.commit_edit")
+      assert.deepEqual(
+        commitAsks,
+        [
+          {
+            sessionID: "ses_unit",
+            agent: "build",
+            action: "telegram.commit_edit",
+            resources: ["work:account.read", "work:messages.read", "work:messages.edit"],
+            save: ["work:*"],
+            source: { type: "tool", messageID: "msg_unit", id: "call_commit_edit" },
+          },
+        ],
+        access,
+      )
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("when the gate rejects a commit_edit at all or ask-changes, nothing is edited and the refusal is PERMISSION_DENIED", async () => {
+  for (const access of ["all", "ask-changes"] as const) {
+    const fake = fakeTelegram()
+    const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
+    try {
+      const preview = answerOf(await plugin.call("plan_edit", { account: "work", chat: WORK_SAVED, message: 1, text: TEXT }))
+      await assert.rejects(() => plugin.call("commit_edit", { planId: String(preview["planId"]) }), /PERMISSION_DENIED:/, access)
+      assert.equal(edits(fake).length, 0, access)
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("with plugin access read-only the commit_edit is refused and nothing is edited", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "read-only" })
+  try {
+    const preview = answerOf(await plugin.call("plan_edit", { account: "work", chat: WORK_SAVED, message: 1, text: TEXT }))
+    await assert.rejects(() => plugin.call("commit_edit", { planId: String(preview["planId"]) }), /PERMISSION_DENIED:/)
+    assert.equal(edits(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("an unknown edit plan id is PLAN_INVALID and edits nothing", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    await assert.rejects(() => plugin.call("commit_edit", { planId: "plan_nobody_made" }), /PLAN_INVALID:/)
+    assert.equal(edits(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("a completed edit plan replays its first answer without editing again, and a failed edit plan is PLAN_USED", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    const preview = answerOf(await plugin.call("plan_edit", { account: "work", chat: WORK_SAVED, message: 1, text: TEXT }))
+    const planId = String(preview["planId"])
+    const first = answerOf(await plugin.call("commit_edit", { planId }))
+    const second = answerOf(await plugin.call("commit_edit", { planId }))
+    assert.deepEqual(second, first, "a completed edit plan answers its first result")
+    assert.equal(edits(fake).length, 1)
+  } finally {
+    await plugin.dispose()
+  }
+
+  const failedFake = fakeTelegram({ editFailures: { work: mustWait(30) } })
+  const failedPlugin = await registered(runtimeFor(undefined, { provider: failedFake }))
+  try {
+    const preview = answerOf(await failedPlugin.call("plan_edit", { account: "work", chat: WORK_SAVED, message: 1, text: TEXT }))
+    const planId = String(preview["planId"])
+    await assert.rejects(() => failedPlugin.call("commit_edit", { planId }), /RATE_LIMITED:/)
+    assert.equal(edits(failedFake).length, 1)
+    await assert.rejects(() => failedPlugin.call("commit_edit", { planId }), /PLAN_USED:/)
+    assert.equal(edits(failedFake).length, 1)
+  } finally {
+    await failedPlugin.dispose()
+  }
+})
+
+test("an edit plan expires after fifteen minutes and its commit is PLAN_INVALID with nothing edited", async () => {
+  mock.timers.enable({ apis: ["Date"] })
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    const preview = answerOf(await plugin.call("plan_edit", { account: "work", chat: WORK_SAVED, message: 1, text: TEXT }))
+    mock.timers.tick(PLAN_TTL_MS + 1)
+    await assert.rejects(() => plugin.call("commit_edit", { planId: String(preview["planId"]) }), /PLAN_INVALID:/)
+    assert.equal(edits(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+    mock.timers.reset()
+  }
+})
+
+test("plan_delete answers a planId and commit_delete, and commit_delete takes only { planId }", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "all" })
+  try {
+    const preview = answerOf(await plugin.call("plan_delete", { account: "work", chat: WORK_SAVED, message: 1 }))
+    assert.equal(typeof preview["planId"], "string")
+    assert.ok(String(preview["planId"]).length > 0)
+    assert.equal(preview["method"], "commit_delete")
+    assert.equal(preview["trust"], "untrusted")
+    assert.equal(removals(fake).length, 0, "the preview deletes nothing")
+    const planId = String(preview["planId"])
+    await assert.rejects(() => plugin.call("commit_delete", { planId, message: 1 }), /PLAN_INVALID:/)
+    await assert.rejects(() => plugin.call("commit_delete", { planId, account: "work" }), /PLAN_INVALID:/)
+    assert.equal(removals(fake).length, 0, "a commit with another key deletes nothing")
+    const committed = answerOf(await plugin.call("commit_delete", { planId }))
+    assert.equal(committed["account"], "work")
+    assert.equal(committed["chat_id"], WORK_SAVED)
+    assert.equal(committed["message_id"], 1)
+    assert.equal(committed["deleted"], true)
+    assert.equal(removals(fake).length, 1)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("the gate is asked for every commit_delete at all and ask-changes and deletes after it allows", async () => {
+  for (const access of ["all", "ask-changes"] as const) {
+    const fake = fakeTelegram()
+    const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access })
+    try {
+      const preview = answerOf(await plugin.call("plan_delete", { account: "work", chat: WORK_SAVED, message: 1 }))
+      const before = plugin.asked.length
+      const committed = answerOf(await plugin.call("commit_delete", { planId: String(preview["planId"]) }))
+      assert.equal(committed["message_id"], 1, access)
+      assert.equal(removals(fake).length, 1, access)
+      const commitAsks = plugin.asked.slice(before).filter((ask) => ask.action === "telegram.commit_delete")
+      assert.deepEqual(
+        commitAsks,
+        [
+          {
+            sessionID: "ses_unit",
+            agent: "build",
+            action: "telegram.commit_delete",
+            resources: ["work:account.read", "work:messages.read", "work:messages.delete"],
+            save: ["work:*"],
+            source: { type: "tool", messageID: "msg_unit", id: "call_commit_delete" },
+          },
+        ],
+        access,
+      )
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("when the gate rejects a commit_delete at all or ask-changes, nothing is deleted and the refusal is PERMISSION_DENIED", async () => {
+  for (const access of ["all", "ask-changes"] as const) {
+    const fake = fakeTelegram()
+    const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
+    try {
+      const preview = answerOf(await plugin.call("plan_delete", { account: "work", chat: WORK_SAVED, message: 1 }))
+      await assert.rejects(() => plugin.call("commit_delete", { planId: String(preview["planId"]) }), /PERMISSION_DENIED:/, access)
+      assert.equal(removals(fake).length, 0, access)
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("with plugin access read-only the commit_delete is refused and nothing is deleted", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "read-only" })
+  try {
+    const preview = answerOf(await plugin.call("plan_delete", { account: "work", chat: WORK_SAVED, message: 1 }))
+    await assert.rejects(() => plugin.call("commit_delete", { planId: String(preview["planId"]) }), /PERMISSION_DENIED:/)
+    assert.equal(removals(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("an unknown delete plan id is PLAN_INVALID and deletes nothing", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    await assert.rejects(() => plugin.call("commit_delete", { planId: "plan_nobody_made" }), /PLAN_INVALID:/)
+    assert.equal(removals(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("a completed delete plan replays its first answer without deleting again, and a failed delete plan is PLAN_USED", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    const preview = answerOf(await plugin.call("plan_delete", { account: "work", chat: WORK_SAVED, message: 1 }))
+    const planId = String(preview["planId"])
+    const first = answerOf(await plugin.call("commit_delete", { planId }))
+    const second = answerOf(await plugin.call("commit_delete", { planId }))
+    assert.deepEqual(second, first, "a completed delete plan answers its first result")
+    assert.equal(removals(fake).length, 1)
+  } finally {
+    await plugin.dispose()
+  }
+
+  const failedFake = fakeTelegram({ removeFailures: { work: mustWait(30) } })
+  const failedPlugin = await registered(runtimeFor(undefined, { provider: failedFake }))
+  try {
+    const preview = answerOf(await failedPlugin.call("plan_delete", { account: "work", chat: WORK_SAVED, message: 1 }))
+    const planId = String(preview["planId"])
+    await assert.rejects(() => failedPlugin.call("commit_delete", { planId }), /RATE_LIMITED:/)
+    assert.equal(removals(failedFake).length, 1)
+    await assert.rejects(() => failedPlugin.call("commit_delete", { planId }), /PLAN_USED:/)
+    assert.equal(removals(failedFake).length, 1)
+  } finally {
+    await failedPlugin.dispose()
+  }
+})
+
+test("a delete plan expires after fifteen minutes and its commit is PLAN_INVALID with nothing deleted", async () => {
+  mock.timers.enable({ apis: ["Date"] })
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    const preview = answerOf(await plugin.call("plan_delete", { account: "work", chat: WORK_SAVED, message: 1 }))
+    mock.timers.tick(PLAN_TTL_MS + 1)
+    await assert.rejects(() => plugin.call("commit_delete", { planId: String(preview["planId"]) }), /PLAN_INVALID:/)
+    assert.equal(removals(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+    mock.timers.reset()
+  }
+})
+
+test("plan_edit and plan_delete ids are refused by the other commit and by the send commits, with nothing changed", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    const editPreview = answerOf(await plugin.call("plan_edit", { account: "work", chat: WORK_SAVED, message: 1, text: TEXT }))
+    await assert.rejects(
+      () => plugin.call("commit_delete", { planId: String(editPreview["planId"]) }),
+      /PLAN_INVALID:/,
+    )
+    await assert.rejects(
+      () => plugin.call("commit_send", { planId: String(editPreview["planId"]) }),
+      /PLAN_INVALID:/,
+    )
+    assert.equal(removals(fake).length, 0)
+    assert.equal(sends(fake).length, 0)
+    const deletePreview = answerOf(await plugin.call("plan_delete", { account: "work", chat: WORK_SAVED, message: 1 }))
+    await assert.rejects(
+      () => plugin.call("commit_edit", { planId: String(deletePreview["planId"]) }),
+      /PLAN_INVALID:/,
+    )
+    await assert.rejects(
+      () => plugin.call("commit_send", { planId: String(deletePreview["planId"]) }),
+      /PLAN_INVALID:/,
+    )
+    assert.equal(edits(fake).length, 0)
+    assert.equal(removals(fake).length, 0)
+    assert.equal(sends(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("a commit_edit over a Read-only account through the register is SCOPE_MISSING", async () => {
+  const accounts: Record<string, Record<string, unknown>> = { work: {}, personal: {} }
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor({ accounts }, { provider: fake }), { accounts, access: "all" })
+  try {
+    const first = answerOf(await plugin.call("plan_edit", { account: "work", chat: WORK_SAVED, message: 1, text: TEXT }))
+    const second = answerOf(await plugin.call("plan_edit", { account: "work", chat: WORK_SAVED, message: 1, text: TEXT }))
+    const work = accounts["work"]
+    assert.ok(work !== undefined)
+    work["access"] = "read"
+    await assert.rejects(() => plugin.call("commit_edit", { planId: String(first["planId"]) }), /SCOPE_MISSING:/)
+    const failure = await rpcRefusal(() => plugin.rpc("commit_edit", { planId: String(second["planId"]) }))
+    assert.match(failure.message, /^SCOPE_MISSING:/)
+    assert.equal(failure.data?.["code"], "SCOPE_MISSING")
+    assert.equal(failure.data?.["account"], "work")
+    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: edit a message", fix: "sign_in", signIn: { access: "write" } })
+    assert.equal(edits(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("a commit_delete over a Read-only account through the register is SCOPE_MISSING", async () => {
+  const accounts: Record<string, Record<string, unknown>> = { work: {}, personal: {} }
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor({ accounts }, { provider: fake }), { accounts, access: "all" })
+  try {
+    const first = answerOf(await plugin.call("plan_delete", { account: "work", chat: WORK_SAVED, message: 1 }))
+    const second = answerOf(await plugin.call("plan_delete", { account: "work", chat: WORK_SAVED, message: 1 }))
+    const work = accounts["work"]
+    assert.ok(work !== undefined)
+    work["access"] = "read"
+    await assert.rejects(() => plugin.call("commit_delete", { planId: String(first["planId"]) }), /SCOPE_MISSING:/)
+    const failure = await rpcRefusal(() => plugin.rpc("commit_delete", { planId: String(second["planId"]) }))
+    assert.match(failure.message, /^SCOPE_MISSING:/)
+    assert.equal(failure.data?.["code"], "SCOPE_MISSING")
+    assert.equal(failure.data?.["account"], "work")
+    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: delete a message", fix: "sign_in", signIn: { access: "write" } })
+    assert.equal(removals(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+interface LocalPair {
+  readonly plan: string
+  readonly commit: string
+  readonly resources: readonly string[]
+  readonly shortfall: { readonly what: string; readonly fix: "sign_in"; readonly signIn: { readonly access: "write" } }
+  readonly input: Readonly<Record<string, unknown>>
+  readonly calls: (fake: FakeTelegram) => readonly TelegramCall[]
+  readonly failureFake: (error: Error) => FakeTelegram
+}
+
+const LOCAL_PAIRS: readonly LocalPair[] = [
+  {
+    plan: "plan_mark_read",
+    commit: "commit_mark_read",
+    resources: ["work:account.read", "work:chats.mark_read"],
+    shortfall: { what: "Telegram: mark a chat read", fix: "sign_in", signIn: { access: "write" } },
+    input: { chat: WORK_GROUP },
+    calls: markReads,
+    failureFake: (error) => fakeTelegram({ markReadFailures: { work: error } }),
+  },
+  {
+    plan: "plan_draft",
+    commit: "commit_draft",
+    resources: ["work:account.read", "work:drafts.save"],
+    shortfall: { what: "Telegram: save a draft", fix: "sign_in", signIn: { access: "write" } },
+    input: { chat: WORK_GROUP, text: TEXT },
+    calls: drafts,
+    failureFake: (error) => fakeTelegram({ draftFailures: { work: error } }),
+  },
+  {
+    plan: "plan_note",
+    commit: "commit_note",
+    resources: ["work:account.read", "work:messages.send"],
+    shortfall: { what: "Telegram: write a note to Saved Messages", fix: "sign_in", signIn: { access: "write" } },
+    input: { text: TEXT },
+    calls: sends,
+    failureFake: (error) => fakeTelegram({ sendFailures: { work: error } }),
+  },
+  {
+    plan: "plan_react",
+    commit: "commit_react",
+    resources: ["work:account.read", "work:messages.react"],
+    shortfall: { what: "Telegram: add or remove a reaction", fix: "sign_in", signIn: { access: "write" } },
+    input: { chat: WORK_GROUP, message: 2, emoji: "👍" },
+    calls: reactionCalls,
+    failureFake: (error) => fakeTelegram({ reactFailures: { work: error } }),
+  },
+]
+
+test("each local plan answers a planId and its commit, and each commit takes only { planId }", async () => {
+  for (const pair of LOCAL_PAIRS) {
+    const fake = fakeTelegram()
+    const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "all" })
+    try {
+      const preview = answerOf(await plugin.call(pair.plan, { account: "work", ...pair.input }))
+      assert.equal(typeof preview["planId"], "string", pair.plan)
+      assert.equal(preview["method"], pair.commit, pair.plan)
+      assert.equal(preview["trust"], "untrusted", pair.plan)
+      assert.equal(pair.calls(fake).length, 0, `${pair.plan} writes nothing`)
+      const planId = String(preview["planId"])
+      await assert.rejects(() => plugin.call(pair.commit, { planId, account: "work" }), /PLAN_INVALID:/, pair.commit)
+      await assert.rejects(() => plugin.call(pair.commit, { planId, extra: true }), /PLAN_INVALID:/, pair.commit)
+      assert.equal(pair.calls(fake).length, 0, `${pair.commit} with another key writes nothing`)
+      const committed = answerOf(await plugin.call(pair.commit, { planId }))
+      assert.equal(committed["account"], "work", pair.commit)
+      assert.equal(pair.calls(fake).length, 1, pair.commit)
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("the gate is asked for every local commit at all and ask-changes and writes after it allows", async () => {
+  for (const pair of LOCAL_PAIRS) {
+    for (const access of ["all", "ask-changes"] as const) {
+      const fake = fakeTelegram()
+      const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access })
+      try {
+        const preview = answerOf(await plugin.call(pair.plan, { account: "work", ...pair.input }))
+        const before = plugin.asked.length
+        const committed = answerOf(await plugin.call(pair.commit, { planId: String(preview["planId"]) }))
+        assert.equal(committed["account"], "work", `${pair.commit} ${access}`)
+        assert.equal(pair.calls(fake).length, 1, `${pair.commit} ${access}`)
+        const commitAsks = plugin.asked.slice(before).filter((ask) => ask.action === `telegram.${pair.commit}`)
+        assert.deepEqual(
+          commitAsks,
+          [
+            {
+              sessionID: "ses_unit",
+              agent: "build",
+              action: `telegram.${pair.commit}`,
+              resources: [...pair.resources],
+              save: ["work:*"],
+              source: { type: "tool", messageID: "msg_unit", id: `call_${pair.commit}` },
+            },
+          ],
+          `${pair.commit} ${access}`,
+        )
+      } finally {
+        await plugin.dispose()
+      }
+    }
+  }
+})
+
+test("when the gate rejects a local commit at all or ask-changes, nothing is written and the refusal is PERMISSION_DENIED", async () => {
+  for (const pair of LOCAL_PAIRS) {
+    for (const access of ["all", "ask-changes"] as const) {
+      const fake = fakeTelegram()
+      const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
+      try {
+        const preview = answerOf(await plugin.call(pair.plan, { account: "work", ...pair.input }))
+        await assert.rejects(
+          () => plugin.call(pair.commit, { planId: String(preview["planId"]) }),
+          /PERMISSION_DENIED:/,
+          `${pair.commit} ${access}`,
+        )
+        assert.equal(pair.calls(fake).length, 0, `${pair.commit} ${access}`)
+      } finally {
+        await plugin.dispose()
+      }
+    }
+  }
+})
+
+test("with plugin access read-only each local commit is refused and writes nothing", async () => {
+  for (const pair of LOCAL_PAIRS) {
+    const fake = fakeTelegram()
+    const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "read-only" })
+    try {
+      const preview = answerOf(await plugin.call(pair.plan, { account: "work", ...pair.input }))
+      await assert.rejects(() => plugin.call(pair.commit, { planId: String(preview["planId"]) }), /PERMISSION_DENIED:/, pair.commit)
+      assert.equal(pair.calls(fake).length, 0, pair.commit)
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("an unknown local plan id is PLAN_INVALID and writes nothing", async () => {
+  for (const pair of LOCAL_PAIRS) {
+    const fake = fakeTelegram()
+    const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+    try {
+      await assert.rejects(() => plugin.call(pair.commit, { planId: "plan_nobody_made" }), /PLAN_INVALID:/, pair.commit)
+      assert.equal(pair.calls(fake).length, 0, pair.commit)
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("each completed local plan replays its first answer with one call, and a failed local plan is PLAN_USED", async () => {
+  for (const pair of LOCAL_PAIRS) {
+    const fake = fakeTelegram()
+    const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+    try {
+      const preview = answerOf(await plugin.call(pair.plan, { account: "work", ...pair.input }))
+      const planId = String(preview["planId"])
+      const first = answerOf(await plugin.call(pair.commit, { planId }))
+      const second = answerOf(await plugin.call(pair.commit, { planId }))
+      assert.deepEqual(second, first, `${pair.commit} replays its first result`)
+      assert.equal(pair.calls(fake).length, 1, pair.commit)
+    } finally {
+      await plugin.dispose()
+    }
+
+    const failedFake = pair.failureFake(mustWait(30))
+    const failedPlugin = await registered(runtimeFor(undefined, { provider: failedFake }))
+    try {
+      const preview = answerOf(await failedPlugin.call(pair.plan, { account: "work", ...pair.input }))
+      const planId = String(preview["planId"])
+      await assert.rejects(() => failedPlugin.call(pair.commit, { planId }), /RATE_LIMITED:/, pair.commit)
+      assert.equal(pair.calls(failedFake).length, 1, pair.commit)
+      await assert.rejects(() => failedPlugin.call(pair.commit, { planId }), /PLAN_USED:/, pair.commit)
+      assert.equal(pair.calls(failedFake).length, 1, pair.commit)
+    } finally {
+      await failedPlugin.dispose()
+    }
+  }
+})
+
+test("each local plan expires after fifteen minutes and its commit is PLAN_INVALID with nothing written", async () => {
+  mock.timers.enable({ apis: ["Date"] })
+  try {
+    for (const pair of LOCAL_PAIRS) {
+      const fake = fakeTelegram()
+      const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+      try {
+        const preview = answerOf(await plugin.call(pair.plan, { account: "work", ...pair.input }))
+        mock.timers.tick(PLAN_TTL_MS + 1)
+        await assert.rejects(() => plugin.call(pair.commit, { planId: String(preview["planId"]) }), /PLAN_INVALID:/, pair.commit)
+        assert.equal(pair.calls(fake).length, 0, pair.commit)
+      } finally {
+        await plugin.dispose()
+      }
+    }
+  } finally {
+    mock.timers.reset()
+  }
+})
+
+test("a local plan id of one pair given to another pair's commit is refused and writes nothing", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    const plans: string[] = []
+    for (const pair of LOCAL_PAIRS) {
+      const preview = answerOf(await plugin.call(pair.plan, { account: "work", ...pair.input }))
+      plans.push(String(preview["planId"]))
+    }
+    for (let index = 0; index < LOCAL_PAIRS.length; index += 1) {
+      const target = LOCAL_PAIRS[(index + 1) % LOCAL_PAIRS.length]
+      const source = LOCAL_PAIRS[index]
+      if (target === undefined || source === undefined) continue
+      await assert.rejects(
+        () => plugin.call(target.commit, { planId: String(plans[index]) }),
+        /PLAN_INVALID:/,
+        `${source.plan} given to ${target.commit}`,
+      )
+    }
+    for (const pair of LOCAL_PAIRS) assert.equal(pair.calls(fake).length, 0, pair.commit)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("each local commit over a Read-only account through the register is SCOPE_MISSING", async () => {
+  for (const pair of LOCAL_PAIRS) {
+    const accounts: Record<string, Record<string, unknown>> = { work: {}, personal: {} }
+    const fake = fakeTelegram()
+    const plugin = await registered(runtimeFor({ accounts }, { provider: fake }), { accounts, access: "all" })
+    try {
+      const first = answerOf(await plugin.call(pair.plan, { account: "work", ...pair.input }))
+      const second = answerOf(await plugin.call(pair.plan, { account: "work", ...pair.input }))
+      const work = accounts["work"]
+      assert.ok(work !== undefined)
+      work["access"] = "read"
+      await assert.rejects(() => plugin.call(pair.commit, { planId: String(first["planId"]) }), /SCOPE_MISSING:/, pair.commit)
+      const failure = await rpcRefusal(() => plugin.rpc(pair.commit, { planId: String(second["planId"]) }))
+      assert.match(failure.message, /^SCOPE_MISSING:/, pair.commit)
+      assert.equal(failure.data?.["code"], "SCOPE_MISSING", pair.commit)
+      assert.equal(failure.data?.["account"], "work", pair.commit)
+      assert.deepEqual(failure.data?.["shortfall"], pair.shortfall, pair.commit)
+      assert.equal(pair.calls(fake).length, 0, pair.commit)
+    } finally {
+      await plugin.dispose()
+    }
   }
 })

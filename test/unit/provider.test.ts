@@ -56,6 +56,11 @@ test("every port method refuses with NEEDS_SIGN_IN in the contract form", async 
     ["folderChats", () => telegram.folderChats("work", { folder: 1 })],
     ["watch", () => telegram.watch("work", () => undefined)],
     ["send", () => telegram.send("work", { chat: "1", text: "Hello" })],
+    ["edit", () => telegram.edit("work", { chat: "1", id: 1, text: "Hello" })],
+    ["remove", () => telegram.remove("work", { chat: "1", id: 1 })],
+    ["markRead", () => telegram.markRead("work", { chat: "1", maxId: 1 })],
+    ["saveDraft", () => telegram.saveDraft("work", { chat: "1", text: "Hello" })],
+    ["react", () => telegram.react("work", { chat: "1", id: 1, emoji: "👍" })],
   ]
   for (const [name, call] of calls) {
     try {

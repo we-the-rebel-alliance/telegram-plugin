@@ -223,6 +223,27 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
           used(alias, port)
           return result
         },
+        async edit(alias, input, signal) {
+          const result = await port.edit(alias, input, signal)
+          used(alias, port)
+          return result
+        },
+        async remove(alias, input, signal) {
+          await port.remove(alias, input, signal)
+          used(alias, port)
+        },
+        async markRead(alias, input, signal) {
+          await port.markRead(alias, input, signal)
+          used(alias, port)
+        },
+        async saveDraft(alias, input, signal) {
+          await port.saveDraft(alias, input, signal)
+          used(alias, port)
+        },
+        async react(alias, input, signal) {
+          await port.react(alias, input, signal)
+          used(alias, port)
+        },
         watch(alias, listener, signal) {
           return port.watch(alias, listener, signal)
         },

@@ -8,9 +8,9 @@
 | Accounts | `src/accounts.ts` | one OpenCode integration per alias, through the contract's `accounts` module |
 | Manifest | `src/manifest.ts` | reads `package.json` `capabilities` and checks it with the contract's validator |
 | Skills | `src/skills.ts` | reads every `skills/<name>/SKILL.md`, parses its YAML frontmatter (including `>` and `|` block scalars), checks it and registers it with `ctx.skill.transform` |
-| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape and thread keys, `events.ts` builds feed events, page cursors and total-order positions, `scope.ts` parses and resolves the shared `chats` and `folders` scope keys, `folder-feed.ts` reads folder scopes, `inputs.ts` holds input and cursor checks, `access.ts` enforces the Read-only rule and builds shortfalls, `attribution.ts` adds the agent line, `recipients.ts` resolves write recipients and labels parties, and `capabilities.ts` names the changed capabilities |
+| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape and thread keys, `events.ts` builds feed events, page cursors and total-order positions, `scope.ts` parses and resolves the shared `chats` and `folders` scope keys, `folder-feed.ts` reads folder scopes, `inputs.ts` holds input and cursor checks, `access.ts` enforces the Read-only rule and builds shortfalls, `attribution.ts` adds the agent line, `recipients.ts` resolves write recipients and labels parties, `own.ts` checks own messages and emits changed nudges, and `capabilities.ts` names the changed capabilities |
 | Nudges | `src/nudges.ts` | turns guarded message watch notes into coalesced `changed` nudges on the late-bound bus |
-| Provider | `src/provider/port.ts`, `src/provider/telegram.ts`, `src/provider/guard.ts` | the plain-data Telegram port, including `send`, `folderChats` and `watch`; `createTelegram`, which refuses every method with `NEEDS_SIGN_IN` until sign-in arrives, and its `noChat`, `cannotWrite` and `mustWait` refusals; and `withLoginCodeGuard`, which drops the login-code service chat from every answer, folder membership and watch note, and refuses a send to it, with no option to turn it off |
+| Provider | `src/provider/port.ts`, `src/provider/telegram.ts`, `src/provider/guard.ts` | the plain-data Telegram port, including `send`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `folderChats` and `watch`; `createTelegram`, which refuses every method with `NEEDS_SIGN_IN` until sign-in arrives, and its `noChat`, `noMessage`, `cannotWrite`, `cannotChange`, `badReaction` and `mustWait` refusals; and `withLoginCodeGuard`, which drops the login-code service chat from every answer, folder membership and watch note, and refuses every write to it or with a non-canonical chat id, with no option to turn it off |
 
 The entry is deliberately thin. `assertHost` refuses a host outside the manifest's range before anything registers.
 `register` from the contract wires doors 1 to 3: one agent tool per method in the `telegram` namespace, the same tools
@@ -37,35 +37,45 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
 
 `src/provider/port.ts` is the one interface the handlers know. It answers plain data with no phone number: the signed-in
 user, chats by recency, one chat, a chat's history and newer messages, one message, search, a thread, mentions,
-folders, the chats one folder shows at the call, a watch of new-message notes, and `send`, which sends one text message
-to one chat, optionally with a reply target and forum topic, and answers its id and time in Unix seconds. A note carries
-only chat id, sender id when present and whether the message mentions the signed-in user; it has no text, title or name
-by type. It has no method that marks anything read and no method that fetches a file's bytes. `src/provider/telegram.ts`
-exports `createTelegram`, the port the plugin runs with, `noChat` for a chat id the account cannot see, `badOffset` for a
-page offset the port did not issue, `cannotWrite` for a chat the user may not write in, and `mustWait` for a wait
-Telegram asked for. It has no sign-in yet, so every method, including `send`, `folderChats` and `watch`, refuses every
-alias with `NEEDS_SIGN_IN` and a next step that names the alias's integration. The sign-in change adds the real adapter
-and the one Telegram client library at this boundary.
+folders, the chats one folder shows at the call, a watch of new-message notes, `send`, `edit`, `remove`, `markRead`,
+`saveDraft` and `react`. `send` sends one text message to one chat, optionally with a reply target and forum topic, and
+answers its id and time in Unix seconds; `edit` replaces one message's text and answers the edit time; `remove` deletes
+one message; `markRead` marks messages up to a maximum id as read and says nothing about mentions; `saveDraft` replaces
+one chat's draft and sends nothing; `react` sets or removes the signed-in user's own reaction on one message. A note
+carries only chat id, sender id when present and whether the message mentions the signed-in user; it has no text, title
+or name by type. The port has no method that fetches a file's bytes. `src/provider/telegram.ts` exports
+`createTelegram`, the port the plugin runs with, `noChat` for a chat id the account cannot see, `noMessage` for a
+message a chat does not have, `badOffset` for a page offset the port did not issue, `cannotWrite` for a chat the user
+may not write in, `cannotChange` for a message the user may not change, `badReaction` for a reaction Telegram does not
+accept in a chat, and `mustWait` for a wait Telegram asked for. It has no sign-in yet, so every method, including
+`send`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `folderChats` and `watch`, refuses every alias with
+`NEEDS_SIGN_IN` and a next step that names the alias's integration. The sign-in change adds the real adapter and the one
+Telegram client library at this boundary.
 
 `src/provider/guard.ts` exports `withLoginCodeGuard`, which wraps any port and drops Telegram's service chat from every
 list, read, search, mention, folder and plan path and from folder membership, drops watch notes whose chat or sender is
-the service chat or whose chat id is not canonical, and refuses a send to its id, with no option to turn it off. It is
-idempotent. `handlersFor` wraps `runtime.provider` before building any handler, so no handler holds an unguarded port.
-The guard rejects the service chat id like an unknown chat, drops any message whose chat or sender is the service chat,
-and refuses a send or reply to the service chat before the inner port is called. Its guarded `newer` keeps the port's
-promise that fewer than `limit` messages means no more: when a full raw page lost service messages, it reads on from the
-last raw message id until it holds `limit` visible messages or the port answers fewer than it was asked for.
+the service chat or whose chat id is not canonical, and refuses every write whose chat is the service chat or is not a
+canonical id, with no option to turn it off. It is idempotent. `handlersFor` wraps `runtime.provider` before building
+any handler, so no handler holds an unguarded port. The guard rejects the service chat id like an unknown chat, drops
+any message whose chat or sender is the service chat, and refuses a send, edit, removal, mark read, draft or reaction in
+the service chat before the inner port is called. Its guarded `newer` keeps the port's promise that fewer than `limit`
+messages means no more: when a full raw page lost service messages, it reads on from the last raw message id until it
+holds `limit` visible messages or the port answers fewer than it was asked for.
 
 The tests and the conformance fixture answer the same port with `test/support/fake.ts`: two synthetic accounts,
 `personal` and `work`, with fixed users, invented chats, messages, files, folders and folder membership, and no phone
-number. A test can give an alias no session, make a read fail with another error, make `send` fail with another error,
-change folder membership with `setFolderChats`, or make a message arrive with `arrive`. The fake records every call it
-received. The fake itself does not hide the service chat; the guard does. Reads never change its data, so unread counts
-stay true, and each chat's `lastMessageAt` comes from its newest message. A send appends to a per-instance copy of the
-account's messages, gives the new message id from the chat's sequence, refuses a missing reply target, joins a reply to
-the replied message's thread so a later `thread_read` shows it, and tells watchers of the alias one note. `arrive`
-appends a message and tells each listener one note; `watch` records the call, keeps the listener and returns a stop
-function that removes it and is recorded too.
+number. A test can give an alias no session, make a read fail with another error, make any write fail with another
+error, give a chat no allowed reactions with `noReactions`, change folder membership with `setFolderChats`, or make a
+message arrive with `arrive`. The fake records every call it received. The fake itself does not hide the service chat;
+the guard does. Reads never change its data, so unread counts stay true, and each chat's `lastMessageAt` comes from its
+newest message. Writes change a per-instance copy: a send appends a message and tells watchers one note; an edit
+replaces a message's text and records `editedAt`; a removal takes the message out; a mark read sets the chat's unread
+count from messages above the maximum id that are not outgoing and leaves mentions alone; a draft replaces the chat's
+one draft; and a reaction sets, replaces or clears the signed-in user's own reaction, accepting only the exported
+`FAKE_REACTIONS` outside a `noReactions` chat. `arrive` appends a message and tells each listener one note; `watch`
+records the call, keeps the listener and returns a stop function that removes it and is recorded too. The helpers
+`sends`, `edits`, `removals`, `markReads`, `drafts` and `reactionCalls` read the recorded calls, and `draftOf` and
+`ownReaction` read the per-instance state.
 
 ## Reads
 
@@ -114,7 +124,8 @@ up to five reply pages, or a reply chain of at most 20 steps in a private chat. 
 65,536 bytes or over 500 replies, whichever comes first, and a scope of chats, folders or both must hold every chat of
 the messages the page would answer. Feed cursors are bound to the plugin, source, account and scope; the thread cursor
 is bound to `chats.thread` and the scope the call gave, or the thread's chat when it gave none. The plugin declares
-three events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, and two actions, send and reply.
+three events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, and eight actions: send, reply,
+edit, delete, mark read, draft, note and react.
 
 ## The message watch and nudges
 
@@ -137,23 +148,32 @@ cadence.
 
 ## Writes
 
-`plan_send` and `commit_send` form the `telegram.send` action; `plan_reply` and `commit_reply` form the
-`telegram.reply` action. A plan writes nothing. It resolves one recipient from a chat id or an `@username` with
-`resolveRecipient` in `src/handlers/recipients.ts`, never a title, refuses Saved Messages and a chat with `canSend:
-false`, and labels who the message reaches with `partyOf`. `plan_send` previews the exact text, account and reach.
-`plan_reply` also reads the target message through `port.message`, sets `topic` only in a forum topic other than
-General or the message's own top message, and copies none of the replied message's text into the plan. `postedText` in
-`src/handlers/attribution.ts` appends `Sent by an agent on my behalf.` to the previewed text unless the account's
-profile sets `attribution: false`. Both plans apply the 4096-character limit to the final text, counted as UTF-16 code
-units, and refuse a Read-only account with `SCOPE_MISSING` through `src/handlers/access.ts`.
+Eight actions pair a plan with a commit: `telegram.send`, `telegram.reply`, `telegram.edit`, `telegram.delete`,
+`telegram.mark-read`, `telegram.draft`, `telegram.note` and `telegram.react`. A plan writes nothing. It resolves a chat from a chat id or an `@username` with `resolveTarget` or
+`resolveRecipient` in `src/handlers/recipients.ts`, never a title, and labels a party with `partyOf`. Send, reply and
+draft refuse Saved Messages and a chat with `canSend: false`; mark read and react allow both; note has no chat input and
+goes only to the signed-in user's own Saved Messages. `plan_send` previews the exact text, account and reach.
+`plan_reply` reads the target message through `port.message`, sets `topic` only in a forum topic other than General or
+the message's own top message, and copies none of the replied message's text into the plan. `postedText` and
+`editedText` in `src/handlers/attribution.ts` add `Sent by an agent on my behalf.` unless the account's profile sets
+`attribution: false`, and an edit does not double the line. A draft and a note carry no line. `plan_edit` and
+`plan_delete` read the message through `ownMessage` in `src/handlers/own.ts` and accept it only when `out` is true and
+the sender is the signed-in user; a message carrying a file is refused for edit. `plan_mark_read` reads the newest
+message and pins its id and the chat's unread count. `plan_react` validates one standard emoji or a removal, reads the
+message and copies no text. Send, reply, edit, draft and note apply the 4096-character limit to the final text, counted as
+UTF-16 code units.
 
-The register stores each plan with its account, mints its `planId`, expires it after 15 minutes and allows one commit.
-A commit takes only `{ planId }`, receives the stored handler answer as `call.plan`, checks that the plan has its own
-shape, refuses a Read-only account again, checks the signed-in user id matches the plan's, and calls `port.send` once
-with the planned chat, text, `replyToId` and optional `topicId`. A rejection from the port passes through unchanged and
-is never retried. After the send it emits `changed` with reason `send` or `reply` for `telegram.chats` and also for
-`telegram.direct` when the chat id is private, and answers the planned output with `message_id` and `sent_at`. `status`
-lists one shortfall per declared action for a Read-only account, in manifest order.
+Every plan refuses a Read-only account with `SCOPE_MISSING` through `src/handlers/access.ts`. The register stores each
+plan with its account, mints its `planId`, expires it after 15 minutes and allows one commit. A commit takes only
+`{ planId }`, receives the stored handler answer as `call.plan`, checks that the plan has its own shape, refuses a
+Read-only account again, checks the signed-in user id matches the plan's, and calls its one port write with the planned
+values. `commit_edit` and `commit_delete` read the message again and refuse a changed message with `PLAN_INVALID`;
+`commit_note` requires the plan's `chat_id` to match the signed-in user. A rejection from the port passes through
+unchanged and is never retried. After the write each commit emits `changed` with reason `send`, `reply`, `edit`,
+`delete`, `mark_read`, `draft`, `note` or `react` for `telegram.chats` and also for `telegram.direct` when the chat id
+is private and is not the user's own Saved Messages. Each commit answers the planned output plus what only it knows:
+`message_id` and `sent_at`, `edited_at`, `deleted`, `marked_read`, `saved`, or `done`. `status` lists one shortfall per
+declared action for a Read-only account, in manifest order.
 
 ## OpenCode APIs
 

@@ -47,6 +47,33 @@ export function cannotWrite(chat: string): SourceError {
   })
 }
 
+/** The refusal for a message a chat does not have, in the contract's one form. */
+export function noMessage(chat: string, id: number): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `the chat ${cutText(chat, 60)} has no message ${id}`,
+    next: "Read the chat with chat_read and pass a message id from it.",
+  })
+}
+
+/** The refusal for a message Telegram does not let the signed-in user change, in the contract's one form. */
+export function cannotChange(chat: string, id: number): SourceError {
+  return new SourceError({
+    code: "PERMISSION_DENIED",
+    what: `Telegram does not let this account change the message ${id} in the chat ${cutText(chat, 60)}`,
+    next: "Tell the person; they can change it in Telegram themselves.",
+  })
+}
+
+/** The refusal for a reaction Telegram does not accept in a chat, in the contract's one form. */
+export function badReaction(emoji: string, chat: string): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `Telegram does not accept the reaction ${cutText(emoji, 16)} in the chat ${cutText(chat, 60)}`,
+    next: "Ask the person for another reaction; a chat's administrators choose which it allows.",
+  })
+}
+
 /** The refusal for a wait Telegram asked for, in the contract's one form, with the wait in seconds. */
 export function mustWait(seconds: number): SourceError {
   return new SourceError({
@@ -97,6 +124,21 @@ export function createTelegram(): TelegramPort {
       throw needsSignIn(alias)
     },
     async send(alias: string): Promise<{ readonly id: number; readonly date: number }> {
+      throw needsSignIn(alias)
+    },
+    async edit(alias: string): Promise<{ readonly date: number }> {
+      throw needsSignIn(alias)
+    },
+    async remove(alias: string): Promise<void> {
+      throw needsSignIn(alias)
+    },
+    async markRead(alias: string): Promise<void> {
+      throw needsSignIn(alias)
+    },
+    async saveDraft(alias: string): Promise<void> {
+      throw needsSignIn(alias)
+    },
+    async react(alias: string): Promise<void> {
       throw needsSignIn(alias)
     },
   }

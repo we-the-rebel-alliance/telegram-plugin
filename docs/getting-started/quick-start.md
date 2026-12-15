@@ -60,16 +60,16 @@ cursor, holds back messages whose effective date is in the current second with e
 keeps a 60 second floor behind the clock on a drained cursor. `scope.suggest` lists chats, and folder ids come from
 `folders_list`.
 
-The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, two
-actions, send and reply, and the `changed` bus event. A `changed` event is a nudge to read again with reason `message`
+The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, eight
+actions, send, reply, edit, delete, mark read, draft, note and react, and the `changed` bus event. A `changed` event is a nudge to read again with reason `message`
 and carries no content; the watch opens after the first successful port call for an alias and notes are best effort. The
-login-code service chat is never listed, read, searched, mentioned, fed or watched, and a send or reply to it is refused.
+login-code service chat is never listed, read, searched, mentioned, fed or watched, and every write in it is refused.
 Reads never mark anything read. Files appear as metadata only in message reads, and as `file:<kind>` labels only in feed
 and thread events.
 
-## 6. Send and reply
+## 6. Send, reply and change messages
 
-With a signed-in account, a send is always two calls. First plan it with `plan_send`:
+With a signed-in account, every action is two calls. A send is previewed with `plan_send`:
 
 ```json
 { "account": "work", "to": "2100101", "text": "The build is ready." }
@@ -84,10 +84,17 @@ answered, with `{ planId }` alone:
 ```
 
 `commit_send` asks at every access level and sends once. `plan_reply` and `commit_reply` work the same way for one
-message, with `chat`, `message` and `text`. A recipient is a chat id or `@username` from `chats_list`, never a title,
-and one send or reply reaches one recipient. A Read-only account refuses both plans and commits with `SCOPE_MISSING`,
-and `status` lists the shortfalls. On `RATE_LIMITED`, report Telegram's wait and do not retry. A plan lasts 15 minutes;
-an unknown or expired `planId` is `PLAN_INVALID`; a `planId` whose commit completed answers the first result again and
-sends nothing more; a `planId` whose commit started and failed is `PLAN_USED`.
+message, with `chat`, `message` and `text`. `plan_edit` and `commit_edit` change the text of the account's own message,
+and `plan_delete` and `commit_delete` remove it for everyone; someone else's message is refused, and both read the
+message again at commit. `plan_mark_read` and `commit_mark_read` mark a chat read up to the newest message at the
+preview. `plan_draft` and `commit_draft` save one draft and send nothing. `plan_note` and `commit_note` write a note to
+the account's own Saved Messages. `plan_react` and `commit_react` set one standard emoji as the account's own reaction,
+replacing any earlier one, or remove it with `remove: true`. An edit ends with the agent line unless the account turned
+`attribution` off; a draft and a note carry no agent line. A chat is a chat id or `@username` from `chats_list`, never a
+title, and one send or reply reaches one recipient. Every commit asks at every access level, even the local actions. A
+Read-only account refuses every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per action. On
+`RATE_LIMITED`, report Telegram's wait and do not retry. A plan lasts 15 minutes; an unknown or expired `planId` is
+`PLAN_INVALID`; a `planId` whose commit completed answers the first result again and writes nothing more; a `planId`
+whose commit started and failed is `PLAN_USED`.
 
 [Capabilities](../capabilities.md) lists every method, source, action and bus event.

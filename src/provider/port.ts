@@ -68,6 +68,8 @@ export interface TelegramMessage {
   readonly id: number
   /** The message time in Unix seconds. */
   readonly date: number
+  /** The time of the last edit in Unix seconds, when the message was edited. */
+  readonly editedAt?: number
   /** True when the signed-in user sent it. */
   readonly out: boolean
   /** The sender, when Telegram gives one. */
@@ -146,4 +148,56 @@ export interface TelegramPort {
     input: { readonly chat: string; readonly text: string; readonly replyToId?: number; readonly topicId?: number },
     signal?: AbortSignal,
   ): Promise<{ readonly id: number; readonly date: number }>
+  /**
+   * Replaces the text of one message and answers the edit time in Unix seconds. It never retries. Refuses with
+   * NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat it cannot see or a message the chat does not
+   * have, PERMISSION_DENIED when Telegram does not let the user edit that message (someone else's, too old, or a chat
+   * the user may not write in), and RATE_LIMITED with `retryAfterSec`.
+   */
+  edit(
+    alias: string,
+    input: { readonly chat: string; readonly id: number; readonly text: string },
+    signal?: AbortSignal,
+  ): Promise<{ readonly date: number }>
+  /**
+   * Deletes one message for everyone in the chat. It never retries. Refuses with NEEDS_SIGN_IN when the alias has no
+   * session, INPUT_INVALID for a chat it cannot see or a message the chat does not have, PERMISSION_DENIED when Telegram
+   * does not let the user delete it, and RATE_LIMITED with `retryAfterSec`.
+   */
+  remove(
+    alias: string,
+    input: { readonly chat: string; readonly id: number },
+    signal?: AbortSignal,
+  ): Promise<void>
+  /**
+   * Marks the chat's messages with an id up to and including `maxId` as read. It says nothing about unread mentions.
+   * It never retries. Refuses with NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat it cannot see,
+   * and RATE_LIMITED with `retryAfterSec` when Telegram asks for a wait.
+   */
+  markRead(
+    alias: string,
+    input: { readonly chat: string; readonly maxId: number },
+    signal?: AbortSignal,
+  ): Promise<void>
+  /**
+   * Saves the text as the chat's one draft, replacing any draft there; sends nothing. It never retries. Refuses with
+   * NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat it cannot see, PERMISSION_DENIED when
+   * Telegram does not let the user write there, and RATE_LIMITED with `retryAfterSec` when Telegram asks for a wait.
+   */
+  saveDraft(
+    alias: string,
+    input: { readonly chat: string; readonly text: string },
+    signal?: AbortSignal,
+  ): Promise<void>
+  /**
+   * Sets the signed-in user's own reaction on one message to that one emoji, replacing any reaction the user had
+   * there; with no `emoji` it removes the user's own reaction, and succeeds when there was none. It never retries.
+   * Refuses with NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat it cannot see, for a message the
+   * chat does not have and for a reaction Telegram does not accept in that chat, and RATE_LIMITED with `retryAfterSec`.
+   */
+  react(
+    alias: string,
+    input: { readonly chat: string; readonly id: number; readonly emoji?: string },
+    signal?: AbortSignal,
+  ): Promise<void>
 }

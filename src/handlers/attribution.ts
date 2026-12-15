@@ -16,3 +16,15 @@ export function postedText(words: string, accounts: readonly AccountProfile[], a
   const profile = accounts.find((entry) => entry.alias === alias)?.profile
   return profile?.["attribution"] === false ? words : `${words}\n\n${AGENT_LINE}`
 }
+
+const TRAILING = /[\s\u200B-\u200D\u2060\uFEFF]+$/
+
+/**
+ * The text an edit stores for `words`: the line is added as for a new message, except when the words already end with
+ * it after trailing whitespace and invisible characters are stripped. An agent that edits a message it sent passes the
+ * old text back, and the line must not be doubled.
+ */
+export function editedText(words: string, accounts: readonly AccountProfile[], alias: string): string {
+  const stripped = words.replace(TRAILING, "")
+  return stripped.endsWith(AGENT_LINE) ? stripped : postedText(words, accounts, alias)
+}

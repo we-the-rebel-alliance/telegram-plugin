@@ -61,6 +61,46 @@
  *   `USER_BANNED_IN_CHANNEL`, `CHAT_ADMIN_REQUIRED`, `CHANNEL_PRIVATE`, `USER_IS_BLOCKED`, `PEER_ID_INVALID`,
  *   `MESSAGE_EMPTY`, `MESSAGE_TOO_LONG`, `REPLY_MESSAGE_ID_INVALID`, `TOPIC_CLOSED`, `TOPIC_DELETED` and
  *   `SLOWMODE_WAIT_%d`: https://core.telegram.org/method/messages.sendMessage.
+ * - `messages.editMessage` takes a peer, the id of the message to edit and the new text, and answers `Updates`. Its
+ *   listed refusals include `MESSAGE_AUTHOR_REQUIRED` (403), `MESSAGE_EDIT_TIME_EXPIRED` ("You can't edit this message
+ *   anymore, too much time has passed since its creation."; the page gives no number), `MESSAGE_NOT_MODIFIED` (the new
+ *   content is identical), `MESSAGE_ID_INVALID`, `MESSAGE_EMPTY`, `MESSAGE_TOO_LONG` and `CHAT_WRITE_FORBIDDEN`:
+ *   https://core.telegram.org/method/messages.editMessage.
+ * - A message carries `edit_date`, "Last edit date of this message", and `out`, "Is this an outgoing message":
+ *   https://core.telegram.org/constructor/message. The page does not say whether a person's own channel post sets
+ *   `out`, nor when `from_id` is absent.
+ * - `messages.deleteMessages` takes a list of message ids and `revoke`, "Whether to delete messages for all participants
+ *   of the chat". It answers `messages.AffectedMessages`. Listed refusals: `MESSAGE_DELETE_FORBIDDEN` ("You can't delete
+ *   one of the messages you tried to delete, most likely because it is a service message.") and `MESSAGE_ID_INVALID`.
+ *   The page does not say what happens for an id that does not exist:
+ *   https://core.telegram.org/method/messages.deleteMessages.
+ * - `channels.deleteMessages` deletes messages in a channel or supergroup and has no `revoke`. Listed refusals include
+ *   `MESSAGE_DELETE_FORBIDDEN`, `MSG_ID_INVALID` and `CHAT_ADMIN_REQUIRED`:
+ *   https://core.telegram.org/method/channels.deleteMessages.
+ * - `messages.readHistory` "Marks message history as read." It takes a peer and `max_id`: "If a positive value is
+ *   passed, only messages with identifiers less than or equal to the given one will be read". `channels.readHistory`
+ *   does the same for a channel or supergroup: `max_id` is the "ID of message up to which messages should be marked as
+ *   read". Neither page says that unread mentions are cleared; `messages.readMentions` is a separate method:
+ *   https://core.telegram.org/method/messages.readHistory, https://core.telegram.org/method/channels.readHistory,
+ *   https://core.telegram.org/method/messages.readMentions.
+ * - `messages.saveDraft` will "Save a message draft associated to a chat." It takes a peer and the draft text and
+ *   answers a Bool. Listed refusals include `CHAT_WRITE_FORBIDDEN` and `PEER_ID_INVALID`. "Message drafts in Telegram
+ *   allow syncing the text typed into message fields between devices." "New drafts are automatically sent to all
+ *   devices". The pages speak of "the peer-specific draft". The pages do not say a draft notifies anyone:
+ *   https://core.telegram.org/method/messages.saveDraft, https://core.telegram.org/api/drafts.
+ * - "Internally, the Saved Messages chat is simply the private chat with ourselves". "Sending (not forwarding from
+ *   another dialog) new messages directly to ourselves will add them to a saved dialog entry with ourselves.":
+ *   https://core.telegram.org/api/saved-messages.
+ * - `messages.sendReaction` takes a peer, a message id and an optional list of reactions; it answers `Updates`.
+ *   Listed refusals include `REACTION_INVALID` ("The specified reaction is invalid."), `REACTION_EMPTY`,
+ *   `MESSAGE_ID_INVALID`, `MESSAGE_NOT_MODIFIED`, `REACTIONS_TOO_MANY`, `PREMIUM_ACCOUNT_REQUIRED` and
+ *   `CHAT_WRITE_FORBIDDEN`. A reaction is a `reactionEmoji` (a normal emoji) or a `reactionCustomEmoji`. A chat's
+ *   administrators choose which reactions it allows: all, some, or none (`chatReactionsAll`, `chatReactionsSome`,
+ *   `chatReactionsNone`). "Message authors will receive an updateMessageReactions update when a user reacts to their
+ *   message, if enabled". When a person adds reactions, "older reactions should be removed" to stay within the
+ *   per-user limit; the pages give no number, and they do not describe how a person removes their own reaction:
+ *   https://core.telegram.org/method/messages.sendReaction, https://core.telegram.org/api/reactions.
+ *   The fake holds the heart with its emoji selector, and which form Telegram accepts was not checked, so the real adapter must settle it.
  * - `FLOOD_WAIT_X` means "A wait of X seconds is required"; the plugin reports the wait and never retries:
  *   https://core.telegram.org/api/errors.
  * - A text message holds at most 4096 characters. The pages read do not say how the length is counted, so the plugin
@@ -91,8 +131,7 @@ import type {
   TelegramSender,
   TelegramUser,
 } from "../../src/provider/port.ts"
-import { failure } from "../../src/errors.ts"
-import { badOffset, cannotWrite, needsSignIn, noChat } from "../../src/provider/telegram.ts"
+import { badOffset, badReaction, cannotChange, cannotWrite, needsSignIn, noChat, noMessage } from "../../src/provider/telegram.ts"
 
 /** The synthetic user behind the `personal` account. */
 export const PERSONAL_USER: TelegramUser = { id: "1000001", name: "Ana Example", username: "anaexample" }
@@ -297,6 +336,9 @@ const ACCOUNTS: Readonly<Record<string, FakeAccountData>> = { personal: PERSONAL
 /** The fixed time a sent message gets when the fake has no clock, in Unix seconds. */
 export const DEFAULT_SENT_DATE = 1795172400
 
+/** The standard emoji the fake accepts as a reaction; an emoji outside this list is refused. */
+export const FAKE_REACTIONS: readonly string[] = ["👍", "❤️", "🔥", "😂", "🎉"]
+
 /** What a test can change in the fake: aliases without a session, and another failure for one alias. */
 export interface FakeTelegramOptions {
   /** Aliases with no session: their reads refuse with NEEDS_SIGN_IN, as the real port does. */
@@ -305,6 +347,18 @@ export interface FakeTelegramOptions {
   readonly failures?: Readonly<Record<string, Error | string>>
   /** A failure for one alias, thrown from its send before anything is appended. */
   readonly sendFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its edit before anything changes. */
+  readonly editFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its remove before anything changes. */
+  readonly removeFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its markRead before anything changes. */
+  readonly markReadFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its saveDraft before anything changes. */
+  readonly draftFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its react before anything changes. */
+  readonly reactFailures?: Readonly<Record<string, Error>>
+  /** Chat ids whose administrators allow no reactions; setting one there is refused. */
+  readonly noReactions?: readonly string[]
   /** Account data for one alias, replacing the built-in data for that alias. */
   readonly data?: Readonly<Record<string, FakeAccountData>>
   /** The clock for a sent message's date, in milliseconds or Unix seconds; the fixed default when absent. */
@@ -385,7 +439,17 @@ interface CopyData {
   folderChats: Record<number, readonly string[]>
   readonly discussions?: Readonly<Record<string, string>>
   messages: Record<string, readonly TelegramMessage[]>
+  drafts: Record<string, string>
+  reactions: Record<string, string>
 }
+
+const FAKE_STATE = new WeakMap<
+  FakeTelegram,
+  {
+    readonly draft: (alias: string, chat: string) => string | undefined
+    readonly reaction: (alias: string, chat: string, id: number) => string | undefined
+  }
+>()
 
 const SHARED_SEQUENCE: ReadonlySet<ChatKind> = new Set(["self", "user", "bot", "group"])
 
@@ -412,6 +476,8 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       folderChats: { ...(source.folderChats ?? {}) },
       ...(source.discussions === undefined ? {} : { discussions: source.discussions }),
       messages: Object.fromEntries(Object.entries(source.messages).map(([chatId, messages]) => [chatId, [...messages]])),
+      drafts: {},
+      reactions: {},
     }
     copies.set(alias, copy)
     return copy
@@ -505,7 +571,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     return arrived
   }
 
-  return {
+  const port: FakeTelegram = {
     calls,
     setFolderChats(alias, folderId, chatIds) {
       const source = baseOf(alias)
@@ -653,13 +719,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       let threadId = input.topicId
       if (input.replyToId !== undefined) {
         const replied = existing.find((entry) => entry.id === input.replyToId)
-        if (replied === undefined) {
-          throw failure(
-            "INPUT_INVALID",
-            `the chat ${chat.id} has no message ${input.replyToId}`,
-            "Read the chat with chat_read and pass a message id from it.",
-          )
-        }
+        if (replied === undefined) throw noMessage(chat.id, input.replyToId)
         if (replied.threadId !== undefined) threadId = replied.threadId
         else if (chat.kind === "supergroup" && chat.forum !== true && replied.replyToId === undefined) threadId = replied.id
       }
@@ -700,10 +760,138 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       notify(alias, sent)
       return { id, date }
     },
+    async edit(alias, input, signal) {
+      record("edit", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const editFailure = options.editFailures?.[alias]
+      if (editFailure !== undefined) throw editFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      if (chat.canSend === false) throw cannotWrite(chat.id)
+      const existing = data.messages[input.chat] ?? []
+      const found = existing.find((entry) => entry.id === input.id)
+      if (found === undefined) throw noMessage(chat.id, input.id)
+      if (found.out !== true) throw cannotChange(chat.id, input.id)
+      const rawNow = options.now?.()
+      const date =
+        rawNow === undefined ? DEFAULT_SENT_DATE : rawNow >= 100_000_000_000 ? Math.floor(rawNow / 1000) : rawNow
+      const updated: TelegramMessage = { ...found, text: input.text, editedAt: date }
+      data.messages[input.chat] = existing.map((entry) => (entry.id === input.id ? updated : entry))
+      return { date }
+    },
+    async remove(alias, input, signal) {
+      record("remove", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const removeFailure = options.removeFailures?.[alias]
+      if (removeFailure !== undefined) throw removeFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      const existing = data.messages[input.chat] ?? []
+      const found = existing.find((entry) => entry.id === input.id)
+      if (found === undefined) throw noMessage(chat.id, input.id)
+      if (found.out !== true) throw cannotChange(chat.id, input.id)
+      data.messages[input.chat] = existing.filter((entry) => entry.id !== input.id)
+    },
+    async markRead(alias, input, signal) {
+      record("markRead", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const markReadFailure = options.markReadFailures?.[alias]
+      if (markReadFailure !== undefined) throw markReadFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      const existing = data.messages[input.chat] ?? []
+      const unread = existing.filter((entry) => entry.id > input.maxId && entry.out !== true).length
+      data.chats[chatIndex] = { ...chat, unread }
+    },
+    async saveDraft(alias, input, signal) {
+      record("saveDraft", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const draftFailure = options.draftFailures?.[alias]
+      if (draftFailure !== undefined) throw draftFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      if (chat.canSend === false) throw cannotWrite(chat.id)
+      data.drafts[input.chat] = input.text
+    },
+    async react(alias, input, signal) {
+      record("react", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const reactFailure = options.reactFailures?.[alias]
+      if (reactFailure !== undefined) throw reactFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      const existing = data.messages[input.chat] ?? []
+      const found = existing.find((entry) => entry.id === input.id)
+      if (found === undefined) throw noMessage(chat.id, input.id)
+      const key = `${input.chat}:${input.id}`
+      if (input.emoji === undefined) {
+        delete data.reactions[key]
+        return
+      }
+      if (!FAKE_REACTIONS.includes(input.emoji) || options.noReactions?.includes(chat.id) === true) {
+        throw badReaction(input.emoji, chat.id)
+      }
+      data.reactions[key] = input.emoji
+    },
   }
+  FAKE_STATE.set(port, {
+    draft: (alias, chat) => copies.get(alias)?.drafts[chat],
+    reaction: (alias, chat, id) => copies.get(alias)?.reactions[`${chat}:${id}`],
+  })
+  return port
 }
 
 /** The `send` calls the fake received, in order, for a test that asserts what was sent. */
 export function sends(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
   return fake.calls.filter((call) => call.method === "send")
+}
+
+/** The `edit` calls the fake received, in order, for a test that asserts what was edited. */
+export function edits(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "edit")
+}
+
+/** The `remove` calls the fake received, in order, for a test that asserts what was removed. */
+export function removals(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "remove")
+}
+
+/** The `markRead` calls the fake received, in order, for a test that asserts what was marked read. */
+export function markReads(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "markRead")
+}
+
+/** The `saveDraft` calls the fake received, in order, for a test that asserts what was drafted. */
+export function drafts(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "saveDraft")
+}
+
+/** The `react` calls the fake received, in order, for a test that asserts what reaction was set. */
+export function reactionCalls(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "react")
+}
+
+/** The draft saved in one chat of one alias, or undefined when there is none. */
+export function draftOf(fake: FakeTelegram, alias: string, chat: string): string | undefined {
+  return FAKE_STATE.get(fake)?.draft(alias, chat)
+}
+
+/** The signed-in user's own reaction on one message, or undefined when there is none. */
+export function ownReaction(fake: FakeTelegram, alias: string, chat: string, id: number): string | undefined {
+  return FAKE_STATE.get(fake)?.reaction(alias, chat, id)
 }

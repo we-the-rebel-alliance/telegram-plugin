@@ -13,24 +13,19 @@ import type { MethodCall, MethodHandler } from "@we-the-rebel-alliance/plugin-co
 import { cutText, oneLine } from "../cut.ts"
 import { failure } from "../errors.ts"
 import { SERVICE_CHAT_ID } from "../provider/guard.ts"
+import { noMessage } from "../provider/telegram.ts"
 import { refuseReadOnly } from "./access.ts"
 import { postedText } from "./attribution.ts"
 import { CHATS_CAPABILITY, DIRECT_CAPABILITY } from "./capabilities.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { partyOf, resolveRecipient } from "./recipients.ts"
-import { ownerOf, refuseInput } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.reply"
-/** The most characters one text message carries, counted as UTF-16 code units (`text.length`). */
-const TEXT_LIMIT = 4096
-const MAX_MESSAGE_ID = 2147483647
-const CHAT_ID = /^(?:-?[1-9]\d{0,19})$/
-const USER_ID = /^\d{1,20}$/
 const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const OUTPUT_KEYS = ["account", "chat_id", "chat", "text", "reply_to", "trust"]
-const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
 
 /** The input the action, its preview and its tool all take. Every property carries a title and a description. */
 export const REPLY_INPUT: JsonSchema = {
@@ -80,16 +75,6 @@ export const REPLY_OUTPUT: JsonSchema = {
   additionalProperties: false,
 }
 
-const PARTY: JsonSchema = {
-  type: "object",
-  properties: {
-    id: { type: "string", minLength: 1, maxLength: 320 },
-    label: { type: "string", maxLength: 200 },
-  },
-  required: ["id"],
-  additionalProperties: false,
-}
-
 /** The preview's answer: the committing method, the public preview fields and the user id the commit checks. */
 export const REPLY_PLAN_ANSWER: JsonSchema = {
   type: "object",
@@ -104,38 +89,6 @@ export const REPLY_PLAN_ANSWER: JsonSchema = {
   },
   required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
   additionalProperties: false,
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
-
-function hasExactKeys(record: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
-  return Object.keys(record).length === keys.length && keys.every((key) => Object.hasOwn(record, key))
-}
-
-/** The message's words, trimmed, or a refusal when they are missing, empty or longer than one message keeps. */
-function wordsOf(value: unknown): string {
-  if (value === undefined) refuseInput(['"text" is required'])
-  if (typeof value !== "string") refuseInput(['"text" must be text'])
-  if (value.length < 1 || value.length > TEXT_LIMIT) {
-    throw failure(
-      "INPUT_INVALID",
-      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
-      "Shorten the message, then plan it again.",
-    )
-  }
-  if (value.replace(INVISIBLE, "") === "") {
-    throw failure("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.")
-  }
-  return value.trim()
-}
-
-/** The message id to reply to, an integer from 1 to 2147483647. */
-function messageIdOf(value: unknown): number {
-  if (value === undefined) refuseInput(['"message" is required'])
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MESSAGE_ID) {
-    refuseInput([`"message" must be an integer from 1 to ${MAX_MESSAGE_ID}`])
-  }
-  return value
 }
 
 /** The plan a preview stored, or a refusal when it is not one `plan_reply` answered for this account. */
@@ -206,7 +159,7 @@ export function planReplyHandler(runtime: HandlerRuntime): MethodHandler {
       checkKeys(input, ["chat", "message", "text"], "plan_reply")
       const reference = requiredText(input, "chat", 1, 34)
       const message = messageIdOf(input["message"])
-      const words = wordsOf(input["text"])
+      const words = wordsOf(input["text"], "message", "Pass the words to send as text.")
       refuseReadOnly(runtime, call.account, ACTION)
       const text = postedText(words, runtime.accounts, call.account)
       if (text.length > TEXT_LIMIT) {
@@ -220,13 +173,7 @@ export function planReplyHandler(runtime: HandlerRuntime): MethodHandler {
       const user = await port.user(call.account, call.signal)
       const chat = await resolveRecipient(port, call.account, reference, call.signal)
       const replied = await port.message(call.account, { chat: chat.id, id: message }, call.signal)
-      if (replied === undefined) {
-        throw failure(
-          "INPUT_INVALID",
-          `the chat ${chat.id} has no message ${message}`,
-          "Read the chat with chat_read and pass a message id from it.",
-        )
-      }
+      if (replied === undefined) throw noMessage(chat.id, message)
       const topic =
         chat.forum === true && replied.threadId !== undefined && replied.threadId !== 1 && replied.threadId !== replied.id
           ? replied.threadId
