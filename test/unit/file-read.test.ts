@@ -1,13 +1,13 @@
 import assert from "node:assert/strict"
-import { lstat, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
+import os, { tmpdir } from "node:os"
 import { join } from "node:path"
-import { test } from "node:test"
+import { mock, test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
 import { FILE_READ_LIMIT, FILE_READ_SCHEMA, safeFileName } from "../../src/handlers/file-read.ts"
-import { isInside } from "../../src/handlers/folder.ts"
+import { isInside, workingFolderOf } from "../../src/handlers/folder.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
 import type { TelegramFile, TelegramMessage, TelegramPort } from "../../src/provider/port.ts"
 import { mustWait } from "../../src/provider/telegram.ts"
@@ -885,6 +885,24 @@ test("file_read requires an existing absolute working folder and accepts a linke
       "real/telegram-files/personal-2000101-2-0-notes.txt",
     ])
   } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test("workingFolderOf ignores a thrown os.homedir and file_read still works", async () => {
+  const { parent, work } = await makeWork()
+  const homedir = mock.method(os, "homedir", () => {
+    throw new Error("no home folder")
+  })
+  try {
+    const fake = fakeTelegram({ data: { personal: seededPersonal() } })
+    const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
+    assert.equal(await workingFolderOf(runtime), await realpath(work))
+    const answer = await fetchFile(runtime, { chat: KAI, message: 2 })
+    assert.deepEqual(answer, KAI_DOC_ANSWER)
+    assert.equal(downloads(fake).length, 1)
+  } finally {
+    homedir.mock.restore()
     await rm(parent, { recursive: true, force: true })
   }
 })

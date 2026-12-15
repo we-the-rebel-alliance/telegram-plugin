@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile } from "node:fs/promises"
 import os, { tmpdir } from "node:os"
 import { dirname, join, parse } from "node:path"
 import { mock, test } from "node:test"
@@ -11,7 +11,7 @@ import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outpu
 import { AGENT_LINE } from "../../src/handlers/attribution.ts"
 import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
 import { FILE_READ_SCHEMA } from "../../src/handlers/file-read.ts"
-import { isFilesystemRoot, plannedFile, validFileName, workingFolderOf } from "../../src/handlers/folder.ts"
+import { fileInFolder, isFilesystemRoot, plannedFile, validFileName, workingFolderOf } from "../../src/handlers/folder.ts"
 import { CAPTION_LIMIT, FILE_SEND_LIMIT, PLAN_ANSWER, SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
 import type { TelegramPort } from "../../src/provider/port.ts"
@@ -687,6 +687,63 @@ test("plan_send quotes an imitative file name wholly inside its attach line", as
   })
 })
 
+test("an attach line shortens a quoted name before quoting and keeps its size and warning", async () => {
+  await withWork(async (_parent, work) => {
+    let name = '"'.repeat(250)
+    try {
+      await writeInside(work, name, NOTES)
+    } catch {
+      name = `${'"'.repeat(120)}${"\\".repeat(120)}`
+      await writeInside(work, name, NOTES)
+    }
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake, workingFolder: work })
+    const planned = await preview(runtime, { to: KAI, text: TEXT, files: [name] })
+    const changes = planned["changes"] as readonly string[]
+    const line = changes.find((entry) => entry.startsWith("Attach ")) ?? ""
+    const suffix = ` (${NOTES.length} bytes) from the working folder; a copy leaves this machine.`
+    assert.equal(line.length <= 500, true)
+    assert.equal(line.endsWith("a copy leaves this machine."), true)
+    assert.equal(line.includes(`(${NOTES.length} bytes)`), true)
+    assert.equal(line.endsWith(suffix), true)
+    const quoted = line.slice("Attach ".length, line.length - suffix.length)
+    const decoded = JSON.parse(quoted) as unknown
+    assert.equal(typeof decoded, "string")
+    assert.equal((decoded as string).endsWith("..."), true)
+    const output = planned["output"] as Answer
+    assert.deepEqual((output["files"] as Answer[])[0], { name, size: NOTES.length })
+  })
+})
+
+test("fileInFolder honours its limit argument and plannedFile refuses appended bytes", async () => {
+  await withWork(async (_parent, work) => {
+    const root = await workingFolderOf(runtimeFor(undefined, { provider: fakeTelegram(), workingFolder: work }))
+    await writeInside(work, "over.bin", "x".repeat(21))
+    const tooLarge = await refusalOf(() => fileInFolder(root, "over.bin", 16))
+    assert.equal(tooLarge.code, "TOO_LARGE")
+    assert.equal(
+      tooLarge.what,
+      "the file over.bin is 21 bytes, and this plugin sends at most 20 MB (16 bytes) a file",
+    )
+    assert.equal(tooLarge.next, "Tell the person; they can send it in Telegram themselves.")
+    await writeInside(work, "exact.bin", "x".repeat(16))
+    const exactBytes = new TextEncoder().encode("x".repeat(16))
+    const exact = await fileInFolder(root, "exact.bin", 16)
+    assert.equal(exact.path, "exact.bin")
+    assert.equal(exact.name, "exact.bin")
+    assert.equal(exact.size, 16)
+    assert.equal(exact.sha256, digest(exactBytes))
+    assert.deepEqual(new Uint8Array(exact.bytes), exactBytes)
+    await appendFile(join(work, "exact.bin"), "more")
+    const changed = await refusalOf(() =>
+      plannedFile(root, { path: exact.path, name: exact.name, size: exact.size, sha256: exact.sha256 }),
+    )
+    assert.equal(changed.code, "PLAN_INVALID")
+    assert.equal(changed.what, "the file exact.bin changed after the message was planned")
+    assert.equal(changed.next, "Plan the message again, then commit the new planId.")
+  })
+})
+
 test("plan_send enforces the 1024-byte caption limit with the agent line", async () => {
   await withWork(async (_parent, work) => {
     await writeInside(work, "notes.txt", NOTES)
@@ -902,7 +959,7 @@ test("commit_send refuses a planned file that changed, vanished or turned into a
         await writeInside(work, "notes.txt", NOTES)
       },
       async (_parent, work) => {
-        await writeFile(join(work, "notes.txt"), `${new TextDecoder().decode(NOTES)}more`)
+        await appendFile(join(work, "notes.txt"), "more")
       },
     ],
     [

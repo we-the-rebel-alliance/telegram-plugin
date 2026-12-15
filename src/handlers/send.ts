@@ -37,6 +37,20 @@ const OUTPUT_KEYS_FILES = [...OUTPUT_KEYS, "files"]
 const PLAN_FILE_KEYS = ["path", "name", "size", "sha256"]
 const MAX_FILES = 10
 const SHA256 = /^[0-9a-f]{64}$/
+const ATTACH_LINE_LIMIT = 500
+
+function attachLine(name: string, size: number): string {
+  const suffix = ` (${size} bytes) from the working folder; a copy leaves this machine.`
+  const lineOf = (value: string): string => `Attach ${JSON.stringify(value)}${suffix}`
+  const whole = lineOf(name)
+  if (whole.length <= ATTACH_LINE_LIMIT) return whole
+  const chars = Array.from(name)
+  for (let keep = chars.length - 1; keep >= 0; keep -= 1) {
+    const line = lineOf(`${chars.slice(0, keep).join("")}...`)
+    if (line.length <= ATTACH_LINE_LIMIT) return line
+  }
+  return lineOf("...")
+}
 
 /** The largest file a send attaches, in bytes: 20 MB. */
 export const FILE_SEND_LIMIT = 20 * 1024 * 1024
@@ -345,12 +359,7 @@ export function planSendHandler(runtime: HandlerRuntime): MethodHandler {
         cutText("Everyone in the chat can read it and is notified. It cannot be unsent from here.", 500),
         ...(files === undefined
           ? []
-          : files.map((file) =>
-              cutText(
-                `Attach ${JSON.stringify(file.name)} (${file.size} bytes) from the working folder; a copy leaves this machine.`,
-                500,
-              ),
-            )),
+          : files.map((file) => attachLine(file.name, file.size))),
       ]
       return {
         method: "commit_send",

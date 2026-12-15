@@ -25049,7 +25049,7 @@ function boundedWorkingFolder() {
 function isFilesystemRoot(value) {
   return path.parse(value).root === value;
 }
-async function workingFolderOf(runtime, homeFolder = os.homedir()) {
+async function workingFolderOf(runtime, homeFolder) {
   const folder = runtime.workingFolder;
   if (folder === void 0 || !path.isAbsolute(folder)) throw noWorkingFolder();
   let real;
@@ -25067,7 +25067,8 @@ async function workingFolderOf(runtime, homeFolder = os.homedir()) {
   if (!info.isDirectory()) throw noWorkingFolder();
   let homeReal;
   try {
-    homeReal = await realpath(homeFolder);
+    const home = homeFolder ?? os.homedir();
+    homeReal = await realpath(home);
   } catch {
     homeReal = void 0;
   }
@@ -27510,6 +27511,19 @@ var OUTPUT_KEYS_FILES = [...OUTPUT_KEYS11, "files"];
 var PLAN_FILE_KEYS = ["path", "name", "size", "sha256"];
 var MAX_FILES = 10;
 var SHA256 = /^[0-9a-f]{64}$/;
+var ATTACH_LINE_LIMIT = 500;
+function attachLine(name, size) {
+  const suffix = ` (${size} bytes) from the working folder; a copy leaves this machine.`;
+  const lineOf = (value) => `Attach ${JSON.stringify(value)}${suffix}`;
+  const whole = lineOf(name);
+  if (whole.length <= ATTACH_LINE_LIMIT) return whole;
+  const chars = Array.from(name);
+  for (let keep = chars.length - 1; keep >= 0; keep -= 1) {
+    const line = lineOf(`${chars.slice(0, keep).join("")}...`);
+    if (line.length <= ATTACH_LINE_LIMIT) return line;
+  }
+  return lineOf("...");
+}
 var FILE_SEND_LIMIT = 20 * 1024 * 1024;
 var CAPTION_LIMIT = 1024;
 var SENT_FILE_SCHEMA = {
@@ -27747,12 +27761,7 @@ function planSendHandler(runtime) {
       const changes = [
         cutText(firstLine, 500),
         cutText("Everyone in the chat can read it and is notified. It cannot be unsent from here.", 500),
-        ...files === void 0 ? [] : files.map(
-          (file3) => cutText(
-            `Attach ${JSON.stringify(file3.name)} (${file3.size} bytes) from the working folder; a copy leaves this machine.`,
-            500
-          )
-        )
+        ...files === void 0 ? [] : files.map((file3) => attachLine(file3.name, file3.size))
       ];
       return {
         method: "commit_send",

@@ -58,7 +58,7 @@ export function isFilesystemRoot(value: string): boolean {
  * The real path of the session's working folder, or UNAVAILABLE when it is absent, relative, missing, not a folder,
  * the filesystem root or the person's home folder. The home folder is injectable for tests.
  */
-export async function workingFolderOf(runtime: HandlerRuntime, homeFolder: string = os.homedir()): Promise<string> {
+export async function workingFolderOf(runtime: HandlerRuntime, homeFolder?: string): Promise<string> {
   const folder = runtime.workingFolder
   if (folder === undefined || !path.isAbsolute(folder)) throw noWorkingFolder()
   let real: string
@@ -76,7 +76,8 @@ export async function workingFolderOf(runtime: HandlerRuntime, homeFolder: strin
   if (!info.isDirectory()) throw noWorkingFolder()
   let homeReal: string | undefined
   try {
-    homeReal = await realpath(homeFolder)
+    const home = homeFolder ?? os.homedir()
+    homeReal = await realpath(home)
   } catch {
     homeReal = undefined
   }
