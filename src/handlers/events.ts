@@ -1,6 +1,6 @@
 /**
- * Shared pieces for the feed reads: one contract event for one Telegram message, page extras, cursors and the source
- * names the four feed methods answer.
+ * Shared pieces for the feed reads: one contract event for one Telegram message, page extras, cursors, the source
+ * names the four feed methods answer and the total-order positions `mentions_list` and the folder feed share.
  */
 import { decodeBoundCursor, encodeBoundCursor, type CursorBinding } from "@we-the-rebel-alliance/plugin-contract/cursor"
 import {
@@ -145,6 +145,77 @@ export function isSecond(value: unknown): value is number {
 /** True for a positive whole message id. */
 export function isMessageId(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+}
+
+const POSITION_CHAT_ID = /^-?\d+$/
+
+/** A position in the total order of messages: date, numeric chat id, then message id. */
+export interface Position {
+  readonly t: number
+  readonly c?: string
+  readonly i?: number
+}
+
+/** Compare two signed decimal chat ids as numbers. */
+export function compareChat(left: string, right: string): number {
+  const a = BigInt(left)
+  const b = BigInt(right)
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+/** Compare two messages in the total order: date, numeric chat id, then message id. */
+export function compareMessages(
+  left: { readonly date: number; readonly chatId: string; readonly id: number },
+  right: { readonly date: number; readonly chatId: string; readonly id: number },
+): number {
+  if (left.date !== right.date) return left.date - right.date
+  const chat = compareChat(left.chatId, right.chatId)
+  if (chat !== 0) return chat
+  return left.id - right.id
+}
+
+/** Parse a position state strictly, refusing any other shape with CURSOR_INVALID for the method. */
+export function parsePosition(state: Record<string, unknown>, method: string): Position {
+  const keys = Object.keys(state)
+  const t = state["t"]
+  if (!keys.every((key) => key === "t" || key === "c" || key === "i") || !isSecond(t)) {
+    throw cursorFailure(method)
+  }
+  const hasC = Object.hasOwn(state, "c")
+  const hasI = Object.hasOwn(state, "i")
+  if (hasC !== hasI) throw cursorFailure(method)
+  if (hasC) {
+    const c = state["c"]
+    const i = state["i"]
+    if (typeof c !== "string" || !POSITION_CHAT_ID.test(c) || !isMessageId(i)) throw cursorFailure(method)
+    return { t, c, i }
+  }
+  return { t }
+}
+
+/** True when a message sorts after the position in the total order. */
+export function isAfterPosition(
+  message: { readonly date: number; readonly chatId: string; readonly id: number },
+  position: Position,
+): boolean {
+  if (message.date < position.t) return false
+  if (message.date > position.t) return true
+  if (position.c === undefined || position.i === undefined) return true
+  const chat = compareChat(message.chatId, position.c)
+  if (chat !== 0) return chat > 0
+  return message.id > position.i
+}
+
+/** The total-order position of one message. */
+export function positionOf(message: { readonly date: number; readonly chatId: string; readonly id: number }): Position {
+  return { t: message.date, c: message.chatId, i: message.id }
+}
+
+/** A cursor state for a position. */
+export function positionState(position: Position): Record<string, unknown> {
+  return position.c !== undefined && position.i !== undefined
+    ? { t: position.t, c: position.c, i: position.i }
+    : { t: position.t }
 }
 
 /** The extras every feed page carries. */

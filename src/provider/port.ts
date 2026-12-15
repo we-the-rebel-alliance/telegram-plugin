@@ -116,6 +116,8 @@ export interface TelegramPort {
   mentions(alias: string, input: { readonly since: number; readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }>
   /** The account's folders. Refuses with NEEDS_SIGN_IN when the alias has no session. */
   folders(alias: string, signal?: AbortSignal): Promise<readonly TelegramFolder[]>
+  /** The chats one folder shows at the call, by Telegram's rules for that folder; undefined when the account has no folder with that id. Refuses with NEEDS_SIGN_IN when the alias has no session. */
+  folderChats(alias: string, input: { readonly folder: number }, signal?: AbortSignal): Promise<readonly TelegramChat[] | undefined>
   /**
    * Sends one text message to one chat as the signed-in user and answers the new message's id and its time in Unix
    * seconds. `replyToId` is the message it replies to; `topicId` is the forum topic it sits in. It never retries.

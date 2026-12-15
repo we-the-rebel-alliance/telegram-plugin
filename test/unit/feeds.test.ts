@@ -845,8 +845,11 @@ test("malformed feed input is INPUT_INVALID", async () => {
   const runtime = runtimeWith()
   const missingScope = await refusalOf(() => run(runtime, "events_list", { since: TIE_SINCE }, "personal"))
   assert.equal(missingScope.code, "INPUT_INVALID")
-  assert.equal(missingScope.what, "events_list needs the chats to read")
-  assert.equal(missingScope.next, "Pass scope.chats with chat ids from chats_list.")
+  assert.equal(missingScope.what, "events_list needs the chats or folders to read")
+  assert.equal(
+    missingScope.next,
+    "Pass scope.chats with chat ids from chats_list, or scope.folders with folder ids from folders_list.",
+  )
 
   const seventeen = Array.from({ length: 17 }, (_, index) => String(2001000 + index))
   const cases: ReadonlyArray<readonly [Method, Readonly<Record<string, unknown>>, string]> = [
@@ -1597,4 +1600,693 @@ test("direct_list keeps paging when a page's last chat has no lastMessageAt", as
     "personal",
   )
   assert.deepEqual(externalIdsOf(page), [`${C}:1`])
+})
+
+test("events_list reads the chats of a folder, oldest first by date and numeric chat id", async () => {
+  const runtime = runtimeWith()
+  const byString = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: "1" }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(byString.scope, { folders: "1" })
+  const expected = [
+    "-4000303:4",
+    `${FORUM}:10`,
+    `${FORUM}:11`,
+    `${DESIGN}:1`,
+    `${DESIGN}:2`,
+    `${DESIGN}:3`,
+    "-4000303:9",
+    `${CHANNEL}:1`,
+    `${DESIGN}:4`,
+    `${DESIGN}:5`,
+  ]
+  assert.deepEqual(externalIdsOf(byString), expected)
+  assert.equal(byString.more, false)
+
+  const byList = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(byList.scope, { folders: ["1"] })
+  assert.deepEqual(externalIdsOf(byList), expected)
+  const json = JSON.stringify(byList)
+  assert.equal(externalIdsOf(byList).some((id) => id.startsWith(`${KAI}:`)), false)
+  assert.equal(externalIdsOf(byList).some((id) => id.startsWith(`${DISCUSSION}:`)), false)
+  assert.equal(json.includes(SERVICE_CHAT_ID), false)
+  assert.equal(json.includes(SERVICE_TEXT), false)
+  assert.equal(json.includes("Voice note attached."), false)
+  assert.equal(json.includes("Lunch tomorrow?"), false)
+})
+
+test("events_list takes the union of scope.chats and scope.folders", async () => {
+  const page = await pageOf(
+    runtimeWith(),
+    "events_list",
+    { scope: { chats: [KAI], folders: ["1"] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(page.scope, { chats: [KAI], folders: ["1"] })
+  assert.deepEqual(externalIdsOf(page), [
+    `${KAI}:2`,
+    "-4000303:4",
+    `${FORUM}:10`,
+    `${FORUM}:11`,
+    `${KAI}:8`,
+    `${DESIGN}:1`,
+    `${DESIGN}:2`,
+    `${DESIGN}:3`,
+    "-4000303:9",
+    `${CHANNEL}:1`,
+    `${KAI}:10`,
+    `${DESIGN}:4`,
+    `${DESIGN}:5`,
+  ])
+  assert.equal(new Set(externalIdsOf(page)).size, externalIdsOf(page).length)
+})
+
+test("events_list never answers the service chat from a folder that holds it", async () => {
+  const page = await pageOf(
+    runtimeWith(),
+    "events_list",
+    { scope: { folders: ["2"] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  assert.equal(externalIdsOf(page).includes(`${SERVICE_CHAT_ID}:11`), false)
+  assert.equal(
+    page.events.some((event) => String(event["external_id"]).startsWith(`${SERVICE_CHAT_ID}:`)),
+    false,
+  )
+  const json = JSON.stringify(page)
+  assert.equal(json.includes(SERVICE_CHAT_ID), false)
+  assert.equal(json.includes(SERVICE_TEXT), false)
+})
+
+test("events_list answers a chat shared by two folders once", async () => {
+  const page = await pageOf(
+    runtimeWith(),
+    "events_list",
+    { scope: { folders: ["1", "2"] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  const ids = externalIdsOf(page)
+  assert.equal(new Set(ids).size, ids.length)
+  assert.deepEqual(
+    ids.filter((id) => id.startsWith(`${DESIGN}:`)),
+    [`${DESIGN}:1`, `${DESIGN}:2`, `${DESIGN}:3`, `${DESIGN}:4`, `${DESIGN}:5`],
+  )
+  assert.equal(ids.filter((id) => id === `${KAI}:2`).length, 1)
+})
+
+test("events_list does not confirm a channel's discussion group through the channel's folder", async () => {
+  const runtime = runtimeWith()
+  const channelFolder = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  const folderIds = externalIdsOf(channelFolder)
+  assert.equal(folderIds.includes(`${CHANNEL}:1`), true)
+  assert.equal(folderIds.some((id) => id.startsWith(`${DISCUSSION}:`)), false)
+
+  const both = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"], chats: [DISCUSSION] }, since: "2026-11-18T00:00:00Z", limit: 100 },
+    "personal",
+  )
+  const bothIds = externalIdsOf(both)
+  assert.equal(bothIds.includes(`${DISCUSSION}:1`), true)
+  assert.equal(bothIds.includes(`${DISCUSSION}:2`), true)
+  assert.equal(bothIds.includes(`${CHANNEL}:1`), true)
+})
+
+test("events_list reads folder membership at each call and keeps the cursor position", async () => {
+  const A = "2003101"
+  const B = "2003102"
+  const C = "2003103"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [
+      chatOf(A, "user", "Member A", T0 + 2),
+      chatOf(B, "user", "Member B", T0 - 100),
+      chatOf(C, "user", "Member C", T0 + 3),
+    ],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 2, KAI_SENDER, "A two"),
+      ],
+      [B]: [
+        messageOf(B, 1, T0 - 1, KAI_SENDER, "B before"),
+        messageOf(B, 2, T0, KAI_SENDER, "B same second"),
+        messageOf(B, 3, T0 + 4, KAI_SENDER, "B later"),
+      ],
+      [C]: [
+        messageOf(C, 1, T0 + 1, KAI_SENDER, "C one"),
+        messageOf(C, 2, T0 + 3, KAI_SENDER, "C two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Members" }],
+    folderChats: { 1: [A, C] },
+  })
+  const fake = providerWith(data)
+  const runtime = runtimeWith(fake, TIE_NOW)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`])
+  assert.equal(first.more, true)
+
+  fake.setFolderChats("personal", 1, [B, C])
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${B}:2`, `${C}:1`, `${C}:2`, `${B}:3`])
+  assert.equal(externalIdsOf(second).includes(`${A}:2`), false)
+  assert.equal(externalIdsOf(second).includes(`${B}:1`), false)
+  assert.equal(second.more, false)
+
+  const R_A = "2003111"
+  const R_B = "2003112"
+  const R0 = T0 + 20
+  const returnData = personalWith({
+    chats: [
+      chatOf(R_A, "user", "Return A", R0 + 2),
+      chatOf(R_B, "user", "Return B", R0 + 3),
+    ],
+    messages: {
+      [R_A]: [
+        messageOf(R_A, 1, R0, KAI_SENDER, "Return A one"),
+        messageOf(R_A, 2, R0 + 1, KAI_SENDER, "Return A two"),
+        messageOf(R_A, 3, R0 + 2, KAI_SENDER, "Return A three"),
+      ],
+      [R_B]: [
+        messageOf(R_B, 1, R0 + 1, KAI_SENDER, "Return B one"),
+        messageOf(R_B, 2, R0 + 3, KAI_SENDER, "Return B two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Return" }],
+    folderChats: { 1: [R_A] },
+  })
+  const returnFake = providerWith(returnData)
+  const returnRuntime = runtimeWith(returnFake, TIE_NOW)
+  const seen: string[] = []
+  const p1 = await pageOf(
+    returnRuntime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  seen.push(...externalIdsOf(p1))
+  assert.deepEqual(externalIdsOf(p1), [`${R_A}:1`])
+  assert.equal(p1.more, true)
+
+  returnFake.setFolderChats("personal", 1, [R_B])
+  const p2 = await pageOf(
+    returnRuntime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: p1.cursor, limit: 1 },
+    "personal",
+  )
+  seen.push(...externalIdsOf(p2))
+  assert.deepEqual(externalIdsOf(p2), [`${R_B}:1`])
+  assert.equal(p2.more, true)
+
+  returnFake.setFolderChats("personal", 1, [R_A])
+  const p3 = await pageOf(
+    returnRuntime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: p2.cursor, limit: 100 },
+    "personal",
+  )
+  seen.push(...externalIdsOf(p3))
+  assert.deepEqual(externalIdsOf(p3), [`${R_A}:3`])
+  assert.equal(p3.more, false)
+  assert.deepEqual(seen, [`${R_A}:1`, `${R_B}:1`, `${R_A}:3`])
+  assert.equal(new Set(seen).size, seen.length)
+})
+
+test("events_list pages folder messages in total order across same-second chats", async () => {
+  const data: FakeAccountData = {
+    ...EVENTS_TIE_DATA,
+    folders: [{ id: 1, title: "Tie" }],
+    folderChats: { 1: [EVENTS_TIE_A, EVENTS_TIE_B] },
+  }
+  const expected = [
+    `${EVENTS_TIE_A}:10`,
+    `${EVENTS_TIE_A}:11`,
+    `${EVENTS_TIE_B}:12`,
+    `${EVENTS_TIE_A}:14`,
+    `${EVENTS_TIE_B}:13`,
+  ]
+  for (const limit of [1, 2]) {
+    const runtime = runtimeWith(providerWith(data), TIE_NOW)
+    const drained = await drain(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE },
+      limit,
+    )
+    assert.deepEqual(drained.seen, expected, `limit ${limit}`)
+    assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
+    assert.equal(drained.last.more, false, `limit ${limit}`)
+  }
+})
+
+test("events_list pages a full folder chat to the end without loss while another chat has later messages", async () => {
+  const A = "2003201"
+  const B = "2003202"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Full Chat", T0 + 4), chatOf(B, "user", "Later Chat", T0 + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 1, KAI_SENDER, SECRET_TEXT),
+        messageOf(A, 3, T0 + 2, KAI_SENDER, "A three"),
+        messageOf(A, 4, T0 + 3, KAI_SENDER, "A four"),
+        messageOf(A, 5, T0 + 4, KAI_SENDER, "A five"),
+      ],
+      [B]: [messageOf(B, 1, T0 + 10, KAI_SENDER, "B later")],
+    },
+    folders: [{ id: 1, title: "Cap" }],
+    folderChats: { 1: [A, B] },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const seen: string[] = []
+  const refused: string[] = []
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await pageOf(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 2, ...(cursor === undefined ? {} : { cursor }) },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    refused.push(...(answer.refused ?? []).map((entry) => String(entry["external_id"])))
+    cursor = answer.cursor
+    last = answer
+    if (!answer.more) break
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${A}:1`, `${A}:3`, `${A}:4`, `${A}:5`, `${B}:1`])
+  assert.deepEqual(refused, [`${A}:2`])
+  assert.equal(new Set(seen).size, seen.length)
+})
+
+test("events_list holds back folder messages dated in the current second", async () => {
+  const C = "2003301"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(C, "user", "Current Second", T0)],
+    messages: { [C]: [messageOf(C, 1, T0, KAI_SENDER, "Current second")] },
+    folders: [{ id: 1, title: "Held" }],
+    folderChats: { 1: [C] },
+  })
+  const fake = providerWith(data)
+  const first = await pageOf(
+    runtimeWith(fake, T0 * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [])
+  assert.equal(first.more, false)
+  const decoded = decodeBoundCursor(
+    { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } },
+    first.cursor,
+  )
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: T0 })
+  const second = await pageOf(
+    runtimeWith(fake, (T0 + 1) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${C}:1`])
+})
+
+test("events_list moves a drained folder cursor to the clock and skips older chats on the next call", async () => {
+  const A = "2003401"
+  const B = "2003402"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Drained A", T0), chatOf(B, "user", "Drained B", T0 + 1)],
+    messages: {
+      [A]: [messageOf(A, 1, T0, KAI_SENDER, "Drained A one")],
+      [B]: [messageOf(B, 1, T0 + 1, KAI_SENDER, "Drained B one")],
+    },
+    folders: [{ id: 1, title: "Drained" }],
+    folderChats: { 1: [A, B] },
+  })
+  const fake = providerWith(data)
+  const runtime = runtimeWith(fake, TIE_NOW)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`, `${B}:1`])
+  assert.equal(first.more, false)
+  const currentSecond = Math.floor(TIE_NOW / 1000)
+  const decoded = decodeBoundCursor(
+    { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } },
+    first.cursor,
+  )
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: currentSecond })
+  const before = fake.calls.length
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [])
+  assert.equal(second.more, false)
+  assert.deepEqual(
+    fake.calls.slice(before).filter((call) => call.method === "newer"),
+    [],
+  )
+})
+
+test("events_list refuses more than 100 active folder chats and reads exactly 100", async () => {
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const SINCE = Date.parse("2026-12-01T00:00:00Z") / 1000
+  const makeData = (count: number, includeInactive = false) => {
+    const ids = Array.from({ length: count }, (_, index) => String(2004000 + index))
+    const chats = ids.map((id, index) =>
+      chatOf(id, "user", `Candidate ${index}`, includeInactive && index === 0 ? SINCE - 1 : T0),
+    )
+    return personalWith({
+      chats,
+      messages: {},
+      folders: [{ id: 1, title: "Many" }],
+      folderChats: { 1: ids },
+    })
+  }
+  const tooManyFake = providerWith(makeData(101))
+  const tooMany = await refusalOf(() =>
+    run(
+      runtimeWith(tooManyFake, TIE_NOW),
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 10 },
+      "personal",
+    ),
+  )
+  assert.equal(tooMany.code, "TOO_LARGE")
+  assert.equal(tooMany.what, "events_list found more than 100 active chats in its scope")
+  assert.equal(
+    tooMany.next,
+    "Call events_list again with a later since, without a cursor, or confirm fewer chats.",
+  )
+  assert.equal(tooManyFake.calls.filter((call) => call.method === "newer").length, 0)
+
+  const exactFake = providerWith(makeData(100))
+  const exact = await pageOf(
+    runtimeWith(exactFake, TIE_NOW),
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 10 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(exact), [])
+  assert.equal(exactFake.calls.filter((call) => call.method === "newer").length, 100)
+
+  const inactiveFake = providerWith(makeData(101, true))
+  const inactive = await pageOf(
+    runtimeWith(inactiveFake, TIE_NOW),
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 10 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(inactive), [])
+  assert.equal(inactiveFake.calls.filter((call) => call.method === "newer").length, 100)
+})
+
+test("folder feed cursors are bound to account, scope and state shape", async () => {
+  const runtime = runtimeWith()
+  const folderPage = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: "2026-11-18T00:00:00Z", limit: 1 },
+    "personal",
+  )
+  const chatsPage = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z", limit: 1 },
+    "personal",
+  )
+  const cases: ReadonlyArray<readonly [Method, Record<string, unknown>, string]> = [
+    ["events_list", { scope: { folders: ["1"] }, cursor: folderPage.cursor }, "work"],
+    ["events_list", { scope: { folders: ["2"] }, cursor: folderPage.cursor }, "personal"],
+    ["events_list", { scope: { folders: ["1", "2"] }, cursor: folderPage.cursor }, "personal"],
+    ["events_list", { scope: { chats: [KAI] }, cursor: folderPage.cursor }, "personal"],
+    ["events_list", { scope: { chats: [KAI], folders: ["1"] }, cursor: folderPage.cursor }, "personal"],
+    ["events_list", { scope: { folders: ["1"] }, cursor: chatsPage.cursor }, "personal"],
+    ["events_list", { scope: { chats: [KAI], folders: ["1"] }, cursor: chatsPage.cursor }, "personal"],
+    ["direct_list", { cursor: folderPage.cursor }, "personal"],
+    ["mentions_list", { cursor: folderPage.cursor }, "personal"],
+  ]
+  for (const [method, input, account] of cases) {
+    const error = await refusalOf(() => run(runtime, method, input, account))
+    assert.equal(error.code, "CURSOR_INVALID", `${method} ${JSON.stringify(input)} ${account}`)
+    assert.equal(error.next, "Read again without a cursor, with since, to start again.")
+  }
+
+  const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
+  const invalidStates: ReadonlyArray<Record<string, unknown>> = [
+    { t: "not a second" },
+    { t: 1, c: 200, i: 1 },
+    { t: 1, c: "abc", i: 1 },
+    { t: 1, c: "200", i: 0 },
+    { t: 1, c: "200" },
+    { t: 1, i: 2 },
+    { t: 1, c: "200", i: 1, k: [] },
+    { t: 1, k: ["x"] },
+  ]
+  for (const state of invalidStates) {
+    const cursor = encodeBoundCursor(binding, state)
+    const error = await refusalOf(() =>
+      run(runtime, "events_list", { scope: { folders: ["1"] }, cursor }, "personal"),
+    )
+    assert.equal(error.code, "CURSOR_INVALID", JSON.stringify(state))
+    assert.equal(error.next, "Read again without a cursor, with since, to start again.")
+  }
+  const valid = encodeBoundCursor(binding, { t: 1, c: KAI, i: 2 })
+  const page = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: valid, limit: 100 },
+    "personal",
+  )
+  assert.ok(externalIdsOf(page).length > 0)
+})
+
+test("events_list refuses malformed folder scope, unknown folders and unknown chats beside folders", async () => {
+  const runtime = runtimeWith()
+  const seventeen = Array.from({ length: 17 }, (_, index) => String(index + 1))
+  const cases: ReadonlyArray<readonly [Readonly<Record<string, unknown>>, string]> = [
+    [{ scope: {} }, "empty scope"],
+    [{ scope: { folders: [] } }, "empty folders"],
+    [{ scope: { chats: [KAI], folders: [] } }, "empty folders beside chats"],
+    [{ scope: { chats: [], folders: [] } }, "both empty"],
+    [{ scope: { folders: 7 } }, "folders not text or list"],
+    [{ scope: { folders: [7] } }, "number in folders"],
+    [{ scope: { folders: "" } }, "empty folder id"],
+    [{ scope: { folders: ["abc"] } }, "folder title"],
+    [{ scope: { folders: ["-1"] } }, "negative folder id"],
+    [{ scope: { folders: ["1.5"] } }, "fraction folder id"],
+    [{ scope: { folders: ["12345678901"] } }, "eleven digit folder id"],
+    [{ scope: { folders: ["1", "1"] } }, "repeated folder"],
+    [{ scope: { folders: seventeen } }, "seventeen folders"],
+  ]
+  for (const [input, name] of cases) {
+    const error = await refusalOf(() => run(runtime, "events_list", { ...input, since: TIE_SINCE }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.match(error.message, /^INPUT_INVALID: .+\. Next step: .+\.$/, name)
+  }
+  const unknownFolder = await refusalOf(() =>
+    run(runtime, "events_list", { scope: { folders: ["99"] }, since: TIE_SINCE }, "personal"),
+  )
+  assert.equal(unknownFolder.code, "INPUT_INVALID")
+  assert.equal(unknownFolder.what, "the account has no folder 99")
+  assert.equal(unknownFolder.next, "List the folders with folders_list and confirm the scope again.")
+
+  const unknownChat = await refusalOf(() =>
+    run(runtime, "events_list", { scope: { chats: ["4040404"], folders: ["1"] }, since: TIE_SINCE }, "personal"),
+  )
+  assert.equal(unknownChat.code, "INPUT_INVALID")
+  assert.equal(unknownChat.what, "no chat has the id 4040404")
+  assert.equal(unknownChat.next, "Run chats_list and pass a chat id from it.")
+})
+
+test("a signed-out account is NEEDS_SIGN_IN for folder scopes too", async () => {
+  const runtime = runtimeWith(fakeTelegram({ signedOut: ["work"] }))
+  const cases: ReadonlyArray<readonly [Method, Readonly<Record<string, unknown>>]> = [
+    ["events_list", { scope: { folders: ["1"] }, since: TIE_SINCE }],
+    ["events_list", { scope: { chats: [PRIYA], folders: ["1"] }, since: TIE_SINCE }],
+    ["thread_read", { chat: DESIGN, message: 1, scope: { folders: ["1"] } }],
+  ]
+  for (const [method, input] of cases) {
+    const error = await refusalOf(() => run(runtime, method, input, "work"))
+    assert.equal(error.code, "NEEDS_SIGN_IN", method)
+    assert.ok(error.message.includes("telegram-work"), method)
+    assert.equal(error.message.includes("telegram-personal"), false, method)
+  }
+})
+
+test("events_list refuses a secret in a folder chat and moves the cursor past it", async () => {
+  const C = "2003501"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(C, "user", "Secret Chat", T0 + 2)],
+    messages: {
+      [C]: [
+        messageOf(C, 1, T0, KAI_SENDER, SECRET_TEXT),
+        messageOf(C, 2, T0 + 1, KAI_SENDER, "plain one"),
+        messageOf(C, 3, T0 + 2, KAI_SENDER, "plain two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Secret" }],
+    folderChats: { 1: [C] },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const seen: string[] = []
+  const refused: Array<readonly [unknown, unknown]> = []
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await pageOf(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1, ...(cursor === undefined ? {} : { cursor }) },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    refused.push(...(answer.refused ?? []).map((entry) => [entry["external_id"], entry["reason"]] as const))
+    assert.equal(JSON.stringify(answer).includes(SECRET_TOKEN), false)
+    cursor = answer.cursor
+    last = answer
+    if (!answer.more) break
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${C}:2`, `${C}:3`])
+  assert.deepEqual(refused, [[`${C}:1`, "secret"]])
+})
+
+test("thread_read reads a thread in a folder's chat and refuses it after the chat leaves the folder", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeWith(fake)
+  const folderPage = await pageOf(
+    runtime,
+    "thread_read",
+    { chat: DESIGN, message: 1, scope: { folders: ["1"] } },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(folderPage), [`${DESIGN}:1`, `${DESIGN}:2`, `${DESIGN}:3`])
+  assert.deepEqual(folderPage.scope, { folders: ["1"] })
+  assert.equal(folderPage.more, false)
+  const decoded = decodeBoundCursor(
+    { plugin: "telegram", source: "chats.thread", account: "personal", scope: { folders: ["1"] } },
+    folderPage.cursor,
+  )
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: 1 })
+  assert.equal(
+    decodeBoundCursor(
+      { plugin: "telegram", source: "chats.thread", account: "personal", scope: { folders: ["2"] } },
+      folderPage.cursor,
+    ).ok,
+    false,
+  )
+  assert.equal(
+    decodeBoundCursor(
+      { plugin: "telegram", source: "chats.thread", account: "personal", scope: { chats: [DESIGN] } },
+      folderPage.cursor,
+    ).ok,
+    false,
+  )
+  assert.equal(
+    decodeBoundCursor(
+      { plugin: "telegram", source: "chats.thread", account: "work", scope: { folders: ["1"] } },
+      folderPage.cursor,
+    ).ok,
+    false,
+  )
+
+  fake.setFolderChats("personal", 1, [CHANNEL])
+  const afterLeave = await refusalOf(() =>
+    run(runtime, "thread_read", { chat: DESIGN, message: 1, scope: { folders: ["1"] } }, "personal"),
+  )
+  assert.equal(afterLeave.code, "PERMISSION_DENIED")
+  assert.equal(afterLeave.what, "the thread holds messages of a chat the scope does not confirm")
+  assert.equal(afterLeave.next, "Confirm that chat too, or read the thread without a scope.")
+})
+
+test("thread_read refuses a channel post's comments when only the channel's folder is confirmed", async () => {
+  const runtime = runtimeWith()
+  const refused = await refusalOf(() =>
+    run(runtime, "thread_read", { chat: CHANNEL, message: 1, scope: { folders: ["1"] } }, "personal"),
+  )
+  assert.equal(refused.code, "PERMISSION_DENIED")
+  assert.equal(refused.what, "the thread holds messages of a chat the scope does not confirm")
+  assert.equal(refused.next, "Confirm that chat too, or read the thread without a scope.")
+  assert.equal(refused.message.includes(CHANNEL), false)
+  assert.equal(refused.message.includes(DISCUSSION), false)
+
+  const both = await pageOf(
+    runtime,
+    "thread_read",
+    { chat: CHANNEL, message: 1, scope: { folders: ["1"], chats: [DISCUSSION] } },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(both), [`${CHANNEL}:1`, `${DISCUSSION}:1`, `${DISCUSSION}:2`])
+  assert.deepEqual(both.scope, { chats: [DISCUSSION], folders: ["1"] })
+})
+
+test("thread_read refuses an unknown folder and malformed folder scope", async () => {
+  const runtime = runtimeWith()
+  const unknown = await refusalOf(() =>
+    run(runtime, "thread_read", { chat: DESIGN, message: 1, scope: { folders: ["99"] } }, "personal"),
+  )
+  assert.equal(unknown.code, "INPUT_INVALID")
+  assert.equal(unknown.what, "the account has no folder 99")
+  assert.equal(unknown.next, "List the folders with folders_list and confirm the scope again.")
+
+  const seventeen = Array.from({ length: 17 }, (_, index) => String(index + 1))
+  const cases: ReadonlyArray<readonly [unknown, string]> = [
+    [{ folders: [] }, "empty folders"],
+    [{ folders: ["1", "1"] }, "repeated folder"],
+    [{ folders: ["abc"] }, "folder title"],
+    [{ folders: 7 }, "folders not text or list"],
+    [{ folders: ["12345678901"] }, "eleven digit folder id"],
+    [{ folders: seventeen }, "seventeen folders"],
+    [{ folders: [7] }, "number in folders"],
+    [{ chats: [] }, "empty chats"],
+    [{ other: [KAI] }, "unknown scope key"],
+  ]
+  for (const [scope, name] of cases) {
+    const error = await refusalOf(() =>
+      run(runtime, "thread_read", { chat: DESIGN, message: 1, scope }, "personal"),
+    )
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.match(error.message, /^INPUT_INVALID: .+\. Next step: .+\.$/, name)
+  }
 })

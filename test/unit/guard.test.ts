@@ -83,6 +83,25 @@ test("the guard passes user and folders through", async () => {
   assert.ok(fake.calls.every((call) => call.alias === ALIAS))
 })
 
+test("the guard drops the service chat from a folder's chats and passes an unknown folder through", async () => {
+  const raw = fakeTelegram()
+  const rawFolder = await raw.folderChats(ALIAS, { folder: 2 })
+  assert.ok(rawFolder !== undefined)
+  assert.ok(rawFolder.some((chat) => chat.id === SERVICE_CHAT_ID))
+
+  const inner = fakeTelegram()
+  const guarded = withLoginCodeGuard(inner)
+  const guardedFolder = await guarded.folderChats(ALIAS, { folder: 2 })
+  assert.ok(guardedFolder !== undefined)
+  assert.equal(guardedFolder.some((chat) => chat.id === SERVICE_CHAT_ID), false)
+  assert.deepEqual(
+    guardedFolder.map((chat) => chat.id),
+    rawFolder.filter((chat) => chat.id !== SERVICE_CHAT_ID).map((chat) => chat.id),
+  )
+  assert.equal(await guarded.folderChats(ALIAS, { folder: 99 }), undefined)
+  assert.ok(inner.calls.some((call) => call.method === "folderChats" && call.alias === ALIAS))
+})
+
 test("the guard answers undefined for the service chat by id and by username", async () => {
   const inner = fakeTelegram()
   const guarded = withLoginCodeGuard(inner)

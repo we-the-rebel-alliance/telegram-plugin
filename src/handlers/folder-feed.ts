@@ -1,0 +1,139 @@
+/**
+ * `events_list` for a scope with `folders`: the messages of the chats the folders show at the call plus any explicit
+ * chats, oldest first.
+ *
+ * Folder membership is resolved on every call and never stored, so a chat that moves in is answered from the cursor's
+ * position on and a chat that moves out is left out. The cursor is a position in the total order of date, numeric chat
+ * id and message id. Messages dated in the current second or later are held back for a later call, and a drained read
+ * moves the window start to the clock so old activity stops counting as a candidate. Each chat is read for `limit + 1`
+ * messages, and a page consumes at most `limit` messages, counting refused ones, so a full chat is not overtaken.
+ */
+import {
+  SourceError,
+  eventsListResult,
+  fitPage,
+  screenEvents,
+  startTime,
+  type EventsListRequest,
+  type EventsListResult,
+  type RefusedEvent,
+  type Scope,
+  type SourceEvent,
+} from "@we-the-rebel-alliance/plugin-contract/events"
+import type { MethodCall } from "@we-the-rebel-alliance/plugin-contract/register"
+import { packageName } from "../manifest.ts"
+import type { TelegramMessage } from "../provider/port.ts"
+import {
+  CHATS_SOURCE,
+  compareChat,
+  compareMessages,
+  decodeCursor,
+  encodeCursor,
+  isAfterPosition,
+  messageEvent,
+  pageExtras,
+  parsePosition,
+  positionOf,
+  positionState,
+  type Position,
+} from "./events.ts"
+import type { HandlerRuntime } from "./index.ts"
+import { resolveScopeChats, type ParsedScope } from "./scope.ts"
+import { ownerOf } from "./shared.ts"
+
+const MAX_CANDIDATES = 100
+
+/** `events_list` with a folder in its scope: read the chats the folders show at this call. */
+export async function folderEventsList(
+  runtime: HandlerRuntime,
+  call: MethodCall,
+  request: EventsListRequest,
+  parsed: ParsedScope,
+): Promise<EventsListResult> {
+  const scope = request.scope as Scope
+  const binding = {
+    plugin: runtime.manifest.plugin.name,
+    source: CHATS_SOURCE,
+    account: call.account,
+    scope,
+  }
+  const state = decodeCursor(binding, request.cursor, "events_list")
+  const now = (runtime.now ?? Date.now)()
+  const currentSecond = Math.floor(now / 1000)
+  const position: Position =
+    state === undefined
+      ? { t: Math.floor(startTime(request, now) / 1000) }
+      : parsePosition(state, "events_list")
+
+  const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
+  const resolved = await resolveScopeChats(runtime.provider, call.account, parsed, {
+    verifyChats: true,
+    signal: call.signal,
+  })
+  const candidates = [...(resolved?.chats.values() ?? [])].filter(
+    (chat) => chat.lastMessageAt === undefined || chat.lastMessageAt >= position.t,
+  )
+  if (candidates.length > MAX_CANDIDATES) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `events_list found more than ${MAX_CANDIDATES} active chats in its scope`,
+      next: "Call events_list again with a later since, without a cursor, or confirm fewer chats.",
+    })
+  }
+
+  const listed: Array<{ readonly message: TelegramMessage; readonly event: SourceEvent }> = []
+  let anyFull = false
+  for (const chat of candidates) {
+    let query: { readonly since: number } | { readonly afterId: number }
+    if (position.c === undefined || position.i === undefined) {
+      query = { since: position.t }
+    } else {
+      const order = compareChat(chat.id, position.c)
+      if (order < 0) query = { since: position.t + 1 }
+      else if (order === 0) query = { afterId: position.i }
+      else query = { since: position.t }
+    }
+    const found = await runtime.provider.newer(
+      call.account,
+      { chat: chat.id, limit: request.limit + 1, ...query },
+      call.signal,
+    )
+    const eligible = found.filter(
+      (message) => message.date < currentSecond && isAfterPosition(message, position),
+    )
+    if (found.length > request.limit && eligible.length > 0) anyFull = true
+    for (const message of eligible) {
+      listed.push({ message, event: messageEvent(CHATS_SOURCE, call.account, message) })
+    }
+  }
+  listed.sort((left, right) => compareMessages(left.message, right.message))
+
+  const screened = screenEvents(listed.map((item) => item.event))
+  const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]))
+  const fits = fitPage(screened.events, request.limit, 65536)
+  const events: SourceEvent[] = []
+  const refused: RefusedEvent[] = []
+  let consumed = 0
+  let lastConsumed: TelegramMessage | undefined
+  for (const item of listed) {
+    if (fits > 0 && events.length === fits) break
+    if (consumed >= request.limit) break
+    const drop = refusedById.get(item.event.external_id)
+    if (drop === undefined) events.push(item.event)
+    else refused.push(drop)
+    lastConsumed = item.message
+    consumed += 1
+  }
+
+  const leftOver = consumed < listed.length
+  const more = leftOver || anyFull
+  let nextPosition: Position
+  if (more) {
+    nextPosition = lastConsumed === undefined ? position : positionOf(lastConsumed)
+  } else {
+    nextPosition = { t: Math.max(position.t, currentSecond) }
+  }
+  const cursor = encodeCursor(binding, positionState(nextPosition), "events_list")
+  const extras = pageExtras(packageName, now, scope, refused)
+  return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, events, cursor, more, extras)
+}

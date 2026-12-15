@@ -90,6 +90,9 @@ export function createTelegram(): TelegramPort {
     async folders(alias: string): Promise<readonly TelegramFolder[]> {
       throw needsSignIn(alias)
     },
+    async folderChats(alias: string): Promise<readonly TelegramChat[] | undefined> {
+      throw needsSignIn(alias)
+    },
     async send(alias: string): Promise<{ readonly id: number; readonly date: number }> {
       throw needsSignIn(alias)
     },

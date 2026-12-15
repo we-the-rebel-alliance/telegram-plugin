@@ -28,8 +28,16 @@
  *   https://core.telegram.org/api/threads, https://core.telegram.org/api/forum and
  *   https://core.telegram.org/api/discussion.
  * - A message that mentions the signed-in user carries `mentioned`: https://core.telegram.org/api/mentions.
- * - Folders are dialog filters with an integer id and a title of at most 12 characters:
- *   https://core.telegram.org/api/folders and https://core.telegram.org/constructor/dialogFilter.
+ * - A folder is a dialog filter. Which chats it shows is decided by its peer lists (`include_peers`, `pinned_peers`,
+ *   `exclude_peers`), its kind flags (`contacts`, `non_contacts`, `groups`, `broadcasts`, `bots`) and its state flags
+ *   (`exclude_muted`, `exclude_read`, `exclude_archived`): https://core.telegram.org/api/folders and
+ *   https://core.telegram.org/constructor/dialogFilter. A dialog filter has an integer id and a title of at most 12
+ *   characters.
+ * - `messages.getDialogFilters` lists the folders. The page names no method that lists the chats of a folder, so a
+ *   client works the membership out from its own chat list. Membership can change at any time, also without the
+ *   person's action (a chat leaves an `exclude_read` folder when it is read):
+ *   https://core.telegram.org/method/messages.getDialogFilters.
+ * - A dialog carries `top_message` and dialogs list by recency: https://core.telegram.org/constructor/dialog.
  * - Chat ids are one signed decimal string: a user id as it is, a basic group as `-<id>`, and a supergroup or channel
  *   as `-(1000000000000 + id)`: https://core.telegram.org/api/bots/ids. Usernames are `a-z`, `0-9` and `_`, compared
  *   without case: https://core.telegram.org/method/account.updateUsername. Saved Messages is the chat with oneself:
@@ -157,6 +165,8 @@ export interface FakeAccountData {
   readonly chats: readonly TelegramChat[]
   readonly messages: Readonly<Record<string, readonly TelegramMessage[]>>
   readonly folders: readonly TelegramFolder[]
+  /** Each folder id mapped to the chat ids the folder shows; absent means the folder shows no chats. */
+  readonly folderChats?: Readonly<Record<number, readonly string[]>>
   /** A channel chat id mapped to its linked discussion supergroup chat id. */
   readonly discussions?: Readonly<Record<string, string>>
 }
@@ -233,6 +243,10 @@ export const PERSONAL: FakeAccountData = {
     { id: 1, title: "Projects" },
     { id: 2, title: "Friends" },
   ],
+  folderChats: {
+    1: [DESIGN_SUPERGROUP, ALPHA_GROUP, FORUM_SUPERGROUP, CHANNEL],
+    2: [KAI_CHAT, SAM_ONE_CHAT, DESIGN_SUPERGROUP, SERVICE_CHAT.id],
+  },
   discussions: { [CHANNEL]: DISCUSSION_GROUP },
 }
 
@@ -262,6 +276,10 @@ export const WORK: FakeAccountData = {
     { id: 1, title: "Clients" },
     { id: 2, title: "Ops" },
   ],
+  folderChats: {
+    1: [PRIYA_CHAT, WORK_SUPERGROUP],
+    2: [WORK_SUPERGROUP, SERVICE_CHAT.id],
+  },
 }
 
 const ACCOUNTS: Readonly<Record<string, FakeAccountData>> = { personal: PERSONAL, work: WORK }
@@ -299,6 +317,8 @@ export interface TelegramCall {
 export interface FakeTelegram extends TelegramPort {
   readonly calls: readonly TelegramCall[]
   user(alias: string, signal?: AbortSignal): Promise<TelegramUser>
+  /** Change one folder's member chat ids after creation, for tests of membership at read time. */
+  setFolderChats(alias: string, folderId: number, chatIds: readonly string[]): void
 }
 
 function pageToken(offset: number): string {
@@ -339,6 +359,7 @@ interface CopyData {
   readonly user: TelegramUser
   chats: TelegramChat[]
   readonly folders: readonly TelegramFolder[]
+  folderChats: Record<number, readonly string[]>
   readonly discussions?: Readonly<Record<string, string>>
   messages: Record<string, readonly TelegramMessage[]>
 }
@@ -364,6 +385,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       user: source.user,
       chats: [...source.chats],
       folders: source.folders,
+      folderChats: { ...(source.folderChats ?? {}) },
       ...(source.discussions === undefined ? {} : { discussions: source.discussions }),
       messages: Object.fromEntries(Object.entries(source.messages).map(([chatId, messages]) => [chatId, [...messages]])),
     }
@@ -378,15 +400,32 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     const existing = copies.get(alias)
     return existing ?? copyOf(alias, source)
   }
-  const chatsOf = (data: FakeAccountData): TelegramChat[] =>
-    [...data.chats].sort((left, right) => (right.lastMessageAt ?? -1) - (left.lastMessageAt ?? -1) || left.id.localeCompare(right.id))
-  const chatMessages = (data: FakeAccountData, chatId: string): readonly TelegramMessage[] => {
+  const withNewest = (data: FakeAccountData | CopyData, chat: TelegramChat): TelegramChat => {
+    let newest: number | undefined
+    for (const entry of data.messages[chat.id] ?? []) {
+      if (newest === undefined || entry.date > newest) newest = entry.date
+    }
+    return newest === undefined ? chat : { ...chat, lastMessageAt: newest }
+  }
+  const chatsOf = (data: FakeAccountData | CopyData): TelegramChat[] =>
+    data.chats
+      .map((chat) => withNewest(data, chat))
+      .sort((left, right) => (right.lastMessageAt ?? -1) - (left.lastMessageAt ?? -1) || left.id.localeCompare(right.id))
+  const chatMessages = (data: FakeAccountData | CopyData, chatId: string): readonly TelegramMessage[] => {
     if (!data.chats.some((entry) => entry.id === chatId)) throw noChat(chatId)
     return data.messages[chatId] ?? []
   }
 
   return {
     calls,
+    setFolderChats(alias, folderId, chatIds) {
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      if (!data.folders.some((folder) => folder.id === folderId)) {
+        throw new Error(`no folder has the id ${folderId} for ${alias}`)
+      }
+      data.folderChats[folderId] = [...chatIds]
+    },
     async user(alias, signal) {
       record("user", alias, signal)
       return accountOf(alias).user
@@ -404,7 +443,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
         "id" in ref
           ? data.chats.find((entry) => entry.id === ref.id)
           : data.chats.find((entry) => entry.username?.toLowerCase() === ref.username.toLowerCase())
-      return found
+      return found === undefined ? undefined : withNewest(data, found)
     },
     async history(alias, input, signal) {
       record("history", alias, signal, input)
@@ -474,6 +513,13 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     async folders(alias, signal) {
       record("folders", alias, signal)
       return accountOf(alias).folders
+    },
+    async folderChats(alias, input, signal) {
+      record("folderChats", alias, signal, input)
+      const data = accountOf(alias)
+      if (!data.folders.some((folder) => folder.id === input.folder)) return undefined
+      const members = new Set(data.folderChats[input.folder] ?? [])
+      return chatsOf(data).filter((chat) => members.has(chat.id))
     },
     async send(alias, input, signal) {
       record("send", alias, signal, input)
