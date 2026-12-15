@@ -13,9 +13,11 @@
  * - A dialog carries `unread_count`, `unread_mentions_count` and `top_message`, and dialogs list by recency:
  *   https://core.telegram.org/constructor/dialog and https://core.telegram.org/method/messages.getDialogs.
  * - History answers newest first; `max_id` and `min_id` are strict bounds; a limit is typically 1 to 100:
- *   https://core.telegram.org/method/messages.getHistory and https://core.telegram.org/api/offsets. Only
- *   `messages.readHistory` and `channels.readHistory` mark a chat read, so a read through this port never changes an
- *   unread count.
+ *   https://core.telegram.org/method/messages.getHistory and https://core.telegram.org/api/offsets. Within one chat
+ *   messages are ordered by id; a date only finds a starting position, and every message with a higher id follows
+ *   whatever its date. `newer` answers in ascending message id order, starts strictly after `afterId`, or at the first
+ *   message by id dated at or after `since`. Only `messages.readHistory` and `channels.readHistory` mark a chat read,
+ *   so a read through this port never changes an unread count.
  * - All private chats and basic groups of one account share one message id sequence; each supergroup and channel has
  *   its own: https://core.telegram.org/api/channel and https://core.telegram.org/api/updates. A message `date` is whole
  *   seconds.
@@ -361,10 +363,6 @@ function byNewest(left: TelegramMessage, right: TelegramMessage): number {
   return right.date - left.date || right.id - left.id || left.chatId.localeCompare(right.chatId)
 }
 
-function byOldest(left: TelegramMessage, right: TelegramMessage): number {
-  return left.date - right.date || left.id - right.id || left.chatId.localeCompare(right.chatId)
-}
-
 function paginate<T>(items: readonly T[], token: string | undefined, limit: number): { readonly items: readonly T[]; readonly next?: string } {
   const start = offsetOf(token)
   const slice = items.slice(start, start + Math.max(0, limit))
@@ -555,12 +553,18 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     async newer(alias, input, signal) {
       record("newer", alias, signal, input)
       const data = accountOf(alias)
-      const kept = chatMessages(data, input.chat)
-        .filter((entry) => {
-          if (input.afterId !== undefined) return entry.id > input.afterId
-          return input.since === undefined || entry.date >= input.since
-        })
-        .sort(input.afterId === undefined ? byOldest : (left, right) => left.id - right.id)
+      const ordered = [...chatMessages(data, input.chat)].sort((left, right) => left.id - right.id)
+      let kept: readonly TelegramMessage[]
+      if (input.afterId !== undefined) {
+        const afterId = input.afterId
+        kept = ordered.filter((entry) => entry.id > afterId)
+      } else if (input.since !== undefined) {
+        const since = input.since
+        const start = ordered.findIndex((entry) => entry.date >= since)
+        kept = start === -1 ? [] : ordered.slice(start)
+      } else {
+        kept = ordered
+      }
       return kept.slice(0, Math.max(0, input.limit))
     },
     async message(alias, input, signal) {

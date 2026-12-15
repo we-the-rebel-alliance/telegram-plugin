@@ -54,8 +54,10 @@ confirming a channel does not confirm its linked discussion group. `direct_list`
 with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in user. The three list
 feeds page with `limit` and `cursor`; `thread_read` has no pages and refuses a thread whole when it is over 65,536 bytes
 or over 500 replies, whichever comes first. `direct_list` and `mentions_list` stay denied until a rule allows them. A
-folder scope reads at most 100 active chats since the cursor, holds back messages dated in the current second and keeps
-a 60 second floor behind the clock on a drained cursor. `scope.suggest` lists chats, and folder ids come from
+folder scope reads each chat in ascending message id order and merges by effective date, the running maximum of the
+dates so far in that chat's read, while events keep their real dates. It reads at most 100 active chats since the
+cursor, holds back messages whose effective date is in the current second with every later message of that chat, and
+keeps a 60 second floor behind the clock on a drained cursor. `scope.suggest` lists chats, and folder ids come from
 `folders_list`.
 
 The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, two

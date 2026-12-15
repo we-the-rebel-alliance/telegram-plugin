@@ -43,12 +43,17 @@ The three sources are `telegram.chats` read by `events_list`, `telegram.direct` 
 channel confirmed through a folder does not confirm its linked discussion group, so comments appear only when that
 group is also in scope. `scope.suggest` lists chats, and folder ids come from `folders_list`.
 
-A folder scope reads the chats that are in the folder at that call and keeps no membership between calls. It answers at
-most 100 chats that were active since the cursor and refuses more with `TOO_LARGE`. A folder scope holds back messages
-dated in the current second for a later call, and a drained cursor keeps a 60 second floor behind the clock so a message
-that becomes visible late is still answered. `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a
-long idle: over 50 private chats in the window, or more than 500 mentions since the cursor, is too large. Feed cursors
-belong to one account and scope; a cursor from another account, source or scope is refused with `CURSOR_INVALID`.
+A folder scope reads the chats that are in the folder at that call and keeps no membership between calls. Each chat is
+read in ascending message id order: a `since` bound starts at the first message by id dated at or after it, and higher
+ids follow whatever their dates. Each message gets an effective date, the running maximum of the dates so far in that
+chat's read, starting from the cursor's date for the cursor's own chat and from the first message's own date otherwise.
+Effective dates drive the hold-back, the merge and the cursor; events keep their real dates. It answers at most 100
+chats that were active since the cursor and refuses more with `TOO_LARGE`. A folder scope holds back messages whose
+effective date is in the current second, with every later message of that chat, for a later call, and a drained cursor
+keeps a 60 second floor behind the clock so a message that becomes visible late is still answered. `direct_list` and
+`mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats in the window, or more than 500
+mentions since the cursor, is too large. Feed cursors belong to one account and scope; a cursor from another account,
+source or scope is refused with `CURSOR_INVALID`.
 
 `direct_list` and `mentions_list` are off until a rule allows them. An allowing rule added to an agent after the
 generated rules lets a tool call run; an RPC call to a denied method stays refused because the plugin's own access

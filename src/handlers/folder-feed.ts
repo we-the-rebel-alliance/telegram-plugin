@@ -3,11 +3,15 @@
  * chats, oldest first.
  *
  * Folder membership is resolved on every call and never stored, so a chat that moves in is answered from the cursor's
- * position on and a chat that moves out is left out. The cursor is a position in the total order of date, numeric chat
- * id and message id. Messages dated in the current second or later are held back for a later call, and a drained read
- * moves the window start to a floor 60 seconds behind the clock so late-visible messages are kept while old activity
- * stops counting as a candidate. Each chat is read for `limit + 1` messages, and a page consumes at most `limit`
- * messages, counting refused ones, so a full chat is not overtaken.
+ * position on and a chat that moves out is left out. Each chat is read in message id order. Every message gets an
+ * effective date, the running maximum of the dates so far in that chat's read, starting from the cursor's date for
+ * the cursor's own chat and from the first message's own date otherwise. Effective dates never fall within a chat and
+ * drive the hold-back, the merge across chats and the cursor's date; an event keeps its real date. Messages whose
+ * effective date is in the current second or later are held back, and so is every later message of that chat. The
+ * cursor is a position in the total order of effective date, numeric chat id and message id. A drained read moves the
+ * window start to a floor 60 seconds behind the clock so late-visible messages are kept while old activity stops
+ * counting as a candidate. Each chat is read for `limit + 1` messages, and a page consumes at most `limit` messages,
+ * counting refused ones, so a full chat is not overtaken and consumed messages stay a prefix by id.
  */
 import {
   SourceError,
@@ -30,7 +34,6 @@ import {
   compareMessages,
   decodeCursor,
   encodeCursor,
-  isAfterPosition,
   messageEvent,
   pageExtras,
   parsePosition,
@@ -102,22 +105,12 @@ export async function folderEventsList(
       call.signal,
     )
     const eligible: Array<{ readonly message: TelegramMessage; readonly at: number }> = []
-    if (ownChat && position.i !== undefined) {
-      const ordered = [...found].sort((left, right) => left.id - right.id)
-      let floor = position.t
-      for (const message of ordered) {
-        if (message.date >= currentSecond) continue
-        if (message.id <= position.i) continue
-        const at = Math.max(message.date, floor)
-        eligible.push({ message, at })
-        floor = at
-      }
-    } else {
-      for (const message of found) {
-        if (message.date >= currentSecond) continue
-        if (!isAfterPosition(message, position)) continue
-        eligible.push({ message, at: message.date })
-      }
+    let floor = ownChat ? position.t : undefined
+    for (const message of found) {
+      const at = floor === undefined ? message.date : Math.max(message.date, floor)
+      floor = at
+      if (at >= currentSecond) break
+      eligible.push({ message, at })
     }
     if (found.length > request.limit && eligible.length > 0) anyFull = true
     for (const item of eligible) {

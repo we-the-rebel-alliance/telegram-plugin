@@ -22,10 +22,12 @@ The repository becomes the Telegram plugin skeleton with reads and confirmed sen
 - **Sources and nudges:** the manifest declares three private events sources, `telegram.chats` read by `events_list`,
   `telegram.direct` read by `direct_list` and `telegram.mentions` read by `mentions_list`. `events_list` and
   `thread_read` accept `scope.chats`, `scope.folders` or both; a folder means the chats in it at each call, confirming a
-  channel does not confirm its linked discussion group, and a folder cursor is a bound total-order position. A folder
-  scope reads at most 100 active chats since the cursor, holds back messages dated in the current second and keeps a 60
-  second floor behind the clock on a drained cursor; `direct_list` and `mentions_list` still refuse with `TOO_LARGE`
-  after a long idle. After the first successful port call for an alias one guarded watch feeds content-free `changed`
+  channel does not confirm its linked discussion group, and a folder cursor is a bound total-order position. Each chat
+  is read in ascending message id order, with an effective date that is the running maximum of the dates so far in that
+  chat's read; events keep their real dates. A folder scope reads at most 100 active chats since the cursor, holds back
+  messages whose effective date is in the current second with every later message of that chat, and keeps a 60 second
+  floor behind the clock on a drained cursor; `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a
+  long idle. After the first successful port call for an alias one guarded watch feeds content-free `changed`
   nudges, coalesced by a two second window, and `scope.suggest` lists chats while folder ids come from `folders_list`.
   `probe` accepts a declared source name and refuses any other with `SOURCE_UNKNOWN`.
 - **Send and reply actions:** `plan_send` and `commit_send` form `telegram.send`; `plan_reply` and `commit_reply` form

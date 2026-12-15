@@ -60,7 +60,8 @@ is not for talking to an agent from Telegram. The
   covers folders, watch notes and filtered `newer` pages).
 - `src/handlers/`: one file per method (`status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`,
   `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `send` for `plan_send` and `commit_send`,
-  `reply` for `plan_reply` and `commit_reply`), plus `folder-feed.ts` (the folder scope path and position cursor),
+  `reply` for `plan_reply` and `commit_reply`), plus `folder-feed.ts` (the folder scope path, message id order and
+  effective-date position cursor),
   `scope.ts` (the shared `chats` and `folders` scope keys and folder resolution), `access.ts` (the Read-only rule and
   shortfalls), `attribution.ts` (the agent line), `recipients.ts` (write recipient resolution and party labels),
   `capabilities.ts` (the changed capability ids), `chats.ts` (the documented chat and sender matching rules),

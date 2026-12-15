@@ -86,16 +86,20 @@ folder's chats through `folderChats` at every call and never caches membership: 
 cursor position on, a chat that leaves is left out, and two folders that share a chat list it once. Candidates are the
 chats whose `lastMessageAt` is unknown or at or after the cursor's `t`; more than 100 candidates is `TOO_LARGE`.
 
-The folder path keeps a position cursor in the total order of date, numeric chat id and message id. For the cursor's
-own chat it reads with `afterId`; each returned message is after the position by id whatever its date, and its effective
-date runs from `max(message.date, position.t)` so the position and `t` never move back. For other chats it reads with
-`since: t` or `since: t + 1` according to numeric chat order. Messages dated in the current second or later are held back
-for a later call. The reads merge in total order, and a page consumes at most `limit` messages counting refused ones,
-so a full chat is not overtaken. A drained cursor keeps a floor 60 seconds behind the clock, which tolerates a
-one-second delivery lag or a locally fast clock while old activity stops counting as a candidate; when the position's
-`t` is below the floor the next state is `{ t: floor }`, otherwise the position is unchanged with its chat id and
-message id, and a future `since` keeps `t` where it is. `scope.suggest` lists chats only, and folder ids come from
-`folders_list`.
+The folder path reads every chat in ascending message id order. `afterId` is strict, and a `since` bound starts at the
+first message by id dated at or after the bound, with every higher id following whatever its date. Each message gets
+an effective date, the running maximum of the dates so far in that chat's read, starting from `position.t` for the
+cursor's own chat and from the first message's own date otherwise. Effective dates never fall within a chat and drive
+the hold-back, the merge and the cursor's `t`; an event keeps its real `occurred_at`. For the cursor's own chat it
+reads with `afterId`, for a chat with a lower numeric id it reads with `since: t + 1`, and for a higher id it reads
+with `since: t`. A message whose effective date is in the current second or later is held back, and every later
+message of that chat follows it, for a later call. The reads keep a position cursor in the total order of effective
+date, numeric chat id and message id; a page consumes at most `limit` messages counting refused ones, so a full chat
+is not overtaken and consumed messages stay a prefix by id. A drained cursor keeps a floor 60 seconds behind the clock,
+which tolerates a one-second delivery lag or a locally fast clock while old activity stops counting as a candidate;
+when the position's `t` is below the floor the next state is `{ t: floor }`, otherwise the position is unchanged with
+its chat id and message id, and a future `since` keeps `t` where it is. `scope.suggest` lists chats only, and folder
+ids come from `folders_list`.
 
 `direct_list` finds the private chats of kind `user` and `bot` whose newest message is in the window, reads each one
 both ways, marks own messages with `self: true`, orders messages by the shared private message id and holds back

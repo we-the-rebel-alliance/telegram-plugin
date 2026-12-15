@@ -27,10 +27,12 @@ mentions the signed-in user. The watch opens after the first successful port cal
 two second window and at most one emit a second, and carries no message content. Notes are best effort, so an
 automation still polls on its cadence as well.
 
-Known limits: a folder scope reads at most 100 chats that were active since the cursor and refuses with `TOO_LARGE`
-beyond that; it holds back messages dated in the current second, and a drained cursor keeps a 60 second floor behind the
-clock. `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats in the
-window or more than 500 mentions since the cursor.
+Known limits: a folder scope reads each chat in ascending message id order and merges by effective date, the running
+maximum of the dates so far in that chat's read. It reads at most 100 chats that were active since the cursor and
+refuses with `TOO_LARGE` beyond that; it holds back messages whose effective date is in the current second, with every
+later message of that chat, and a drained cursor keeps a 60 second floor behind the clock. `direct_list` and
+`mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats in the window or more than 500
+mentions since the cursor.
 
 The plugin declares fifteen methods: eleven reads, the two plans `plan_send` and `plan_reply`, and the two commits
 `commit_send` and `commit_reply`, which are class `send` with `effect: "ask"`. It also declares two actions, send and

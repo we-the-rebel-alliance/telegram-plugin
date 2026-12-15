@@ -23967,22 +23967,12 @@ async function folderEventsList(runtime, call, request, parsed) {
       call.signal
     );
     const eligible = [];
-    if (ownChat && position.i !== void 0) {
-      const ordered = [...found].sort((left, right) => left.id - right.id);
-      let floor = position.t;
-      for (const message2 of ordered) {
-        if (message2.date >= currentSecond) continue;
-        if (message2.id <= position.i) continue;
-        const at = Math.max(message2.date, floor);
-        eligible.push({ message: message2, at });
-        floor = at;
-      }
-    } else {
-      for (const message2 of found) {
-        if (message2.date >= currentSecond) continue;
-        if (!isAfterPosition(message2, position)) continue;
-        eligible.push({ message: message2, at: message2.date });
-      }
+    let floor = ownChat ? position.t : void 0;
+    for (const message2 of found) {
+      const at = floor === void 0 ? message2.date : Math.max(message2.date, floor);
+      floor = at;
+      if (at >= currentSecond) break;
+      eligible.push({ message: message2, at });
     }
     if (found.length > request.limit && eligible.length > 0) anyFull = true;
     for (const item2 of eligible) {

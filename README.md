@@ -70,8 +70,10 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   resolved at each call; confirming a channel does not confirm its linked discussion group. `direct_list` lists the
   private chats both ways with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in
   user. Feed events carry files as `file:<kind>` labels only, screen secrets into `refused`, and bind their cursors to
-  the plugin, source, account and scope. A folder scope reads at most 100 active chats since the cursor, holds back
-  messages dated in the current second and keeps a 60 second floor behind the clock on a drained cursor. `direct_list`
+  the plugin, source, account and scope. A folder scope reads each chat in ascending message id order and merges by
+  effective date, the running maximum of the dates so far in that chat's read, while events keep their real dates. It
+  reads at most 100 active chats since the cursor, holds back messages whose effective date is in the current second
+  with every later message of that chat, and keeps a 60 second floor behind the clock on a drained cursor. `direct_list`
   and `mentions_list` stay denied until a rule allows them and refuse with `TOO_LARGE` after a long idle, over 50
   private chats or 500 mentions. `scope.suggest` lists chats, and folder ids come from `folders_list`.
 - **Nudges on new messages.** After the first successful port call for an alias the plugin opens one guarded watch for

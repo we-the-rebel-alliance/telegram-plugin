@@ -1986,6 +1986,324 @@ test("events_list answers every visible message when the guard follows a filtere
   }
 })
 
+test("folder events_list answers an inverted-date chat once in message id order at limit 100", async () => {
+  const A = "2005001"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Imported Order", T0 + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 5, KAI_SENDER, "A two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Order" }],
+    folderChats: { 1: [A] },
+  })
+  const runtime = runtimeWith(providerWith(data), (T0 + 30) * 1000)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`, `${A}:2`])
+  assert.equal(first.more, false)
+  assert.equal(first.events[0]?.["occurred_at"], new Date((T0 + 10) * 1000).toISOString())
+  assert.equal(first.events[1]?.["occurred_at"], new Date((T0 + 5) * 1000).toISOString())
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [])
+  assert.equal(second.more, false)
+})
+
+test("folder events_list does not lose the lower id when dates descend at limit 1", async () => {
+  const A = "2005002"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Imported Loss", T0 + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 5, KAI_SENDER, "A two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Loss" }],
+    folderChats: { 1: [A] },
+  })
+  const runtime = runtimeWith(providerWith(data), (T0 + 30) * 1000)
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`])
+  assert.equal(first.more, true)
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${A}:2`])
+  assert.equal(second.more, false)
+  const third = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: second.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(third), [])
+  assert.equal(third.more, false)
+})
+
+test("folder events_list pages inverted-date data the same at limits 1, 2 and 100", async () => {
+  const A = "2005003"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Imported Limits", T0 + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 5, KAI_SENDER, "A two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Limits" }],
+    folderChats: { 1: [A] },
+  })
+  for (const limit of [1, 2, 100]) {
+    const runtime = runtimeWith(providerWith(data), (T0 + 30) * 1000)
+    const drained = await drain(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE },
+      limit,
+    )
+    assert.deepEqual(drained.seen, [`${A}:1`, `${A}:2`], `limit ${limit}`)
+    assert.equal(new Set(drained.seen).size, drained.seen.length, `limit ${limit}`)
+    assert.equal(drained.last.more, false, `limit ${limit}`)
+  }
+})
+
+test("folder events_list holds back a current-second message and every later id, then answers both later", async () => {
+  const A = "2005004"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Held Order", T0 + 30)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 30, KAI_SENDER, "A two"),
+        messageOf(A, 3, T0 + 5, KAI_SENDER, "A three"),
+      ],
+    },
+    folders: [{ id: 1, title: "Held Order" }],
+    folderChats: { 1: [A] },
+  })
+  const fake = providerWith(data)
+  const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
+  const cursor = encodeBoundCursor(binding, { t: T0, c: A, i: 1 })
+  const first = await pageOf(
+    runtimeWith(fake, (T0 + 30) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [])
+  assert.equal(first.more, false)
+  const held = decodeBoundCursor(binding, first.cursor)
+  assert.equal(held.ok, true)
+  if (held.ok) assert.deepEqual(held.state, { t: T0, c: A, i: 1 })
+  const second = await pageOf(
+    runtimeWith(fake, (T0 + 31) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [`${A}:2`])
+  assert.equal(second.more, true)
+  const third = await pageOf(
+    runtimeWith(fake, (T0 + 31) * 1000),
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: second.cursor, limit: 1 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(third), [`${A}:3`])
+  assert.equal(third.more, false)
+})
+
+test("folder and chats events_list answer a guarded chat once when service sender ids lead", async () => {
+  const A = "2005005"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const serviceSender = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Guard Order", T0 + 7)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 6, serviceSender, "Service one"),
+        messageOf(A, 2, T0 + 7, serviceSender, "Service two"),
+        messageOf(A, 3, T0 + 5, KAI_SENDER, "A three"),
+      ],
+    },
+    folders: [{ id: 1, title: "Guard Order" }],
+    folderChats: { 1: [A] },
+  })
+  for (const scope of [{ folders: ["1"] }, { chats: [A] }]) {
+    const runtime = runtimeWith(providerWith(data), (T0 + 30) * 1000)
+    const first = await pageOf(
+      runtime,
+      "events_list",
+      { scope, since: TIE_SINCE, limit: 2 },
+      "personal",
+    )
+    assert.deepEqual(externalIdsOf(first), [`${A}:3`], JSON.stringify(scope))
+    assert.equal(first.more, false, JSON.stringify(scope))
+    assert.equal(JSON.stringify(first).includes(SERVICE_CHAT_ID), false, JSON.stringify(scope))
+  }
+})
+
+test("folder and chats events_list answer a guarded first message when later ids are from the service sender", async () => {
+  const A = "2005006"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const serviceSender = { id: SERVICE_CHAT_ID, name: "Service Notices" }
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Guard Lost", T0 + 10)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 5, serviceSender, "Service two"),
+        messageOf(A, 3, T0 + 6, serviceSender, "Service three"),
+      ],
+    },
+    folders: [{ id: 1, title: "Guard Lost" }],
+    folderChats: { 1: [A] },
+  })
+  for (const scope of [{ folders: ["1"] }, { chats: [A] }]) {
+    const runtime = runtimeWith(providerWith(data), (T0 + 30) * 1000)
+    const first = await pageOf(
+      runtime,
+      "events_list",
+      { scope, since: TIE_SINCE, limit: 1 },
+      "personal",
+    )
+    assert.deepEqual(externalIdsOf(first), [`${A}:1`], JSON.stringify(scope))
+    assert.equal(first.more, false, JSON.stringify(scope))
+    assert.equal(JSON.stringify(first).includes(SERVICE_CHAT_ID), false, JSON.stringify(scope))
+  }
+})
+
+test("folder events_list includes an old-dated higher id in a chat before the cursor chat once", async () => {
+  const A = "2005007"
+  const B = "2005008"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Imported A", T0 + 5), chatOf(B, "user", "Cursor B", T0)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 5, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 - 100, KAI_SENDER, "A old"),
+      ],
+      [B]: [messageOf(B, 1, T0, KAI_SENDER, "B one")],
+    },
+    folders: [{ id: 1, title: "Imported Before" }],
+    folderChats: { 1: [A, B] },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
+  const cursor = encodeBoundCursor(binding, { t: T0, c: B, i: 1 })
+  const first = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(first), [`${A}:1`, `${A}:2`])
+  assert.equal(first.more, false)
+  const old = first.events.find((event) => event["external_id"] === `${A}:2`)
+  assert.equal(old?.["occurred_at"], new Date((T0 - 100) * 1000).toISOString())
+  const second = await pageOf(
+    runtime,
+    "events_list",
+    { scope: { folders: ["1"] }, cursor: first.cursor, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(second), [])
+  assert.equal(second.more, false)
+})
+
+test("folder events_list merges chats by effective date with real dates interleaved at limit 1", async () => {
+  const A = "2005009"
+  const B = "2005010"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Interleaved A", T0 + 10), chatOf(B, "user", "Interleaved B", T0 + 20)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0 + 10, KAI_SENDER, "A one"),
+        messageOf(A, 2, T0 + 1, KAI_SENDER, "A two"),
+      ],
+      [B]: [
+        messageOf(B, 1, T0 + 5, KAI_SENDER, "B one"),
+        messageOf(B, 2, T0 + 20, KAI_SENDER, "B two"),
+      ],
+    },
+    folders: [{ id: 1, title: "Interleaved" }],
+    folderChats: { 1: [A, B] },
+  })
+  const runtime = runtimeWith(providerWith(data), TIE_NOW)
+  const seen: string[] = []
+  const occurred = new Map<string, string>()
+  let cursor: string | undefined
+  let last: PagedAnswer | undefined
+  for (let page = 0; page < 20; page += 1) {
+    const answer = await pageOf(
+      runtime,
+      "events_list",
+      { scope: { folders: ["1"] }, since: TIE_SINCE, limit: 1, ...(cursor === undefined ? {} : { cursor }) },
+      "personal",
+    )
+    seen.push(...externalIdsOf(answer))
+    for (const event of answer.events) {
+      occurred.set(String(event["external_id"]), String(event["occurred_at"]))
+    }
+    cursor = answer.cursor
+    last = answer
+    if (!answer.more) break
+  }
+  assert.equal(last?.more, false)
+  assert.deepEqual(seen, [`${B}:1`, `${A}:1`, `${A}:2`, `${B}:2`])
+  assert.equal(new Set(seen).size, seen.length)
+  assert.equal(occurred.get(`${A}:2`), new Date((T0 + 1) * 1000).toISOString())
+  assert.equal(occurred.get(`${B}:1`), new Date((T0 + 5) * 1000).toISOString())
+})
+
+test("the fake's newer reads in ascending message id order from the first message dated at or after since", async () => {
+  const A = "2005011"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(A, "user", "Fake Newer", T0 + 5)],
+    messages: {
+      [A]: [
+        messageOf(A, 1, T0, KAI_SENDER, "one"),
+        messageOf(A, 2, T0 + 5, KAI_SENDER, "two"),
+        messageOf(A, 3, T0 - 10, KAI_SENDER, "three"),
+      ],
+    },
+  })
+  const fake = providerWith(data)
+  const all = await fake.newer("personal", { chat: A, limit: 10 })
+  assert.deepEqual(all.map((entry) => entry.id), [1, 2, 3])
+  const afterOne = await fake.newer("personal", { chat: A, limit: 10, afterId: 1 })
+  assert.deepEqual(afterOne.map((entry) => entry.id), [2, 3])
+  const since = await fake.newer("personal", { chat: A, limit: 10, since: T0 + 1 })
+  assert.deepEqual(since.map((entry) => entry.id), [2, 3])
+})
+
 test("events_list keeps a chat's messages dated before the cursor when it advances by id", async () => {
   const A = "2003701"
   const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
