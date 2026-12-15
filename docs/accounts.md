@@ -31,7 +31,8 @@ with `ACCOUNT_REQUIRED`, whose next step lists the aliases. An alias the plugin 
 
 `status` lists every alias in the order the options name them, with `ready`, `needs_sign_in` or `error`, its
 `integrationID`, and the owner when an alias is ready. A failure's reason is one line of at most 160 characters, with
-query values, bearer credentials and token-shaped words replaced.
+query values, bearer credentials, token-shaped words, runs of five or more digits and long token-shaped words replaced.
+`accounts_list` lists every signed-in alias as `{ accounts, trust: "untrusted" }`.
 
 ## The profile fields
 

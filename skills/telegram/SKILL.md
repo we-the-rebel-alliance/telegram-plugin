@@ -25,8 +25,9 @@ the aliases. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`. `tools.tel
 
 - `tools.telegram.status` reads the plugin's version, OpenCode host, every alias with its integration id, state and
   owner, and any next step. It needs no account and reads no content.
-- `tools.telegram.accounts_list` lists every signed-in alias in the options' order as `{ account, userId, user?, username? }`.
-  An alias without a session is left out; `status` reports its state.
+- `tools.telegram.accounts_list` lists every signed-in alias in the options' order as
+  `{ accounts: [{ account, userId, user?, username? }], trust: "untrusted" }`. An alias without a session is left out;
+  `status` reports its state.
 - `tools.telegram.probe` reads one account's owner as `{ account, owner: { id, label }, trust: "untrusted" }`. It reads
   no content. Pass `account` when the plugin serves several aliases, and omit `source`: the plugin has no source yet, so
   any `source` is refused with `SOURCE_UNKNOWN`.

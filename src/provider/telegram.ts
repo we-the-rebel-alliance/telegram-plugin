@@ -1,7 +1,7 @@
 /**
  * The Telegram port the plugin runs with: `createTelegram`.
  *
- * This ticket has no sign-in; the sign-in ticket adds it with the real adapter. Until then no account has a session, so
+ * The plugin has no sign-in yet; a later change adds it with the real adapter. Until then no account has a session, so
  * `user` refuses every alias with NEEDS_SIGN_IN and names the alias's integration: `telegram` for `default`,
  * `telegram-<alias>` for every other alias. This file names no Telegram library and no Telegram address.
  */
@@ -15,11 +15,11 @@ export function needsSignIn(alias: string): SourceError {
   return new SourceError({
     code: "NEEDS_SIGN_IN",
     what: `the account "${alias}" has no Telegram sign-in (${integration})`,
-    next: `Run /connect, choose ${integration}, and sign in to the personal account "${alias}".`,
+    next: `Sign in to ${integration} from OpenCode's sign-in screen. This version does not offer sign-in yet.`,
   })
 }
 
-/** The Telegram port the plugin runs with. No account has a session until the sign-in ticket lands. */
+/** The Telegram port the plugin runs with. No account has a session until a later change adds sign-in. */
 export function createTelegram(): TelegramPort {
   return {
     async user(alias: string): Promise<TelegramUser> {

@@ -98,23 +98,48 @@ test("status marks an alias without a session needs_sign_in and leaves the other
   validates(STATUS_SCHEMA, answer)
 })
 
-test("status reports one alias's failure as a redacted error and leaves the other unaffected", async () => {
-  const word = "a".repeat(44)
-  const runtime = runtimeFor(undefined, {
-    provider: fakeTelegram({ failures: { work: new Error(`the Telegram read failed with ${word}`) } }),
-  })
-  const answer = answerOf(await run(runtime, "status", {}))
-  const accounts = answer.accounts as ReadonlyArray<Record<string, unknown>>
-  const work = accounts.find((account) => account["alias"] === "work")
-  const personal = accounts.find((account) => account["alias"] === "personal")
-  assert.ok(work !== undefined)
-  assert.equal(work["state"], "error")
-  assert.equal(work["integrationID"], "telegram-work")
-  assert.equal(typeof work["reason"], "string")
-  assert.ok(!String(work["reason"]).includes(word), `the reason carried the word: ${String(work["reason"])}`)
-  assert.ok(String(work["reason"]).includes("…"))
-  assert.deepEqual(personal, { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: personalOwner })
-  validates(STATUS_SCHEMA, answer)
+test("status keeps a plain failure's text out of the answer and scrubs a SourceError's reason", async () => {
+  const phone = ["+", "44", "7700", "900", "123"].join("")
+  const digits = phone.slice(1)
+  const registration = ["123", "4567"].join("")
+  const hexWord = ["0123456789abcdef", "0123456789abcdef"].join("")
+  const word30 = ["abcdefghij", "abcdefghij", "abcdefghij"].join("")
+  const exact = `PHONE_NUMBER_INVALID for ${phone} with registration ${registration} ${hexWord}`
+  const planted = [phone, digits, registration, hexWord, word30]
+  const cases: ReadonlyArray<{ readonly name: string; readonly error: Error; readonly fixed: boolean }> = [
+    { name: "plain Error", error: new Error(exact), fixed: true },
+    {
+      name: "SourceError",
+      error: new SourceError({ code: "RATE_LIMITED", what: exact, next: "Try again later." }),
+      fixed: false,
+    },
+    {
+      name: "SourceError with a 30-character word",
+      error: new SourceError({ code: "UNAVAILABLE", what: `${exact} ${word30}`, next: "Try again later." }),
+      fixed: false,
+    },
+  ]
+  for (const item of cases) {
+    const runtime = runtimeFor(undefined, { provider: fakeTelegram({ failures: { work: item.error } }) })
+    const answer = answerOf(await run(runtime, "status", {}))
+    const accounts = answer.accounts as ReadonlyArray<Record<string, unknown>>
+    const work = accounts.find((account) => account["alias"] === "work")
+    const personal = accounts.find((account) => account["alias"] === "personal")
+    assert.ok(work !== undefined, item.name)
+    assert.equal(work["state"], "error", item.name)
+    assert.equal(work["integrationID"], "telegram-work", item.name)
+    assert.equal(typeof work["reason"], "string", item.name)
+    if (item.fixed) assert.equal(work["reason"], "The account could not be read.", item.name)
+    else assert.match(String(work["reason"]), /redacted/, item.name)
+    const json = JSON.stringify(answer)
+    for (const value of planted) assert.ok(!json.includes(value), `${item.name}: the answer carried ${value}`)
+    assert.deepEqual(
+      personal,
+      { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: personalOwner },
+      item.name,
+    )
+    validates(STATUS_SCHEMA, answer)
+  }
 })
 
 test("status and probe label a user by username when the name is empty and by id when both are missing", async () => {
@@ -133,7 +158,25 @@ test("status and probe label a user by username when the name is empty and by id
   assert.deepEqual(probe.owner, { id: "telegram:1000004", label: "1000004" })
 })
 
-test("accounts_list lists both signed-in accounts in the options' order", async () => {
+test("status and probe trim whitespace from names and usernames before choosing a label", async () => {
+  const provider = {
+    async user(alias: string) {
+      return alias === "work"
+        ? { id: "1000003", name: "   ", username: " ana_example " }
+        : { id: "1000004", name: "   ", username: "   " }
+    },
+  }
+  const runtime = runtimeFor(undefined, { provider })
+  const status = answerOf(await run(runtime, "status", {}))
+  assert.deepEqual(status.accounts, [
+    { alias: "work", state: "ready", integrationID: "telegram-work", owner: { id: "telegram:1000003", label: "@ana_example" } },
+    { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: { id: "telegram:1000004", label: "1000004" } },
+  ])
+  const probe = answerOf(await run(runtime, "probe", {}, "personal"))
+  assert.deepEqual(probe.owner, { id: "telegram:1000004", label: "1000004" })
+})
+
+test("accounts_list lists both signed-in accounts in the options' order, marked untrusted", async () => {
   const fake = fakeTelegram()
   const answer = answerOf(await run(runtimeFor(undefined, { provider: fake }), "accounts_list", {}))
   assert.deepEqual(answer, {
@@ -141,6 +184,7 @@ test("accounts_list lists both signed-in accounts in the options' order", async 
       { account: "work", userId: WORK_USER.id, user: WORK_USER.name },
       { account: "personal", userId: PERSONAL_USER.id, user: PERSONAL_USER.name, username: PERSONAL_USER.username },
     ],
+    trust: "untrusted",
   })
   validates(ACCOUNTS_SCHEMA, answer)
   assert.deepEqual(
@@ -149,10 +193,30 @@ test("accounts_list lists both signed-in accounts in the options' order", async 
   )
 })
 
+test("accounts_list trims whitespace and omits a blank user or username", async () => {
+  const provider = {
+    async user(alias: string) {
+      return alias === "work"
+        ? { id: "1000003", name: "   ", username: " ana_example " }
+        : { id: "1000004", name: "   ", username: "   " }
+    },
+  }
+  const answer = answerOf(await run(runtimeFor(undefined, { provider }), "accounts_list", {}))
+  assert.deepEqual(answer, {
+    accounts: [
+      { account: "work", userId: "1000003", username: "ana_example" },
+      { account: "personal", userId: "1000004" },
+    ],
+    trust: "untrusted",
+  })
+  validates(ACCOUNTS_SCHEMA, answer)
+})
+
 test("accounts_list leaves out an alias without a session and one whose read fails", async () => {
   const signedOut = answerOf(await run(runtimeFor(undefined, { provider: fakeTelegram({ signedOut: ["work"] }) }), "accounts_list", {}))
   assert.deepEqual(signedOut, {
     accounts: [{ account: "personal", userId: PERSONAL_USER.id, user: PERSONAL_USER.name, username: PERSONAL_USER.username }],
+    trust: "untrusted",
   })
   const failed = answerOf(
     await run(runtimeFor(undefined, { provider: fakeTelegram({ failures: { work: new Error("the read failed") } }) }), "accounts_list", {}),

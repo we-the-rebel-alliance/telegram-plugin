@@ -14,11 +14,83 @@ interface Fixture {
     readonly unknown: { readonly method: string; readonly account: string; readonly code: string }
   }
   readonly probe: Readonly<Record<string, unknown>>
+  readonly accounts_list: { readonly accounts: readonly unknown[]; readonly trust: string }
   readonly events: { readonly emitted: readonly string[]; readonly status: unknown }
 }
 
 const fixture = JSON.parse(readFileSync(new URL("../../fixtures/conformance.json", import.meta.url), "utf8")) as Fixture
 const runtime = runtimeFor()
+
+/** Values the fixture may hold by exact value, with the reason each is legitimate. */
+const ALLOWED_VALUES: Readonly<Record<string, string>> = {
+  "1000001": "the personal account's synthetic Telegram user id",
+  "1000002": "the work account's synthetic Telegram user id",
+  "telegram:1000001": "the personal account's synthetic owner id",
+  "telegram:1000002": "the work account's synthetic owner id",
+}
+
+/** Paths the fixture may hold a long value at, with the reason each is legitimate. */
+const ALLOWED_PATHS: Readonly<Record<string, string>> = {
+  "fixture.accounts.required.code": "the conformance fixture's error code name",
+  "fixture.accounts.unknown.code": "the conformance fixture's error code name",
+  "fixture.grants.publicKey": "the recorded test host public key is public test data",
+}
+
+const FORBIDDEN_KEYS = new Set([
+  "phone",
+  "phonenumber",
+  "session",
+  "sessionstring",
+  "sessionid",
+  "apiid",
+  "apihash",
+  "authkey",
+  "registration",
+  "registrationid",
+  "password",
+  "code",
+])
+
+/**
+ * Every safety problem in a recorded fixture: a phone shape, a long hex run, an opaque word, a number of 7 or more
+ * digits, or a phone, session, registration or secret key name. Values and paths may be allowed only by the named
+ * allow lists above.
+ */
+export function fixtureSafetyFindings(value: unknown): string[] {
+  const findings: string[] = []
+  const visit = (entry: unknown, path: string): void => {
+    if (typeof entry === "number") {
+      if (String(Math.abs(entry)).replace(/[^0-9]/g, "").length >= 7) findings.push(`${path} is a number of 7 or more digits`)
+      return
+    }
+    if (typeof entry === "string") {
+      if (Object.hasOwn(ALLOWED_VALUES, entry) || Object.hasOwn(ALLOWED_PATHS, path)) return
+      if (/\+\d{7,}/.test(entry) || /\d{8,}/.test(entry)) findings.push(`${path} holds a phone shape`)
+      else if (/\d{7,}/.test(entry)) findings.push(`${path} holds a run of 7 or more digits`)
+      if (/[0-9a-fA-F]{32,}/.test(entry)) findings.push(`${path} holds a hex run of 32 or more`)
+      if (/[A-Za-z0-9+/=_-]{40,}/.test(entry)) findings.push(`${path} holds an opaque word of 40 or more`)
+      return
+    }
+    if (Array.isArray(entry)) {
+      entry.forEach((item, index) => {
+        visit(item, `${path}[${index}]`)
+      })
+      return
+    }
+    if (typeof entry === "object" && entry !== null) {
+      for (const [key, child] of Object.entries(entry)) {
+        const childPath = `${path}.${key}`
+        const normalized = key.replace(/[_-]/g, "").toLowerCase()
+        if (FORBIDDEN_KEYS.has(normalized) && !Object.hasOwn(ALLOWED_PATHS, childPath)) {
+          findings.push(`${childPath} is a phone, session, registration or secret field`)
+        }
+        visit(child, childPath)
+      }
+    }
+  }
+  visit(value, "fixture")
+  return findings
+}
 
 test("the fixture was recorded for this package and names two accounts", () => {
   assert.equal(fixture.plugin, packageName)
@@ -29,8 +101,10 @@ test("the fixture was recorded for this package and names two accounts", () => {
   assert.deepEqual(fixture.accounts.unknown, { method: "probe", account: "nobodyhere", code: "ACCOUNT_UNKNOWN" })
 })
 
-test("the recorded status and probe answers are what the handlers answer today", async () => {
+test("the recorded status, accounts_list and probe answers are what the handlers answer today", async () => {
   assert.deepEqual(await run(runtime, "status", {}), fixture.events.status)
+  assert.deepEqual(await run(runtime, "accounts_list", {}), fixture.accounts_list)
+  assert.equal(fixture.accounts_list.trust, "untrusted")
   for (const alias of fixture.accounts.aliases) {
     assert.deepEqual(await run(runtime, "probe", {}, alias), fixture.probe[alias], alias)
   }
@@ -43,29 +117,38 @@ test("the fixture declares no bus event", () => {
 
 test("the fixture holds nothing shaped like a phone number, a session or a registration value", () => {
   const data = JSON.parse(readFileSync(new URL("../../fixtures/conformance.json", import.meta.url), "utf8")) as unknown
-  const forbiddenKey = /^(?:phone|phone_number|session|session_string|api_id|api_hash|registration)$/i
-  const phone = /^\+\d{8,15}$/
-  const barePhone = /^\d{10,15}$/
-  const opaque = /^[A-Za-z0-9+/=_-]{64,}$/
-  const visit = (value: unknown, path: string): void => {
-    if (typeof value === "string") {
-      assert.doesNotMatch(value, phone, `${path} is shaped like a phone number`)
-      assert.doesNotMatch(value, barePhone, `${path} is shaped like a phone number`)
-      assert.doesNotMatch(value, opaque, `${path} is shaped like a session or registration value`)
-      return
-    }
-    if (Array.isArray(value)) {
-      value.forEach((item, index) => {
-        visit(item, `${path}[${index}]`)
-      })
-      return
-    }
-    if (typeof value === "object" && value !== null) {
-      for (const [key, entry] of Object.entries(value)) {
-        assert.doesNotMatch(key, forbiddenKey, `${path}.${key} is a phone, session or registration field`)
-        visit(entry, `${path}.${key}`)
-      }
-    }
+  assert.deepEqual(fixtureSafetyFindings(data), [])
+})
+
+test("the fixture safety scan reports each planted shape", () => {
+  const phone = ["+", "44", "7700", "900", "123"].join("")
+  const bare = phone.slice(1)
+  const hexWord = ["0123456789abcdef", "0123456789abcdef"].join("")
+  const opaque = ["abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij"].join("")
+  const seven = ["123", "4567"].join("")
+  const planted: ReadonlyArray<readonly [string, unknown]> = [
+    ["label with a phone", { label: `Bo Example ${phone}` }],
+    ["bare phone string", { label: bare }],
+    ["hex run", { value: hexWord }],
+    ["seven-digit number", { value: Number(seven) }],
+    ["numeric phone", { value: Number(bare) }],
+    ["seven-digit string", { value: seven }],
+    ["opaque word", { value: opaque }],
+    ["snake_case phone key", { phone_number: "" }],
+    ["camelCase phone key", { phoneNumber: "" }],
+    ["session key", { session: "" }],
+    ["snake_case api id key", { api_id: "" }],
+    ["camelCase api id key", { apiId: "" }],
+    ["snake_case api hash key", { api_hash: "" }],
+    ["camelCase api hash key", { apiHash: "" }],
+    ["snake_case auth key", { auth_key: "" }],
+    ["camelCase auth key", { authKey: "" }],
+    ["registration key", { registration: "" }],
+    ["password key", { password: "" }],
+    ["code key", { code: "" }],
+  ]
+  for (const [name, value] of planted) {
+    assert.ok(fixtureSafetyFindings(value).length > 0, `${name} was not reported`)
   }
-  visit(data, "fixture")
+  assert.deepEqual(fixtureSafetyFindings({ label: "Telegram registration", count: 3 }), [])
 })

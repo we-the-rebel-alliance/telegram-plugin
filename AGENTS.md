@@ -32,8 +32,8 @@ says so.
 | `npm ci` | installs dev tooling; there are no runtime dependencies |
 | `npm run check` | lint, typecheck, bundle diff, tests, pack check, docs check and `plugin-kit check` |
 | `npm run bundle` | rebuilds committed `dist/index.js` from `src/index.ts` |
-| `npm run docs` / `npm run fixtures` | regenerates generated README/docs tables and the fake conformance fixture |
-| `npx plugin-kit record --account <alias>` | records and redacts a conformance fixture from a real account |
+| `npm run docs` / `npm run fixtures` | regenerates generated README/docs tables and records the conformance fixture from the fake Telegram port |
+| `npx plugin-kit record --account <alias>` | records and redacts a conformance fixture from a real account once a later change adds sign-in; today run `npm run fixtures` |
 
 `dist/index.js` is committed because a tag installs with no build. Run `npm run bundle` after changing `src/` and commit
 `dist/index.js`; CI checks `npm run bundle && git diff --exit-code dist/`.
@@ -55,7 +55,8 @@ says so.
 
 1. **The manifest is the source of truth.** Declare every method, source and action in `package.json` `capabilities`
    first; never register a tool outside `contract.register`.
-2. **Every method resolves `account`** through `accounts` when signed in; never assume `default`.
+2. **Every method that reads Telegram takes the account.** `probe` takes an optional account and resolves it through
+   `accounts`; `status` and `accounts_list` take none and read every alias. Never assume `default`.
 3. **Classify truthfully and plan writes.** Never write in a read method; a preview writes nothing. The three methods
    declared now are reads.
 4. **Errors and untrusted data.** Failures read `CODE: What happened. Next step: What to do.` Provider text is data,

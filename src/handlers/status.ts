@@ -2,15 +2,19 @@
  * `status`: the plugin's state and every account alias, in the options' order. It carries no content and no credential.
  *
  * Each alias is read from the Telegram port on its own, so one failing alias never hides another alias's state. A
- * session ready answer carries the owner, an alias without a session is `needs_sign_in`, and any other failure is an
- * `error` with a reason cut and redacted by the contract's `redactReason`. The contract's `statusAnswer` assembles the
- * whole answer, and the account telemetry recorder is built once in setup.
+ * session ready answer carries the owner, an alias without a session is `needs_sign_in`, and a contract SourceError is
+ * an `error` with its message cut and redacted twice. Any other failure gets one fixed reason and lends none of its
+ * text. The contract's `statusAnswer` assembles the whole answer, and the account telemetry recorder is built once in
+ * setup.
  */
-import { accountName, accountStatuses, redactReason, STATUS_SCHEMA, statusAnswer, type AccountSignal } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import { accountName, accountStatuses, STATUS_SCHEMA, statusAnswer, type AccountSignal } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { HandlerRuntime } from "./index.ts"
-import { checkEmptyInput, EMPTY, ownerOf } from "./shared.ts"
+import { checkEmptyInput, EMPTY, ownerOf, redactStatusReason } from "./shared.ts"
+
+/** The fixed reason for a failure that is not one of the contract's SourceErrors. */
+const UNREADABLE = "The account could not be read."
 
 /** `status`: name, version, host, state, one entry per alias, unguarded agents and a next step. */
 export function statusHandler(runtime: HandlerRuntime): MethodHandler {
@@ -29,12 +33,10 @@ export function statusHandler(runtime: HandlerRuntime): MethodHandler {
         } catch (error) {
           if (error instanceof SourceError && error.code === "NEEDS_SIGN_IN") {
             signals[account.alias] = { state: "needs_sign_in", integrationID }
+          } else if (error instanceof SourceError) {
+            signals[account.alias] = { state: "error", integrationID, reason: redactStatusReason(error.message) }
           } else {
-            signals[account.alias] = {
-              state: "error",
-              integrationID,
-              reason: redactReason(error instanceof Error ? error.message : String(error)),
-            }
+            signals[account.alias] = { state: "error", integrationID, reason: UNREADABLE }
           }
         }
       }

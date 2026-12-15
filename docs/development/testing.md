@@ -39,16 +39,9 @@ and not a whole plugin.
 
 ## The recorded fixture
 
-`fixtures/conformance.json` is the plugin's evidence to the conformance kit. This repository records the fake port;
-`npm run fixtures` rebuilds the recording, and `test/conformance/fixture.test.ts` replays it. Once a real provider
-replaces the fake one, record from two accounts instead:
-
-```sh
-npx plugin-kit record --account work
-npx plugin-kit record --account personal
-```
-
-`npx plugin-kit record` redacts credentials, emails, phone numbers and home directories before it writes.
+`fixtures/conformance.json` is the plugin's evidence to the conformance kit. The fixture is recorded from the fake
+Telegram port with `npm run fixtures` today, and `test/conformance/fixture.test.ts` replays it. Recording from two real
+accounts with `npx plugin-kit record --account <alias>` comes with a later change that adds sign-in.
 
 ## The real host
 

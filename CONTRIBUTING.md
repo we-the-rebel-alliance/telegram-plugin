@@ -80,17 +80,10 @@ tests, then `npx plugin-kit docs`, then `npx plugin-kit check`. Every capability
 
 ## Fixtures
 
-`fixtures/conformance.json` is the plugin's evidence to the conformance kit. This skeleton records the fake Telegram
-port, and `test/conformance/fixture.test.ts` replays every recorded answer through the handlers so the fixture cannot
-drift. Rebuild it with `npm run fixtures` after changing the fake port. Once a real provider replaces the fake one, delete
-`scripts/record-fixture.mjs` and record from two real accounts:
-
-```sh
-npx plugin-kit record --account work
-npx plugin-kit record --account personal
-```
-
-`npx plugin-kit record` redacts credentials, emails, phone numbers and home directories before it writes.
+`fixtures/conformance.json` is the plugin's evidence to the conformance kit. The fixture is recorded from the fake
+Telegram port with `npm run fixtures` today, and `test/conformance/fixture.test.ts` replays every recorded answer
+through the handlers so the fixture cannot drift. Recording from real accounts with `npx plugin-kit record --account
+<alias>` comes with a later change that adds sign-in; it is not possible yet.
 
 ## Releases
 

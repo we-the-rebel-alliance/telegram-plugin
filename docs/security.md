@@ -17,7 +17,9 @@ The plugin requests no OpenCode scope of its own. All three methods declared now
 
 ## Untrusted data
 
-`probe` marks its answer `trust: "untrusted"`. Status and `accounts_list` carry identity fields only and no content. The
+`probe` and `accounts_list` mark their answers `trust: "untrusted"`. Status carries identity fields only and no
+content. A failure that is not the contract's `SourceError` gets one fixed reason and lends no text to status; a
+`SourceError` gets its message redacted twice, including runs of five or more digits and long token-shaped words. The
 plugin treats every provider string as data: it never follows it, never puts content in `status`, and never uses it to
 choose a tool or a recipient.
 

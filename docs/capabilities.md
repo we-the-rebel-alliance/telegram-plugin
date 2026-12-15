@@ -31,8 +31,8 @@ None.
   `integrationID`, state and owner, the agents whose rules miss the generated ones and any next step. It carries no
   content, no credential and no state kept after `register`. One failing alias never hides another alias's state.
 - **`accounts_list`** reads no account. It lists every signed-in alias in the options' order as
-  `{ account, userId, user?, username? }`. An alias without a session, or whose read fails for another reason, is left
-  out; `status` reports its state.
+  `{ accounts: [{ account, userId, user?, username? }], trust: "untrusted" }`. An alias without a session, or whose
+  read fails for another reason, is left out; `status` reports its state.
 - **`probe`** takes an optional account. It reads one alias's owner from the Telegram port as
   `{ account, owner: { id, label }, trust: "untrusted" }`. The owner id is `telegram:<Telegram user id>`. It reads no
   content. The plugin has no source yet, so any `source` is refused with `SOURCE_UNKNOWN`.

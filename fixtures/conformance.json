@@ -34,6 +34,22 @@
       "trust": "untrusted"
     }
   },
+  "accounts_list": {
+    "accounts": [
+      {
+        "account": "work",
+        "userId": "1000002",
+        "user": "Bo Example"
+      },
+      {
+        "account": "personal",
+        "userId": "1000001",
+        "user": "Ana Example",
+        "username": "anaexample"
+      }
+    ],
+    "trust": "untrusted"
+  },
   "events": {
     "emitted": [],
     "status": {

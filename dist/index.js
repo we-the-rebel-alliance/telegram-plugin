@@ -22280,7 +22280,7 @@ function registerTelegramAccounts(context, manifest2, options) {
   return registerAccounts(context, {
     manifest: manifest2,
     options,
-    // The sign-in method arrives with the sign-in ticket: no auth methods yet.
+    // A later change adds the sign-in method: no auth methods yet.
     auth: () => []
   });
 }
@@ -22374,8 +22374,13 @@ function refuseSource(plugin2, source2) {
     next: "Omit source: this plugin has no source yet."
   });
 }
+function redactStatusReason(reason) {
+  return redactReason(reason).replace(/[A-Za-z0-9+/=_-]{20,}/g, "redacted").replace(/\+?\d{5,}/g, "redacted");
+}
 function ownerOf(user) {
-  const label = user.name !== "" ? user.name : user.username !== void 0 && user.username !== "" ? `@${user.username}` : user.id;
+  const name = user.name.trim();
+  const username = user.username?.trim() ?? "";
+  const label = name !== "" ? name : username !== "" ? `@${username}` : user.id;
   return { id: `telegram:${user.id}`, label };
 }
 
@@ -22396,9 +22401,10 @@ var ACCOUNTS_SCHEMA = {
         required: ["account", "userId"],
         additionalProperties: false
       }
-    }
+    },
+    trust: { type: "string", enum: ["untrusted"] }
   },
-  required: ["accounts"],
+  required: ["accounts", "trust"],
   additionalProperties: false
 };
 function accountsHandler(runtime) {
@@ -22412,16 +22418,18 @@ function accountsHandler(runtime) {
       for (const profile of runtime.accounts) {
         try {
           const user = await runtime.provider.user(profile.alias, call.signal);
+          const name = user.name.trim();
+          const username = user.username?.trim() ?? "";
           accounts.push({
             account: profile.alias,
             userId: user.id,
-            ...user.name === "" ? {} : { user: user.name },
-            ...user.username === void 0 || user.username === "" ? {} : { username: user.username }
+            ...name === "" ? {} : { user: name },
+            ...username === "" ? {} : { username }
           });
         } catch {
         }
       }
-      return { accounts };
+      return { accounts, trust: TRUST };
     }
   };
 }
@@ -22451,6 +22459,7 @@ function probeHandler(runtime) {
 }
 
 // src/handlers/status.ts
+var UNREADABLE = "The account could not be read.";
 function statusHandler(runtime) {
   return {
     description: "Read the Telegram plugin's version, OpenCode host, account status and any next step.",
@@ -22467,12 +22476,10 @@ function statusHandler(runtime) {
         } catch (error2) {
           if (error2 instanceof SourceError && error2.code === "NEEDS_SIGN_IN") {
             signals[account.alias] = { state: "needs_sign_in", integrationID };
+          } else if (error2 instanceof SourceError) {
+            signals[account.alias] = { state: "error", integrationID, reason: redactStatusReason(error2.message) };
           } else {
-            signals[account.alias] = {
-              state: "error",
-              integrationID,
-              reason: redactReason(error2 instanceof Error ? error2.message : String(error2))
-            };
+            signals[account.alias] = { state: "error", integrationID, reason: UNREADABLE };
           }
         }
       }
@@ -22522,7 +22529,7 @@ function needsSignIn(alias) {
   return new SourceError({
     code: "NEEDS_SIGN_IN",
     what: `the account "${alias}" has no Telegram sign-in (${integration})`,
-    next: `Run /connect, choose ${integration}, and sign in to the personal account "${alias}".`
+    next: `Sign in to ${integration} from OpenCode's sign-in screen. This version does not offer sign-in yet.`
   });
 }
 function createTelegram() {

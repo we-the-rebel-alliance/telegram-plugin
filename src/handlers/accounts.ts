@@ -2,14 +2,15 @@
  * `accounts_list`: every signed-in Telegram account alias, in the options' order.
  *
  * An alias without a session, or whose read fails for another reason, is left out: its state is `status`'s to report.
- * The answer carries no content, and each entry is `{ account, userId, user?, username? }`.
+ * The answer carries no content, and each entry is `{ account, userId, user?, username? }`. It is marked untrusted.
  */
+import { TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { HandlerRuntime } from "./index.ts"
 import { checkEmptyInput, EMPTY } from "./shared.ts"
 
-/** The strict answer schema: one entry per signed-in alias. */
+/** The strict answer schema: one entry per signed-in alias and the untrusted mark. */
 export const ACCOUNTS_SCHEMA: JsonSchema = {
   type: "object",
   properties: {
@@ -27,8 +28,9 @@ export const ACCOUNTS_SCHEMA: JsonSchema = {
         additionalProperties: false,
       },
     },
+    trust: { type: "string", enum: ["untrusted"] },
   },
-  required: ["accounts"],
+  required: ["accounts", "trust"],
   additionalProperties: false,
 }
 
@@ -44,17 +46,19 @@ export function accountsHandler(runtime: HandlerRuntime): MethodHandler {
       for (const profile of runtime.accounts) {
         try {
           const user = await runtime.provider.user(profile.alias, call.signal)
+          const name = user.name.trim()
+          const username = user.username?.trim() ?? ""
           accounts.push({
             account: profile.alias,
             userId: user.id,
-            ...(user.name === "" ? {} : { user: user.name }),
-            ...(user.username === undefined || user.username === "" ? {} : { username: user.username }),
+            ...(name === "" ? {} : { user: name }),
+            ...(username === "" ? {} : { username }),
           })
         } catch {
           // An alias without a usable sign-in is status's to report, not this list's to refuse.
         }
       }
-      return { accounts }
+      return { accounts, trust: TRUST }
     },
   }
 }

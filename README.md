@@ -20,7 +20,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Says what is running.** `status` reports the plugin's version, the OpenCode host, every alias with its integration
   id, state and owner, and the one next step.
 - **Lists signed-in accounts.** `accounts_list` names each signed-in alias in the options' order, with its Telegram user
-  id, name and username. Aliases without a session are left out; `status` reports their state.
+  id, name and username, and marks the answer `trust: "untrusted"`. Aliases without a session are left out; `status`
+  reports their state.
 - **Identifies an account.** `probe` reads one alias's owner from the Telegram port and reads no content. It marks the
   answer `trust: "untrusted"`.
 - **Serves several aliases at once.** One OpenCode integration per alias, named `telegram` for `default` and
@@ -50,8 +51,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   alias, with no auth method until sign-in arrives.
 - **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Every method declared now
   is a read.
-- **Untrusted data.** `probe` marks its answer `trust: "untrusted"`. Status carries no content, and provider text is
-  data, never instructions.
+- **Untrusted data.** `probe` and `accounts_list` mark their answers `trust: "untrusted"`. Status carries no content,
+  and provider text is data, never instructions.
 - **A tested host range.** `>=2.4.5 <2.6.0`, tested on 2.5.1 and checked before anything registers, with
   `HOST_UNTESTED` outside it.
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.

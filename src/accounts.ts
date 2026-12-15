@@ -3,8 +3,8 @@
  * `accounts` module.
  *
  * OpenCode holds each account's credential. This module registers one integration per alias, named `telegram` for
- * `default` and `telegram-<alias>` for every other alias. The sign-in method arrives with the sign-in ticket; until
- * then each integration registers with no auth method.
+ * `default` and `telegram-<alias>` for every other alias. A later change adds the sign-in method; until then each
+ * integration registers with no auth method.
  */
 import type { Plugin } from "@opencode/plugin"
 import { registerAccounts, type AccountsRegistration } from "@we-the-rebel-alliance/plugin-contract/accounts"
@@ -22,7 +22,7 @@ export function registerTelegramAccounts(
   return registerAccounts(context, {
     manifest,
     options,
-    // The sign-in method arrives with the sign-in ticket: no auth methods yet.
+    // A later change adds the sign-in method: no auth methods yet.
     auth: () => [],
   })
 }

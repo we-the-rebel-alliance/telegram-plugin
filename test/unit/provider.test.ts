@@ -24,7 +24,7 @@ test("the real port refuses every alias with NEEDS_SIGN_IN in the contract form"
   }
 })
 
-test("the next step names the alias's own integration", async () => {
+test("the next step names the alias's own integration and is true today", async () => {
   const cases = [
     ["default", "telegram"],
     ["work", "telegram-work"],
@@ -32,7 +32,10 @@ test("the next step names the alias's own integration", async () => {
   ] as const
   for (const [alias, integration] of cases) {
     const error = await refusalFor(alias)
-    assert.ok(error.next.includes(`choose ${integration},`), `${alias}: ${error.next}`)
+    const next = `Sign in to ${integration} from OpenCode's sign-in screen. This version does not offer sign-in yet.`
+    assert.equal(error.next, next, alias)
+    assert.ok(error.message.includes(integration), `${alias}: ${error.message}`)
+    assert.ok(error.message.includes(`Next step: ${next}`), `${alias}: ${error.message}`)
   }
   const work = await refusalFor("work")
   assert.doesNotMatch(work.next, /telegram-personal/)

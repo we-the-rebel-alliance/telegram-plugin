@@ -81,8 +81,8 @@ jobs:
           opencode plugin add "github:${REPO}#${HEAD_SHA}"
           package="$(node -p "require('./package.json').name")"
           case "$package" in
-            @we-the-rebel-alliance/telegram-plugin|@we-the-rebel-alliance/*-plugin) ;;
-            *) echo "package.json names $package, not @we-the-rebel-alliance/telegram-plugin or an @we-the-rebel-alliance/<name>-plugin" >&2; exit 1 ;;
+            @we-the-rebel-alliance/telegram-plugin) ;;
+            *) echo "package.json names $package, not @we-the-rebel-alliance/telegram-plugin" >&2; exit 1 ;;
           esac
           entry="$(find "$HOME/.cache/opencode/npm" -path "*/node_modules/$package/dist/index.js" -print -quit)"
           test -n "$entry" || { echo "the installed package $package carries no dist/index.js" >&2; exit 1; }

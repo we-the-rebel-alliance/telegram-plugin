@@ -37,5 +37,5 @@ Release:
 | `SHA256SUMS` | the two files' digests, each named by its bare file name so `sha256sum -c SHA256SUMS` passes in the download folder |
 
 Releases are not published to npm. The version in the tarball's `package.json` is the tag without its `v`, and
-`package.json` is the one a consumer reads. Releases are unsigned by default (decision 0034): no signing key is needed,
-and `sha256sum -c SHA256SUMS` is the check a person runs.
+`package.json` is the one a consumer reads. Releases are unsigned by default: no signing key is needed, and
+`sha256sum -c SHA256SUMS` is the check a person runs.
