@@ -38,6 +38,13 @@
  *   person's action (a chat leaves an `exclude_read` folder when it is read):
  *   https://core.telegram.org/method/messages.getDialogFilters.
  * - A dialog carries `top_message` and dialogs list by recency: https://core.telegram.org/constructor/dialog.
+ * - Telegram pushes updates to a signed-in client over its connection: "Update events are sent to an authorized user
+ *   into the last active connection." `updateNewMessage` announces a new incoming or outgoing message of a private
+ *   chat or basic group; `updateNewChannelMessage` announces one of a channel or supergroup:
+ *   https://core.telegram.org/api/updates.
+ * - Updates arrive only while connected and may arrive out of order; a client fills a gap with
+ *   `updates.getDifference`. The plugin does not depend on that: a missed note costs a consumer one later read, never
+ *   data.
  * - Chat ids are one signed decimal string: a user id as it is, a basic group as `-<id>`, and a supergroup or channel
  *   as `-(1000000000000 + id)`: https://core.telegram.org/api/bots/ids. Usernames are `a-z`, `0-9` and `_`, compared
  *   without case: https://core.telegram.org/method/account.updateUsername. Saved Messages is the chat with oneself:
@@ -77,6 +84,7 @@ import type {
   TelegramFile,
   TelegramFolder,
   TelegramMessage,
+  TelegramNote,
   TelegramPort,
   TelegramSender,
   TelegramUser,
@@ -301,6 +309,21 @@ export interface FakeTelegramOptions {
   readonly now?: () => number
 }
 
+/** One message a test makes arrive: the fields a test sets, with the rest filled in. */
+export interface FakeArrival {
+  readonly chatId: string
+  readonly id?: number
+  readonly date?: number
+  readonly out?: boolean
+  readonly from?: TelegramSender
+  readonly text?: string
+  readonly replyToId?: number
+  readonly threadId?: number
+  readonly replies?: number
+  readonly mentioned?: boolean
+  readonly files?: readonly TelegramFile[]
+}
+
 /** One read the fake received. */
 export interface TelegramCall {
   /** The port method's name. */
@@ -319,6 +342,8 @@ export interface FakeTelegram extends TelegramPort {
   user(alias: string, signal?: AbortSignal): Promise<TelegramUser>
   /** Change one folder's member chat ids after creation, for tests of membership at read time. */
   setFolderChats(alias: string, folderId: number, chatIds: readonly string[]): void
+  /** Append one message to the account's data and tell each listener of that alias one note. */
+  arrive(alias: string, message: FakeArrival): void
 }
 
 function pageToken(offset: number): string {
@@ -370,6 +395,7 @@ const SHARED_SEQUENCE: ReadonlySet<ChatKind> = new Set(["self", "user", "bot", "
 export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
   const calls: TelegramCall[] = []
   const copies = new Map<string, CopyData>()
+  const watchers = new Map<string, Set<(note: TelegramNote) => void>>()
   const record = (method: string, alias: string, signal: AbortSignal | undefined, input?: unknown): void => {
     calls.push({ method, alias, ...(input === undefined ? {} : { input }), signal })
   }
@@ -415,6 +441,71 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     if (!data.chats.some((entry) => entry.id === chatId)) throw noChat(chatId)
     return data.messages[chatId] ?? []
   }
+  const notify = (alias: string, message: TelegramMessage): void => {
+    const listeners = watchers.get(alias)
+    if (listeners === undefined) return
+    const note: TelegramNote = {
+      chatId: message.chatId,
+      ...(message.from === undefined ? {} : { fromId: message.from.id }),
+      mentioned: message.mentioned,
+    }
+    for (const listener of [...listeners]) {
+      try {
+        listener(note)
+      } catch {
+        // A listener must never break the port.
+      }
+    }
+  }
+  const append = (data: CopyData, message: FakeArrival): TelegramMessage => {
+    const chatIndex = data.chats.findIndex((entry) => entry.id === message.chatId)
+    if (chatIndex === -1) throw noChat(message.chatId)
+    const chat = data.chats[chatIndex] as TelegramChat
+    const existing = data.messages[message.chatId] ?? []
+    let id: number
+    if (message.id !== undefined) {
+      id = message.id
+    } else if (chat.kind === "supergroup" || chat.kind === "channel") {
+      id = existing.reduce((highest, entry) => Math.max(highest, entry.id), 0) + 1
+    } else {
+      let highest = 0
+      for (const [chatId, messages] of Object.entries(data.messages)) {
+        const shared = data.chats.find((entry) => entry.id === chatId)
+        if (shared === undefined || !SHARED_SEQUENCE.has(shared.kind)) continue
+        for (const entry of messages) highest = Math.max(highest, entry.id)
+      }
+      id = highest + 1
+    }
+    const rawNow = options.now?.()
+    const clockDate =
+      rawNow === undefined ? DEFAULT_SENT_DATE : rawNow >= 100_000_000_000 ? Math.floor(rawNow / 1000) : rawNow
+    const date = message.date ?? clockDate
+    const from =
+      message.from ??
+      (message.out === true
+        ? {
+            id: data.user.id,
+            name: data.user.name,
+            ...(data.user.username === undefined ? {} : { username: data.user.username }),
+          }
+        : undefined)
+    const arrived: TelegramMessage = {
+      chatId: message.chatId,
+      id,
+      date,
+      out: message.out ?? false,
+      ...(from === undefined ? {} : { from }),
+      text: message.text ?? "",
+      ...(message.replyToId === undefined ? {} : { replyToId: message.replyToId }),
+      ...(message.threadId === undefined ? {} : { threadId: message.threadId }),
+      ...(message.replies === undefined ? {} : { replies: message.replies }),
+      mentioned: message.mentioned ?? false,
+      files: message.files ?? [],
+    }
+    data.messages[message.chatId] = [...existing, arrived]
+    data.chats[chatIndex] = { ...chat, lastMessageAt: date }
+    return arrived
+  }
 
   return {
     calls,
@@ -425,6 +516,12 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
         throw new Error(`no folder has the id ${folderId} for ${alias}`)
       }
       data.folderChats[folderId] = [...chatIds]
+    },
+    arrive(alias, message) {
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const arrived = append(data, message)
+      notify(alias, arrived)
     },
     async user(alias, signal) {
       record("user", alias, signal)
@@ -521,6 +618,22 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       const members = new Set(data.folderChats[input.folder] ?? [])
       return chatsOf(data).filter((chat) => members.has(chat.id))
     },
+    async watch(alias, listener, signal) {
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      baseOf(alias)
+      record("watch", alias, signal)
+      const listeners = watchers.get(alias) ?? new Set()
+      listeners.add(listener)
+      watchers.set(alias, listeners)
+      let stopped = false
+      return () => {
+        if (stopped) return
+        stopped = true
+        record("unwatch", alias, signal)
+        listeners.delete(listener)
+        if (listeners.size === 0) watchers.delete(alias)
+      }
+    },
     async send(alias, input, signal) {
       record("send", alias, signal, input)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
@@ -580,6 +693,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       }
       data.messages[input.chat] = [...existing, sent]
       data.chats[chatIndex] = { ...chat, lastMessageAt: date }
+      notify(alias, sent)
       return { id, date }
     },
   }

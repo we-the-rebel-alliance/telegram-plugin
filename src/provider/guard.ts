@@ -2,11 +2,12 @@
  * The login-code guard: Telegram's service chat carries login codes and never leaves the port.
  *
  * `withLoginCodeGuard` wraps a port and drops the service chat from every list, read, search, mention and folder
- * answer, and refuses a send to it, for every account, with no option to turn it off. The wrapper is idempotent, so a
- * guarded port is never wrapped twice. A message whose chat or sender is the service chat is dropped as well. This
- * module is the only place the service chat id appears in the handlers' path.
+ * answer, drops watch notes whose chat or sender is the service chat or whose chat id is not canonical, and refuses a
+ * send to it, for every account, with no option to turn it off. The wrapper is idempotent, so a guarded port is never
+ * wrapped twice. A message whose chat or sender is the service chat is dropped as well. This module is the only place
+ * the service chat id appears in the handlers' path.
  */
-import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramPort, TelegramUser } from "./port.ts"
+import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPort, TelegramUser } from "./port.ts"
 import { noChat } from "./telegram.ts"
 
 /** The Telegram service chat's user id as a signed decimal string. Login codes arrive from it. */
@@ -104,6 +105,21 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
       const found = await port.folderChats(alias, input, signal)
       if (found === undefined) return undefined
       return found.filter((chat) => chat.id !== SERVICE_CHAT_ID)
+    },
+    async watch(
+      alias: string,
+      listener: (note: TelegramNote) => void,
+      signal?: AbortSignal,
+    ): Promise<() => void> {
+      return port.watch(
+        alias,
+        (note) => {
+          if (!CANONICAL_CHAT_ID.test(note.chatId)) return
+          if (note.chatId === SERVICE_CHAT_ID || note.fromId === SERVICE_CHAT_ID) return
+          listener(note)
+        },
+        signal,
+      )
     },
     async send(
       alias: string,

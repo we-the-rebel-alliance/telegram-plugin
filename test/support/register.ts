@@ -7,9 +7,9 @@
  * Nothing here talks to a network.
  */
 import { evaluate, type AgentLike, type PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
-import { register, type RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
-import { handlersFor, type HandlerRuntime } from "../../src/handlers/index.ts"
-import { manifest } from "../../src/manifest.ts"
+import type { RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
+import type { HandlerRuntime } from "../../src/handlers/index.ts"
+import { wireTelegram } from "../../src/wiring.ts"
 
 /** One tool as the register adds it. */
 interface Tool {
@@ -176,7 +176,7 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
       },
     },
   } as unknown as RegisterContext
-  const registration = await register(context, manifest, handlersFor(runtime))
+  const wired = await wireTelegram(context, runtime)
   return {
     asked,
     async call(method, input) {
@@ -204,6 +204,6 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
       if (result instanceof Error) throw result
       return result
     },
-    dispose: () => registration.dispose(),
+    dispose: () => wired.dispose(),
   }
 }

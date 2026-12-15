@@ -90,7 +90,7 @@ Telegram. The [decision record](docs/decisions/0001-personal-accounts-only.md) s
 
 - `test/unit/accounts.test.ts`, `test/unit/provider.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
 - `test/unit/guard.test.ts`, `test/unit/chats.test.ts`, `test/unit/reads.test.ts`, `test/unit/feeds.test.ts`
-- `test/unit/send.test.ts`, `test/unit/reply.test.ts`, `test/unit/actions.test.ts`
+- `test/unit/send.test.ts`, `test/unit/reply.test.ts`, `test/unit/actions.test.ts`, `test/unit/nudges.test.ts`
 - `test/unit/notice.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
 - `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`, `test/unit/names.test.ts`, `test/unit/boundary.test.ts`
 - `test/conformance/fixture.test.ts`

@@ -5,6 +5,7 @@ import type { Bus, BusEmitResult } from "@we-the-rebel-alliance/plugin-contract/
 import type { MethodCall } from "@we-the-rebel-alliance/plugin-contract/register"
 import { handlersFor, type HandlerRuntime } from "../../src/handlers/index.ts"
 import { manifest, version } from "../../src/manifest.ts"
+import type { Nudges } from "../../src/nudges.ts"
 import { fakeTelegram } from "./fake.ts"
 
 /** The options the fixture and the host tests use: two aliases. */
@@ -51,10 +52,11 @@ export function recordingBus(): { readonly bus: Bus; readonly emitted: Emitted[]
   return { bus, emitted }
 }
 
-/** What a commit call carries beside its input: the stored plan and the bus writer. */
+/** What a call carries beside its input: the stored plan, the bus writer and an optional message watch. */
 export interface RunOptions {
   readonly plan?: unknown
   readonly bus?: Bus
+  readonly nudges?: Nudges
 }
 
 /** The call context a handler sees, as `register` builds it. */
@@ -102,7 +104,7 @@ export async function run(
   unguardedAgents: UnguardedAgentsResult = { ok: true, agents: [] },
   options: RunOptions = {},
 ): Promise<unknown> {
-  const handler = handlersFor(runtime)[method]
+  const handler = handlersFor(runtime, options.nudges)[method]
   if (handler === undefined) throw new Error(`the handler table has no ${method}`)
   return handler.run(input, callFor(account, unguardedAgents, options))
 }

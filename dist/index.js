@@ -22623,6 +22623,20 @@ function grantWiring(context, audience, scope2 = globalThis, options = {}) {
   };
 }
 
+// src/manifest.ts
+import { readFileSync as readFileSync3 } from "node:fs";
+var file2 = JSON.parse(readFileSync3(new URL("../package.json", import.meta.url), "utf8"));
+if (typeof file2.name !== "string" || typeof file2.version !== "string") {
+  throw new Error("OPTIONS_INVALID: package.json names no package or version. Next step: add name and version to package.json.");
+}
+var checked = checkManifest(file2.capabilities);
+if (!checked.ok) {
+  throw new Error(`OPTIONS_INVALID: capabilities does not validate: ${checked.problems.join("; ")}. Next step: fix capabilities in package.json.`);
+}
+var packageName = file2.name;
+var version2 = file2.version;
+var manifest = checked.value;
+
 // src/cut.ts
 function cutText(value, max) {
   if (value.length <= max) return value;
@@ -22708,10 +22722,85 @@ function createTelegram() {
     async folderChats(alias) {
       throw needsSignIn(alias);
     },
+    async watch(alias, _listener) {
+      throw needsSignIn(alias);
+    },
     async send(alias) {
       throw needsSignIn(alias);
     }
   };
+}
+
+// src/skills.ts
+var import_yaml = __toESM(require_dist(), 1);
+import { readdirSync, readFileSync as readFileSync4 } from "node:fs";
+import { join as join2 } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Skill } from "@opencode/plugin";
+var SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
+function invalid(file3, what) {
+  return new Error(`SCHEMA_VIOLATION: ${file3} ${what}. Next step: fix the skill file, then reload the plugin.`);
+}
+function frontmatter(text3, file3) {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text3);
+  if (match === null) throw invalid(file3, "has no frontmatter");
+  let data;
+  try {
+    data = (0, import_yaml.parse)(match[1] ?? "");
+  } catch (cause) {
+    const message2 = cause instanceof Error ? cause.message.split("\n")[0] : String(cause);
+    throw invalid(file3, `has frontmatter that is not valid YAML: ${message2}`);
+  }
+  if (typeof data !== "object" || data === null || Array.isArray(data)) throw invalid(file3, "has frontmatter that is not a mapping");
+  const fields = data;
+  if (fields.name !== void 0 && typeof fields.name !== "string") throw invalid(file3, "has a frontmatter name that is not text");
+  if (fields.description !== void 0 && typeof fields.description !== "string") throw invalid(file3, "has a frontmatter description that is not text");
+  return {
+    name: fields.name,
+    description: fields.description,
+    content: text3.slice(match[0].length).trim()
+  };
+}
+function readSkills(directory = SKILLS) {
+  let entries;
+  try {
+    entries = readdirSync(directory, { withFileTypes: true });
+  } catch {
+    throw invalid("skills/", "is missing");
+  }
+  const names = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+  if (names.length === 0) throw invalid("skills/", "holds no <name>/SKILL.md");
+  return names.map((name) => {
+    const file3 = `skills/${name}/SKILL.md`;
+    let text3;
+    try {
+      text3 = readFileSync4(join2(directory, name, "SKILL.md"), "utf8");
+    } catch {
+      throw invalid(file3, "is missing");
+    }
+    const parsed = frontmatter(text3, file3);
+    if (parsed.name === void 0 || parsed.name === "") throw invalid(file3, "has no frontmatter name");
+    if (parsed.name !== name) throw invalid(file3, `names "${parsed.name}", not its directory "${name}"`);
+    if (parsed.description === void 0 || parsed.description.trim() === "") throw invalid(file3, "has no frontmatter description");
+    if (parsed.description.trim() === ">" || parsed.description.trim() === "|" || parsed.description.trim() === ">-" || parsed.description.trim() === "|-") {
+      throw invalid(file3, `has the frontmatter description "${parsed.description.trim()}", which is only a block marker; indent the text below it`);
+    }
+    if (parsed.content === "") throw invalid(file3, "has no content below its frontmatter");
+    return { id: name, name: parsed.name, description: parsed.description, path: join2(directory, name, "SKILL.md"), content: parsed.content };
+  });
+}
+async function registerSkills(context, skills = readSkills()) {
+  return context.skill.transform((editor) => {
+    for (const skill of skills) {
+      editor.add({
+        id: Skill.ID.make(skill.id),
+        name: Skill.Name.make(skill.name),
+        description: skill.description,
+        path: skill.path,
+        content: skill.content
+      });
+    }
+  });
 }
 
 // src/provider/guard.ts
@@ -22781,6 +22870,17 @@ function withLoginCodeGuard(port) {
       const found = await port.folderChats(alias, input, signal);
       if (found === void 0) return void 0;
       return found.filter((chat) => chat.id !== SERVICE_CHAT_ID);
+    },
+    async watch(alias, listener, signal) {
+      return port.watch(
+        alias,
+        (note2) => {
+          if (!CANONICAL_CHAT_ID.test(note2.chatId)) return;
+          if (note2.chatId === SERVICE_CHAT_ID || note2.fromId === SERVICE_CHAT_ID) return;
+          listener(note2);
+        },
+        signal
+      );
     },
     async send(alias, input, signal) {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
@@ -23391,20 +23491,6 @@ function chatsListHandler(runtime) {
     }
   };
 }
-
-// src/manifest.ts
-import { readFileSync as readFileSync3 } from "node:fs";
-var file2 = JSON.parse(readFileSync3(new URL("../package.json", import.meta.url), "utf8"));
-if (typeof file2.name !== "string" || typeof file2.version !== "string") {
-  throw new Error("OPTIONS_INVALID: package.json names no package or version. Next step: add name and version to package.json.");
-}
-var checked = checkManifest(file2.capabilities);
-if (!checked.ok) {
-  throw new Error(`OPTIONS_INVALID: capabilities does not validate: ${checked.problems.join("; ")}. Next step: fix capabilities in package.json.`);
-}
-var packageName = file2.name;
-var version2 = file2.version;
-var manifest = checked.value;
 
 // src/handlers/events.ts
 var CHATS_SOURCE = "chats";
@@ -24202,6 +24288,7 @@ ${AGENT_LINE}`;
 // src/handlers/capabilities.ts
 var CHATS_CAPABILITY = "telegram.chats";
 var DIRECT_CAPABILITY = "telegram.direct";
+var MENTIONS_CAPABILITY = "telegram.mentions";
 
 // src/handlers/recipients.ts
 var CHAT_ID3 = /^-?\d{1,20}$/;
@@ -25057,8 +25144,10 @@ function threadReadHandler(runtime) {
 }
 
 // src/handlers/index.ts
-function handlersFor(runtime) {
-  const guarded2 = { ...runtime, provider: withLoginCodeGuard(runtime.provider) };
+function handlersFor(runtime, nudges) {
+  const guardedPort = withLoginCodeGuard(runtime.provider);
+  const provider = nudges === void 0 ? guardedPort : nudges.observe(guardedPort);
+  const guarded2 = { ...runtime, provider };
   return {
     status: statusHandler(guarded2),
     accounts_list: accountsHandler(guarded2),
@@ -25078,76 +25167,229 @@ function handlersFor(runtime) {
   };
 }
 
-// src/skills.ts
-var import_yaml = __toESM(require_dist(), 1);
-import { readdirSync, readFileSync as readFileSync4 } from "node:fs";
-import { join as join2 } from "node:path";
-import { fileURLToPath } from "node:url";
-import { Skill } from "@opencode/plugin";
-var SKILLS = fileURLToPath(new URL("../skills/", import.meta.url));
-function invalid(file3, what) {
-  return new Error(`SCHEMA_VIOLATION: ${file3} ${what}. Next step: fix the skill file, then reload the plugin.`);
+// src/nudges.ts
+var FIRST_DELAY_MS = 2e3;
+var AGAIN_DELAY_MS = 1e3;
+var AGAIN_WINDOW_MS = 1e3;
+function unref(handle) {
+  if (typeof handle !== "object" || handle === null) return;
+  const candidate = handle.unref;
+  if (typeof candidate === "function") candidate.call(handle);
 }
-function frontmatter(text3, file3) {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text3);
-  if (match === null) throw invalid(file3, "has no frontmatter");
-  let data;
-  try {
-    data = (0, import_yaml.parse)(match[1] ?? "");
-  } catch (cause) {
-    const message2 = cause instanceof Error ? cause.message.split("\n")[0] : String(cause);
-    throw invalid(file3, `has frontmatter that is not valid YAML: ${message2}`);
-  }
-  if (typeof data !== "object" || data === null || Array.isArray(data)) throw invalid(file3, "has frontmatter that is not a mapping");
-  const fields = data;
-  if (fields.name !== void 0 && typeof fields.name !== "string") throw invalid(file3, "has a frontmatter name that is not text");
-  if (fields.description !== void 0 && typeof fields.description !== "string") throw invalid(file3, "has a frontmatter description that is not text");
+function createNudges(timing = {}) {
+  const now = timing.now ?? (() => Date.now());
+  const setTimer = timing.setTimeout ?? ((callback, ms) => setTimeout(callback, ms));
+  const clearTimer = timing.clearTimeout ?? ((handle) => {
+    clearTimeout(handle);
+  });
+  let bus;
+  let disposed = false;
+  const entries = /* @__PURE__ */ new Map();
+  const pending = /* @__PURE__ */ new Set();
+  const started = /* @__PURE__ */ new Set();
+  const stops = /* @__PURE__ */ new Map();
+  const entryOf = (account, capability) => entries.get(account)?.get(capability);
+  const removeEntry = (account, capability) => {
+    const byCapability = entries.get(account);
+    if (byCapability === void 0) return;
+    byCapability.delete(capability);
+    if (byCapability.size === 0) entries.delete(account);
+  };
+  const setEntry = (account, capability, entry) => {
+    const byCapability = entries.get(account) ?? /* @__PURE__ */ new Map();
+    byCapability.set(capability, entry);
+    entries.set(account, byCapability);
+  };
+  const emit2 = (account, capability) => {
+    if (disposed || bus === void 0) return;
+    try {
+      const answer = bus.emit("changed", { capability, account, reason: "message" });
+      void Promise.resolve(answer).catch(() => void 0);
+    } catch {
+    }
+  };
+  const fire = (account, capability, entry) => {
+    if (disposed || entryOf(account, capability) !== entry) return;
+    removeEntry(account, capability);
+    emit2(account, capability);
+    if (entry.again && !disposed) {
+      arm(account, capability, AGAIN_DELAY_MS);
+    }
+  };
+  const arm = (account, capability, delay) => {
+    const entry = { handle: void 0, firesAt: now() + delay, again: false };
+    entry.handle = setTimer(() => fire(account, capability, entry), delay);
+    unref(entry.handle);
+    setEntry(account, capability, entry);
+  };
+  const note2 = (account, received) => {
+    if (disposed) return;
+    try {
+      const capabilities = [CHATS_CAPABILITY];
+      if (!received.chatId.startsWith("-")) capabilities.push(DIRECT_CAPABILITY);
+      if (received.mentioned) capabilities.push(MENTIONS_CAPABILITY);
+      for (const capability of capabilities) {
+        const current = entryOf(account, capability);
+        if (current === void 0) {
+          arm(account, capability, FIRST_DELAY_MS);
+          continue;
+        }
+        if (current.firesAt - now() < AGAIN_WINDOW_MS) current.again = true;
+      }
+    } catch {
+    }
+  };
+  const beginWatch = (account, port) => {
+    if (disposed || started.has(account) || pending.has(account)) return;
+    pending.add(account);
+    let watch;
+    try {
+      watch = port.watch(account, (received) => note2(account, received));
+    } catch {
+      pending.delete(account);
+      return;
+    }
+    void Promise.resolve(watch).then(
+      (stop) => {
+        pending.delete(account);
+        if (disposed) {
+          if (typeof stop === "function") {
+            try {
+              stop();
+            } catch {
+            }
+          }
+          return;
+        }
+        started.add(account);
+        if (typeof stop === "function") stops.set(account, stop);
+      },
+      () => {
+        pending.delete(account);
+      }
+    );
+  };
+  const used = (account, port) => {
+    try {
+      beginWatch(account, port);
+    } catch {
+    }
+  };
   return {
-    name: fields.name,
-    description: fields.description,
-    content: text3.slice(match[0].length).trim()
+    observe(port) {
+      return {
+        async user(alias, signal) {
+          const result = await port.user(alias, signal);
+          used(alias, port);
+          return result;
+        },
+        async chats(alias, input, signal) {
+          const result = await port.chats(alias, input, signal);
+          used(alias, port);
+          return result;
+        },
+        async chat(alias, ref, signal) {
+          const result = await port.chat(alias, ref, signal);
+          used(alias, port);
+          return result;
+        },
+        async history(alias, input, signal) {
+          const result = await port.history(alias, input, signal);
+          used(alias, port);
+          return result;
+        },
+        async newer(alias, input, signal) {
+          const result = await port.newer(alias, input, signal);
+          used(alias, port);
+          return result;
+        },
+        async message(alias, input, signal) {
+          const result = await port.message(alias, input, signal);
+          used(alias, port);
+          return result;
+        },
+        async search(alias, input, signal) {
+          const result = await port.search(alias, input, signal);
+          used(alias, port);
+          return result;
+        },
+        async thread(alias, input, signal) {
+          const result = await port.thread(alias, input, signal);
+          used(alias, port);
+          return result;
+        },
+        async mentions(alias, input, signal) {
+          const result = await port.mentions(alias, input, signal);
+          used(alias, port);
+          return result;
+        },
+        async folders(alias, signal) {
+          const result = await port.folders(alias, signal);
+          used(alias, port);
+          return result;
+        },
+        async folderChats(alias, input, signal) {
+          const result = await port.folderChats(alias, input, signal);
+          used(alias, port);
+          return result;
+        },
+        async send(alias, input, signal) {
+          const result = await port.send(alias, input, signal);
+          used(alias, port);
+          return result;
+        },
+        watch(alias, listener, signal) {
+          return port.watch(alias, listener, signal);
+        }
+      };
+    },
+    bindBus(next) {
+      bus = next;
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      bus = void 0;
+      for (const byCapability of entries.values()) {
+        for (const entry of byCapability.values()) {
+          try {
+            clearTimer(entry.handle);
+          } catch {
+          }
+        }
+      }
+      entries.clear();
+      pending.clear();
+      const held = [...stops.values()];
+      stops.clear();
+      started.clear();
+      for (const stop of held) {
+        try {
+          stop();
+        } catch {
+        }
+      }
+    }
   };
 }
-function readSkills(directory = SKILLS) {
-  let entries;
-  try {
-    entries = readdirSync(directory, { withFileTypes: true });
-  } catch {
-    throw invalid("skills/", "is missing");
-  }
-  const names = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
-  if (names.length === 0) throw invalid("skills/", "holds no <name>/SKILL.md");
-  return names.map((name) => {
-    const file3 = `skills/${name}/SKILL.md`;
-    let text3;
-    try {
-      text3 = readFileSync4(join2(directory, name, "SKILL.md"), "utf8");
-    } catch {
-      throw invalid(file3, "is missing");
+
+// src/wiring.ts
+async function wireTelegram(context, runtime, wiring = {}, timing = {}) {
+  const nudges = createNudges(timing);
+  const handlers = handlersFor(runtime, nudges);
+  const registration = await register(context, runtime.manifest, handlers, wiring);
+  nudges.bindBus(registration.bus);
+  let disposed = false;
+  return {
+    registration,
+    nudges,
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      nudges.dispose();
+      await registration.dispose();
     }
-    const parsed = frontmatter(text3, file3);
-    if (parsed.name === void 0 || parsed.name === "") throw invalid(file3, "has no frontmatter name");
-    if (parsed.name !== name) throw invalid(file3, `names "${parsed.name}", not its directory "${name}"`);
-    if (parsed.description === void 0 || parsed.description.trim() === "") throw invalid(file3, "has no frontmatter description");
-    if (parsed.description.trim() === ">" || parsed.description.trim() === "|" || parsed.description.trim() === ">-" || parsed.description.trim() === "|-") {
-      throw invalid(file3, `has the frontmatter description "${parsed.description.trim()}", which is only a block marker; indent the text below it`);
-    }
-    if (parsed.content === "") throw invalid(file3, "has no content below its frontmatter");
-    return { id: name, name: parsed.name, description: parsed.description, path: join2(directory, name, "SKILL.md"), content: parsed.content };
-  });
-}
-async function registerSkills(context, skills = readSkills()) {
-  return context.skill.transform((editor) => {
-    for (const skill of skills) {
-      editor.add({
-        id: Skill.ID.make(skill.id),
-        name: Skill.Name.make(skill.name),
-        description: skill.description,
-        path: skill.path,
-        content: skill.content
-      });
-    }
-  });
+  };
 }
 
 // src/index.ts
@@ -25160,24 +25402,28 @@ var src_default = Plugin.define({
     const plan = accountsOf(manifest, options);
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`);
     const accountRegistration = await registerTelegramAccounts(context, manifest, options);
-    const handlers = handlersFor({
-      manifest,
-      version: version2,
-      hostVersion: context.app.version,
-      accounts: plan.value.accounts,
-      provider: createTelegram(),
-      problems: accountRegistration.problems,
-      accountTelemetry: createAccountTelemetry(manifest, { version: version2 })
-    });
     const wiring = grantWiring(context, packageName);
-    const registration = await register(context, manifest, handlers, {
-      ...wiring === void 0 ? {} : { grant: wiring },
-      telemetry: { version: version2 }
-    });
+    const wired = await wireTelegram(
+      context,
+      {
+        manifest,
+        version: version2,
+        hostVersion: context.app.version,
+        accounts: plan.value.accounts,
+        provider: createTelegram(),
+        problems: accountRegistration.problems,
+        accountTelemetry: createAccountTelemetry(manifest, { version: version2 })
+      },
+      {
+        ...wiring === void 0 ? {} : { grant: wiring },
+        telemetry: { version: version2 }
+      }
+    );
     const skillRegistration = await registerSkills(context, skills);
     return async () => {
       await skillRegistration.dispose();
-      await registration.dispose();
+      wired.nudges.dispose();
+      await wired.registration.dispose();
     };
   }
 });

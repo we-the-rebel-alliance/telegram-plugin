@@ -102,6 +102,58 @@ test("the guard drops the service chat from a folder's chats and passes an unkno
   assert.ok(inner.calls.some((call) => call.method === "folderChats" && call.alias === ALIAS))
 })
 
+test("the guard drops service chat and service sender notes before the listener", async () => {
+  const inner = fakeTelegram()
+  const guarded = withLoginCodeGuard(inner)
+  const seen: Array<{ readonly chatId: string; readonly fromId?: string; readonly mentioned: boolean }> = []
+  const stop = await guarded.watch(ALIAS, (note) => seen.push(note))
+  try {
+    inner.arrive(ALIAS, {
+      chatId: SERVICE_CHAT_ID,
+      text: SERVICE_TEXT,
+      from: { id: SERVICE_CHAT_ID, name: "Service Notices" },
+      mentioned: true,
+    })
+    inner.arrive(ALIAS, {
+      chatId: "2000101",
+      text: "A service sender elsewhere",
+      from: { id: SERVICE_CHAT_ID, name: "Service Notices" },
+      mentioned: true,
+    })
+    inner.arrive(ALIAS, {
+      chatId: "2000101",
+      text: "A fine message",
+      from: { id: "2000101", name: "Kai Example" },
+      mentioned: false,
+    })
+    assert.deepEqual(seen, [{ chatId: "2000101", fromId: "2000101", mentioned: false }])
+  } finally {
+    stop()
+  }
+})
+
+test("the guard drops a non-canonical chat note before the listener", async () => {
+  const raw = fakeTelegram()
+  let wrapped: ((note: { readonly chatId: string; readonly fromId?: string; readonly mentioned: boolean }) => void) | undefined
+  const port: TelegramPort = {
+    ...raw,
+    async watch(_alias, listener) {
+      wrapped = listener
+      return () => undefined
+    },
+  }
+  const guarded = withLoginCodeGuard(port)
+  const seen: Array<{ readonly chatId: string; readonly fromId?: string; readonly mentioned: boolean }> = []
+  await guarded.watch(ALIAS, (note) => seen.push(note))
+  assert.ok(wrapped !== undefined)
+  for (const chatId of ["0777000", "0", "-0", "-02000101", "+2000101", " 2000101", "2000101 "]) {
+    wrapped({ chatId, mentioned: false })
+  }
+  wrapped({ chatId: "2000101", fromId: "777000", mentioned: true })
+  wrapped({ chatId: "2000101", fromId: "2000101", mentioned: true })
+  assert.deepEqual(seen, [{ chatId: "2000101", fromId: "2000101", mentioned: true }])
+})
+
 test("the guard answers undefined for the service chat by id and by username", async () => {
   const inner = fakeTelegram()
   const guarded = withLoginCodeGuard(inner)

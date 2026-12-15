@@ -94,6 +94,16 @@ export interface TelegramFolder {
   readonly title: string
 }
 
+/** What the port tells about one new message: where it is, who sent it and whether it mentions the signed-in user. It has no text, no title and no name, by type. */
+export interface TelegramNote {
+  /** The signed decimal chat id the message is in. */
+  readonly chatId: string
+  /** The sender's user id as a decimal string, when Telegram gives one. */
+  readonly fromId?: string
+  /** True when the message mentions the signed-in user. */
+  readonly mentioned: boolean
+}
+
 /** Everything the handlers need from Telegram. Every method takes the account alias and an optional abort signal. */
 export interface TelegramPort {
   /** Who the alias's session is signed in as. Refuses with NEEDS_SIGN_IN when the alias has no session. It reads no content. */
@@ -118,6 +128,12 @@ export interface TelegramPort {
   folders(alias: string, signal?: AbortSignal): Promise<readonly TelegramFolder[]>
   /** The chats one folder shows at the call, by Telegram's rules for that folder; undefined when the account has no folder with that id. Refuses with NEEDS_SIGN_IN when the alias has no session. */
   folderChats(alias: string, input: { readonly folder: number }, signal?: AbortSignal): Promise<readonly TelegramChat[] | undefined>
+  /**
+   * Tells `listener` about each new message of the account, incoming or outgoing, on the alias's one connection, until
+   * the returned function is called. Notes are best effort: none is replayed after a gap. Refuses with NEEDS_SIGN_IN
+   * when the alias has no session.
+   */
+  watch(alias: string, listener: (note: TelegramNote) => void, signal?: AbortSignal): Promise<() => void>
   /**
    * Sends one text message to one chat as the signed-in user and answers the new message's id and its time in Unix
    * seconds. `replyToId` is the message it replies to; `topicId` is the forum topic it sits in. It never retries.
