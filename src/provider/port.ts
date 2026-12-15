@@ -31,6 +31,8 @@ export interface TelegramChat {
   readonly members?: number
   /** True for a supergroup that has forum topics. */
   readonly forum?: boolean
+  /** False when the signed-in user may not send a message there, such as a channel they cannot post in or a group that restricts them. Absent means they may. */
+  readonly canSend?: boolean
 }
 
 /** The kind of a file on a message, as metadata only. */
@@ -114,4 +116,16 @@ export interface TelegramPort {
   mentions(alias: string, input: { readonly since: number; readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }>
   /** The account's folders. Refuses with NEEDS_SIGN_IN when the alias has no session. */
   folders(alias: string, signal?: AbortSignal): Promise<readonly TelegramFolder[]>
+  /**
+   * Sends one text message to one chat as the signed-in user and answers the new message's id and its time in Unix
+   * seconds. `replyToId` is the message it replies to; `topicId` is the forum topic it sits in. It never retries.
+   * Refuses with NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat it cannot see,
+   * PERMISSION_DENIED when Telegram does not let the user write there, and RATE_LIMITED with `retryAfterSec` when
+   * Telegram asks for a wait.
+   */
+  send(
+    alias: string,
+    input: { readonly chat: string; readonly text: string; readonly replyToId?: number; readonly topicId?: number },
+    signal?: AbortSignal,
+  ): Promise<{ readonly id: number; readonly date: number }>
 }

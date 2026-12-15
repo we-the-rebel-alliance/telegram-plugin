@@ -37,6 +37,31 @@
  * - A document has a MIME type, a size and attributes: a file name, voice, video, round video, sticker, animation. A
  *   photo has no file name and no MIME type. In an album each file is its own message:
  *   https://core.telegram.org/constructor/document and https://core.telegram.org/type/DocumentAttribute.
+ * - `messages.sendMessage` takes a peer, the text, a client `random_id` ("Unique client message ID required to
+ *   prevent message resending") and an optional `reply_to`, and answers updates that carry the new message's id and
+ *   date: https://core.telegram.org/method/messages.sendMessage and https://core.telegram.org/api/updates.
+ * - Its documented refusals include `CHAT_WRITE_FORBIDDEN` ("You can't write in this chat"), `CHAT_RESTRICTED`,
+ *   `USER_BANNED_IN_CHANNEL`, `CHAT_ADMIN_REQUIRED`, `CHANNEL_PRIVATE`, `USER_IS_BLOCKED`, `PEER_ID_INVALID`,
+ *   `MESSAGE_EMPTY`, `MESSAGE_TOO_LONG`, `REPLY_MESSAGE_ID_INVALID`, `TOPIC_CLOSED`, `TOPIC_DELETED` and
+ *   `SLOWMODE_WAIT_%d`: https://core.telegram.org/method/messages.sendMessage.
+ * - `FLOOD_WAIT_X` means "A wait of X seconds is required"; the plugin reports the wait and never retries:
+ *   https://core.telegram.org/api/errors.
+ * - A text message holds at most 4096 characters. The pages read do not say how the length is counted, so the plugin
+ *   counts UTF-16 code units (`text.length`), the stricter count.
+ * - A username resolves to one peer or to nothing (`USERNAME_NOT_OCCUPIED`):
+ *   https://core.telegram.org/method/contacts.resolveUsername.
+ * - In a channel only its creator and administrators with the post right may post; in a group a person may be banned
+ *   from sending (`send_messages` in the banned rights): https://core.telegram.org/constructor/channel and
+ *   https://core.telegram.org/constructor/chatBannedRights.
+ * - A reply names the message it answers in `reply_to_msg_id`:
+ *   https://core.telegram.org/constructor/inputReplyToMessage.
+ * - In a forum, a reply to a message inside a topic sets `reply_to_msg_id` to the message and `top_msg_id` to the topic
+ *   id, "unless the topic is General or equal to the reply ID". A message with no topic goes to General, whose id is 1:
+ *   https://core.telegram.org/api/forum.
+ * - In a supergroup that is not a forum, replying to a message of a thread needs only `reply_to_msg_id`; the reply
+ *   joins that thread: https://core.telegram.org/api/threads.
+ * - Refusals for a reply include `REPLY_MESSAGE_ID_INVALID`, `TOPIC_CLOSED` and `TOPIC_DELETED`:
+ *   https://core.telegram.org/method/messages.sendMessage.
  */
 import type {
   ChatKind,
@@ -48,7 +73,8 @@ import type {
   TelegramSender,
   TelegramUser,
 } from "../../src/provider/port.ts"
-import { badOffset, needsSignIn, noChat } from "../../src/provider/telegram.ts"
+import { failure } from "../../src/errors.ts"
+import { badOffset, cannotWrite, needsSignIn, noChat } from "../../src/provider/telegram.ts"
 
 /** The synthetic user behind the `personal` account. */
 export const PERSONAL_USER: TelegramUser = { id: "1000001", name: "Ana Example", username: "anaexample" }
@@ -109,7 +135,7 @@ function chat(
   unread: number,
   mentions: number,
   lastMessageAt: number | undefined,
-  extra: { readonly username?: string; readonly members?: number; readonly forum?: boolean } = {},
+  extra: { readonly username?: string; readonly members?: number; readonly forum?: boolean; readonly canSend?: boolean } = {},
 ): TelegramChat {
   return {
     id,
@@ -121,6 +147,7 @@ function chat(
     ...(lastMessageAt === undefined ? {} : { lastMessageAt }),
     ...(extra.members === undefined ? {} : { members: extra.members }),
     ...(extra.forum === undefined ? {} : { forum: extra.forum }),
+    ...(extra.canSend === undefined ? {} : { canSend: extra.canSend }),
   }
 }
 
@@ -147,6 +174,7 @@ const DESIGN_SUPERGROUP = "-1000000500000001"
 const FORUM_SUPERGROUP = "-1000000500000002"
 const DISCUSSION_GROUP = "-1000000500000003"
 const CHANNEL = "-1000000600000001"
+const READ_ONLY_CHANNEL = "-1000000600000002"
 
 /** The `personal` account: two people with the same name, Project Alpha, a forum, a channel and the service chat. */
 export const PERSONAL: FakeAccountData = {
@@ -163,6 +191,7 @@ export const PERSONAL: FakeAccountData = {
     chat(FORUM_SUPERGROUP, "supergroup", "Design Forum", 0, 0, 1795078800, { username: "design_forum", members: 20, forum: true }),
     chat(DISCUSSION_GROUP, "supergroup", "Release Notes Discussion", 1, 0, 1795093200, { username: "release_notes_chat", members: 15 }),
     chat(CHANNEL, "channel", "Release Notes", 0, 0, 1795089600, { username: "release_notes", members: 120 }),
+    chat(READ_ONLY_CHANNEL, "channel", "Announcements", 0, 0, undefined, { username: "announcements", members: 50, canSend: false }),
     SERVICE_CHAT,
   ],
   messages: {
@@ -237,14 +266,21 @@ export const WORK: FakeAccountData = {
 
 const ACCOUNTS: Readonly<Record<string, FakeAccountData>> = { personal: PERSONAL, work: WORK }
 
+/** The fixed time a sent message gets when the fake has no clock, in Unix seconds. */
+export const DEFAULT_SENT_DATE = 1795172400
+
 /** What a test can change in the fake: aliases without a session, and another failure for one alias. */
 export interface FakeTelegramOptions {
   /** Aliases with no session: their reads refuse with NEEDS_SIGN_IN, as the real port does. */
   readonly signedOut?: readonly string[]
   /** Another failure for one alias, thrown from its reads. */
   readonly failures?: Readonly<Record<string, Error | string>>
+  /** A failure for one alias, thrown from its send before anything is appended. */
+  readonly sendFailures?: Readonly<Record<string, Error>>
   /** Account data for one alias, replacing the built-in data for that alias. */
   readonly data?: Readonly<Record<string, FakeAccountData>>
+  /** The clock for a sent message's date, in milliseconds or Unix seconds; the fixed default when absent. */
+  readonly now?: () => number
 }
 
 /** One read the fake received. */
@@ -299,19 +335,48 @@ function inWindow(message: TelegramMessage, since: number | undefined, until: nu
   return (since === undefined || message.date >= since) && (until === undefined || message.date <= until)
 }
 
+interface CopyData {
+  readonly user: TelegramUser
+  chats: TelegramChat[]
+  readonly folders: readonly TelegramFolder[]
+  readonly discussions?: Readonly<Record<string, string>>
+  messages: Record<string, readonly TelegramMessage[]>
+}
+
+const SHARED_SEQUENCE: ReadonlySet<ChatKind> = new Set(["self", "user", "bot", "group"])
+
 /** A deterministic Telegram port for tests: `personal` and `work` hold two synthetic accounts, with no network. */
 export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
   const calls: TelegramCall[] = []
+  const copies = new Map<string, CopyData>()
   const record = (method: string, alias: string, signal: AbortSignal | undefined, input?: unknown): void => {
     calls.push({ method, alias, ...(input === undefined ? {} : { input }), signal })
   }
-  const accountOf = (alias: string): FakeAccountData => {
-    if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
-    const failure = options.failures?.[alias]
-    if (failure !== undefined) throw typeof failure === "string" ? new Error(failure) : failure
+  const baseOf = (alias: string): FakeAccountData => {
     const found = options.data?.[alias] ?? ACCOUNTS[alias]
     if (found === undefined) throw needsSignIn(alias)
     return found
+  }
+  const copyOf = (alias: string, source: FakeAccountData): CopyData => {
+    const existing = copies.get(alias)
+    if (existing !== undefined) return existing
+    const copy: CopyData = {
+      user: source.user,
+      chats: [...source.chats],
+      folders: source.folders,
+      ...(source.discussions === undefined ? {} : { discussions: source.discussions }),
+      messages: Object.fromEntries(Object.entries(source.messages).map(([chatId, messages]) => [chatId, [...messages]])),
+    }
+    copies.set(alias, copy)
+    return copy
+  }
+  const accountOf = (alias: string): CopyData => {
+    if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+    const failure = options.failures?.[alias]
+    if (failure !== undefined) throw typeof failure === "string" ? new Error(failure) : failure
+    const source = baseOf(alias)
+    const existing = copies.get(alias)
+    return existing ?? copyOf(alias, source)
   }
   const chatsOf = (data: FakeAccountData): TelegramChat[] =>
     [...data.chats].sort((left, right) => (right.lastMessageAt ?? -1) - (left.lastMessageAt ?? -1) || left.id.localeCompare(right.id))
@@ -410,5 +475,71 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       record("folders", alias, signal)
       return accountOf(alias).folders
     },
+    async send(alias, input, signal) {
+      record("send", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const sendFailure = options.sendFailures?.[alias]
+      if (sendFailure !== undefined) throw sendFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      if (chat.canSend === false) throw cannotWrite(chat.id)
+      const existing = data.messages[input.chat] ?? []
+      let threadId = input.topicId
+      if (input.replyToId !== undefined) {
+        const replied = existing.find((entry) => entry.id === input.replyToId)
+        if (replied === undefined) {
+          throw failure(
+            "INPUT_INVALID",
+            `the chat ${chat.id} has no message ${input.replyToId}`,
+            "Read the chat with chat_read and pass a message id from it.",
+          )
+        }
+        if (replied.threadId !== undefined) threadId = replied.threadId
+        else if (chat.kind === "supergroup" && chat.forum !== true && replied.replyToId === undefined) threadId = replied.id
+      }
+      let id: number
+      if (chat.kind === "supergroup" || chat.kind === "channel") {
+        id = existing.reduce((highest, entry) => Math.max(highest, entry.id), 0) + 1
+      } else {
+        let highest = 0
+        for (const [chatId, messages] of Object.entries(data.messages)) {
+          const shared = data.chats.find((entry) => entry.id === chatId)
+          if (shared === undefined || !SHARED_SEQUENCE.has(shared.kind)) continue
+          for (const entry of messages) highest = Math.max(highest, entry.id)
+        }
+        id = highest + 1
+      }
+      const rawNow = options.now?.()
+      const date =
+        rawNow === undefined ? DEFAULT_SENT_DATE : rawNow >= 100_000_000_000 ? Math.floor(rawNow / 1000) : rawNow
+      const from: TelegramSender = {
+        id: data.user.id,
+        name: data.user.name,
+        ...(data.user.username === undefined ? {} : { username: data.user.username }),
+      }
+      const sent: TelegramMessage = {
+        chatId: input.chat,
+        id,
+        date,
+        out: true,
+        from,
+        text: input.text,
+        ...(input.replyToId === undefined ? {} : { replyToId: input.replyToId }),
+        ...(threadId === undefined ? {} : { threadId }),
+        mentioned: false,
+        files: [],
+      }
+      data.messages[input.chat] = [...existing, sent]
+      data.chats[chatIndex] = { ...chat, lastMessageAt: date }
+      return { id, date }
+    },
   }
+}
+
+/** The `send` calls the fake received, in order, for a test that asserts what was sent. */
+export function sends(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "send")
 }

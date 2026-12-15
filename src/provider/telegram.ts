@@ -38,6 +38,25 @@ export function badOffset(): SourceError {
   })
 }
 
+/** The refusal for a chat Telegram does not let the signed-in user write in, in the contract's one form. */
+export function cannotWrite(chat: string): SourceError {
+  return new SourceError({
+    code: "PERMISSION_DENIED",
+    what: `Telegram does not let this account write in the chat ${cutText(chat, 60)}`,
+    next: "Ask the person where to send it instead.",
+  })
+}
+
+/** The refusal for a wait Telegram asked for, in the contract's one form, with the wait in seconds. */
+export function mustWait(seconds: number): SourceError {
+  return new SourceError({
+    code: "RATE_LIMITED",
+    what: `Telegram asked this account to wait ${seconds} seconds`,
+    next: "Wait that long, then plan the message again. Do not retry sooner.",
+    retryAfterSec: seconds,
+  })
+}
+
 /** The Telegram port the plugin runs with. No account has a session until a later change adds sign-in. */
 export function createTelegram(): TelegramPort {
   return {
@@ -69,6 +88,9 @@ export function createTelegram(): TelegramPort {
       throw needsSignIn(alias)
     },
     async folders(alias: string): Promise<readonly TelegramFolder[]> {
+      throw needsSignIn(alias)
+    },
+    async send(alias: string): Promise<{ readonly id: number; readonly date: number }> {
       throw needsSignIn(alias)
     },
   }

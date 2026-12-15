@@ -93,6 +93,19 @@ test("the guard answers undefined for the service chat by id and by username", a
   assert.ok(inner.calls.length > before, "the username is resolved before the drop")
 })
 
+test("the guard refuses a non-canonical chat id on send without calling the inner port", async () => {
+  for (const chat of ["0777000", "0", "-0", "-0777000", "+2000101", " 2000101", "2000101 ", "2000101\n"]) {
+    const inner = fakeTelegram()
+    const guarded = withLoginCodeGuard(inner)
+    const error = await refusalOf(() => guarded.send(ALIAS, { chat, text: "Hello" }))
+    const expected = noChat(chat)
+    assert.equal(error.code, "INPUT_INVALID", JSON.stringify(chat))
+    assert.equal(error.what, expected.what, JSON.stringify(chat))
+    assert.equal(error.next, expected.next, JSON.stringify(chat))
+    assert.deepEqual(inner.calls, [], `${JSON.stringify(chat)} must not reach the inner port`)
+  }
+})
+
 test("the guard refuses the service chat id exactly as it refuses an unknown chat, without calling the inner port", async () => {
   const actions: ReadonlyArray<readonly [string, (port: TelegramPort) => Promise<unknown>]> = [
     ["history", (port) => port.history(ALIAS, { chat: SERVICE_CHAT_ID, limit: 1 })],
@@ -100,6 +113,7 @@ test("the guard refuses the service chat id exactly as it refuses an unknown cha
     ["message", (port) => port.message(ALIAS, { chat: SERVICE_CHAT_ID, id: serviceMessage().id })],
     ["thread", (port) => port.thread(ALIAS, { chat: SERVICE_CHAT_ID, rootId: serviceMessage().id, limit: 1 })],
     ["search", (port) => port.search(ALIAS, { query: SHARED_WORD, chat: SERVICE_CHAT_ID, limit: 1 })],
+    ["send", (port) => port.send(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello" })],
   ]
   const expected = noChat(SERVICE_CHAT_ID)
   for (const [name, action] of actions) {

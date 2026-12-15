@@ -53,6 +53,7 @@ test("every port method refuses with NEEDS_SIGN_IN in the contract form", async 
     ["thread", () => telegram.thread("work", { chat: "1", rootId: 1, limit: 1 })],
     ["mentions", () => telegram.mentions("work", { since: 0, limit: 1 })],
     ["folders", () => telegram.folders("work")],
+    ["send", () => telegram.send("work", { chat: "1", text: "Hello" })],
   ]
   for (const [name, call] of calls) {
     try {

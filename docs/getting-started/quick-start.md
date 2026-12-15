@@ -17,9 +17,9 @@ registers the integration named `telegram`.
 }
 ```
 
-A profile has `access` (`read` or `write`, default `write`) and `attribution` (default `true`). Sign-in and writes arrive
-with later changes. With two aliases configured, a call that takes an account must name one, or it is refused with
-`ACCOUNT_REQUIRED`.
+A profile has `access` (`read` or `write`, default `write`) and `attribution` (default `true`). Sign-in arrives with a
+later change; both profile fields take effect for the write actions now. With two aliases configured, a call that takes
+an account must name one, or it is refused with `ACCOUNT_REQUIRED`.
 
 ## 2. Ask for status
 
@@ -54,8 +54,32 @@ mentions of the signed-in user. The three list feeds page with `limit` and `curs
 refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever comes first. `direct_list` and
 `mentions_list` stay denied until a rule allows them.
 
-The plugin declares no source, action or bus event yet, so no source is bound yet. The login-code service chat is never
-listed, read, searched, mentioned or fed. Reads never mark anything read. Files appear as metadata only in message
-reads, and as `file:<kind>` labels only in feed and thread events.
+The plugin declares no source yet, so no source is bound yet. It declares two actions, send and reply, and the
+`changed` bus event. The login-code service chat is never listed, read, searched, mentioned or fed, and a send or reply
+to it is refused. Reads never mark anything read. Files appear as metadata only in message reads, and as `file:<kind>`
+labels only in feed and thread events.
+
+## 6. Send and reply
+
+With a signed-in account, a send is always two calls. First plan it with `plan_send`:
+
+```json
+{ "account": "work", "to": "2100101", "text": "The build is ready." }
+```
+
+Show the person the preview: it names the account, the chat, who the message reaches and the exact `text`, which ends
+with `Sent by an agent on my behalf.` unless the profile sets `attribution: false`. Then commit the `planId` the preview
+answered, with `{ planId }` alone:
+
+```json
+{ "planId": "<the planId from plan_send>" }
+```
+
+`commit_send` asks at every access level and sends once. `plan_reply` and `commit_reply` work the same way for one
+message, with `chat`, `message` and `text`. A recipient is a chat id or `@username` from `chats_list`, never a title,
+and one send or reply reaches one recipient. A Read-only account refuses both plans and commits with `SCOPE_MISSING`,
+and `status` lists the shortfalls. On `RATE_LIMITED`, report Telegram's wait and do not retry. A plan lasts 15 minutes;
+an unknown or expired `planId` is `PLAN_INVALID`; a `planId` whose commit completed answers the first result again and
+sends nothing more; a `planId` whose commit started and failed is `PLAN_USED`.
 
 [Capabilities](../capabilities.md) lists every method, source, action and bus event.

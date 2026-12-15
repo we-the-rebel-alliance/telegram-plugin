@@ -33,6 +33,14 @@ plugin's error means the same as another's.
 
 None. The plugin declares no code of its own, so every failure it answers is one of the contract's.
 
+## Writes and waits
+
+A write on a Read-only account is `SCOPE_MISSING` and carries the account alias and the action's shortfall. A wait
+from Telegram is `RATE_LIMITED` and carries `retryAfterSec`; the plugin reports the wait and never retries. A commit
+takes only `{ planId }` and asks at every access level. An unknown or expired plan is `PLAN_INVALID`; a plan whose
+commit completed answers the first result again and sends nothing more; a plan whose commit started and failed is
+`PLAN_USED`; a changed signed-in user is `ACCOUNT_MISMATCH`.
+
 ## Where the next step is
 
 Every refusal carries one next step, and so does `status`. It names the call, the alias or the option that fixes the

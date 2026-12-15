@@ -229,6 +229,8 @@ test("each new read resolves an unknown alias and a missing alias through the re
       search: { query: "code" },
       events_list: { scope: { chats: ["2000101"] } },
       thread_read: { chat: "2000101", message: 2 },
+      plan_send: { to: "2000101", text: "Hello" },
+      plan_reply: { chat: "2000101", message: 10, text: "Hello" },
     }
     for (const [method, input] of Object.entries(inputs)) {
       await assert.rejects(
@@ -262,6 +264,25 @@ test("each new read resolves an unknown alias and a missing alias through the re
           },
         )
       }
+    }
+  } finally {
+    await dispose()
+  }
+})
+
+test("the send and reply plans and commits are registered through the real setup", async () => {
+  const host = doors()
+  const dispose = await setup(host.ctx)
+  try {
+    for (const method of ["commit_send", "commit_reply"] as const) {
+      await assert.rejects(
+        () => host.call("ses_test", method, { planId: "plan_nobody_made" }),
+        (error: unknown) => {
+          const held = error as { readonly message?: string; readonly data?: { readonly code?: string } }
+          assert.equal(held.data?.code, "PLAN_INVALID", method)
+          return true
+        },
+      )
     }
   } finally {
     await dispose()

@@ -24,8 +24,12 @@ The options and their defaults, generated from `capabilities.options`.
 ```
 
 - `access` is the ceiling. `all` runs every method, `ask-changes` asks before a non-read and `read-only` refuses one.
-  Every method declared now is a read, so every level runs all three.
+  Eleven reads and the two plans are class `read`, so every level runs them. `commit_send` and `commit_reply` are class
+  `send` with `effect: "ask"`, so every commit asks at every access level: under `all` and `ask-changes` it asks first,
+  and under `read-only` the plugin refuses it.
 - `accounts` is one profile per alias. A profile has `access` (`read` or `write`, default `write`) and `attribution`
-  (default `true`). Sign-in and writes arrive with later changes; the fields are validated now.
+  (default `true`). A `read` account is Read-only and refuses every plan and commit with `SCOPE_MISSING`; `status`
+  lists one shortfall per action for it. `attribution: false` removes the agent line from that account's messages. The
+  other account keeps its own profile. Sign-in still arrives with a later change.
 - `allowUntestedHost` starts the plugin outside `>=2.4.5 <2.6.0`. Leave it `false`: the plugin refuses an untested host
   with `HOST_UNTESTED` and a next step.

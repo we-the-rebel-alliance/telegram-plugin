@@ -8,3 +8,21 @@ export function cutText(value: string, max: number): string {
   }
   return value.slice(0, end)
 }
+
+/** Collapse every run of whitespace and control characters to one space, trim, and cut to at most `max` characters. */
+export function oneLine(value: string, max: number): string {
+  let out = ""
+  let pendingSpace = false
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0
+    const blank = code <= 0x1f || (code >= 0x7f && code <= 0x9f) || char.trim() === ""
+    if (blank) {
+      if (out !== "") pendingSpace = true
+    } else {
+      if (pendingSpace) out += " "
+      out += char
+      pendingSpace = false
+    }
+  }
+  return cutText(out, max)
+}

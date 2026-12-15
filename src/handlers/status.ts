@@ -10,6 +10,7 @@
 import { accountName, accountStatuses, STATUS_SCHEMA, statusAnswer, type AccountSignal } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
+import { accessOf, writeShortfalls } from "./access.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { checkEmptyInput, EMPTY, ownerOf } from "./shared.ts"
 
@@ -30,7 +31,12 @@ export function statusHandler(runtime: HandlerRuntime): MethodHandler {
         const integrationID = accountName(runtime.manifest.plugin.name, account.alias)
         try {
           const user = await runtime.provider.user(account.alias, call.signal)
-          signals[account.alias] = { state: "ready", integrationID, owner: ownerOf(user) }
+          signals[account.alias] = {
+            state: "ready",
+            integrationID,
+            owner: ownerOf(user),
+            ...(accessOf(runtime.accounts, account.alias) === "read" ? { shortfalls: writeShortfalls(runtime.manifest) } : {}),
+          }
         } catch (error) {
           if (error instanceof SourceError && error.code === "NEEDS_SIGN_IN") {
             signals[account.alias] = { state: "needs_sign_in", integrationID }
