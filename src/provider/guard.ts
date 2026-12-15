@@ -1,0 +1,101 @@
+/**
+ * The login-code guard: Telegram's service chat carries login codes and never leaves the port.
+ *
+ * `withLoginCodeGuard` wraps a port and drops the service chat from every list, read, search and mention answer, for
+ * every account, with no option to turn it off. The wrapper is idempotent, so a guarded port is never wrapped twice.
+ * A message whose chat or sender is the service chat is dropped as well. This module is the only place the service
+ * chat id appears in the handlers' path.
+ */
+import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramPort, TelegramUser } from "./port.ts"
+import { noChat } from "./telegram.ts"
+
+/** The Telegram service chat's user id as a signed decimal string. Login codes arrive from it. */
+export const SERVICE_CHAT_ID = "777000"
+
+const guarded = new WeakSet<TelegramPort>()
+
+function visibleMessage(message: TelegramMessage): boolean {
+  return message.chatId !== SERVICE_CHAT_ID && message.from?.id !== SERVICE_CHAT_ID
+}
+
+/** Wrap a port so the login-code service chat never appears in any answer. Wrapping a guarded port returns it unchanged. */
+export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
+  if (guarded.has(port)) return port
+  const wrapped: TelegramPort = {
+    async user(alias: string, signal?: AbortSignal): Promise<TelegramUser> {
+      return port.user(alias, signal)
+    },
+    async chats(
+      alias: string,
+      input: { readonly limit: number; readonly offset?: string },
+      signal?: AbortSignal,
+    ): Promise<{ readonly chats: readonly TelegramChat[]; readonly next?: string }> {
+      const page = await port.chats(alias, input, signal)
+      return {
+        chats: page.chats.filter((chat) => chat.id !== SERVICE_CHAT_ID),
+        ...(page.next === undefined ? {} : { next: page.next }),
+      }
+    },
+    async chat(alias: string, ref: { readonly id: string } | { readonly username: string }, signal?: AbortSignal): Promise<TelegramChat | undefined> {
+      if ("id" in ref && ref.id === SERVICE_CHAT_ID) return undefined
+      const found = await port.chat(alias, ref, signal)
+      return found === undefined || found.id === SERVICE_CHAT_ID ? undefined : found
+    },
+    async history(
+      alias: string,
+      input: { readonly chat: string; readonly limit: number; readonly beforeId?: number; readonly afterId?: number; readonly since?: number; readonly until?: number; readonly fromId?: string },
+      signal?: AbortSignal,
+    ): Promise<readonly TelegramMessage[]> {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat)
+      const messages = await port.history(alias, input, signal)
+      return messages.filter(visibleMessage)
+    },
+    async newer(
+      alias: string,
+      input: { readonly chat: string; readonly limit: number; readonly afterId?: number; readonly since?: number },
+      signal?: AbortSignal,
+    ): Promise<readonly TelegramMessage[]> {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat)
+      const messages = await port.newer(alias, input, signal)
+      return messages.filter(visibleMessage)
+    },
+    async message(alias: string, input: { readonly chat: string; readonly id: number }, signal?: AbortSignal): Promise<TelegramMessage | undefined> {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat)
+      const found = await port.message(alias, input, signal)
+      return found === undefined || !visibleMessage(found) ? undefined : found
+    },
+    async search(
+      alias: string,
+      input: { readonly query: string; readonly chat?: string; readonly fromId?: string; readonly since?: number; readonly until?: number; readonly limit: number; readonly offset?: string },
+      signal?: AbortSignal,
+    ): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }> {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat)
+      const page = await port.search(alias, input, signal)
+      return {
+        messages: page.messages.filter(visibleMessage),
+        ...(page.next === undefined ? {} : { next: page.next }),
+      }
+    },
+    async thread(
+      alias: string,
+      input: { readonly chat: string; readonly rootId: number; readonly limit: number; readonly beforeId?: number },
+      signal?: AbortSignal,
+    ): Promise<readonly TelegramMessage[]> {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat)
+      const messages = await port.thread(alias, input, signal)
+      return messages.filter(visibleMessage)
+    },
+    async mentions(alias: string, input: { readonly since: number; readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }> {
+      const page = await port.mentions(alias, input, signal)
+      return {
+        messages: page.messages.filter(visibleMessage),
+        ...(page.next === undefined ? {} : { next: page.next }),
+      }
+    },
+    async folders(alias: string, signal?: AbortSignal): Promise<readonly TelegramFolder[]> {
+      return port.folders(alias, signal)
+    },
+  }
+  guarded.add(wrapped)
+  return wrapped
+}

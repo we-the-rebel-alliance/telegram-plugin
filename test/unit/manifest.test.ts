@@ -53,16 +53,21 @@ test("accounts are held through one OpenCode integration per alias", () => {
   assert.equal(profile.properties?.["attribution"]?.["default"], true)
 })
 
-test("the manifest declares exactly status, accounts_list and probe, each reading an account", () => {
-  assert.deepEqual(Object.keys(manifest.methods).sort(), ["accounts_list", "probe", "status"])
-  assert.equal(manifest.methods["status"]?.class, "read")
-  assert.equal(manifest.methods["status"]?.accounts, "none")
-  assert.equal(manifest.methods["accounts_list"]?.class, "read")
-  assert.equal(manifest.methods["accounts_list"]?.accounts, "none")
-  assert.equal(manifest.methods["probe"]?.class, "read")
-  assert.equal(manifest.methods["probe"]?.accounts, "optional")
-  for (const name of ["status", "accounts_list", "probe"]) {
-    assert.deepEqual(manifest.methods[name]?.operations, ["account.read"], name)
+test("the manifest declares exactly the seven read methods, each reading an account", () => {
+  assert.deepEqual(Object.keys(manifest.methods).sort(), ["accounts_list", "chat_read", "chats_list", "folders_list", "probe", "search", "status"])
+  const expected = {
+    status: { accounts: "none", operations: ["account.read"] },
+    accounts_list: { accounts: "none", operations: ["account.read"] },
+    probe: { accounts: "optional", operations: ["account.read"] },
+    chats_list: { accounts: "optional", operations: ["chats.list"] },
+    folders_list: { accounts: "optional", operations: ["folders.list"] },
+    chat_read: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    search: { accounts: "optional", operations: ["account.read", "chats.list", "messages.search"] },
+  } as const
+  for (const [name, entry] of Object.entries(expected)) {
+    assert.equal(manifest.methods[name]?.class, "read", name)
+    assert.equal(manifest.methods[name]?.accounts, entry.accounts, name)
+    assert.deepEqual(manifest.methods[name]?.operations, entry.operations, name)
   }
   assert.deepEqual(manifest.sources, [])
   assert.deepEqual(manifest.actions, [])

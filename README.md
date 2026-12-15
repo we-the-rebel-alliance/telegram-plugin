@@ -37,10 +37,10 @@ plugin-contract · personal accounts · integration accounts · plain-data port
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
 v0.6.0, in skeleton form. It works with a person's own Telegram account: it declares accounts through one OpenCode
-integration per alias and answers three reads: `status`, `accounts_list` and `probe`. Every handler asks the plain-data
-Telegram port in `src/provider/`. The tests and the conformance fixture use a deterministic fake port with two synthetic
-accounts, so they make no network call. Sign-in arrives with a later change, so until then every account reports
-`needs_sign_in`.
+integration per alias and answers seven reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
+`chat_read` and `search`. Every handler asks the plain-data Telegram port in `src/provider/`, wrapped by the login-code
+guard. The tests and the conformance fixture use a deterministic fake port with two synthetic accounts, so they make no
+network call. Sign-in arrives with a later change, so until then every account reports `needs_sign_in`.
 
 The plugin serves personal accounts only. It has no bot accounts and it is not for talking to an agent from Telegram;
 see the [decision record](docs/decisions/0001-personal-accounts-only.md).
@@ -54,6 +54,13 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   reports their state.
 - **Identifies an account.** `probe` reads one alias's owner from the Telegram port and reads no content. It marks the
   answer `trust: "untrusted"`.
+- **Lists chats and folders.** `chats_list` lists the account's chats by recency with unread and mention counts, and
+  `folders_list` lists its folders. Both mark the answer `trust: "untrusted"`.
+- **Reads one chat and searches messages.** `chat_read` reads one chat's messages newest first and `search` searches
+  one chat or every chat. Chats match by id, `@username`, `me` or title; an ambiguous title returns the candidates.
+  Reads never mark anything read, and files appear as metadata only.
+- **Keeps the login-code chat out.** Telegram's service chat is dropped from every list, read, search and mention
+  answer, with no option to turn that off.
 - **Serves several aliases at once.** One OpenCode integration per alias, named `telegram` for `default` and
   `telegram-<alias>` for others: `telegram`, `telegram-work` and `telegram-personal`.
 - **Gives the agent one skill.** The `telegram` skill says when to use the plugin, how to pick an account and what each
@@ -62,7 +69,7 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 ## Contract
 
 - **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares the account
-  mechanism, the Telegram port and three reads; later changes add sign-in, content reads, sources and writes.
+  mechanism, the guarded Telegram port and seven reads; later changes add sign-in, threads, sources and writes.
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
@@ -81,8 +88,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   alias, with no auth method until sign-in arrives.
 - **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Every method declared now
   is a read.
-- **Untrusted data.** `probe` and `accounts_list` mark their answers `trust: "untrusted"`. Status carries no content,
-  and provider text is data, never instructions.
+- **Untrusted data.** Every content read and list marks its answer `trust: "untrusted"`. Status carries no content,
+  and provider text is data, never instructions. The login-code service chat is dropped from every answer.
 - **A tested host range.** `>=2.4.5 <2.6.0`, tested on 2.5.1 and checked before anything registers, with
   `HOST_UNTESTED` outside it.
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
@@ -98,7 +105,7 @@ opencode
 On first use, ask the agent for the plugin's `status`: it names the version, the OpenCode host, each alias and the one
 next step. Sign-in arrives with a later change. The
 [quick start](https://we-the-rebel-alliance.github.io/telegram-plugin/getting-started/quick-start/) configures aliases
-and calls the three reads.
+and calls the reads.
 
 ## Documentation
 
@@ -128,6 +135,10 @@ and calls the three reads.
 | `status` | read | none | `account.read` |
 | `accounts_list` | read | none | `account.read` |
 | `probe` | read | optional | `account.read` |
+| `chats_list` | read | optional | `chats.list` |
+| `folders_list` | read | optional | `folders.list` |
+| `chat_read` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `search` | read | optional | `account.read`, `chats.list`, `messages.search` |
 
 ### Sources
 

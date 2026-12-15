@@ -7267,7 +7267,7 @@ var require_public_api = __commonJS({
       }
       return doc;
     }
-    function parse3(src, reviver, options) {
+    function parse4(src, reviver, options) {
       let _reviver = void 0;
       if (typeof reviver === "function") {
         _reviver = reviver;
@@ -7308,7 +7308,7 @@ var require_public_api = __commonJS({
         return value.toString(options);
       return new Document.Document(value, _replacer, options).toString(options);
     }
-    exports.parse = parse3;
+    exports.parse = parse4;
     exports.parseAllDocuments = parseAllDocuments;
     exports.parseDocument = parseDocument;
     exports.stringify = stringify;
@@ -8795,17 +8795,17 @@ var validateAsync = async (schema, value, _ctx) => {
   return result.issues.length === 0;
 };
 var _encode = (_Err) => {
-  const parse3 = _parse(_Err);
+  const parse32 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
     const ctx = _ctx ? { ..._ctx, direction: "backward" } : { direction: "backward" };
-    return parse3(schema, value, ctx, finalizeParams(fn, _params));
+    return parse32(schema, value, ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
 var _decode = (_Err) => {
-  const parse3 = _parse(_Err);
+  const parse32 = _parse(_Err);
   const fn = (schema, value, _ctx, _params) => {
-    return parse3(schema, value, _ctx, finalizeParams(fn, _params));
+    return parse32(schema, value, _ctx, finalizeParams(fn, _params));
   };
   return fn;
 };
@@ -10283,7 +10283,7 @@ function capSize(inst, size) {
   if (!caps.length)
     return;
   const cap = Math.min(...caps.map((c) => c[0]));
-  const parse3 = inst._zod.parse;
+  const parse32 = inst._zod.parse;
   inst._zod.parse = (payload, ctx) => {
     const n = size(payload.value);
     if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
@@ -10297,7 +10297,7 @@ function capSize(inst, size) {
         }
       }
     }
-    return parse3(payload, ctx);
+    return parse32(payload, ctx);
   };
 }
 var arraySize = (input) => Array.isArray(input) ? input.length : -1;
@@ -10533,8 +10533,8 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
   const _normalized = cached(() => normalizeDef(def));
   const memo2 = globalConfig.memoizer;
   const generateFastpass = (shape) => {
-    const normalized = _normalized.value;
-    const syms = normalized.symbolKeys;
+    const normalized2 = _normalized.value;
+    const syms = normalized2.symbolKeys;
     const doc = new Doc(["payload", "ctx"], { shape, inst, memo: memo2, syms });
     const parseStr = (k) => `shape[${k}]._zod.run({ value: input[${k}], issues: [] }, ctx)`;
     const prefixStr = (id, k) => `
@@ -10552,11 +10552,11 @@ var $ZodObjectJIT = /* @__PURE__ */ $constructor("$ZodObjectJIT", (inst, def) =>
     doc.write(`const input = payload.value;`);
     const ids = /* @__PURE__ */ Object.create(null);
     let counter = 0;
-    for (const key of normalized.allKeys) {
+    for (const key of normalized2.allKeys) {
       ids[key] = `key_${counter++}`;
     }
     doc.write(memo2 ? `const newResult = memo.alloc(inst, payload, {}, ctx);` : `const newResult = {};`);
-    for (const key of normalized.allKeys) {
+    for (const key of normalized2.allKeys) {
       if (key === "__proto__")
         continue;
       const id = ids[key];
@@ -16787,23 +16787,23 @@ function fromJSONSchema(schema, params) {
   if (typeof schema === "boolean") {
     return schema ? z.any() : z.never();
   }
-  let normalized;
+  let normalized2;
   try {
-    normalized = JSON.parse(JSON.stringify(schema));
+    normalized2 = JSON.parse(JSON.stringify(schema));
   } catch {
     throw new Error("fromJSONSchema input is not valid JSON (possibly cyclic); use $defs/$ref for recursive schemas");
   }
-  const version22 = detectVersion(normalized, params?.defaultTarget);
-  const defs = normalized.$defs || normalized.definitions || {};
+  const version22 = detectVersion(normalized2, params?.defaultTarget);
+  const defs = normalized2.$defs || normalized2.definitions || {};
   const ctx = {
     version: version22,
     defs,
     refs: /* @__PURE__ */ new Map(),
     processing: /* @__PURE__ */ new Set(),
-    rootSchema: normalized,
+    rootSchema: normalized2,
     registry: params?.registry ?? globalRegistry
   };
-  return convertSchema(normalized, ctx);
+  return convertSchema(normalized2, ctx);
 }
 
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-DRHSU3LQ.js
@@ -19701,7 +19701,51 @@ function paramSchemaProblems(spec, what) {
 }
 
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7X5ATUPA.js
+import { createHash as createHash3 } from "node:crypto";
 var MAX_CURSOR_LENGTH = 1024;
+var CURSOR_VERSION = 2;
+var RESERVED_STATE_KEYS = ["v", "s", "b"];
+var plainObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var BASE64URL2 = /^[A-Za-z0-9_-]+$/;
+function parse3(cursor) {
+  if (typeof cursor !== "string" || cursor.length === 0 || cursor.length > MAX_CURSOR_LENGTH || !BASE64URL2.test(cursor)) return void 0;
+  try {
+    const parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+    return plainObject(parsed) ? parsed : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function canonicalScope2(scope2) {
+  if (scope2 === void 0) return {};
+  if (!plainObject(scope2)) throw new Error("cursor: a scope must be an object");
+  const out = {};
+  for (const key of Object.keys(scope2).sort()) {
+    const value = scope2[key];
+    if (typeof value === "string") out[key] = value;
+    else if (Array.isArray(value) && value.every((item2) => typeof item2 === "string")) out[key] = [...new Set(value)].sort();
+    else throw new Error(`cursor: the scope key "${key}" must be a string or a list of strings`);
+  }
+  return out;
+}
+function bindingHash(binding) {
+  const canonical = JSON.stringify([binding.plugin, binding.source, binding.account, canonicalScope2(binding.scope)]);
+  return createHash3("sha256").update(canonical).digest("hex").slice(0, 16);
+}
+function encodeBoundCursor(binding, state) {
+  const reserved = Object.keys(state).find((key) => RESERVED_STATE_KEYS.includes(key));
+  if (reserved !== void 0) throw new Error(`cursor: the state key "${reserved}" is reserved`);
+  const cursor = Buffer.from(JSON.stringify({ v: CURSOR_VERSION, s: binding.source, b: bindingHash(binding), ...state }), "utf8").toString("base64url");
+  if (cursor.length > MAX_CURSOR_LENGTH) throw new Error(`cursor: a cursor for ${binding.plugin}/${binding.source} is ${cursor.length} characters, over ${MAX_CURSOR_LENGTH}`);
+  return cursor;
+}
+function decodeBoundCursor(binding, cursor) {
+  const parsed = parse3(cursor);
+  if (!parsed) return { ok: false, reason: "malformed" };
+  if (parsed["v"] !== CURSOR_VERSION || parsed["s"] !== binding.source || parsed["b"] !== bindingHash(binding)) return { ok: false, reason: "foreign" };
+  const { v: _v, s: _s, b: _b, ...state } = parsed;
+  return { ok: true, state };
+}
 
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JN5DW4SU.js
 var EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file"];
@@ -20034,6 +20078,7 @@ var SourceError = class extends Error {
     if (init.gap !== void 0) this.gap = init.gap;
   }
 };
+var SINCE_PATTERN = /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
 var SOURCE_PATTERN = /^[a-z][a-z0-9-]*$/;
 var hasControl = (text22) => [...text22].some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
 var plainObject2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -20224,7 +20269,7 @@ function inlineOutputSchema(schema) {
 }
 
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-LRP6JOZX.js
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash4 } from "node:crypto";
 function canonicalJson3(value) {
   return write3(value, /* @__PURE__ */ new Set());
 }
@@ -20263,7 +20308,7 @@ function write3(value, seen) {
   }
 }
 function manifestHash(value) {
-  return `sha256:${createHash3("sha256").update(canonicalJson3(value)).digest("hex")}`;
+  return `sha256:${createHash4("sha256").update(canonicalJson3(value)).digest("hex")}`;
 }
 var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var METHOD_NAME = /^[a-z][a-z0-9_]*$/;
@@ -21559,8 +21604,8 @@ function requestIdFrom(carriers, fallbackId) {
     if (candidate !== void 0 && REQUEST_ID_RE.test(candidate) && secretKinds(candidate).length === 0) return candidate;
   }
   if (fallbackId !== void 0) {
-    const normalized = fallbackId.replace(/[^A-Za-z0-9_-]/g, "_");
-    if (REQUEST_ID_RE.test(normalized) && secretKinds(normalized).length === 0) return normalized;
+    const normalized2 = fallbackId.replace(/[^A-Za-z0-9_-]/g, "_");
+    if (REQUEST_ID_RE.test(normalized2) && secretKinds(normalized2).length === 0) return normalized2;
   }
   return `req_${randomUUID22().replaceAll("-", "")}`;
 }
@@ -22357,6 +22402,124 @@ function grantWiring(context, audience, scope2 = globalThis, options = {}) {
   };
 }
 
+// src/provider/telegram.ts
+function needsSignIn(alias) {
+  const integration = accountName("telegram", alias);
+  return new SourceError({
+    code: "NEEDS_SIGN_IN",
+    what: `the account "${alias}" has no Telegram sign-in (${integration})`,
+    next: `Wait for a version of this plugin that offers sign-in, then sign in to ${integration} from OpenCode's sign-in screen.`
+  });
+}
+function noChat(chat) {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `no chat has the id ${chat}`,
+    next: "Run chats_list and pass a chat id from it."
+  });
+}
+function createTelegram() {
+  return {
+    async user(alias) {
+      throw needsSignIn(alias);
+    },
+    async chats(alias) {
+      throw needsSignIn(alias);
+    },
+    async chat(alias) {
+      throw needsSignIn(alias);
+    },
+    async history(alias) {
+      throw needsSignIn(alias);
+    },
+    async newer(alias) {
+      throw needsSignIn(alias);
+    },
+    async message(alias) {
+      throw needsSignIn(alias);
+    },
+    async search(alias) {
+      throw needsSignIn(alias);
+    },
+    async thread(alias) {
+      throw needsSignIn(alias);
+    },
+    async mentions(alias) {
+      throw needsSignIn(alias);
+    },
+    async folders(alias) {
+      throw needsSignIn(alias);
+    }
+  };
+}
+
+// src/provider/guard.ts
+var SERVICE_CHAT_ID = "777000";
+var guarded = /* @__PURE__ */ new WeakSet();
+function visibleMessage(message2) {
+  return message2.chatId !== SERVICE_CHAT_ID && message2.from?.id !== SERVICE_CHAT_ID;
+}
+function withLoginCodeGuard(port) {
+  if (guarded.has(port)) return port;
+  const wrapped = {
+    async user(alias, signal) {
+      return port.user(alias, signal);
+    },
+    async chats(alias, input, signal) {
+      const page = await port.chats(alias, input, signal);
+      return {
+        chats: page.chats.filter((chat) => chat.id !== SERVICE_CHAT_ID),
+        ...page.next === void 0 ? {} : { next: page.next }
+      };
+    },
+    async chat(alias, ref, signal) {
+      if ("id" in ref && ref.id === SERVICE_CHAT_ID) return void 0;
+      const found = await port.chat(alias, ref, signal);
+      return found === void 0 || found.id === SERVICE_CHAT_ID ? void 0 : found;
+    },
+    async history(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      const messages = await port.history(alias, input, signal);
+      return messages.filter(visibleMessage);
+    },
+    async newer(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      const messages = await port.newer(alias, input, signal);
+      return messages.filter(visibleMessage);
+    },
+    async message(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      const found = await port.message(alias, input, signal);
+      return found === void 0 || !visibleMessage(found) ? void 0 : found;
+    },
+    async search(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      const page = await port.search(alias, input, signal);
+      return {
+        messages: page.messages.filter(visibleMessage),
+        ...page.next === void 0 ? {} : { next: page.next }
+      };
+    },
+    async thread(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      const messages = await port.thread(alias, input, signal);
+      return messages.filter(visibleMessage);
+    },
+    async mentions(alias, input, signal) {
+      const page = await port.mentions(alias, input, signal);
+      return {
+        messages: page.messages.filter(visibleMessage),
+        ...page.next === void 0 ? {} : { next: page.next }
+      };
+    },
+    async folders(alias, signal) {
+      return port.folders(alias, signal);
+    }
+  };
+  guarded.add(wrapped);
+  return wrapped;
+}
+
 // src/handlers/shared.ts
 var EMPTY = { type: "object", properties: {}, additionalProperties: false };
 function refuseInput(problems) {
@@ -22431,8 +22594,532 @@ function accountsHandler(runtime) {
   };
 }
 
-// src/handlers/probe.ts
+// src/handlers/chats.ts
+var NUMERIC_ID = /^-?\d+$/;
+var USERNAME = /^[A-Za-z0-9_]{1,32}$/;
+var NUMERIC_USER_ID = /^\d+$/;
+function normalized(value) {
+  return value.normalize("NFC").toLowerCase();
+}
+function refuseEmptyReference() {
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what: "the chat reference is empty",
+    next: "Pass a chat id, @username or title from chats_list."
+  });
+}
+function refuseBadUsername(reference) {
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what: `"${reference}" is not a username`,
+    next: "Pass 1 to 32 letters, digits or underscores after @, or a chat id from chats_list."
+  });
+}
+function refuseNoUsername(username) {
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what: `no chat has the username @${username}`,
+    next: "Run chats_list and pass a chat id or @username from it."
+  });
+}
+function refuseAmbiguous(reference, matches2) {
+  const candidates = matches2.slice(0, 8).map((chat) => `${JSON.stringify(chat.title.slice(0, 60))} (${chat.id})`).join(", ");
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what: `${JSON.stringify(reference)} matches ${matches2.length} chats: ${candidates}`,
+    next: "Pass one of these chat ids instead of the title."
+  });
+}
+async function resolveChat(port, alias, reference, signal) {
+  const ref = reference.trim();
+  if (ref === "") refuseEmptyReference();
+  if (ref.toLowerCase() === "me") {
+    const user = await port.user(alias, signal);
+    const chat = await port.chat(alias, { id: user.id }, signal);
+    if (chat === void 0) throw noChat(user.id);
+    return chat;
+  }
+  if (NUMERIC_ID.test(ref)) {
+    const chat = await port.chat(alias, { id: ref }, signal);
+    if (chat === void 0) throw noChat(ref);
+    return chat;
+  }
+  if (ref.startsWith("@")) {
+    const username = ref.slice(1);
+    if (!USERNAME.test(username)) refuseBadUsername(ref);
+    const lower = username.toLowerCase();
+    const chat = await port.chat(alias, { username: lower }, signal);
+    if (chat === void 0) refuseNoUsername(lower);
+    return chat;
+  }
+  const chats = [];
+  let offset;
+  for (let page = 0; page < 5; page += 1) {
+    const answer = await port.chats(alias, { limit: 100, ...offset === void 0 ? {} : { offset } }, signal);
+    chats.push(...answer.chats);
+    if (answer.next === void 0) break;
+    offset = answer.next;
+  }
+  const wanted = normalized(ref);
+  const exact = chats.filter((chat) => normalized(chat.title) === wanted);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) refuseAmbiguous(ref, exact);
+  const partial2 = chats.filter((chat) => normalized(chat.title).includes(wanted));
+  if (partial2.length === 1) return partial2[0];
+  if (partial2.length > 1) refuseAmbiguous(ref, partial2);
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what: `no chat matches ${JSON.stringify(ref)} among the newest ${chats.length} chats`,
+    next: "Run chats_list and pass a chat id or @username from it."
+  });
+}
+function refuseSender(what) {
+  throw new SourceError({
+    code: "INPUT_INVALID",
+    what,
+    next: "Pass me, a numeric user id or an @username of a sender."
+  });
+}
+async function resolveSender(port, alias, reference, signal) {
+  const ref = reference.trim();
+  if (ref === "") refuseSender("the sender reference is empty");
+  if (ref.toLowerCase() === "me") return (await port.user(alias, signal)).id;
+  if (ref.startsWith("@")) {
+    const username = ref.slice(1);
+    if (!USERNAME.test(username)) refuseSender(`"${ref}" is not a username`);
+    const lower = username.toLowerCase();
+    const chat = await port.chat(alias, { username: lower }, signal);
+    if (chat === void 0) refuseSender(`no chat has the username @${lower}`);
+    if (chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel") {
+      refuseSender(`@${lower} is not a person or a bot`);
+    }
+    return chat.id;
+  }
+  if (NUMERIC_USER_ID.test(ref)) {
+    const chat = await port.chat(alias, { id: ref }, signal);
+    if (chat === void 0) refuseSender(`no chat has the id ${ref}`);
+    if (chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel") {
+      refuseSender(`${ref} is not a user id`);
+    }
+    return chat.id;
+  }
+  refuseSender(`${JSON.stringify(ref)} is not a sender`);
+}
+
+// src/handlers/inputs.ts
+import { createHash as createHash5 } from "node:crypto";
+function inputObject(input, method) {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) refuseInput([`the input of ${method} must be an object`]);
+  return input;
+}
+function checkKeys(input, allowed, method) {
+  const extra = Object.keys(input).filter((key) => !allowed.includes(key));
+  if (extra.length > 0) refuseInput(extra.map((key) => `"${key}" is not an input of ${method}`));
+}
+function requiredText(input, key, min, max) {
+  const value = input[key];
+  if (value === void 0) refuseInput([`"${key}" is required`]);
+  if (typeof value !== "string") refuseInput([`"${key}" must be text`]);
+  if (value.length < min || value.length > max) refuseInput([`"${key}" must be ${min} to ${max} characters`]);
+  return value;
+}
+function optionalText(input, key) {
+  const value = input[key];
+  if (value === void 0) return void 0;
+  if (typeof value !== "string") refuseInput([`"${key}" must be text`]);
+  return value;
+}
+function optionalInteger(input, key, min, max, fallback) {
+  const value = input[key];
+  if (value === void 0) return fallback;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    refuseInput([`"${key}" must be an integer from ${min} to ${max}`]);
+  }
+  return value;
+}
+function cutText(value, max) {
+  return value.length <= max ? value : value.slice(0, max);
+}
+function timeWindow(input) {
+  const parse4 = (key) => {
+    const raw = optionalText(input, key);
+    if (raw === void 0) return void 0;
+    if (!SINCE_PATTERN.test(raw)) refuseInput([`"${key}" must be an ISO date, or an ISO date-time with Z or an offset`]);
+    const bare = raw.length === 10;
+    const ms = Date.parse(bare ? `${raw}T00:00:00Z` : raw);
+    if (!Number.isFinite(ms)) refuseInput([`"${key}" is not a real date`]);
+    if (bare) return Math.floor(ms / 1e3) + (key === "until" ? 86399 : 0);
+    return key === "since" ? Math.ceil(ms / 1e3) : Math.floor(ms / 1e3);
+  };
+  const since = parse4("since");
+  const until = parse4("until");
+  if (since !== void 0 && until !== void 0 && since > until) {
+    refuseInput(['"since" is after "until"']);
+  }
+  return {
+    ...since === void 0 ? {} : { since },
+    ...until === void 0 ? {} : { until }
+  };
+}
+function checkChatsSource(value, method) {
+  if (value === void 0) return;
+  if (value !== "chats") {
+    throw new SourceError({
+      code: "SOURCE_UNKNOWN",
+      what: `"${value}" is not a source of ${method}`,
+      next: 'Omit source, or pass "chats".'
+    });
+  }
+}
+function cursorInvalid(what) {
+  return new SourceError({
+    code: "CURSOR_INVALID",
+    what,
+    next: "Read again without a cursor."
+  });
+}
+function cursorBinding(plugin2, source2, account) {
+  return { plugin: plugin2, source: source2, account };
+}
+function cursorState(binding, cursor) {
+  if (cursor === void 0) return void 0;
+  const decoded = decodeBoundCursor(binding, cursor);
+  if (!decoded.ok) {
+    throw cursorInvalid(decoded.reason === "foreign" ? "the cursor belongs to another plugin, method or account" : "the cursor is malformed");
+  }
+  return decoded.state;
+}
+function cursorFor(binding, state) {
+  return encodeBoundCursor(binding, state);
+}
+function inputDigest(parts) {
+  const payload = {
+    chat: parts.chat ?? null,
+    query: parts.query ?? null,
+    from: parts.from ?? null,
+    since: parts.since ?? null,
+    until: parts.until ?? null
+  };
+  return createHash5("sha256").update(JSON.stringify(payload)).digest("hex").slice(0, 16);
+}
+function checkDigest(state, digest) {
+  if (state.digest !== digest) throw cursorInvalid("the cursor was issued for other input");
+}
+function stateNext(state) {
+  const value = state.next;
+  if (typeof value !== "string" || value.length === 0) throw cursorInvalid("the cursor has no next page");
+  return value;
+}
+function stateLastId(state) {
+  const value = state.lastId;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1) throw cursorInvalid("the cursor has no last message id");
+  return value;
+}
+
+// src/handlers/messages.ts
+var FILE_KINDS = ["photo", "document", "audio", "voice", "video", "video_note", "sticker", "animation"];
+var MESSAGE_SCHEMA = {
+  type: "object",
+  properties: {
+    id: { type: "integer", minimum: 0 },
+    chat: { type: "string", minLength: 1 },
+    at: { type: "string", minLength: 1 },
+    out: { type: "boolean" },
+    from: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1 },
+        name: { type: "string", minLength: 1 },
+        username: { type: "string", minLength: 1 }
+      },
+      required: ["id"],
+      additionalProperties: false
+    },
+    text: { type: "string" },
+    replyTo: { type: "integer", minimum: 0 },
+    thread: { type: "string", minLength: 1 },
+    replies: { type: "integer", minimum: 0 },
+    mentioned: { type: "boolean", enum: [true] },
+    files: {
+      type: "array",
+      minItems: 1,
+      items: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: FILE_KINDS },
+          name: { type: "string", minLength: 1 },
+          mime: { type: "string", minLength: 1 },
+          size: { type: "integer", minimum: 0 }
+        },
+        required: ["kind"],
+        additionalProperties: false
+      }
+    }
+  },
+  required: ["id", "chat", "at", "out", "text"],
+  additionalProperties: false
+};
+function threadKey(chatId, id) {
+  return `telegram-thread:${chatId}:${id}`;
+}
+function optionalText2(value) {
+  if (value === void 0) return void 0;
+  const trimmed = value.trim();
+  return trimmed === "" ? void 0 : trimmed;
+}
+function messageOf(message2) {
+  const name = optionalText2(message2.from?.name);
+  const username = optionalText2(message2.from?.username);
+  const topId = message2.threadId ?? (message2.replies !== void 0 && message2.replies > 0 ? message2.id : void 0);
+  const files = message2.files.map((file3) => {
+    const fileName = optionalText2(file3.name);
+    const mime = optionalText2(file3.mime);
+    return {
+      kind: file3.kind,
+      ...fileName === void 0 ? {} : { name: fileName },
+      ...mime === void 0 ? {} : { mime },
+      ...file3.size === void 0 ? {} : { size: file3.size }
+    };
+  });
+  return {
+    id: message2.id,
+    chat: message2.chatId,
+    at: new Date(message2.date * 1e3).toISOString(),
+    out: message2.out,
+    ...message2.from === void 0 ? {} : {
+      from: {
+        id: message2.from.id,
+        ...name === void 0 ? {} : { name },
+        ...username === void 0 ? {} : { username }
+      }
+    },
+    text: message2.text,
+    ...message2.replyToId === void 0 ? {} : { replyTo: message2.replyToId },
+    ...topId === void 0 ? {} : { thread: threadKey(message2.chatId, topId) },
+    ...message2.replies === void 0 ? {} : { replies: message2.replies },
+    ...message2.mentioned ? { mentioned: true } : {},
+    ...files.length === 0 ? {} : { files }
+  };
+}
+
+// src/handlers/chat-read.ts
 var INPUT = {
+  type: "object",
+  properties: {
+    chat: { type: "string", minLength: 1, maxLength: 200, description: "The chat id, @username, title or me." },
+    limit: { type: "integer", minimum: 1, maximum: 100, default: 50, description: "The most messages to return, 1 to 100. Default 50." },
+    cursor: { type: "string", description: "The next cursor from the previous page." },
+    since: { type: "string", description: "The oldest time to include: an ISO date or date-time. A bare date is the start of that UTC day." },
+    until: { type: "string", description: "The newest time to include: an ISO date or date-time. A bare date is the end of that UTC day." },
+    from: { type: "string", description: "A sender: me, a numeric user id or an @username." }
+  },
+  required: ["chat"],
+  additionalProperties: false
+};
+var CHAT_READ_SCHEMA = {
+  type: "object",
+  properties: {
+    chat: {
+      type: "object",
+      properties: {
+        id: { type: "string", minLength: 1 },
+        kind: { type: "string", enum: ["self", "user", "bot", "group", "supergroup", "channel"] },
+        title: { type: "string" },
+        username: { type: "string", minLength: 1 }
+      },
+      required: ["id", "kind", "title"],
+      additionalProperties: false
+    },
+    messages: { type: "array", items: MESSAGE_SCHEMA },
+    next: { type: "string", minLength: 1 },
+    trust: { type: "string", enum: ["untrusted"] }
+  },
+  required: ["chat", "messages", "trust"],
+  additionalProperties: false
+};
+function chatReadHandler(runtime) {
+  return {
+    description: "Read one Telegram chat's messages, newest first, with a cursor for older pages. Pass a chat id, @username, title or me. It never marks the chat read.",
+    input: INPUT,
+    output: CHAT_READ_SCHEMA,
+    async run(input, call) {
+      const data = inputObject(input, "chat_read");
+      checkKeys(data, ["chat", "limit", "cursor", "since", "until", "from"], "chat_read");
+      const chatReference = requiredText(data, "chat", 1, 200);
+      const limit = optionalInteger(data, "limit", 1, 100, 50);
+      const cursor = optionalText(data, "cursor");
+      const fromReference = optionalText(data, "from");
+      const window = timeWindow(data);
+      const binding = cursorBinding(runtime.manifest.plugin.name, "chat_read", call.account);
+      const state = cursorState(binding, cursor);
+      const beforeId = state === void 0 ? void 0 : stateLastId(state);
+      const chat = await resolveChat(runtime.provider, call.account, chatReference, call.signal);
+      const fromId = fromReference === void 0 ? void 0 : await resolveSender(runtime.provider, call.account, fromReference, call.signal);
+      const digest = inputDigest({ chat: chat.id, ...fromId === void 0 ? {} : { from: fromId }, ...window.since === void 0 ? {} : { since: window.since }, ...window.until === void 0 ? {} : { until: window.until } });
+      if (state !== void 0) checkDigest(state, digest);
+      const found = await runtime.provider.history(
+        call.account,
+        {
+          chat: chat.id,
+          limit: limit + 1,
+          ...beforeId === void 0 ? {} : { beforeId },
+          ...window.since === void 0 ? {} : { since: window.since },
+          ...window.until === void 0 ? {} : { until: window.until },
+          ...fromId === void 0 ? {} : { fromId }
+        },
+        call.signal
+      );
+      const messages = found.slice(0, limit);
+      const next = found.length > limit ? cursorFor(binding, { lastId: messages[messages.length - 1].id, digest }) : void 0;
+      const username = chat.username?.trim() ?? "";
+      return {
+        chat: {
+          id: chat.id,
+          kind: chat.kind,
+          title: chat.title,
+          ...username === "" ? {} : { username }
+        },
+        messages: messages.map(messageOf),
+        ...next === void 0 ? {} : { next },
+        trust: TRUST
+      };
+    }
+  };
+}
+
+// src/handlers/chats-list.ts
+var INPUT2 = {
+  type: "object",
+  properties: {
+    limit: { type: "integer", minimum: 1, maximum: 64, default: 50, description: "The most chats to return, 1 to 64. Default 50." },
+    cursor: { type: "string", description: "The next cursor from the previous page." },
+    source: { type: "string", description: 'The source this list is for: "chats".' }
+  },
+  additionalProperties: false
+};
+var CHATS_LIST_SCHEMA = {
+  type: "object",
+  properties: {
+    options: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string", minLength: 1 },
+          label: { type: "string", maxLength: 200 },
+          kind: { type: "string", enum: ["self", "user", "bot", "group", "supergroup", "channel"] },
+          username: { type: "string", minLength: 1 },
+          unread: { type: "integer", minimum: 0 },
+          mentions: { type: "integer", minimum: 0 },
+          lastMessageAt: { type: "string", minLength: 1 }
+        },
+        required: ["id", "label", "kind", "unread", "mentions"],
+        additionalProperties: false
+      }
+    },
+    next: { type: "string", minLength: 1 },
+    trust: { type: "string", enum: ["untrusted"] }
+  },
+  required: ["options", "trust"],
+  additionalProperties: false
+};
+function labelOf(chat) {
+  const title = chat.title.trim();
+  if (title !== "") return cutText(title, 200);
+  const username = chat.username?.trim() ?? "";
+  return username === "" ? chat.id : `@${username}`;
+}
+function optionOf(chat) {
+  const username = chat.username?.trim() ?? "";
+  return {
+    id: chat.id,
+    label: labelOf(chat),
+    kind: chat.kind,
+    ...username === "" ? {} : { username },
+    unread: chat.unread,
+    mentions: chat.mentions,
+    ...chat.lastMessageAt === void 0 ? {} : { lastMessageAt: new Date(chat.lastMessageAt * 1e3).toISOString() }
+  };
+}
+function chatsListHandler(runtime) {
+  return {
+    description: "List the Telegram chats of the account, newest activity first, with unread and mention counts. It reads no message.",
+    input: INPUT2,
+    output: CHATS_LIST_SCHEMA,
+    async run(input, call) {
+      const data = inputObject(input, "chats_list");
+      checkKeys(data, ["limit", "cursor", "source"], "chats_list");
+      const limit = optionalInteger(data, "limit", 1, 64, 50);
+      const cursor = optionalText(data, "cursor");
+      const source2 = optionalText(data, "source");
+      checkChatsSource(source2, "chats_list");
+      const binding = cursorBinding(runtime.manifest.plugin.name, "chats_list", call.account);
+      const state = cursorState(binding, cursor);
+      const digest = inputDigest({});
+      if (state !== void 0) checkDigest(state, digest);
+      const offset = state === void 0 ? void 0 : stateNext(state);
+      const page = await runtime.provider.chats(call.account, { limit, ...offset === void 0 ? {} : { offset } }, call.signal);
+      const options = page.chats.map(optionOf);
+      return {
+        options,
+        ...page.next === void 0 ? {} : { next: cursorFor(binding, { next: page.next, digest }) },
+        trust: TRUST
+      };
+    }
+  };
+}
+
+// src/handlers/folders-list.ts
+var INPUT3 = {
+  type: "object",
+  properties: { source: { type: "string", description: 'The source this list is for: "chats".' } },
+  additionalProperties: false
+};
+var FOLDERS_LIST_SCHEMA = {
+  type: "object",
+  properties: {
+    options: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          id: { type: "string", minLength: 1 },
+          label: { type: "string", maxLength: 200 }
+        },
+        required: ["id", "label"],
+        additionalProperties: false
+      }
+    },
+    trust: { type: "string", enum: ["untrusted"] }
+  },
+  required: ["options", "trust"],
+  additionalProperties: false
+};
+function labelOf2(folder) {
+  const title = folder.title.trim();
+  return title === "" ? String(folder.id) : cutText(title, 200);
+}
+function foldersListHandler(runtime) {
+  return {
+    description: "List the Telegram folders of the account, with each folder id and title.",
+    input: INPUT3,
+    output: FOLDERS_LIST_SCHEMA,
+    async run(input, call) {
+      const data = inputObject(input, "folders_list");
+      checkKeys(data, ["source"], "folders_list");
+      const source2 = optionalText(data, "source");
+      checkChatsSource(source2, "folders_list");
+      const folders = await runtime.provider.folders(call.account, call.signal);
+      return {
+        options: folders.map((folder) => ({ id: String(folder.id), label: labelOf2(folder) })),
+        trust: TRUST
+      };
+    }
+  };
+}
+
+// src/handlers/probe.ts
+var INPUT4 = {
   type: "object",
   properties: { source: { type: "string", description: "The source to probe; this plugin has no source yet." } },
   additionalProperties: false
@@ -22440,7 +23127,7 @@ var INPUT = {
 function probeHandler(runtime) {
   return {
     description: "Read the Telegram user and owner an account is signed in as. Pass account when the plugin serves several aliases. It reads no content.",
-    input: INPUT,
+    input: INPUT4,
     output: PROBE_SCHEMA,
     async run(input, call) {
       if (typeof input !== "object" || input === null || Array.isArray(input)) refuseInput(["the input must be an object"]);
@@ -22451,6 +23138,93 @@ function probeHandler(runtime) {
       if (parsed.value.source !== void 0) refuseSource(runtime.manifest.plugin.name, parsed.value.source);
       const user = await runtime.provider.user(call.account, call.signal);
       return { account: call.account, owner: ownerOf(user), trust: TRUST };
+    }
+  };
+}
+
+// src/handlers/search.ts
+var INPUT5 = {
+  type: "object",
+  properties: {
+    query: { type: "string", minLength: 1, maxLength: 256, description: "The text to search for, 1 to 256 characters after trim." },
+    chat: { type: "string", minLength: 1, maxLength: 200, description: "The chat id, @username, title or me to search inside." },
+    from: { type: "string", description: "A sender: me, a numeric user id or an @username. Needs chat." },
+    since: { type: "string", description: "The oldest time to include: an ISO date or date-time. A bare date is the start of that UTC day." },
+    until: { type: "string", description: "The newest time to include: an ISO date or date-time. A bare date is the end of that UTC day." },
+    limit: { type: "integer", minimum: 1, maximum: 100, default: 20, description: "The most messages to return, 1 to 100. Default 20." },
+    cursor: { type: "string", description: "The next cursor from the previous page." }
+  },
+  required: ["query"],
+  additionalProperties: false
+};
+var SEARCH_SCHEMA = {
+  type: "object",
+  properties: {
+    messages: { type: "array", items: MESSAGE_SCHEMA },
+    next: { type: "string", minLength: 1 },
+    trust: { type: "string", enum: ["untrusted"] }
+  },
+  required: ["messages", "trust"],
+  additionalProperties: false
+};
+function searchHandler(runtime) {
+  return {
+    description: "Search Telegram messages inside one chat or across the account's chats, newest first, with a cursor for the next page. A sender filter needs a chat.",
+    input: INPUT5,
+    output: SEARCH_SCHEMA,
+    async run(input, call) {
+      const data = inputObject(input, "search");
+      checkKeys(data, ["query", "chat", "from", "since", "until", "limit", "cursor"], "search");
+      if (data["query"] === void 0) refuseInput(['"query" is required']);
+      if (typeof data["query"] !== "string") refuseInput(['"query" must be text']);
+      const query = data["query"].trim();
+      if (query.length < 1 || query.length > 256) refuseInput(['"query" must be 1 to 256 characters after trim']);
+      const chatReference = optionalText(data, "chat");
+      if (chatReference !== void 0 && (chatReference.length < 1 || chatReference.length > 200)) {
+        refuseInput(['"chat" must be 1 to 200 characters']);
+      }
+      const fromReference = optionalText(data, "from");
+      const limit = optionalInteger(data, "limit", 1, 100, 20);
+      const cursor = optionalText(data, "cursor");
+      const window = timeWindow(data);
+      if (fromReference !== void 0 && chatReference === void 0) {
+        throw new SourceError({
+          code: "INPUT_INVALID",
+          what: "search across every chat cannot filter by sender",
+          next: "Pass chat with from."
+        });
+      }
+      const binding = cursorBinding(runtime.manifest.plugin.name, "search", call.account);
+      const state = cursorState(binding, cursor);
+      const offset = state === void 0 ? void 0 : stateNext(state);
+      const chat = chatReference === void 0 ? void 0 : await resolveChat(runtime.provider, call.account, chatReference, call.signal);
+      const fromId = fromReference === void 0 ? void 0 : await resolveSender(runtime.provider, call.account, fromReference, call.signal);
+      const digest = inputDigest({
+        ...chat === void 0 ? {} : { chat: chat.id },
+        query,
+        ...fromId === void 0 ? {} : { from: fromId },
+        ...window.since === void 0 ? {} : { since: window.since },
+        ...window.until === void 0 ? {} : { until: window.until }
+      });
+      if (state !== void 0) checkDigest(state, digest);
+      const page = await runtime.provider.search(
+        call.account,
+        {
+          query,
+          ...chat === void 0 ? {} : { chat: chat.id },
+          ...fromId === void 0 ? {} : { fromId },
+          ...window.since === void 0 ? {} : { since: window.since },
+          ...window.until === void 0 ? {} : { until: window.until },
+          limit,
+          ...offset === void 0 ? {} : { offset }
+        },
+        call.signal
+      );
+      return {
+        messages: page.messages.map(messageOf),
+        ...page.next === void 0 ? {} : { next: cursorFor(binding, { next: page.next, digest }) },
+        trust: TRUST
+      };
     }
   };
 }
@@ -22500,10 +23274,15 @@ function statusHandler(runtime) {
 
 // src/handlers/index.ts
 function handlersFor(runtime) {
+  const guarded2 = { ...runtime, provider: withLoginCodeGuard(runtime.provider) };
   return {
-    status: statusHandler(runtime),
-    accounts_list: accountsHandler(runtime),
-    probe: probeHandler(runtime)
+    status: statusHandler(guarded2),
+    accounts_list: accountsHandler(guarded2),
+    probe: probeHandler(guarded2),
+    chats_list: chatsListHandler(guarded2),
+    folders_list: foldersListHandler(guarded2),
+    chat_read: chatReadHandler(guarded2),
+    search: searchHandler(guarded2)
   };
 }
 
@@ -22520,23 +23299,6 @@ if (!checked.ok) {
 var packageName = file2.name;
 var version2 = file2.version;
 var manifest = checked.value;
-
-// src/provider/telegram.ts
-function needsSignIn(alias) {
-  const integration = accountName("telegram", alias);
-  return new SourceError({
-    code: "NEEDS_SIGN_IN",
-    what: `the account "${alias}" has no Telegram sign-in (${integration})`,
-    next: `Wait for a version of this plugin that offers sign-in, then sign in to ${integration} from OpenCode's sign-in screen.`
-  });
-}
-function createTelegram() {
-  return {
-    async user(alias) {
-      throw needsSignIn(alias);
-    }
-  };
-}
 
 // src/skills.ts
 var import_yaml = __toESM(require_dist(), 1);

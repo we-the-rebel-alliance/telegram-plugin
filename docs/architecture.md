@@ -8,8 +8,8 @@
 | Accounts | `src/accounts.ts` | one OpenCode integration per alias, through the contract's `accounts` module |
 | Manifest | `src/manifest.ts` | reads `package.json` `capabilities` and checks it with the contract's validator |
 | Skills | `src/skills.ts` | reads every `skills/<name>/SKILL.md`, parses its YAML frontmatter (including `>` and `|` block scalars), checks it and registers it with `ctx.skill.transform` |
-| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work |
-| Provider | `src/provider/port.ts`, `src/provider/telegram.ts` | the plain-data Telegram port and `createTelegram`, which refuses every alias with `NEEDS_SIGN_IN` until sign-in arrives |
+| Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape and thread keys, and `inputs.ts` holds input and cursor checks |
+| Provider | `src/provider/port.ts`, `src/provider/telegram.ts`, `src/provider/guard.ts` | the plain-data Telegram port; `createTelegram`, which refuses every alias with `NEEDS_SIGN_IN` until sign-in arrives; and `withLoginCodeGuard`, which drops the login-code service chat from every answer with no option to turn it off |
 
 The entry is deliberately thin. `assertHost` refuses a host outside the manifest's range before anything registers.
 `register` from the contract wires doors 1 to 3: one agent tool per method in the `telegram` namespace, the same tools
@@ -31,15 +31,30 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
 
 ## The provider
 
-`src/provider/port.ts` is the one interface the handlers know: `TelegramPort.user(alias, signal)`, which answers the
-Telegram user an account's session is signed in as, in plain data and with no phone number. `src/provider/telegram.ts`
-exports `createTelegram`, the port the plugin runs with. It has no sign-in yet, so every alias refuses with
-`NEEDS_SIGN_IN` and a next step that names the alias's integration. The sign-in change adds the real adapter and the one
-Telegram client library at this boundary.
+`src/provider/port.ts` is the one interface the handlers know. It answers plain data with no phone number: the signed-in
+user, chats by recency, one chat, a chat's history and newer messages, one message, search, a thread, mentions and
+folders. It has no method that marks anything read and no method that fetches a file's bytes. `src/provider/telegram.ts`
+exports `createTelegram`, the port the plugin runs with, and `noChat` for a chat id the account cannot see. It has no
+sign-in yet, so every method refuses every alias with `NEEDS_SIGN_IN` and a next step that names the alias's
+integration. The sign-in change adds the real adapter and the one Telegram client library at this boundary.
+
+`src/provider/guard.ts` exports `withLoginCodeGuard`, which wraps any port and drops Telegram's service chat from every
+list, read, search, mention and plan path, with no option to turn it off. It is idempotent. `handlersFor` wraps
+`runtime.provider` before building any handler, so no handler holds an unguarded port. The guard rejects the service
+chat id like an unknown chat and drops any message whose chat or sender is the service chat.
 
 The tests and the conformance fixture answer the same port with `test/support/fake.ts`: two synthetic accounts,
-`personal` and `work`, with fixed users, one username and no phone number. A test can give an alias no session or make
-it fail with another error, and the fake records the reads it received.
+`personal` and `work`, with fixed users, invented chats, messages, files and folders, and no phone number. A test can
+give an alias no session or make it fail with another error, and the fake records every call it received. The fake
+itself does not hide the service chat; the guard does. Reads never change its data, so unread counts stay true.
+
+## Reads
+
+`chats_list` and `folders_list` read options only. `chat_read` matches a chat by id, `@username`, `me` or title under
+the documented matching rules, then asks for `limit + 1` messages to learn whether an older page exists. `search`
+searches one chat or all chats. Every content read shapes messages with `messageOf` in `src/handlers/messages.ts`, marks
+the answer `trust: "untrusted"`, and reports files as metadata only. Paged reads bind their cursors to the plugin,
+method, account and a digest of the other inputs. No read marks a chat read.
 
 ## OpenCode APIs
 
@@ -55,9 +70,10 @@ it fail with another error, and the fake records the reads it received.
 
 ## State and caching
 
-The plugin keeps no content cache and no credential. `status` reads each alias from the Telegram port on demand and
-never reads content. Nothing is assigned after `register` returns: `status` takes the agents from
-`call.unguardedAgents()`.
+The plugin keeps no content cache and no credential. Every read asks the port at the call, and every cursor belongs to
+the caller. `status` reads each alias from the Telegram port on demand and never reads content. Reads never mark
+anything read, and no answer carries file bytes. Nothing is assigned after `register` returns: `status` takes the
+agents from `call.unguardedAgents()`.
 
 ## Build
 

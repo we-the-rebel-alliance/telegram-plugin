@@ -41,4 +41,11 @@ out is refused with `ACCOUNT_REQUIRED`, and an alias the plugin does not serve i
 arrives `probe` refuses with `NEEDS_SIGN_IN` and names the alias's integration. The plugin has no source yet, so omit
 `source`.
 
+## 5. Read chats and messages
+
+When an account is signed in, `chats_list` lists its chats by recency and `folders_list` lists its folders. `chat_read`
+reads one chat's messages newest first, and `search` searches one chat or every chat. Pass a chat id, `@username`, `me`
+or a title; an ambiguous title returns the candidates. The login-code service chat is never listed, read or searched,
+reads never mark anything read, and files appear as metadata only.
+
 [Capabilities](../capabilities.md) lists every method, source, action and bus event.

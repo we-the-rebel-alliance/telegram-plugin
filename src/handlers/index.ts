@@ -2,14 +2,20 @@
  * The handler table: one entry per method the manifest declares, by the method's name.
  *
  * A handler says what one method looks like and does the work; `register` adds the account selector, the doors, the
- * permission assertions and the answer checks. The Telegram port is the only layer that talks to Telegram.
+ * permission assertions and the answer checks. The Telegram port is the only layer that talks to Telegram, and every
+ * handler holds the port only after it is wrapped by the login-code guard.
  */
 import type { AccountProfile, AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { HandlerTable } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { TelegramPort } from "../provider/port.ts"
+import { withLoginCodeGuard } from "../provider/guard.ts"
 import { accountsHandler } from "./accounts.ts"
+import { chatReadHandler } from "./chat-read.ts"
+import { chatsListHandler } from "./chats-list.ts"
+import { foldersListHandler } from "./folders-list.ts"
 import { probeHandler } from "./probe.ts"
+import { searchHandler } from "./search.ts"
 import { statusHandler } from "./status.ts"
 
 /** The plugin state the handlers read, built once in `setup`. Nothing here changes after `register` returns. */
@@ -31,9 +37,14 @@ export interface HandlerRuntime {
 
 /** Every method's handler. */
 export function handlersFor(runtime: HandlerRuntime): HandlerTable {
+  const guarded = { ...runtime, provider: withLoginCodeGuard(runtime.provider) }
   return {
-    status: statusHandler(runtime),
-    accounts_list: accountsHandler(runtime),
-    probe: probeHandler(runtime),
+    status: statusHandler(guarded),
+    accounts_list: accountsHandler(guarded),
+    probe: probeHandler(guarded),
+    chats_list: chatsListHandler(guarded),
+    folders_list: foldersListHandler(guarded),
+    chat_read: chatReadHandler(guarded),
+    search: searchHandler(guarded),
   }
 }

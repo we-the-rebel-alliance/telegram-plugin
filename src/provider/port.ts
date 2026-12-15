@@ -8,8 +8,110 @@ export interface TelegramUser {
   readonly username?: string
 }
 
-/** Everything the handlers need from Telegram. Every method takes the account alias. */
+/** The kind of a chat as Telegram sees it. */
+export type ChatKind = "self" | "user" | "bot" | "group" | "supergroup" | "channel"
+
+/** One chat of an account. Plain data; a chat carries no content beyond its newest activity time. */
+export interface TelegramChat {
+  /** The signed decimal chat id: a user id as it is, a basic group as `-<id>`, and a supergroup or channel as `-(1000000000000 + id)`. */
+  readonly id: string
+  /** The chat's kind. */
+  readonly kind: ChatKind
+  /** A person's name, or the group's or channel's title; `Saved Messages` for the chat with oneself. */
+  readonly title: string
+  /** The public username without `@`, when the chat has one. */
+  readonly username?: string
+  /** The unread message count. */
+  readonly unread: number
+  /** The unread mention count. */
+  readonly mentions: number
+  /** The newest message time, in Unix seconds, when the chat has one. */
+  readonly lastMessageAt?: number
+  /** The member count, for a group, supergroup or channel when Telegram gives one. */
+  readonly members?: number
+  /** True for a supergroup that has forum topics. */
+  readonly forum?: boolean
+}
+
+/** The kind of a file on a message, as metadata only. */
+export type FileKind = "photo" | "document" | "audio" | "voice" | "video" | "video_note" | "sticker" | "animation"
+
+/** A file on a message, as metadata only. The port has no way to fetch a file's bytes. */
+export interface TelegramFile {
+  /** The file's kind. */
+  readonly kind: FileKind
+  /** The file name, for a document or a named media file. A photo has none. */
+  readonly name?: string
+  /** The MIME type, when Telegram gives one. A photo has none. */
+  readonly mime?: string
+  /** The file size in bytes, when Telegram gives one. */
+  readonly size?: number
+}
+
+/** The sender of a message. Plain data; it never carries a phone number. */
+export interface TelegramSender {
+  /** The sender's user id as a decimal string. */
+  readonly id: string
+  /** The sender's name, as Telegram gives it. May be empty. */
+  readonly name: string
+  /** The sender's public username without `@`, when the sender has one. */
+  readonly username?: string
+}
+
+/** One message of a chat, as plain data. It never carries a file's bytes. */
+export interface TelegramMessage {
+  /** The signed decimal chat id the message belongs to. */
+  readonly chatId: string
+  /** The message id within its chat's id sequence. */
+  readonly id: number
+  /** The message time in Unix seconds. */
+  readonly date: number
+  /** True when the signed-in user sent it. */
+  readonly out: boolean
+  /** The sender, when Telegram gives one. */
+  readonly from?: TelegramSender
+  /** The text or the caption; may be empty. */
+  readonly text: string
+  /** The id of the message this one replies to, when it is a reply. */
+  readonly replyToId?: number
+  /** The top message of the thread or the forum topic this message sits in. */
+  readonly threadId?: number
+  /** On a thread's top message: how many replies or comments it has. */
+  readonly replies?: number
+  /** True when the message mentions the signed-in user. */
+  readonly mentioned: boolean
+  /** The files on the message, as metadata only. Empty when there are none. */
+  readonly files: readonly TelegramFile[]
+}
+
+/** One dialog folder of an account. */
+export interface TelegramFolder {
+  /** The folder's integer id. */
+  readonly id: number
+  /** The folder's title. */
+  readonly title: string
+}
+
+/** Everything the handlers need from Telegram. Every method takes the account alias and an optional abort signal. */
 export interface TelegramPort {
   /** Who the alias's session is signed in as. Refuses with NEEDS_SIGN_IN when the alias has no session. It reads no content. */
   user(alias: string, signal?: AbortSignal): Promise<TelegramUser>
+  /** The account's chats by recency, newest activity first. `offset` is the previous page's `next`. Refuses with NEEDS_SIGN_IN when the alias has no session. */
+  chats(alias: string, input: { readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly chats: readonly TelegramChat[]; readonly next?: string }>
+  /** One chat by id or by username (lower case, no `@`); undefined when the account cannot see one. Refuses with NEEDS_SIGN_IN when the alias has no session. */
+  chat(alias: string, ref: { readonly id: string } | { readonly username: string }, signal?: AbortSignal): Promise<TelegramChat | undefined>
+  /** One chat's messages, newest first. `beforeId` and `afterId` are strict. `since` and `until` are Unix seconds, inclusive. `fromId` keeps one sender. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
+  history(alias: string, input: { readonly chat: string; readonly limit: number; readonly beforeId?: number; readonly afterId?: number; readonly since?: number; readonly until?: number; readonly fromId?: string }, signal?: AbortSignal): Promise<readonly TelegramMessage[]>
+  /** The messages of one chat directly after `afterId` (strict), or from `since` (inclusive) when no `afterId` is given, oldest first, at most `limit`. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
+  newer(alias: string, input: { readonly chat: string; readonly limit: number; readonly afterId?: number; readonly since?: number }, signal?: AbortSignal): Promise<readonly TelegramMessage[]>
+  /** One message, or undefined when the chat has none with that id. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
+  message(alias: string, input: { readonly chat: string; readonly id: number }, signal?: AbortSignal): Promise<TelegramMessage | undefined>
+  /** Search, newest first: inside `chat`, or across every chat without one. `fromId` needs `chat`. `offset` is the previous page's `next`. Refuses with NEEDS_SIGN_IN when the alias has no session. */
+  search(alias: string, input: { readonly query: string; readonly chat?: string; readonly fromId?: string; readonly since?: number; readonly until?: number; readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }>
+  /** The replies under one top message (a reply thread, a forum topic, or a channel post's comments, which carry the discussion group's chat id), newest first. `beforeId` is strict. Refuses with NEEDS_SIGN_IN when the alias has no session and with INPUT_INVALID for a chat it cannot see. */
+  thread(alias: string, input: { readonly chat: string; readonly rootId: number; readonly limit: number; readonly beforeId?: number }, signal?: AbortSignal): Promise<readonly TelegramMessage[]>
+  /** The messages that mention the signed-in user, across chats, newest first, with `date >= since`. Refuses with NEEDS_SIGN_IN when the alias has no session. */
+  mentions(alias: string, input: { readonly since: number; readonly limit: number; readonly offset?: string }, signal?: AbortSignal): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }>
+  /** The account's folders. Refuses with NEEDS_SIGN_IN when the alias has no session. */
+  folders(alias: string, signal?: AbortSignal): Promise<readonly TelegramFolder[]>
 }

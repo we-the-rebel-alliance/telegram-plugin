@@ -10,6 +10,10 @@ Every method, source, action and bus event the manifest declares.
 | `status` | read | none | `account.read` |
 | `accounts_list` | read | none | `account.read` |
 | `probe` | read | optional | `account.read` |
+| `chats_list` | read | optional | `chats.list` |
+| `folders_list` | read | optional | `folders.list` |
+| `chat_read` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `search` | read | optional | `account.read`, `chats.list`, `messages.search` |
 
 ### Sources
 
@@ -36,6 +40,25 @@ None.
 - **`probe`** takes an optional account. It reads one alias's owner from the Telegram port as
   `{ account, owner: { id, label }, trust: "untrusted" }`. The owner id is `telegram:<Telegram user id>`. It reads no
   content. The plugin has no source yet, so any `source` is refused with `SOURCE_UNKNOWN`.
-- **The provider is a plain-data port.** `createTelegram` in `src/provider/telegram.ts` has no sign-in yet, so it
-  refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration. The tests and the conformance fixture use
-  the fake port with two synthetic accounts; see [architecture](architecture.md).
+- **`chats_list`** takes an optional account and lists that account's chats by recency as
+  `{ options: [{ id, label, kind, username?, unread, mentions, lastMessageAt? }], next?, trust: "untrusted" }`. It
+  reads no message. `source`, when given, must be `chats`.
+- **`folders_list`** takes an optional account and lists its folders as
+  `{ options: [{ id, label }], trust: "untrusted" }`. `source`, when given, must be `chats`.
+- **`chat_read`** takes an optional account and reads one chat's messages newest first as
+  `{ chat: { id, kind, title, username? }, messages, next?, trust: "untrusted" }`. The chat is matched by id,
+  `@username`, `me` or title under the documented matching rules; an ambiguous title is refused with its candidates.
+  `since` and `until` limit a UTC window and `from` filters one sender. It reads `limit + 1` messages to learn whether
+  an older page exists, and it never marks the chat read. Files appear as metadata only: kind, name, MIME type and
+  size.
+- **`search`** takes an optional account and searches messages inside one chat or across chats newest first as
+  `{ messages, next?, trust: "untrusted" }`. `from` needs `chat`. Files are metadata only.
+- **Paged reads use bound cursors.** `chats_list`, `chat_read` and `search` bind their cursor to the plugin, method and
+  account, and keep a digest of the resolved chat, query, sender and time window. A cursor from another account,
+  method or input is refused with `CURSOR_INVALID`.
+- **The login-code guard wraps the port.** `withLoginCodeGuard` in `src/provider/guard.ts` drops Telegram's service
+  chat from every list, read, search and mention answer, with no option to turn it off. The handler table wraps the
+  provider before it builds any handler.
+- **The provider is a plain-data port.** `createTelegram` in `src/provider/telegram.ts` has no sign-in yet, so every
+  method refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration. The tests and the conformance
+  fixture use the fake port with two synthetic accounts; see [architecture](architecture.md).
