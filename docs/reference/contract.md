@@ -5,13 +5,14 @@ What this repository is for, what it is not for, what it publishes, what it cons
 asks every repository to state the same five lines; this page is the full version.
 
 - **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares accounts through
-  one OpenCode integration per alias, a plain-data Telegram port with a fake behind it, twenty-seven methods: eleven
-  reads (`status`, `accounts_list`, `probe` and the eight content reads `chats_list`, `folders_list`, `chat_read`,
-  `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`) and the eight action pairs (`plan_send`,
-  `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`, `plan_delete`, `commit_delete`,
-  `plan_mark_read`, `commit_mark_read`, `plan_draft`, `commit_draft`, `plan_note`, `commit_note`, `plan_react` and
-  `commit_react`), eight actions, send, reply, edit, delete, mark read, draft, note and react, and three private events
-  sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, read by `events_list`, `direct_list` and
+  one OpenCode integration per alias, a plain-data Telegram port with a fake behind it, thirty-two methods: twelve
+  reads (`status`, `accounts_list`, `probe` and the nine content reads `chats_list`, `folders_list`, `chat_read`,
+  `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list` and `scheduled_list`) and the ten action pairs
+  (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`, `plan_delete`, `commit_delete`,
+  `plan_mark_read`, `commit_mark_read`, `plan_draft`, `commit_draft`, `plan_note`, `commit_note`, `plan_react`,
+  `commit_react`, `plan_schedule`, `commit_schedule`, `plan_schedule_cancel` and `commit_schedule_cancel`), ten actions,
+  send, reply, edit, delete, mark read, draft, note, react, schedule and cancel a scheduled message, and three private
+  events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, read by `events_list`, `direct_list` and
   `mentions_list`.
   The plugin declares the `changed` bus event and the three sources are bound to their methods. Every answer is
   deterministic in the tests and the tests make no network call.

@@ -33,6 +33,8 @@ const DELETE_SHORTFALL = { what: "Telegram: delete a message", fix: "sign_in", s
 const DRAFT_SHORTFALL = { what: "Telegram: save a draft", fix: "sign_in", signIn: { access: "write" } }
 const NOTE_SHORTFALL = { what: "Telegram: write a note to Saved Messages", fix: "sign_in", signIn: { access: "write" } }
 const REACT_SHORTFALL = { what: "Telegram: add or remove a reaction", fix: "sign_in", signIn: { access: "write" } }
+const SCHEDULE_SHORTFALL = { what: "Telegram: schedule a message", fix: "sign_in", signIn: { access: "write" } }
+const SCHEDULE_CANCEL_SHORTFALL = { what: "Telegram: cancel a scheduled message", fix: "sign_in", signIn: { access: "write" } }
 
 function answerOf(value: unknown): Answer {
   assert.ok(typeof value === "object" && value !== null && !Array.isArray(value))
@@ -445,7 +447,7 @@ test("a signed-in user that changed between mark read plan and commit is ACCOUNT
   assert.equal(markReads(changedFake).length, 0)
 })
 
-test("a Read-only account refuses mark read plan and commit with SCOPE_MISSING, while the other alias still marks read, and status lists eight shortfalls", async () => {
+test("a Read-only account refuses mark read plan and commit with SCOPE_MISSING, while the other alias still marks read, and status lists ten shortfalls", async () => {
   const fake = fakeTelegram()
   const readRuntime = runtimeFor({ accounts: { work: { access: "read" }, personal: {} } }, { provider: fake })
   const planError = await refusalOf(() => run(readRuntime, "plan_mark_read", { chat: WORK_GROUP }, "work"))
@@ -489,6 +491,8 @@ test("a Read-only account refuses mark read plan and commit with SCOPE_MISSING, 
     DRAFT_SHORTFALL,
     NOTE_SHORTFALL,
     REACT_SHORTFALL,
+    SCHEDULE_SHORTFALL,
+    SCHEDULE_CANCEL_SHORTFALL,
   ])
 })
 

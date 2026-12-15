@@ -39,9 +39,9 @@ its status, answers and fixtures never carry one.
 
 ## Scopes
 
-The plugin requests no OpenCode scope of its own. Eleven reads and the eight plans are class `read`. `commit_send`,
-`commit_reply` and `commit_edit` are class `send`, `commit_delete` is class `delete`, and `commit_mark_read`,
-`commit_draft`, `commit_note` and `commit_react` are class `write`, all with `effect: "ask"`, so every commit asks at
+The plugin requests no OpenCode scope of its own. Twelve reads and the ten plans are class `read`. `commit_send`,
+`commit_reply`, `commit_edit` and `commit_schedule` are class `send`, `commit_delete` is class `delete`, and `commit_mark_read`,
+`commit_draft`, `commit_note`, `commit_react` and `commit_schedule_cancel` are class `write`, all with `effect: "ask"`, so every commit asks at
 every access level, and the plugin's `read-only` option refuses it. A per-account profile with `access: read` refuses
 every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per declared action with `fix: "sign_in"`
 and `signIn: { access: "write" }`. `direct_list` and `mentions_list` declare `effect: "deny"`, so they stay refused
@@ -51,8 +51,8 @@ denied method stays refused even with the rule because the plugin's own access s
 declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, with their
 operations; `events_list` and `thread_read` also assert `folders.list` because a folder scope reads folder membership.
 `telegram.chats` declares the scope keys `chats` and `folders`; its `scope.suggest` names `chats_list` and lists chats
-only, while folder ids come from `folders_list`. The plugin also declares eight actions, send, reply, edit, delete, mark
-read, draft, note and react, and the `changed` event.
+only, while folder ids come from `folders_list`. The plugin also declares ten actions, send, reply, edit, delete, mark
+read, draft, note, react, schedule and cancel a scheduled message, and the `changed` event.
 
 ## Untrusted data
 
@@ -81,9 +81,10 @@ malformed code, gives `The account could not be read.`. `status.nextStep` still 
 
 ## Confirmation
 
-Every write is previewed and then committed by the plan's id alone. All eight plans, `plan_send`, `plan_reply`,
-`plan_edit`, `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note` and `plan_react`, write nothing and answer what
-a person confirms. All eight commits take only `{ planId }`, ask at every access level even for a local action, and
+Every write is previewed and then committed by the plan's id alone. All ten plans, `plan_send`, `plan_reply`,
+`plan_edit`, `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note`, `plan_react`, `plan_schedule` and
+`plan_schedule_cancel`, write nothing and answer what
+a person confirms. All ten commits take only `{ planId }`, ask at every access level even for a local action, and
 write once. Plans last 15 minutes; an unknown or expired plan is `PLAN_INVALID`; a plan whose commit completed answers
 the first result again and writes nothing more; a plan whose commit started and failed is `PLAN_USED`. A commit checks
 that the account is still signed in as the same Telegram user. The chat must be a chat id or `@username` from

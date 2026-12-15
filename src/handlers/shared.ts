@@ -71,6 +71,15 @@ export function messageIdOf(value: unknown): number {
   return value
 }
 
+/** The scheduled id an input names, an integer from 1 to 2147483647. */
+export function scheduledIdOf(value: unknown): number {
+  if (value === undefined) refuseInput(['"scheduled" is required'])
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_MESSAGE_ID) {
+    refuseInput([`"scheduled" must be an integer from 1 to ${MAX_MESSAGE_ID}`])
+  }
+  return value
+}
+
 /** Refuse an input the contract's parser rejected, in the contract's one form. */
 export function refuseInput(problems: readonly string[]): never {
   throw new SourceError({ code: "INPUT_INVALID", what: problems.join("; "), next: "Pass only the input the method's schema describes." })

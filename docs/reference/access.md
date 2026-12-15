@@ -8,12 +8,13 @@
 | `ask-changes` | yes | asks the person first |
 | `read-only` | yes | no |
 
-The plugin declares twenty-seven methods. Eleven reads (`status`, `accounts_list`, `probe`, `chats_list`,
-`folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`) and the eight
-plans `plan_send`, `plan_reply`, `plan_edit`, `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note` and
-`plan_react` are class `read`, so they run at all three levels except where a method declares `effect: "deny"`.
-`commit_send`, `commit_reply` and `commit_edit` are class `send`, `commit_delete` is class `delete`, and
-`commit_mark_read`, `commit_draft`, `commit_note` and `commit_react` are class `write`, all with `effect: "ask"`, so
+The plugin declares thirty-two methods. Twelve reads (`status`, `accounts_list`, `probe`, `chats_list`,
+`folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list` and
+`scheduled_list`) and the ten plans `plan_send`, `plan_reply`, `plan_edit`, `plan_delete`, `plan_mark_read`,
+`plan_draft`, `plan_note`, `plan_react`, `plan_schedule` and `plan_schedule_cancel` are class `read`, so they run at all
+three levels except where a method declares `effect: "deny"`. `commit_send`, `commit_reply`, `commit_edit` and
+`commit_schedule` are class `send`, `commit_delete` is class `delete`, and `commit_mark_read`, `commit_draft`,
+`commit_note`, `commit_react` and `commit_schedule_cancel` are class `write`, all with `effect: "ask"`, so
 under `all` and `ask-changes` they ask first and under `read-only` they are refused. A Read-only account profile also refuses every plan and commit with
 `SCOPE_MISSING`. `direct_list` and `mentions_list` declare `effect: "deny"` until a rule allows them. An allowing rule
 added to an agent after the generated rules lets a tool call run that one method, and `status.unguardedAgents` names

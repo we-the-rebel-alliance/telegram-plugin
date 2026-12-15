@@ -109,6 +109,11 @@ export type Method =
   | "commit_note"
   | "plan_react"
   | "commit_react"
+  | "plan_schedule"
+  | "commit_schedule"
+  | "scheduled_list"
+  | "plan_schedule_cancel"
+  | "commit_schedule_cancel"
 
 /** Run one handler with an account and the input `register` would pass. */
 export async function run(

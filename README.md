@@ -37,16 +37,18 @@ plugin-contract · personal accounts · integration accounts · plain-data port
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
 v0.6.0, in skeleton form. It works with a person's own Telegram account: it declares accounts through one OpenCode
-integration per alias and answers eleven reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
-`chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`. It also declares eight
-actions, each previewed and then committed: send, reply, edit, delete, mark read, draft, note and react, with
+integration per alias and answers twelve reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
+`chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list` and `scheduled_list`. It also
+declares ten actions, each previewed and then committed: send, reply, edit, delete, mark read, draft, note, react,
+schedule and cancel a scheduled message, with
 `plan_send` and `commit_send`, `plan_reply` and `commit_reply`, `plan_edit` and `commit_edit`, `plan_delete` and
 `commit_delete`, `plan_mark_read` and `commit_mark_read`, `plan_draft` and `commit_draft`, `plan_note` and
-`commit_note`, and `plan_react` and `commit_react`. Every handler asks the plain-data Telegram port in `src/provider/`,
+`commit_note`, `plan_react` and `commit_react`, `plan_schedule` and `commit_schedule`, and `plan_schedule_cancel` and
+`commit_schedule_cancel`. Every handler asks the plain-data Telegram port in `src/provider/`,
 wrapped by the login-code guard. The tests and the conformance fixture use a deterministic fake port with two synthetic
 accounts, so they make no network call. Sign-in arrives with a later change, so until then every account reports
 `needs_sign_in`. The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and
-`telegram.mentions`, the `changed` event and the eight actions. `events_list` reads confirmed chats or folders at each
+`telegram.mentions`, the `changed` event and the ten actions. `events_list` reads confirmed chats or folders at each
 call, the watch emits content-free `changed` nudges, and `direct_list` and `mentions_list` declare `effect: "deny"`
 until a rule allows them.
 
@@ -111,8 +113,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 ## Contract
 
 - **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares the account
-  mechanism, the guarded Telegram port, eleven reads, three private events sources, eight actions, send, reply, edit,
-  delete, mark read, draft, note and react, and the `changed` nudge; sign-in arrives with a later change.
+  mechanism, the guarded Telegram port, twelve reads, three private events sources, ten actions, send, reply, edit,
+  delete, mark read, draft, note, react, schedule and cancel a scheduled message, and the `changed` nudge; sign-in arrives with a later change.
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
@@ -129,11 +131,12 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   network. The real adapter and its library arrive with the sign-in change.
 - **Accounts through integrations.** OpenCode holds each account's credential; the plugin registers one integration per
   alias, with no auth method until sign-in arrives.
-- **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Eleven reads and the eight
-  plans are reads; `commit_send`, `commit_reply` and `commit_edit` are sends, `commit_delete` is a delete, and
-  `commit_mark_read`, `commit_draft`, `commit_note` and `commit_react` are writes, all with `effect: "ask"`, so every
+- **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Twelve reads and the ten
+  plans are reads; `commit_send`, `commit_reply`, `commit_edit` and `commit_schedule` are sends, `commit_delete` is a
+  delete, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and `commit_schedule_cancel` are writes,
+  all with `effect: "ask"`, so every
   commit asks at every access level and `read-only` refuses it. A Read-only account profile refuses writes with
-  `SCOPE_MISSING` and lists all eight shortfalls in `status`. `direct_list` and `mentions_list` declare
+  `SCOPE_MISSING` and lists all ten shortfalls in `status`. `direct_list` and `mentions_list` declare
   `effect: "deny"` until a rule allows them.
 - **Untrusted data.** Every content read, feed page, list, preview and commit answer marks its answer
   `trust: "untrusted"`. Status carries no content, and provider text is data, never instructions. A reply plan and a
@@ -144,7 +147,7 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   `HOST_UNTESTED` outside it.
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
 - **One recorded fixture.** The conformance answers, the three sources' pages, probes, detail and suggest answers, the
-  previews and commits for all eight actions and the non-local grant cases replay through the handlers, so an answer
+  previews and commits for all ten actions and the non-local grant cases replay through the handlers, so an answer
   cannot drift.
 
 ## 30-second start
@@ -211,6 +214,11 @@ calls the reads and plans and commits every action.
 | `commit_note` | write | optional | `account.read`, `messages.send` |
 | `plan_react` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `commit_react` | write | optional | `account.read`, `messages.react` |
+| `plan_schedule` | read | optional | `account.read`, `chats.list` |
+| `commit_schedule` | send | optional | `account.read`, `messages.schedule` |
+| `scheduled_list` | read | optional | `account.read`, `chats.list`, `scheduled.read` |
+| `plan_schedule_cancel` | read | optional | `account.read`, `chats.list`, `scheduled.read` |
+| `commit_schedule_cancel` | write | optional | `account.read`, `scheduled.read`, `scheduled.cancel` |
 
 ### Sources
 
@@ -232,6 +240,8 @@ calls the reads and plans and commits every action.
 | `telegram.draft` | local | `plan_draft` | `commit_draft` |
 | `telegram.note` | local | `plan_note` | `commit_note` |
 | `telegram.react` | local | `plan_react` | `commit_react` |
+| `telegram.schedule` | notify | `plan_schedule` | `commit_schedule` |
+| `telegram.schedule-cancel` | local | `plan_schedule_cancel` | `commit_schedule_cancel` |
 
 ### Bus events
 

@@ -277,7 +277,7 @@ test("the guard refuses a non-canonical chat id on send without calling the inne
   }
 })
 
-test("the guard refuses a non-canonical chat id on edit, remove, markRead, saveDraft and react without calling the inner port", async () => {
+test("the guard refuses a non-canonical chat id on edit, remove, markRead, saveDraft, react, schedule, scheduled and cancelScheduled without calling the inner port", async () => {
   for (const chat of ["0777000", "0", "-0", "-0777000", "+2000101", " 2000101", "2000101 ", "2000101\n"]) {
     for (const [name, action] of [
       ["edit", (port: TelegramPort) => port.edit(ALIAS, { chat, id: 1, text: "Hello" })],
@@ -285,6 +285,9 @@ test("the guard refuses a non-canonical chat id on edit, remove, markRead, saveD
       ["markRead", (port: TelegramPort) => port.markRead(ALIAS, { chat, maxId: 1 })],
       ["saveDraft", (port: TelegramPort) => port.saveDraft(ALIAS, { chat, text: "Hello" })],
       ["react", (port: TelegramPort) => port.react(ALIAS, { chat, id: 1, emoji: "👍" })],
+      ["schedule", (port: TelegramPort) => port.schedule(ALIAS, { chat, text: "Hello", sendAt: 1_800_000_000 })],
+      ["scheduled", (port: TelegramPort) => port.scheduled(ALIAS, { chat })],
+      ["cancelScheduled", (port: TelegramPort) => port.cancelScheduled(ALIAS, { chat, id: 1 })],
     ] as const) {
       const inner = fakeTelegram()
       const guarded = withLoginCodeGuard(inner)
@@ -311,6 +314,9 @@ test("the guard refuses the service chat id exactly as it refuses an unknown cha
     ["markRead", (port) => port.markRead(ALIAS, { chat: SERVICE_CHAT_ID, maxId: 1 })],
     ["saveDraft", (port) => port.saveDraft(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello" })],
     ["react", (port) => port.react(ALIAS, { chat: SERVICE_CHAT_ID, id: 1, emoji: "👍" })],
+    ["schedule", (port) => port.schedule(ALIAS, { chat: SERVICE_CHAT_ID, text: "Hello", sendAt: 1_800_000_000 })],
+    ["scheduled", (port) => port.scheduled(ALIAS, { chat: SERVICE_CHAT_ID })],
+    ["cancelScheduled", (port) => port.cancelScheduled(ALIAS, { chat: SERVICE_CHAT_ID, id: 1 })],
   ]
   const expected = noChat(SERVICE_CHAT_ID)
   for (const [name, action] of actions) {

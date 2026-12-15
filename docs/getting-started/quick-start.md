@@ -60,8 +60,8 @@ cursor, holds back messages whose effective date is in the current second with e
 keeps a 60 second floor behind the clock on a drained cursor. `scope.suggest` lists chats, and folder ids come from
 `folders_list`.
 
-The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, eight
-actions, send, reply, edit, delete, mark read, draft, note and react, and the `changed` bus event. A `changed` event is a nudge to read again with reason `message`
+The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, ten
+actions, send, reply, edit, delete, mark read, draft, note, react, schedule and cancel a scheduled message, and the `changed` bus event. A `changed` event is a nudge to read again with reason `message`
 and carries no content; the watch opens after the first successful port call for an alias and notes are best effort. The
 login-code service chat is never listed, read, searched, mentioned, fed or watched, and every write in it is refused.
 Reads never mark anything read. Files appear as metadata only in message reads, and as `file:<kind>` labels only in feed

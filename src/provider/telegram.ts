@@ -8,7 +8,7 @@
 import { accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { cutText } from "../cut.ts"
-import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPort, TelegramUser } from "./port.ts"
+import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPort, TelegramScheduled, TelegramUser } from "./port.ts"
 
 /** The refusal for an alias that has no session, on the integration the person signs in to. */
 export function needsSignIn(alias: string): SourceError {
@@ -62,6 +62,42 @@ export function cannotChange(chat: string, id: number): SourceError {
     code: "PERMISSION_DENIED",
     what: `Telegram does not let this account change the message ${id} in the chat ${cutText(chat, 60)}`,
     next: "Tell the person; they can change it in Telegram themselves.",
+  })
+}
+
+/** The refusal for a scheduled message a chat's schedule queue does not have, in the contract's one form. */
+export function noScheduled(chat: string, id: number): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `the chat ${cutText(chat, 60)} has no scheduled message ${id}`,
+    next: "Run scheduled_list for the chat and pass a scheduled id from it.",
+  })
+}
+
+/** The refusal for a time Telegram does not accept for a scheduled message, in the contract's one form. */
+export function badScheduleTime(chat: string): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `Telegram does not accept that time for a scheduled message in the chat ${cutText(chat, 60)}`,
+    next: "Pass a nearer time, then plan it again.",
+  })
+}
+
+/** The refusal for a chat whose schedule queue is full, in the contract's one form. */
+export function scheduleFull(chat: string): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `the chat ${cutText(chat, 60)} already holds as many scheduled messages as Telegram allows`,
+    next: "Cancel a scheduled message there, or ask the person.",
+  })
+}
+
+/** The refusal for a scheduled message Telegram does not let the signed-in user cancel, in the contract's one form. */
+export function cannotCancel(chat: string, id: number): SourceError {
+  return new SourceError({
+    code: "PERMISSION_DENIED",
+    what: `Telegram does not let this account cancel the scheduled message ${id} in the chat ${cutText(chat, 60)}`,
+    next: "Tell the person; they can cancel it in Telegram themselves.",
   })
 }
 
@@ -139,6 +175,15 @@ export function createTelegram(): TelegramPort {
       throw needsSignIn(alias)
     },
     async react(alias: string): Promise<void> {
+      throw needsSignIn(alias)
+    },
+    async schedule(alias: string): Promise<{ readonly id: number; readonly sendAt: number }> {
+      throw needsSignIn(alias)
+    },
+    async scheduled(alias: string): Promise<readonly TelegramScheduled[]> {
+      throw needsSignIn(alias)
+    },
+    async cancelScheduled(alias: string): Promise<void> {
       throw needsSignIn(alias)
     },
   }

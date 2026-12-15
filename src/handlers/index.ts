@@ -26,6 +26,9 @@ import { commitNoteHandler, planNoteHandler } from "./note.ts"
 import { probeHandler } from "./probe.ts"
 import { commitReactHandler, planReactHandler } from "./react.ts"
 import { commitReplyHandler, planReplyHandler } from "./reply.ts"
+import { commitScheduleCancelHandler, planScheduleCancelHandler } from "./schedule-cancel.ts"
+import { commitScheduleHandler, planScheduleHandler } from "./schedule.ts"
+import { scheduledListHandler } from "./scheduled-list.ts"
 import { searchHandler } from "./search.ts"
 import { commitSendHandler, planSendHandler } from "./send.ts"
 import { statusHandler } from "./status.ts"
@@ -83,5 +86,10 @@ export function handlersFor(runtime: HandlerRuntime, nudges?: Nudges): HandlerTa
     commit_note: commitNoteHandler(guarded),
     plan_react: planReactHandler(guarded),
     commit_react: commitReactHandler(guarded),
+    plan_schedule: planScheduleHandler(guarded),
+    commit_schedule: commitScheduleHandler(guarded),
+    scheduled_list: scheduledListHandler(guarded),
+    plan_schedule_cancel: planScheduleCancelHandler(guarded),
+    commit_schedule_cancel: commitScheduleCancelHandler(guarded),
   }
 }

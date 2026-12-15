@@ -34,6 +34,11 @@ Every method, source, action and bus event the manifest declares.
 | `commit_note` | write | optional | `account.read`, `messages.send` |
 | `plan_react` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `commit_react` | write | optional | `account.read`, `messages.react` |
+| `plan_schedule` | read | optional | `account.read`, `chats.list` |
+| `commit_schedule` | send | optional | `account.read`, `messages.schedule` |
+| `scheduled_list` | read | optional | `account.read`, `chats.list`, `scheduled.read` |
+| `plan_schedule_cancel` | read | optional | `account.read`, `chats.list`, `scheduled.read` |
+| `commit_schedule_cancel` | write | optional | `account.read`, `scheduled.read`, `scheduled.cancel` |
 
 ### Sources
 
@@ -55,6 +60,8 @@ Every method, source, action and bus event the manifest declares.
 | `telegram.draft` | local | `plan_draft` | `commit_draft` |
 | `telegram.note` | local | `plan_note` | `commit_note` |
 | `telegram.react` | local | `plan_react` | `commit_react` |
+| `telegram.schedule` | notify | `plan_schedule` | `commit_schedule` |
+| `telegram.schedule-cancel` | local | `plan_schedule_cancel` | `commit_schedule_cancel` |
 
 ### Bus events
 
@@ -146,8 +153,8 @@ Every method, source, action and bus event the manifest declares.
   account, and keep a digest of the resolved chat, query, sender and time window. `events_list`, `direct_list` and
   `mentions_list` bind their page cursors to the plugin, source, account and, when given, scope. `thread_read` binds
   its cursor to `chats.thread`, the account and the scope the call gave, or the thread's chat. A cursor from another
-  account, method, source, scope or input is refused with `CURSOR_INVALID`. The plugin declares three sources, eight
-  actions, send, reply, edit, delete, mark read, draft, note and react, and the `changed` event.
+  account, method, source, scope or input is refused with `CURSOR_INVALID`. The plugin declares three sources, ten
+  actions, send, reply, edit, delete, mark read, draft, note, react, schedule and cancel a scheduled message, and the `changed` event.
 - **Changes are nudges.** After the first successful port call for an alias the plugin opens one watch per account
   through the guarded port. A note carries the chat id, sender id when present and whether it mentions the signed-in
   user, never text, a title or a name. A new message emits `changed` with reason `message` for `telegram.chats`, also
@@ -155,9 +162,9 @@ Every method, source, action and bus event the manifest declares.
   window coalesces notes, a note in its last second arms one more 1000 millisecond window, emits are at most once a
   second, timers do not keep the process alive, failures are ignored, and dispose stops every watch and clears every
   timer. The event carries only capability, account and reason, and is bound to the bus after `register` returns.
-- **Writes are previewed, then committed.** All eight action pairs take an optional account. A plan writes nothing and
-  answers a `planId`, the output, changes, cost and trust. The local actions, mark read, draft, note and react, carry no
-  `reaches`. The text of a send, reply or edit ends with `Sent by an agent on my behalf.` unless the account's profile
+- **Writes are previewed, then committed.** All ten action pairs take an optional account. A plan writes nothing and
+  answers a `planId`, the output, changes, cost and trust. The local actions, mark read, draft, note, react and cancel a
+  scheduled message, carry no `reaches`. The text of a send, reply or edit ends with `Sent by an agent on my behalf.` unless the account's profile
   sets `attribution: false`; an edit does not double the line when the words already end with it. A draft and a note
   carry no line: the plugin sends nothing for a draft, and only the person reads Saved Messages for a note. A chat is
   named by a chat id or an `@username`, never a title. `plan_reply` reads the message it answers, sets `topic` only in
@@ -177,7 +184,7 @@ Every method, source, action and bus event the manifest declares.
   the plan. `commit_note` requires the plan's `chat_id` to match the signed-in user. A rejection from Telegram passes
   through unchanged and nothing retries. Each commit emits `changed` for `telegram.chats` and, on a private chat other
   than Saved Messages, also for `telegram.direct`, with reason `send`, `reply`, `edit`, `delete`, `mark_read`, `draft`,
-  `note` or `react`. Plans last 15 minutes and commit once; a completed plan replays its first answer, an unknown or
+  `note`, `react`, `schedule` or `schedule_cancel`. Plans last 15 minutes and commit once; a completed plan replays its first answer, an unknown or
   expired plan is `PLAN_INVALID`, and a plan that failed after starting is `PLAN_USED`. On `RATE_LIMITED`, the refusal
   carries `retryAfterSec` and the plugin never retries. A Read-only account refuses every plan and commit with
   `SCOPE_MISSING`, carrying the account and the action's shortfall, and `status` lists one shortfall per action, in
@@ -189,6 +196,6 @@ Every method, source, action and bus event the manifest declares.
   lost service messages, so a short answer still means no more. The handler table wraps the provider before it builds
   any handler.
 - **The provider is a plain-data port.** `src/provider/port.ts` carries the reads, `send`, `edit`, `remove`,
-  `markRead`, `saveDraft`, `react`, `folderChats` and `watch`. `createTelegram` in `src/provider/telegram.ts` has no
+  `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `folderChats` and `watch`. `createTelegram` in `src/provider/telegram.ts` has no
   sign-in yet, so every method refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration. The tests
   and the conformance fixture use the fake port with two synthetic accounts; see [architecture](architecture.md).

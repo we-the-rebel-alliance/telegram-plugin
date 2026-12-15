@@ -6,7 +6,7 @@
 import assert from "node:assert/strict"
 import { mock, test } from "node:test"
 import { mustWait } from "../../src/provider/telegram.ts"
-import { drafts, edits, fakeTelegram, markReads, reactionCalls, removals, sends, type FakeTelegram, type TelegramCall } from "../support/fake.ts"
+import { cancels, drafts, edits, fakeTelegram, markReads, reactionCalls, removals, schedules, sends, WORK, WORK_USER, type FakeAccountData, type FakeTelegram, type TelegramCall } from "../support/fake.ts"
 import { runtimeFor } from "../support/handlers.ts"
 import { registered } from "../support/register.ts"
 
@@ -14,6 +14,24 @@ const WORK_GROUP = "-1000000700000001"
 const WORK_SAVED = "1000002"
 const TEXT = "A message from the register."
 const PLAN_TTL_MS = 15 * 60 * 1000
+const HOST_NOW = Date.parse("2026-12-01T12:00:00Z")
+const HOST_AT = "2027-01-05T09:00:00Z"
+const WORK_SCHEDULED_DATA: FakeAccountData = {
+  ...WORK,
+  scheduled: {
+    [WORK_GROUP]: [
+      {
+        chatId: WORK_GROUP,
+        id: 1,
+        sendAt: Date.parse(HOST_AT) / 1000,
+        out: true,
+        from: { id: WORK_USER.id, name: WORK_USER.name },
+        text: "A scheduled message from work.",
+        files: [],
+      },
+    ],
+  },
+}
 
 type Answer = Record<string, unknown>
 
@@ -962,5 +980,350 @@ test("each local commit over a Read-only account through the register is SCOPE_M
     } finally {
       await plugin.dispose()
     }
+  }
+})
+
+function scheduleRuntime(fake: FakeTelegram = fakeTelegram()) {
+  return runtimeFor(undefined, { provider: fake, now: () => HOST_NOW })
+}
+
+test("plan_schedule answers a planId and commit_schedule, and commit_schedule takes only { planId }", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(scheduleRuntime(fake), { access: "all" })
+  try {
+    const preview = answerOf(await plugin.call("plan_schedule", { account: "work", to: WORK_GROUP, text: TEXT, at: HOST_AT }))
+    assert.equal(typeof preview["planId"], "string")
+    assert.ok(String(preview["planId"]).length > 0)
+    assert.equal(preview["method"], "commit_schedule")
+    assert.equal(preview["trust"], "untrusted")
+    assert.equal(schedules(fake).length, 0, "the preview schedules nothing")
+    const planId = String(preview["planId"])
+    await assert.rejects(() => plugin.call("commit_schedule", { planId, to: "2100101" }), /PLAN_INVALID:/)
+    await assert.rejects(() => plugin.call("commit_schedule", { planId, account: "work" }), /PLAN_INVALID:/)
+    assert.equal(schedules(fake).length, 0, "a commit with another key schedules nothing")
+    const committed = answerOf(await plugin.call("commit_schedule", { planId }))
+    assert.equal(committed["account"], "work")
+    assert.equal(committed["chat_id"], WORK_GROUP)
+    assert.equal(committed["scheduled_id"], 1)
+    assert.equal(schedules(fake).length, 1)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("the gate is asked for every commit_schedule at all and ask-changes and schedules after it allows", async () => {
+  for (const access of ["all", "ask-changes"] as const) {
+    const fake = fakeTelegram()
+    const plugin = await registered(scheduleRuntime(fake), { access })
+    try {
+      const preview = answerOf(await plugin.call("plan_schedule", { account: "work", to: WORK_GROUP, text: TEXT, at: HOST_AT }))
+      const before = plugin.asked.length
+      const committed = answerOf(await plugin.call("commit_schedule", { planId: String(preview["planId"]) }))
+      assert.equal(committed["scheduled_id"], 1, access)
+      assert.equal(schedules(fake).length, 1, access)
+      const commitAsks = plugin.asked.slice(before).filter((ask) => ask.action === "telegram.commit_schedule")
+      assert.deepEqual(
+        commitAsks,
+        [
+          {
+            sessionID: "ses_unit",
+            agent: "build",
+            action: "telegram.commit_schedule",
+            resources: ["work:account.read", "work:messages.schedule"],
+            save: ["work:*"],
+            source: { type: "tool", messageID: "msg_unit", id: "call_commit_schedule" },
+          },
+        ],
+        access,
+      )
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("when the gate rejects a commit_schedule at all or ask-changes, nothing is scheduled and the refusal is PERMISSION_DENIED", async () => {
+  for (const access of ["all", "ask-changes"] as const) {
+    const fake = fakeTelegram()
+    const plugin = await registered(scheduleRuntime(fake), { access, answer: "deny" })
+    try {
+      const preview = answerOf(await plugin.call("plan_schedule", { account: "work", to: WORK_GROUP, text: TEXT, at: HOST_AT }))
+      await assert.rejects(() => plugin.call("commit_schedule", { planId: String(preview["planId"]) }), /PERMISSION_DENIED:/, access)
+      assert.equal(schedules(fake).length, 0, access)
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("with plugin access read-only the commit_schedule is refused and nothing is scheduled", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(scheduleRuntime(fake), { access: "read-only" })
+  try {
+    const preview = answerOf(await plugin.call("plan_schedule", { account: "work", to: WORK_GROUP, text: TEXT, at: HOST_AT }))
+    await assert.rejects(() => plugin.call("commit_schedule", { planId: String(preview["planId"]) }), /PERMISSION_DENIED:/)
+    assert.equal(schedules(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("an unknown schedule plan id is PLAN_INVALID and schedules nothing", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(scheduleRuntime(fake))
+  try {
+    await assert.rejects(() => plugin.call("commit_schedule", { planId: "plan_nobody_made" }), /PLAN_INVALID:/)
+    assert.equal(schedules(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("a completed schedule plan replays its first answer without scheduling again, and a failed schedule plan is PLAN_USED", async () => {
+  const fake = fakeTelegram()
+  const plugin = await registered(scheduleRuntime(fake))
+  try {
+    const preview = answerOf(await plugin.call("plan_schedule", { account: "work", to: WORK_GROUP, text: TEXT, at: HOST_AT }))
+    const planId = String(preview["planId"])
+    const first = answerOf(await plugin.call("commit_schedule", { planId }))
+    const second = answerOf(await plugin.call("commit_schedule", { planId }))
+    assert.deepEqual(second, first, "a completed schedule plan answers its first result")
+    assert.equal(schedules(fake).length, 1)
+  } finally {
+    await plugin.dispose()
+  }
+
+  const failedFake = fakeTelegram({ scheduleFailures: { work: mustWait(30) } })
+  const failedPlugin = await registered(scheduleRuntime(failedFake))
+  try {
+    const preview = answerOf(await failedPlugin.call("plan_schedule", { account: "work", to: WORK_GROUP, text: TEXT, at: HOST_AT }))
+    const planId = String(preview["planId"])
+    await assert.rejects(() => failedPlugin.call("commit_schedule", { planId }), /RATE_LIMITED:/)
+    assert.equal(schedules(failedFake).length, 1)
+    await assert.rejects(() => failedPlugin.call("commit_schedule", { planId }), /PLAN_USED:/)
+    assert.equal(schedules(failedFake).length, 1)
+  } finally {
+    await failedPlugin.dispose()
+  }
+})
+
+test("a schedule plan expires after fifteen minutes and its commit is PLAN_INVALID with nothing scheduled", async () => {
+  mock.timers.enable({ apis: ["Date"] })
+  const fake = fakeTelegram()
+  const plugin = await registered(scheduleRuntime(fake))
+  try {
+    const preview = answerOf(await plugin.call("plan_schedule", { account: "work", to: WORK_GROUP, text: TEXT, at: HOST_AT }))
+    mock.timers.tick(PLAN_TTL_MS + 1)
+    await assert.rejects(() => plugin.call("commit_schedule", { planId: String(preview["planId"]) }), /PLAN_INVALID:/)
+    assert.equal(schedules(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+    mock.timers.reset()
+  }
+})
+
+test("a plan_schedule id given to commit_schedule_cancel and a plan_schedule_cancel id given to commit_schedule are refused and change nothing", async () => {
+  const fake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA } })
+  const plugin = await registered(scheduleRuntime(fake))
+  try {
+    const schedulePreview = answerOf(await plugin.call("plan_schedule", { account: "work", to: WORK_GROUP, text: TEXT, at: HOST_AT }))
+    await assert.rejects(
+      () => plugin.call("commit_schedule_cancel", { planId: String(schedulePreview["planId"]) }),
+      /PLAN_INVALID:/,
+    )
+    assert.equal(cancels(fake).length, 0)
+    const cancelPreview = answerOf(await plugin.call("plan_schedule_cancel", { account: "work", chat: WORK_GROUP, scheduled: 1 }))
+    await assert.rejects(
+      () => plugin.call("commit_schedule", { planId: String(cancelPreview["planId"]) }),
+      /PLAN_INVALID:/,
+    )
+    assert.equal(schedules(fake).length, 0)
+    assert.equal(cancels(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("a commit_schedule over a Read-only account through the register is SCOPE_MISSING", async () => {
+  const accounts: Record<string, Record<string, unknown>> = { work: {}, personal: {} }
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor({ accounts }, { provider: fake, now: () => HOST_NOW }), { accounts, access: "all" })
+  try {
+    const first = answerOf(await plugin.call("plan_schedule", { account: "work", to: WORK_GROUP, text: TEXT, at: HOST_AT }))
+    const second = answerOf(await plugin.call("plan_schedule", { account: "work", to: WORK_GROUP, text: TEXT, at: HOST_AT }))
+    const work = accounts["work"]
+    assert.ok(work !== undefined)
+    work["access"] = "read"
+    await assert.rejects(() => plugin.call("commit_schedule", { planId: String(first["planId"]) }), /SCOPE_MISSING:/)
+    const failure = await rpcRefusal(() => plugin.rpc("commit_schedule", { planId: String(second["planId"]) }))
+    assert.match(failure.message, /^SCOPE_MISSING:/)
+    assert.equal(failure.data?.["code"], "SCOPE_MISSING")
+    assert.equal(failure.data?.["account"], "work")
+    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: schedule a message", fix: "sign_in", signIn: { access: "write" } })
+    assert.equal(schedules(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("plan_schedule_cancel answers a planId and commit_schedule_cancel, and commit_schedule_cancel takes only { planId }", async () => {
+  const fake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA } })
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "all" })
+  try {
+    const preview = answerOf(await plugin.call("plan_schedule_cancel", { account: "work", chat: WORK_GROUP, scheduled: 1 }))
+    assert.equal(typeof preview["planId"], "string")
+    assert.ok(String(preview["planId"]).length > 0)
+    assert.equal(preview["method"], "commit_schedule_cancel")
+    assert.equal(preview["trust"], "untrusted")
+    assert.equal(cancels(fake).length, 0, "the preview cancels nothing")
+    const planId = String(preview["planId"])
+    await assert.rejects(() => plugin.call("commit_schedule_cancel", { planId, scheduled: 1 }), /PLAN_INVALID:/)
+    await assert.rejects(() => plugin.call("commit_schedule_cancel", { planId, account: "work" }), /PLAN_INVALID:/)
+    assert.equal(cancels(fake).length, 0, "a commit with another key cancels nothing")
+    const committed = answerOf(await plugin.call("commit_schedule_cancel", { planId }))
+    assert.equal(committed["account"], "work")
+    assert.equal(committed["chat_id"], WORK_GROUP)
+    assert.equal(committed["scheduled_id"], 1)
+    assert.equal(committed["cancelled"], true)
+    assert.equal(cancels(fake).length, 1)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("the gate is asked for every commit_schedule_cancel at all and ask-changes and cancels after it allows", async () => {
+  for (const access of ["all", "ask-changes"] as const) {
+    const fake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA } })
+    const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access })
+    try {
+      const preview = answerOf(await plugin.call("plan_schedule_cancel", { account: "work", chat: WORK_GROUP, scheduled: 1 }))
+      const before = plugin.asked.length
+      const committed = answerOf(await plugin.call("commit_schedule_cancel", { planId: String(preview["planId"]) }))
+      assert.equal(committed["scheduled_id"], 1, access)
+      assert.equal(cancels(fake).length, 1, access)
+      const commitAsks = plugin.asked.slice(before).filter((ask) => ask.action === "telegram.commit_schedule_cancel")
+      assert.deepEqual(
+        commitAsks,
+        [
+          {
+            sessionID: "ses_unit",
+            agent: "build",
+            action: "telegram.commit_schedule_cancel",
+            resources: ["work:account.read", "work:scheduled.read", "work:scheduled.cancel"],
+            save: ["work:*"],
+            source: { type: "tool", messageID: "msg_unit", id: "call_commit_schedule_cancel" },
+          },
+        ],
+        access,
+      )
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("when the gate rejects a commit_schedule_cancel at all or ask-changes, nothing is cancelled and the refusal is PERMISSION_DENIED", async () => {
+  for (const access of ["all", "ask-changes"] as const) {
+    const fake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA } })
+    const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
+    try {
+      const preview = answerOf(await plugin.call("plan_schedule_cancel", { account: "work", chat: WORK_GROUP, scheduled: 1 }))
+      await assert.rejects(
+        () => plugin.call("commit_schedule_cancel", { planId: String(preview["planId"]) }),
+        /PERMISSION_DENIED:/,
+        access,
+      )
+      assert.equal(cancels(fake).length, 0, access)
+    } finally {
+      await plugin.dispose()
+    }
+  }
+})
+
+test("with plugin access read-only the commit_schedule_cancel is refused and nothing is cancelled", async () => {
+  const fake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA } })
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "read-only" })
+  try {
+    const preview = answerOf(await plugin.call("plan_schedule_cancel", { account: "work", chat: WORK_GROUP, scheduled: 1 }))
+    await assert.rejects(() => plugin.call("commit_schedule_cancel", { planId: String(preview["planId"]) }), /PERMISSION_DENIED:/)
+    assert.equal(cancels(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("an unknown schedule cancel plan id is PLAN_INVALID and cancels nothing", async () => {
+  const fake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA } })
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    await assert.rejects(() => plugin.call("commit_schedule_cancel", { planId: "plan_nobody_made" }), /PLAN_INVALID:/)
+    assert.equal(cancels(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("a completed schedule cancel plan replays its first answer without cancelling again, and a failed plan is PLAN_USED", async () => {
+  const fake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA } })
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    const preview = answerOf(await plugin.call("plan_schedule_cancel", { account: "work", chat: WORK_GROUP, scheduled: 1 }))
+    const planId = String(preview["planId"])
+    const first = answerOf(await plugin.call("commit_schedule_cancel", { planId }))
+    const second = answerOf(await plugin.call("commit_schedule_cancel", { planId }))
+    assert.deepEqual(second, first, "a completed schedule cancel plan answers its first result")
+    assert.equal(cancels(fake).length, 1)
+  } finally {
+    await plugin.dispose()
+  }
+
+  const failedFake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA }, cancelFailures: { work: mustWait(30) } })
+  const failedPlugin = await registered(runtimeFor(undefined, { provider: failedFake }))
+  try {
+    const preview = answerOf(await failedPlugin.call("plan_schedule_cancel", { account: "work", chat: WORK_GROUP, scheduled: 1 }))
+    const planId = String(preview["planId"])
+    await assert.rejects(() => failedPlugin.call("commit_schedule_cancel", { planId }), /RATE_LIMITED:/)
+    assert.equal(cancels(failedFake).length, 1)
+    await assert.rejects(() => failedPlugin.call("commit_schedule_cancel", { planId }), /PLAN_USED:/)
+    assert.equal(cancels(failedFake).length, 1)
+  } finally {
+    await failedPlugin.dispose()
+  }
+})
+
+test("a schedule cancel plan expires after fifteen minutes and its commit is PLAN_INVALID with nothing cancelled", async () => {
+  mock.timers.enable({ apis: ["Date"] })
+  const fake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA } })
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }))
+  try {
+    const preview = answerOf(await plugin.call("plan_schedule_cancel", { account: "work", chat: WORK_GROUP, scheduled: 1 }))
+    mock.timers.tick(PLAN_TTL_MS + 1)
+    await assert.rejects(() => plugin.call("commit_schedule_cancel", { planId: String(preview["planId"]) }), /PLAN_INVALID:/)
+    assert.equal(cancels(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+    mock.timers.reset()
+  }
+})
+
+test("a commit_schedule_cancel over a Read-only account through the register is SCOPE_MISSING", async () => {
+  const accounts: Record<string, Record<string, unknown>> = { work: {}, personal: {} }
+  const fake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA } })
+  const plugin = await registered(runtimeFor({ accounts }, { provider: fake }), { accounts, access: "all" })
+  try {
+    const first = answerOf(await plugin.call("plan_schedule_cancel", { account: "work", chat: WORK_GROUP, scheduled: 1 }))
+    const second = answerOf(await plugin.call("plan_schedule_cancel", { account: "work", chat: WORK_GROUP, scheduled: 1 }))
+    const work = accounts["work"]
+    assert.ok(work !== undefined)
+    work["access"] = "read"
+    await assert.rejects(() => plugin.call("commit_schedule_cancel", { planId: String(first["planId"]) }), /SCOPE_MISSING:/)
+    const failure = await rpcRefusal(() => plugin.rpc("commit_schedule_cancel", { planId: String(second["planId"]) }))
+    assert.match(failure.message, /^SCOPE_MISSING:/)
+    assert.equal(failure.data?.["code"], "SCOPE_MISSING")
+    assert.equal(failure.data?.["account"], "work")
+    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: cancel a scheduled message", fix: "sign_in", signIn: { access: "write" } })
+    assert.equal(cancels(fake).length, 0)
+  } finally {
+    await plugin.dispose()
   }
 })

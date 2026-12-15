@@ -8,13 +8,13 @@ this file is silent, they decide.
 ## What this plugin is
 
 Telegram's connector for OpenCode, in skeleton form. It works with a person's own Telegram account through one OpenCode
-integration per account alias, and answers eleven reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
-`chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`, plus eight action pairs named
-`plan_<x>` and `commit_<x>`. Every handler asks the plain-data Telegram port in `src/provider/`,
+integration per account alias, and answers twelve reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
+`chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list` and `scheduled_list`, plus ten action
+pairs named `plan_<x>` and `commit_<x>`. Every handler asks the plain-data Telegram port in `src/provider/`,
 wrapped by the login-code guard in `src/provider/guard.ts`. Sign-in arrives with a later change, so until then every
 account reports `needs_sign_in`. The plugin declares three private events sources, `telegram.chats`, `telegram.direct`
-and `telegram.mentions`, read by `events_list`, `direct_list` and `mentions_list`, the `changed` event and eight
-actions: send, reply, edit, delete, mark read, draft, note and react. A folder scope reads the chats in the folder at
+and `telegram.mentions`, read by `events_list`, `direct_list` and `mentions_list`, the `changed` event and ten
+actions: send, reply, edit, delete, mark read, draft, note, react, schedule and cancel a scheduled message. A folder scope reads the chats in the folder at
 each call, and after the first successful port call for an alias one watch through the guarded port feeds content-free
 `changed` nudges. `direct_list` and `mentions_list` carry `effect: "deny"` until a rule allows them, and the plugin has
 no bot accounts and is not for talking to an agent from Telegram. The
@@ -55,16 +55,16 @@ no bot accounts and is not for talking to an agent from Telegram. The
 - `src/errors.ts`: `RefusalError` and `failure`, carrying a rate limit, account or shortfall beside the code and next
   step.
 - `src/provider/`: `port.ts` (the plain-data Telegram port, including `send`, `edit`, `remove`, `markRead`, `saveDraft`,
-  `react`, `folderChats` and `watch`), `telegram.ts` (`createTelegram`, which refuses every alias with `NEEDS_SIGN_IN`
-  until sign-in arrives, and `noChat`, `noMessage`, `cannotWrite`, `cannotChange`, `badReaction` and `mustWait`) and
-  `guard.ts` (the login-code guard, `withLoginCodeGuard` and `SERVICE_CHAT_ID`, which covers folders, watch notes,
+  `react`, `schedule`, `scheduled`, `cancelScheduled`, `folderChats` and `watch`), `telegram.ts` (`createTelegram`, which refuses every alias with `NEEDS_SIGN_IN`
+  until sign-in arrives, and `noChat`, `noMessage`, `cannotWrite`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel` and `mustWait`) and
+  `guard.ts` (the login-code guard, `withLoginCodeGuard` and `SERVICE_CHAT_ID`, which covers folders, watch notes, schedule queues,
   filtered `newer` pages and every write).
 - `src/handlers/`: one file per method (`status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`,
-  `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, and one per action pair: `send`, `reply`,
-  `edit`, `delete`, `mark-read`, `draft`, `note` and `react`), plus `folder-feed.ts` (the
+  `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled-list`, and one per action pair: `send`, `reply`,
+  `edit`, `delete`, `mark-read`, `draft`, `note`, `react`, `schedule` and `schedule-cancel`), plus `folder-feed.ts` (the
   folder scope path, message id order and effective-date position cursor), `scope.ts` (the shared `chats` and `folders`
   scope keys and folder resolution), `access.ts` (the Read-only rule and shortfalls), `attribution.ts` (the agent line),
-  `recipients.ts` (write recipient resolution and party labels), `own.ts` (the own-message check and changed nudge
+  `recipients.ts` (write recipient resolution and party labels), `own.ts` (the own-message and own-scheduled checks and changed nudge
   emission), `capabilities.ts` (the changed capability ids), `chats.ts` (the documented chat and sender matching rules),
   `messages.ts` (the shared message shape, `MESSAGE_SCHEMA`, `messageOf`, `threadKey` and `threadOf`), `events.ts` (feed
   events, page extras, bound cursors and total-order positions), `inputs.ts` (input checks, time windows and bound
@@ -82,8 +82,8 @@ no bot accounts and is not for talking to an agent from Telegram. The
    `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list` and every `plan_<x>` take an optional
    account and resolve it through `accounts`; `status` and `accounts_list` take none and read every alias. Every
    `commit_<x>` takes only `{ planId }` and runs as the account the plan named. Never assume `default`.
-3. **Classify truthfully and plan writes.** Never write in a read method; a preview writes nothing. The eleven read
-   methods are reads; the eight `plan_<x>` methods are reads that plan; the eight `commit_<x>` methods are the eight
+3. **Classify truthfully and plan writes.** Never write in a read method; a preview writes nothing. The twelve read
+   methods are reads; the ten `plan_<x>` methods are reads that plan; the ten `commit_<x>` methods are the ten
    actions' commits. Reads never mark anything read, while `commit_mark_read` marks up to the planned message id, and
    files are metadata only: message reads carry kind, name, MIME type and size, and feed and thread events carry only
    `file:<kind>` labels. Every handler holds the port only after `withLoginCodeGuard`, so the login-code service chat
@@ -101,7 +101,7 @@ no bot accounts and is not for talking to an agent from Telegram. The
 
 - `test/unit/accounts.test.ts`, `test/unit/provider.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
 - `test/unit/guard.test.ts`, `test/unit/chats.test.ts`, `test/unit/reads.test.ts`, `test/unit/feeds.test.ts`
-- `test/unit/sources.test.ts`, `test/unit/send.test.ts`, `test/unit/reply.test.ts`, `test/unit/edit.test.ts`, `test/unit/delete.test.ts`, `test/unit/mark-read.test.ts`, `test/unit/draft.test.ts`, `test/unit/note.test.ts`, `test/unit/react.test.ts`, `test/unit/actions.test.ts`, `test/unit/nudges.test.ts`
+- `test/unit/sources.test.ts`, `test/unit/send.test.ts`, `test/unit/reply.test.ts`, `test/unit/edit.test.ts`, `test/unit/delete.test.ts`, `test/unit/mark-read.test.ts`, `test/unit/draft.test.ts`, `test/unit/note.test.ts`, `test/unit/react.test.ts`, `test/unit/schedule.test.ts`, `test/unit/scheduled-list.test.ts`, `test/unit/schedule-cancel.test.ts`, `test/unit/actions.test.ts`, `test/unit/nudges.test.ts`
 - `test/unit/notice.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
 - `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`, `test/unit/names.test.ts`, `test/unit/boundary.test.ts`
 - `test/conformance/fixture.test.ts`

@@ -244,6 +244,20 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
           await port.react(alias, input, signal)
           used(alias, port)
         },
+        async schedule(alias, input, signal) {
+          const result = await port.schedule(alias, input, signal)
+          used(alias, port)
+          return result
+        },
+        async scheduled(alias, input, signal) {
+          const result = await port.scheduled(alias, input, signal)
+          used(alias, port)
+          return result
+        },
+        async cancelScheduled(alias, input, signal) {
+          await port.cancelScheduled(alias, input, signal)
+          used(alias, port)
+        },
         watch(alias, listener, signal) {
           return port.watch(alias, listener, signal)
         },

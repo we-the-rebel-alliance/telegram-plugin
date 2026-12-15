@@ -101,6 +101,22 @@
  *   per-user limit; the pages give no number, and they do not describe how a person removes their own reaction:
  *   https://core.telegram.org/method/messages.sendReaction, https://core.telegram.org/api/reactions.
  *   The fake holds the heart with its emoji selector, and which form Telegram accepts was not checked, so the real adapter must settle it.
+ * - To schedule a message, "simply provide a future UNIX timestamp in the `schedule_date` flag of messages.sendMessage
+ *   or messages.sendMedia". "each PM, chat, supergroup and channel has its own schedule queue and ID sequence": a
+ *   scheduled message's id is not an ordinary message id. "If the `schedule_date` is less than 10 seconds in the future,
+ *   the message will be sent immediately." Only for a private chat with a user, a special timestamp means "when the
+ *   user is online"; this plugin never passes it: https://core.telegram.org/api/scheduled-messages
+ * - `messages.sendMessage` lists `SCHEDULE_DATE_TOO_LATE` ("You can't schedule a message this far in the future.") and
+ *   `SCHEDULE_TOO_MUCH` ("There are too many scheduled messages."). The pages give no number for either:
+ *   https://core.telegram.org/method/messages.sendMessage
+ * - `messages.getScheduledHistory` takes a peer and a hash and answers the chat's scheduled messages. It has no offset
+ *   and no limit. Listed refusals: `CHAT_ADMIN_REQUIRED`, `PEER_ID_INVALID`:
+ *   https://core.telegram.org/method/messages.getScheduledHistory
+ * - `messages.deleteScheduledMessages` takes a peer and a list of scheduled message ids and answers `Updates`. Listed
+ *   refusals: `MESSAGE_DELETE_FORBIDDEN`, `PEER_ID_INVALID`, `CHANNEL_INVALID`. The page does not say what an id that
+ *   is not in the queue answers: https://core.telegram.org/method/messages.deleteScheduledMessages
+ * - When the time comes, Telegram sends a scheduled message as an ordinary message with a new ordinary id and takes it
+ *   out of the queue. The fake never does this; no test waits for it.
  * - `FLOOD_WAIT_X` means "A wait of X seconds is required"; the plugin reports the wait and never retries:
  *   https://core.telegram.org/api/errors.
  * - A text message holds at most 4096 characters. The pages read do not say how the length is counted, so the plugin
@@ -128,10 +144,11 @@ import type {
   TelegramMessage,
   TelegramNote,
   TelegramPort,
+  TelegramScheduled,
   TelegramSender,
   TelegramUser,
 } from "../../src/provider/port.ts"
-import { badOffset, badReaction, cannotChange, cannotWrite, needsSignIn, noChat, noMessage } from "../../src/provider/telegram.ts"
+import { badOffset, badReaction, cannotCancel, cannotChange, cannotWrite, needsSignIn, noChat, noMessage, noScheduled } from "../../src/provider/telegram.ts"
 
 /** The synthetic user behind the `personal` account. */
 export const PERSONAL_USER: TelegramUser = { id: "1000001", name: "Ana Example", username: "anaexample" }
@@ -218,6 +235,8 @@ export interface FakeAccountData {
   readonly folderChats?: Readonly<Record<number, readonly string[]>>
   /** A channel chat id mapped to its linked discussion supergroup chat id. */
   readonly discussions?: Readonly<Record<string, string>>
+  /** Scheduled messages seeded into each chat's schedule queue, by chat id. */
+  readonly scheduled?: Readonly<Record<string, readonly TelegramScheduled[]>>
 }
 
 const SERVICE_CHAT = chat("777000", "user", "Service Notices", 1, 1, 1795168800, { username: "service_notices" })
@@ -357,6 +376,10 @@ export interface FakeTelegramOptions {
   readonly draftFailures?: Readonly<Record<string, Error>>
   /** A failure for one alias, thrown from its react before anything changes. */
   readonly reactFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its schedule before anything is queued. */
+  readonly scheduleFailures?: Readonly<Record<string, Error>>
+  /** A failure for one alias, thrown from its cancelScheduled before anything is removed. */
+  readonly cancelFailures?: Readonly<Record<string, Error>>
   /** Chat ids whose administrators allow no reactions; setting one there is refused. */
   readonly noReactions?: readonly string[]
   /** Account data for one alias, replacing the built-in data for that alias. */
@@ -441,6 +464,8 @@ interface CopyData {
   messages: Record<string, readonly TelegramMessage[]>
   drafts: Record<string, string>
   reactions: Record<string, string>
+  scheduled: Record<string, TelegramScheduled[]>
+  scheduledSeqs: Record<string, number>
 }
 
 const FAKE_STATE = new WeakMap<
@@ -448,6 +473,7 @@ const FAKE_STATE = new WeakMap<
   {
     readonly draft: (alias: string, chat: string) => string | undefined
     readonly reaction: (alias: string, chat: string, id: number) => string | undefined
+    readonly queue: (alias: string, chat: string) => readonly TelegramScheduled[]
   }
 >()
 
@@ -469,6 +495,12 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
   const copyOf = (alias: string, source: FakeAccountData): CopyData => {
     const existing = copies.get(alias)
     if (existing !== undefined) return existing
+    const scheduled: Record<string, TelegramScheduled[]> = {}
+    const scheduledSeqs: Record<string, number> = {}
+    for (const [chatId, entries] of Object.entries(source.scheduled ?? {})) {
+      scheduled[chatId] = [...entries]
+      scheduledSeqs[chatId] = entries.reduce((highest, entry) => Math.max(highest, entry.id), 0)
+    }
     const copy: CopyData = {
       user: source.user,
       chats: [...source.chats],
@@ -478,6 +510,8 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       messages: Object.fromEntries(Object.entries(source.messages).map(([chatId, messages]) => [chatId, [...messages]])),
       drafts: {},
       reactions: {},
+      scheduled,
+      scheduledSeqs,
     }
     copies.set(alias, copy)
     return copy
@@ -848,10 +882,63 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       }
       data.reactions[key] = input.emoji
     },
+    async schedule(alias, input, signal) {
+      record("schedule", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const scheduleFailure = options.scheduleFailures?.[alias]
+      if (scheduleFailure !== undefined) throw scheduleFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
+      if (chat.canSend === false) throw cannotWrite(chat.id)
+      const queue = data.scheduled[input.chat] ?? []
+      const id = (data.scheduledSeqs[input.chat] ?? 0) + 1
+      data.scheduledSeqs[input.chat] = id
+      const from: TelegramSender = {
+        id: data.user.id,
+        name: data.user.name,
+        ...(data.user.username === undefined ? {} : { username: data.user.username }),
+      }
+      const entry: TelegramScheduled = {
+        chatId: input.chat,
+        id,
+        sendAt: input.sendAt,
+        out: true,
+        from,
+        text: input.text,
+        files: [],
+      }
+      data.scheduled[input.chat] = [...queue, entry]
+      return { id, sendAt: input.sendAt }
+    },
+    async scheduled(alias, input, signal) {
+      record("scheduled", alias, signal, input)
+      const data = accountOf(alias)
+      if (!data.chats.some((entry) => entry.id === input.chat)) throw noChat(input.chat)
+      return [...(data.scheduled[input.chat] ?? [])].sort((left, right) => left.sendAt - right.sendAt || left.id - right.id)
+    },
+    async cancelScheduled(alias, input, signal) {
+      record("cancelScheduled", alias, signal, input)
+      if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
+      const cancelFailure = options.cancelFailures?.[alias]
+      if (cancelFailure !== undefined) throw cancelFailure
+      const source = baseOf(alias)
+      const data = copyOf(alias, source)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const queue = data.scheduled[input.chat] ?? []
+      const found = queue.find((entry) => entry.id === input.id)
+      if (found === undefined) throw noScheduled(input.chat, input.id)
+      if (found.out !== true) throw cannotCancel(input.chat, input.id)
+      data.scheduled[input.chat] = queue.filter((entry) => entry.id !== input.id)
+    },
   }
   FAKE_STATE.set(port, {
     draft: (alias, chat) => copies.get(alias)?.drafts[chat],
     reaction: (alias, chat, id) => copies.get(alias)?.reactions[`${chat}:${id}`],
+    queue: (alias, chat) => [...(copies.get(alias)?.scheduled[chat] ?? [])],
   })
   return port
 }
@@ -894,4 +981,19 @@ export function draftOf(fake: FakeTelegram, alias: string, chat: string): string
 /** The signed-in user's own reaction on one message, or undefined when there is none. */
 export function ownReaction(fake: FakeTelegram, alias: string, chat: string, id: number): string | undefined {
   return FAKE_STATE.get(fake)?.reaction(alias, chat, id)
+}
+
+/** The `schedule` calls the fake received, in order, for a test that asserts what was scheduled. */
+export function schedules(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "schedule")
+}
+
+/** The `cancelScheduled` calls the fake received, in order, for a test that asserts what was cancelled. */
+export function cancels(fake: Pick<FakeTelegram, "calls">): readonly TelegramCall[] {
+  return fake.calls.filter((call) => call.method === "cancelScheduled")
+}
+
+/** The schedule queue of one chat of one alias now. */
+export function queueOf(fake: FakeTelegram, alias: string, chat: string): readonly TelegramScheduled[] {
+  return FAKE_STATE.get(fake)?.queue(alias, chat) ?? []
 }

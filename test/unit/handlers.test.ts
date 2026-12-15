@@ -310,6 +310,11 @@ test("malformed input is refused with INPUT_INVALID for every method", async () 
     "commit_note",
     "plan_react",
     "commit_react",
+    "plan_schedule",
+    "commit_schedule",
+    "scheduled_list",
+    "plan_schedule_cancel",
+    "commit_schedule_cancel",
   ] as const) {
     const extra = await refusalOf(() => run(runtime, method, { notAField: 1 }))
     assert.equal(extra.code, "INPUT_INVALID", `${method} extra key`)

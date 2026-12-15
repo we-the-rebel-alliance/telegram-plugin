@@ -88,6 +88,27 @@ export interface TelegramMessage {
   readonly files: readonly TelegramFile[]
 }
 
+/**
+ * One message waiting in a chat's schedule queue, as plain data. `id` is the id in that chat's own schedule queue
+ * sequence, not a message id; `sendAt` is Unix seconds.
+ */
+export interface TelegramScheduled {
+  /** The signed decimal chat id whose queue holds this message. */
+  readonly chatId: string
+  /** The id in that chat's own schedule queue sequence, not a message id. */
+  readonly id: number
+  /** When Telegram will send the message, in Unix seconds. */
+  readonly sendAt: number
+  /** True when the signed-in user scheduled it. */
+  readonly out: boolean
+  /** The sender, when Telegram gives one. */
+  readonly from?: TelegramSender
+  /** The text of the message; may be empty. */
+  readonly text: string
+  /** The files on the message, as metadata only. Empty when there are none. */
+  readonly files: readonly TelegramFile[]
+}
+
 /** One dialog folder of an account. */
 export interface TelegramFolder {
   /** The folder's integer id. */
@@ -198,6 +219,36 @@ export interface TelegramPort {
   react(
     alias: string,
     input: { readonly chat: string; readonly id: number; readonly emoji?: string },
+    signal?: AbortSignal,
+  ): Promise<void>
+  /**
+   * Puts one text message in the chat's schedule queue, for Telegram to send at `sendAt` in Unix seconds, and answers
+   * its id in that queue. It sends nothing now and never retries. Refuses with NEEDS_SIGN_IN when the alias has no
+   * session, INPUT_INVALID for a chat it cannot see, for a time Telegram does not accept and for a full queue,
+   * PERMISSION_DENIED when Telegram does not let the user write there, and RATE_LIMITED with `retryAfterSec`.
+   */
+  schedule(
+    alias: string,
+    input: { readonly chat: string; readonly text: string; readonly sendAt: number },
+    signal?: AbortSignal,
+  ): Promise<{ readonly id: number; readonly sendAt: number }>
+  /**
+   * The whole schedule queue of one chat, soonest first. Refuses with NEEDS_SIGN_IN when the alias has no session and
+   * with INPUT_INVALID for a chat it cannot see.
+   */
+  scheduled(
+    alias: string,
+    input: { readonly chat: string },
+    signal?: AbortSignal,
+  ): Promise<readonly TelegramScheduled[]>
+  /**
+   * Takes one message out of the chat's schedule queue, so it is never sent. It never retries. Refuses with
+   * NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat it cannot see or a queue with no such id,
+   * PERMISSION_DENIED when Telegram does not let the user remove it, and RATE_LIMITED with `retryAfterSec`.
+   */
+  cancelScheduled(
+    alias: string,
+    input: { readonly chat: string; readonly id: number },
     signal?: AbortSignal,
   ): Promise<void>
 }

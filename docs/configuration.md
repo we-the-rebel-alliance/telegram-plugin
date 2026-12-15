@@ -24,9 +24,9 @@ The options and their defaults, generated from `capabilities.options`.
 ```
 
 - `access` is the ceiling. `all` runs every method, `ask-changes` asks before a non-read and `read-only` refuses one.
-  Eleven reads and the eight plans are class `read`, so every level runs them. `commit_send`, `commit_reply` and
-  `commit_edit` are class `send`, `commit_delete` is class `delete`, and `commit_mark_read`, `commit_draft`,
-  `commit_note` and `commit_react` are class `write`, all with `effect: "ask"`, so every commit asks at every access
+  Twelve reads and the ten plans are class `read`, so every level runs them. `commit_send`, `commit_reply`, `commit_edit`
+  and `commit_schedule` are class `send`, `commit_delete` is class `delete`, and `commit_mark_read`, `commit_draft`,
+  `commit_note`, `commit_react` and `commit_schedule_cancel` are class `write`, all with `effect: "ask"`, so every commit asks at every access
   level, even a local action: under `all` and `ask-changes` it asks first, and under `read-only` the plugin refuses it.
 - `accounts` is one profile per alias. A profile has `access` (`read` or `write`, default `write`) and `attribution`
   (default `true`). A `read` account is Read-only and refuses every plan and commit with `SCOPE_MISSING`; `status`
