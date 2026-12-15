@@ -22698,6 +22698,7 @@ function createTelegram() {
 // src/provider/guard.ts
 var SERVICE_CHAT_ID = "777000";
 var guarded = /* @__PURE__ */ new WeakSet();
+var CANONICAL_CHAT_ID = /^(?:-?[1-9]\d{0,19})$/;
 function visibleMessage(message2) {
   return message2.chatId !== SERVICE_CHAT_ID && message2.from?.id !== SERVICE_CHAT_ID;
 }
@@ -22758,7 +22759,7 @@ function withLoginCodeGuard(port) {
       return port.folders(alias, signal);
     },
     async send(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
       return port.send(alias, input, signal);
     }
   };
@@ -24044,8 +24045,11 @@ function partyOf(chat) {
 // src/handlers/reply.ts
 var ACTION = "telegram.reply";
 var TEXT_LIMIT = 4096;
-var CHAT_ID4 = /^-?\d{1,20}$/;
+var CHAT_ID4 = /^(?:-?[1-9]\d{0,19})$/;
 var USER_ID = /^\d{1,20}$/;
+var PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
+var OUTPUT_KEYS = ["account", "chat_id", "chat", "text", "reply_to", "trust"];
+var INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g;
 var REPLY_INPUT = {
   type: "object",
   properties: {
@@ -24113,21 +24117,23 @@ var REPLY_PLAN_ANSWER = {
   additionalProperties: false
 };
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function hasExactKeys(record3, keys) {
+  return Object.keys(record3).length === keys.length && keys.every((key) => Object.hasOwn(record3, key));
+}
 function wordsOf(value) {
   if (value === void 0) refuseInput(['"text" is required']);
   if (typeof value !== "string") refuseInput(['"text" must be text']);
-  if (value.trim() === "") {
-    throw failure3("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.");
-  }
-  const text3 = value.trim();
-  if (text3.length > TEXT_LIMIT) {
+  if (value.length < 1 || value.length > TEXT_LIMIT) {
     throw failure3(
       "INPUT_INVALID",
-      `the message's text is ${text3.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
+      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
       "Shorten the message, then plan it again."
     );
   }
-  return text3;
+  if (value.replace(INVISIBLE, "") === "") {
+    throw failure3("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.");
+  }
+  return value.trim();
 }
 function messageIdOf(value) {
   if (value === void 0) refuseInput(['"message" is required']);
@@ -24136,7 +24142,7 @@ function messageIdOf(value) {
 }
 function planned(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_reply answered", "Plan the message again, then commit the new planId.");
-  if (!isRecord(value)) throw refuse2();
+  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS)) throw refuse2();
   const output = value["output"];
   if (!isRecord(output)) throw refuse2();
   const chatId = output["chat_id"];
@@ -24145,7 +24151,9 @@ function planned(value, account) {
   const user = value["user"];
   const replyTo = output["reply_to"];
   const topic = output["topic"];
-  if (value["method"] !== "commit_reply" || output["account"] !== account || typeof chatId !== "string" || !CHAT_ID4.test(chatId) || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT || typeof chat !== "string" || typeof user !== "string" || !USER_ID.test(user) || typeof replyTo !== "number" || !Number.isInteger(replyTo) || replyTo < 1 || topic !== void 0 && (typeof topic !== "number" || !Number.isInteger(topic) || topic < 2)) {
+  const keys = topic === void 0 ? OUTPUT_KEYS : [...OUTPUT_KEYS, "topic"];
+  if (!hasExactKeys(output, keys)) throw refuse2();
+  if (value["method"] !== "commit_reply" || output["account"] !== account || typeof chatId !== "string" || !CHAT_ID4.test(chatId) || chatId === SERVICE_CHAT_ID || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT || typeof chat !== "string" || chat.length > 200 || typeof user !== "string" || !USER_ID.test(user) || typeof replyTo !== "number" || !Number.isInteger(replyTo) || replyTo < 1 || topic !== void 0 && (typeof topic !== "number" || !Number.isInteger(topic) || topic < 2)) {
     throw refuse2();
   }
   return { chat, chat_id: chatId, text: text3, user, reply_to: replyTo, ...topic === void 0 ? {} : { topic } };
@@ -24353,8 +24361,11 @@ function searchHandler(runtime) {
 // src/handlers/send.ts
 var ACTION2 = "telegram.send";
 var TEXT_LIMIT2 = 4096;
-var CHAT_ID5 = /^-?\d{1,20}$/;
+var CHAT_ID5 = /^(?:-?[1-9]\d{0,19})$/;
 var USER_ID2 = /^\d{1,20}$/;
+var PLAN_KEYS2 = ["method", "output", "reaches", "changes", "cost", "trust", "user"];
+var OUTPUT_KEYS2 = ["account", "chat_id", "chat", "text", "trust"];
+var INVISIBLE2 = /[\s\u200B-\u200D\u2060\uFEFF]/g;
 var SEND_INPUT = {
   type: "object",
   properties: {
@@ -24414,32 +24425,34 @@ var PLAN_ANSWER = {
   additionalProperties: false
 };
 var isRecord2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+function hasExactKeys2(record3, keys) {
+  return Object.keys(record3).length === keys.length && keys.every((key) => Object.hasOwn(record3, key));
+}
 function wordsOf2(value) {
   if (value === void 0) refuseInput(['"text" is required']);
   if (typeof value !== "string") refuseInput(['"text" must be text']);
-  if (value.trim() === "") {
-    throw failure3("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.");
-  }
-  const text3 = value.trim();
-  if (text3.length > TEXT_LIMIT2) {
+  if (value.length < 1 || value.length > TEXT_LIMIT2) {
     throw failure3(
       "INPUT_INVALID",
-      `the message's text is ${text3.length} characters, and Telegram keeps ${TEXT_LIMIT2}`,
+      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT2}`,
       "Shorten the message, then plan it again."
     );
   }
-  return text3;
+  if (value.replace(INVISIBLE2, "") === "") {
+    throw failure3("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.");
+  }
+  return value.trim();
 }
 function planned2(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_send answered", "Plan the message again, then commit the new planId.");
-  if (!isRecord2(value)) throw refuse2();
+  if (!isRecord2(value) || !hasExactKeys2(value, PLAN_KEYS2)) throw refuse2();
   const output = value["output"];
-  if (!isRecord2(output)) throw refuse2();
+  if (!isRecord2(output) || !hasExactKeys2(output, OUTPUT_KEYS2)) throw refuse2();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
   const user = value["user"];
-  if (value["method"] !== "commit_send" || output["account"] !== account || typeof chatId !== "string" || !CHAT_ID5.test(chatId) || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT2 || typeof chat !== "string" || typeof user !== "string" || !USER_ID2.test(user)) {
+  if (value["method"] !== "commit_send" || output["account"] !== account || typeof chatId !== "string" || !CHAT_ID5.test(chatId) || chatId === SERVICE_CHAT_ID || typeof text3 !== "string" || text3.trim() === "" || text3.length > TEXT_LIMIT2 || typeof chat !== "string" || chat.length > 200 || typeof user !== "string" || !USER_ID2.test(user)) {
     throw refuse2();
   }
   return { chat, chat_id: chatId, text: text3, user };

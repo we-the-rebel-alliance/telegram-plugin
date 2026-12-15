@@ -6,6 +6,7 @@ import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outpu
 import { RefusalError } from "../../src/errors.ts"
 import { AGENT_LINE } from "../../src/handlers/attribution.ts"
 import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
+import { CHATS_LIST_SCHEMA } from "../../src/handlers/chats-list.ts"
 import { REPLY_INPUT, REPLY_OUTPUT, REPLY_PLAN_ANSWER } from "../../src/handlers/reply.ts"
 import { manifest } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
@@ -78,6 +79,12 @@ async function commitReply(
 
 function withoutSignal(fake: ReturnType<typeof fakeTelegram>) {
   return sends(fake).map((call) => ({ method: call.method, alias: call.alias, input: call.input }))
+}
+
+function withoutKey(record: Answer, key: string): Answer {
+  const copy: Answer = {}
+  for (const [name, value] of Object.entries(record)) if (name !== key) copy[name] = value
+  return copy
 }
 
 function readOnlyPersonalId(): string {
@@ -350,7 +357,15 @@ test("plan_reply refuses bad recipients, missing messages, bad message ids and b
     ["message zero", { chat: KAI, message: 0, text: TEXT }, "INPUT_INVALID", '"message" must be an integer of at least 1'],
     ["message fraction", { chat: KAI, message: 1.5, text: TEXT }, "INPUT_INVALID", '"message" must be an integer of at least 1'],
     ["message string", { chat: KAI, message: "10", text: TEXT }, "INPUT_INVALID", '"message" must be an integer of at least 1'],
+    ["missing chat", { message: 10, text: TEXT }, "INPUT_INVALID", '"chat" is required'],
+    ["missing text", { chat: KAI, message: 10 }, "INPUT_INVALID", '"text" is required'],
+    ["chat too long", { chat: "a".repeat(35), message: 10, text: TEXT }, "INPUT_INVALID", '"chat" must be 1 to 34 characters'],
+    ["padded raw text", { chat: KAI, message: 10, text: `${" ".repeat(6000)}hello` }, "INPUT_INVALID", "the message's text is 6005 characters, and Telegram keeps 4096"],
     ["empty text", { chat: KAI, message: 10, text: "   " }, "INPUT_INVALID", "the message's text is empty"],
+    ["zero-width space", { chat: KAI, message: 10, text: "\u200B" }, "INPUT_INVALID", "the message's text is empty"],
+    ["invisible joiners", { chat: KAI, message: 10, text: "\u200C\u200D" }, "INPUT_INVALID", "the message's text is empty"],
+    ["word joiner", { chat: KAI, message: 10, text: "\u2060" }, "INPUT_INVALID", "the message's text is empty"],
+    ["byte order mark", { chat: KAI, message: 10, text: "\uFEFF" }, "INPUT_INVALID", "the message's text is empty"],
     ["read-only channel", { chat: readOnly, message: 1, text: TEXT }, "PERMISSION_DENIED", `Telegram does not let this account write in the chat ${readOnly}`],
   ]
   for (const [name, input, code, what] of cases) {
@@ -432,6 +447,13 @@ test("commit_reply refuses a plan that is not a plan_reply answer, including a p
     ["a plan_send answer", sendPreview],
     ["another account's alias", { ...planned, output: { ...output, account: "work" } }],
     ["a title as chat_id", { ...planned, output: { ...output, chat_id: "Kai Example" } }],
+    ["a chat_id with a leading zero", { ...planned, output: { ...output, chat_id: "0777000" } }],
+    ["the service chat as chat_id", { ...planned, output: { ...output, chat_id: SERVICE_CHAT_ID } }],
+    ["a too long chat title", { ...planned, output: { ...output, chat: "x".repeat(5001) } }],
+    ["an extra plan key", { ...planned, note: "extra" }],
+    ["a missing plan key", withoutKey(planned, "changes")],
+    ["an extra output key", { ...planned, output: { ...output, note: "extra" } }],
+    ["a missing output key", { ...planned, output: withoutKey(output, "trust") }],
     ["an empty text", { ...planned, output: { ...output, text: "" } }],
     ["a missing reply_to", { ...planned, output: withoutReplyTo }],
     ["reply_to zero", { ...planned, output: { ...output, reply_to: 0 } }],
@@ -534,6 +556,22 @@ test("a signed-out account is NEEDS_SIGN_IN at reply plan time", async () => {
   assert.ok(error.message.includes("telegram-work"))
   assert.equal(error.message.includes("telegram-personal"), false)
   assert.equal(sends(fake).length, 0)
+})
+
+test("a reply moves its chat to the top of chats_list by lastMessageAt", async () => {
+  const lee = "2000104"
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const before = answerOf(await run(runtime, "chats_list", { limit: 1 }, "personal"))
+  validates(CHATS_LIST_SCHEMA, before)
+  assert.notEqual((before["options"] as ReadonlyArray<Record<string, unknown>>)[0]?.["id"], lee)
+  const planned = await previewReply(runtime, { chat: lee, message: 7, text: TEXT }, "personal")
+  await commitReply(runtime, planned, "personal")
+  const after = answerOf(await run(runtime, "chats_list", { limit: 1 }, "personal"))
+  validates(CHATS_LIST_SCHEMA, after)
+  const first = (after["options"] as ReadonlyArray<Record<string, unknown>>)[0]
+  assert.equal(first?.["id"], lee)
+  assert.equal(first?.["lastMessageAt"], SENT_AT)
 })
 
 test("the fake refuses a reply to a message its chat does not have", async () => {

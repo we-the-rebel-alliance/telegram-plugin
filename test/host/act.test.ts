@@ -21,6 +21,17 @@ function answerOf(value: unknown): Answer {
   return value as Answer
 }
 
+async function rpcRefusal(action: () => Promise<unknown>): Promise<{ readonly message: string; readonly data?: Record<string, unknown> }> {
+  try {
+    await action()
+  } catch (error) {
+    assert.ok(error instanceof Error, `expected an Error, got ${String(error)}`)
+    const held = error as Error & { readonly data?: Record<string, unknown> }
+    return { message: held.message, ...(held.data === undefined ? {} : { data: held.data }) }
+  }
+  assert.fail("expected a refusal")
+}
+
 test("plan_send answers a planId and commit_send, and commit_send takes only { planId }", async () => {
   const fake = fakeTelegram()
   const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "all" })
@@ -160,11 +171,17 @@ test("a commit_send over a Read-only account through the register is SCOPE_MISSI
   const fake = fakeTelegram()
   const plugin = await registered(runtimeFor({ accounts }, { provider: fake }), { accounts, access: "all" })
   try {
-    const preview = answerOf(await plugin.call("plan_send", { account: "work", to: WORK_GROUP, text: TEXT }))
+    const first = answerOf(await plugin.call("plan_send", { account: "work", to: WORK_GROUP, text: TEXT }))
+    const second = answerOf(await plugin.call("plan_send", { account: "work", to: WORK_GROUP, text: TEXT }))
     const work = accounts["work"]
     assert.ok(work !== undefined)
     work["access"] = "read"
-    await assert.rejects(() => plugin.call("commit_send", { planId: String(preview["planId"]) }), /SCOPE_MISSING:/)
+    await assert.rejects(() => plugin.call("commit_send", { planId: String(first["planId"]) }), /SCOPE_MISSING:/)
+    const failure = await rpcRefusal(() => plugin.rpc("commit_send", { planId: String(second["planId"]) }))
+    assert.match(failure.message, /^SCOPE_MISSING:/)
+    assert.equal(failure.data?.["code"], "SCOPE_MISSING")
+    assert.equal(failure.data?.["account"], "work")
+    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: send a message", fix: "sign_in", signIn: { access: "write" } })
     assert.equal(sends(fake).length, 0)
   } finally {
     await plugin.dispose()
@@ -332,11 +349,17 @@ test("a commit_reply over a Read-only account through the register is SCOPE_MISS
   const fake = fakeTelegram()
   const plugin = await registered(runtimeFor({ accounts }, { provider: fake }), { accounts, access: "all" })
   try {
-    const preview = answerOf(await plugin.call("plan_reply", { account: "work", chat: WORK_GROUP, message: 2, text: TEXT }))
+    const first = answerOf(await plugin.call("plan_reply", { account: "work", chat: WORK_GROUP, message: 2, text: TEXT }))
+    const second = answerOf(await plugin.call("plan_reply", { account: "work", chat: WORK_GROUP, message: 2, text: TEXT }))
     const work = accounts["work"]
     assert.ok(work !== undefined)
     work["access"] = "read"
-    await assert.rejects(() => plugin.call("commit_reply", { planId: String(preview["planId"]) }), /SCOPE_MISSING:/)
+    await assert.rejects(() => plugin.call("commit_reply", { planId: String(first["planId"]) }), /SCOPE_MISSING:/)
+    const failure = await rpcRefusal(() => plugin.rpc("commit_reply", { planId: String(second["planId"]) }))
+    assert.match(failure.message, /^SCOPE_MISSING:/)
+    assert.equal(failure.data?.["code"], "SCOPE_MISSING")
+    assert.equal(failure.data?.["account"], "work")
+    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: reply to a message", fix: "sign_in", signIn: { access: "write" } })
     assert.equal(sends(fake).length, 0)
   } finally {
     await plugin.dispose()

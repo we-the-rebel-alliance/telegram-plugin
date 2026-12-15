@@ -51,24 +51,45 @@ const ALLOWED_VALUES: Readonly<Record<string, string>> = {
   "telegram:1000002": "the work account's synthetic owner id",
   "-1000000700000001": "the work account's synthetic supergroup id",
   "telegram:-1000000700000001": "the work account's synthetic supergroup party id",
-  ...(fixture.grants?.publicKey === undefined ? {} : { [fixture.grants.publicKey]: "the fixture's public host key, public only" }),
 }
 
-/** Paths the fixture may hold a long value at, with the reason each is legitimate. */
-const ALLOWED_PATHS: Readonly<Record<string, string>> = {
-  "fixture.accounts.required.code": "the conformance fixture's error code name",
-  "fixture.accounts.unknown.code": "the conformance fixture's error code name",
-  ...Object.fromEntries(
-    (fixture.grants?.cases ?? []).flatMap((entry, index) => {
-      const paths: Array<readonly [string, string]> = [
-        [`fixture.grants.cases[${index}].token`, "the recorded grant token for its case"],
-        [`fixture.grants.cases[${index}].request.now`, "the fixed time the grant case verifies at"],
-        [`fixture.grants.cases[${index}].request.manifest`, "the manifest hash the grant was signed for"],
-      ]
-      if (entry.expect.code !== undefined) paths.push([`fixture.grants.cases[${index}].expect.code`, "the contract error code the grant case expects"])
-      return paths
-    }),
-  ),
+const CONTRACT_CODE = /^[A-Z][A-Z0-9_]{2,39}$/
+const GRANT_TOKEN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/
+const MANIFEST_HASH = /^(?:sha256:)?[0-9a-f]{64}$/
+const PUBLIC_KEY_PEM = /^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\r?\n?$/
+const UNIX_SECONDS_MIN = 946_684_800
+const UNIX_SECONDS_MAX = 4_102_444_800
+
+const isTokenPath = (path: string): boolean => /^fixture\.grants\.cases\[\d+\]\.token$/.test(path)
+const isPublicKeyPath = (path: string): boolean => path === "fixture.grants.publicKey"
+const isCodePath = (path: string): boolean =>
+  /^fixture\.(?:accounts\.(?:required|unknown)|grants\.cases\[\d+\]\.expect)\.code$/.test(path)
+const isManifestPath = (path: string): boolean =>
+  /^fixture\.grants\.cases\[\d+\]\.request\.manifest$/.test(path) ||
+  /^fixture\.grants\.cases\[\d+\]\.token\[payload\]\.(?:manifest|digest)$/.test(path)
+const isUnixSecondsPath = (path: string): boolean =>
+  /^fixture\.grants\.cases\[\d+\]\.request\.now$/.test(path) ||
+  /^fixture\.grants\.cases\[\d+\]\.token\[payload\]\.(?:iat|exp)$/.test(path)
+
+const isUnixSeconds = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= UNIX_SECONDS_MIN && value <= UNIX_SECONDS_MAX
+
+function decodeGrantPart(part: string): Record<string, unknown> | undefined {
+  try {
+    const value = JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as unknown
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function allowedAtPath(path: string, value: unknown): boolean {
+  if (isTokenPath(path)) return typeof value === "string" && GRANT_TOKEN.test(value)
+  if (isPublicKeyPath(path)) return typeof value === "string" && PUBLIC_KEY_PEM.test(value) && !value.includes("PRIVATE KEY")
+  if (isCodePath(path)) return typeof value === "string" && CONTRACT_CODE.test(value)
+  if (isManifestPath(path)) return typeof value === "string" && MANIFEST_HASH.test(value)
+  if (isUnixSecondsPath(path)) return isUnixSeconds(value)
+  return false
 }
 
 const FORBIDDEN_KEYS = new Set([
@@ -93,13 +114,39 @@ const FORBIDDEN_KEYS = new Set([
 
 /**
  * Every safety problem in a recorded fixture: a phone shape, a long hex run, an opaque word, a number of 7 or more
- * digits, or a phone, session, registration or secret key name. Values and paths may be allowed only by the named
- * allow lists above.
+ * digits, or a phone, session, registration or secret key name. Values and paths may be allowed only by shape: a grant
+ * token's decoded header and payload are scanned too, with the token's own fields allowed by shape.
  */
 export function fixtureSafetyFindings(value: unknown): string[] {
   const findings: string[] = []
   const visit = (entry: unknown, path: string): void => {
-    if (Object.hasOwn(ALLOWED_PATHS, path)) return
+    if (isTokenPath(path)) {
+      if (typeof entry === "string" && GRANT_TOKEN.test(entry)) {
+        const [headerPart, payloadPart] = entry.split(".")
+        const header = headerPart === undefined ? undefined : decodeGrantPart(headerPart)
+        const payload = payloadPart === undefined ? undefined : decodeGrantPart(payloadPart)
+        if (header === undefined || payload === undefined) {
+          findings.push(`${path} does not hold a decodable grant token`)
+        } else {
+          visit(header, `${path}[header]`)
+          visit(payload, `${path}[payload]`)
+        }
+        return
+      }
+      findings.push(`${path} is not a grant token`)
+    } else if (isPublicKeyPath(path)) {
+      if (typeof entry === "string" && PUBLIC_KEY_PEM.test(entry) && !entry.includes("PRIVATE KEY")) return
+      findings.push(`${path} is not a PEM public key`)
+    } else if (isCodePath(path)) {
+      if (typeof entry === "string" && CONTRACT_CODE.test(entry)) return
+      findings.push(`${path} is not a contract error code`)
+    } else if (isManifestPath(path)) {
+      if (typeof entry === "string" && MANIFEST_HASH.test(entry)) return
+      findings.push(`${path} is not a manifest hash`)
+    } else if (isUnixSecondsPath(path)) {
+      if (isUnixSeconds(entry)) return
+      findings.push(`${path} is not a plausible Unix time in seconds`)
+    }
     if (typeof entry === "number") {
       if (String(Math.abs(entry)).replace(/[^0-9]/g, "").length >= 7) findings.push(`${path} is a number of 7 or more digits`)
       return
@@ -125,7 +172,7 @@ export function fixtureSafetyFindings(value: unknown): string[] {
       for (const [key, child] of Object.entries(entry)) {
         const childPath = `${path}.${key}`
         const normalized = key.replace(/[_-]/g, "").toLowerCase()
-        if (FORBIDDEN_KEYS.has(normalized) && !Object.hasOwn(ALLOWED_PATHS, childPath)) {
+        if (FORBIDDEN_KEYS.has(normalized) && !allowedAtPath(childPath, child)) {
           findings.push(`${childPath} is a phone, session, registration or secret field`)
         }
         visit(child, childPath)
@@ -338,6 +385,8 @@ test("the fixture safety scan reports each planted shape", () => {
   const opaque = ["abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij", "abcdefghij"].join("")
   const seven = ["123", "4567"].join("")
   const ten = ["12345", "67890"].join("")
+  const phoneNumber = Number(["4477", "0090", "0123"].join(""))
+  const privateKey = ["-----BEGIN", "PRIVATE KEY-----", "abc", "-----END", "PRIVATE KEY-----"].join("\n")
   const planted: ReadonlyArray<readonly [string, unknown]> = [
     ["label with a spaced phone", { label: `Bo Example ${phone}` }],
     ["label with a bracketed phone", { label: [country, "(7700)", "[900]", "123"].join(" ") }],
@@ -351,6 +400,13 @@ test("the fixture safety scan reports each planted shape", () => {
     ["seven-digit string", { value: seven }],
     ["opaque word", { value: opaque }],
     ["phone at the removed public key path", { grants: { publicKey: phone } }],
+    ["private key at the public key path", { grants: { publicKey: privateKey } }],
+    ["phone at a grant token path", { grants: { cases: [{ token: phone }] } }],
+    ["phone-shaped number at request.now", { grants: { cases: [{ request: { now: phoneNumber } }] } }],
+    ["secret object at a grant token path", { grants: { cases: [{ token: { session: "", phone: "" } }] } }],
+    ["phone at expect.code", { grants: { cases: [{ expect: { code: phone } }] } }],
+    ["phone at request.manifest", { grants: { cases: [{ request: { manifest: phone } }] } }],
+    ["phone in the reply action's cases", { grants: { cases: [{}, {}, {}, {}, {}, { token: phone }] } }],
     ["snake_case phone key", { phone_number: "" }],
     ["camelCase phone key", { phoneNumber: "" }],
     ["session key", { session: "" }],

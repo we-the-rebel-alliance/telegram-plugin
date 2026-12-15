@@ -12,6 +12,7 @@ import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { MethodCall, MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import { cutText } from "../cut.ts"
 import { failure } from "../errors.ts"
+import { SERVICE_CHAT_ID } from "../provider/guard.ts"
 import { refuseReadOnly } from "./access.ts"
 import { postedText } from "./attribution.ts"
 import { CHATS_CAPABILITY, DIRECT_CAPABILITY } from "./capabilities.ts"
@@ -24,8 +25,11 @@ import { ownerOf, refuseInput } from "./shared.ts"
 const ACTION = "telegram.reply"
 /** The most characters one text message carries, counted as UTF-16 code units (`text.length`). */
 const TEXT_LIMIT = 4096
-const CHAT_ID = /^-?\d{1,20}$/
+const CHAT_ID = /^(?:-?[1-9]\d{0,19})$/
 const USER_ID = /^\d{1,20}$/
+const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
+const OUTPUT_KEYS = ["account", "chat_id", "chat", "text", "reply_to", "trust"]
+const INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g
 
 /** The input the action, its preview and its tool all take. Every property carries a title and a description. */
 export const REPLY_INPUT: JsonSchema = {
@@ -102,22 +106,25 @@ export const REPLY_PLAN_ANSWER: JsonSchema = {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
 
+function hasExactKeys(record: Readonly<Record<string, unknown>>, keys: readonly string[]): boolean {
+  return Object.keys(record).length === keys.length && keys.every((key) => Object.hasOwn(record, key))
+}
+
 /** The message's words, trimmed, or a refusal when they are missing, empty or longer than one message keeps. */
 function wordsOf(value: unknown): string {
   if (value === undefined) refuseInput(['"text" is required'])
   if (typeof value !== "string") refuseInput(['"text" must be text'])
-  if (value.trim() === "") {
-    throw failure("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.")
-  }
-  const text = value.trim()
-  if (text.length > TEXT_LIMIT) {
+  if (value.length < 1 || value.length > TEXT_LIMIT) {
     throw failure(
       "INPUT_INVALID",
-      `the message's text is ${text.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
+      `the message's text is ${value.length} characters, and Telegram keeps ${TEXT_LIMIT}`,
       "Shorten the message, then plan it again.",
     )
   }
-  return text
+  if (value.replace(INVISIBLE, "") === "") {
+    throw failure("INPUT_INVALID", "the message's text is empty", "Pass the words to send as text.")
+  }
+  return value.trim()
 }
 
 /** The message id to reply to, an integer of at least 1. */
@@ -141,7 +148,7 @@ function planned(
 } {
   const refuse = () =>
     failure("PLAN_INVALID", "the stored plan is not the preview plan_reply answered", "Plan the message again, then commit the new planId.")
-  if (!isRecord(value)) throw refuse()
+  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS)) throw refuse()
   const output = value["output"]
   if (!isRecord(output)) throw refuse()
   const chatId = output["chat_id"]
@@ -150,15 +157,19 @@ function planned(
   const user = value["user"]
   const replyTo = output["reply_to"]
   const topic = output["topic"]
+  const keys = topic === undefined ? OUTPUT_KEYS : [...OUTPUT_KEYS, "topic"]
+  if (!hasExactKeys(output, keys)) throw refuse()
   if (
     value["method"] !== "commit_reply" ||
     output["account"] !== account ||
     typeof chatId !== "string" ||
     !CHAT_ID.test(chatId) ||
+    chatId === SERVICE_CHAT_ID ||
     typeof text !== "string" ||
     text.trim() === "" ||
     text.length > TEXT_LIMIT ||
     typeof chat !== "string" ||
+    chat.length > 200 ||
     typeof user !== "string" ||
     !USER_ID.test(user) ||
     typeof replyTo !== "number" ||

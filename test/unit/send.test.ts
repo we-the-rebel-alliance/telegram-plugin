@@ -7,6 +7,7 @@ import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outpu
 import { RefusalError } from "../../src/errors.ts"
 import { AGENT_LINE, postedText } from "../../src/handlers/attribution.ts"
 import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
+import { CHATS_LIST_SCHEMA } from "../../src/handlers/chats-list.ts"
 import { partyOf } from "../../src/handlers/recipients.ts"
 import { PLAN_ANSWER, SEND_INPUT, SEND_OUTPUT } from "../../src/handlers/send.ts"
 import { manifest } from "../../src/manifest.ts"
@@ -81,6 +82,12 @@ async function commit(
 
 function withoutSignal(fake: ReturnType<typeof fakeTelegram>) {
   return sends(fake).map((call) => ({ method: call.method, alias: call.alias, input: call.input }))
+}
+
+function withoutKey(record: Answer, key: string): Answer {
+  const copy: Answer = {}
+  for (const [name, value] of Object.entries(record)) if (name !== key) copy[name] = value
+  return copy
 }
 
 const readOnlyPersonal = (): { readonly id: string; readonly username?: string } => {
@@ -209,6 +216,28 @@ test("plan_send refuses me, an empty text, unknown recipients, Saved Messages, a
     assert.equal(error.code, code, name)
     assert.equal(error.what, what, name)
     assert.deepEqual(fake.calls.filter((call) => call.method === "send"), [], name)
+  }
+})
+
+test("plan_send checks required fields, the raw text length and visible text", async () => {
+  const cases: ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>, string]> = [
+    ["missing to", { text: TEXT }, '"to" is required'],
+    ["missing text", { to: KAI }, '"text" is required'],
+    ["to too long", { to: "a".repeat(35), text: TEXT }, '"to" must be 1 to 34 characters'],
+    ["padded raw text", { to: KAI, text: `${" ".repeat(6000)}hello` }, "the message's text is 6005 characters, and Telegram keeps 4096"],
+    ["zero-width space", { to: KAI, text: "\u200B" }, "the message's text is empty"],
+    ["invisible joiners", { to: KAI, text: "\u200C\u200D" }, "the message's text is empty"],
+    ["word joiner", { to: KAI, text: "\u2060" }, "the message's text is empty"],
+    ["byte order mark", { to: KAI, text: "\uFEFF" }, "the message's text is empty"],
+    ["invisible with whitespace", { to: KAI, text: "\u200B \n\t" }, "the message's text is empty"],
+  ]
+  for (const [name, input, what] of cases) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const error = await refusalOf(() => run(runtime, "plan_send", input, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.equal(error.what, what, name)
+    assert.equal(sends(fake).length, 0, name)
   }
 })
 
@@ -378,6 +407,13 @@ test("commit_send refuses a plan that is not a plan_send answer and sends nothin
     ["another method", { ...planned, method: "plan_send" }],
     ["another account's alias", { ...planned, output: { ...output, account: "work" } }],
     ["a title as chat_id", { ...planned, output: { ...output, chat_id: "Kai Example" } }],
+    ["a chat_id with a leading zero", { ...planned, output: { ...output, chat_id: "0777000" } }],
+    ["the service chat as chat_id", { ...planned, output: { ...output, chat_id: SERVICE_CHAT_ID } }],
+    ["a too long chat title", { ...planned, output: { ...output, chat: "x".repeat(5001) } }],
+    ["an extra plan key", { ...planned, note: "extra" }],
+    ["a missing plan key", withoutKey(planned, "changes")],
+    ["an extra output key", { ...planned, output: { ...output, note: "extra" } }],
+    ["a missing output key", { ...planned, output: withoutKey(output, "trust") }],
     ["an empty text", { ...planned, output: { ...output, text: "" } }],
   ]
   for (const [name, value] of cases) {
@@ -565,6 +601,22 @@ test("the two accounts send as themselves only, and a plan cannot reach the othe
   const crossAccount = await refusalOf(() => run(runtime, "plan_send", { to: PRIYA, text: "Wrong account." }, "personal"))
   assert.equal(crossAccount.code, "INPUT_INVALID")
   assert.equal(sends(fake).length, 2)
+})
+
+test("a send moves its chat to the top of chats_list by lastMessageAt", async () => {
+  const lee = "2000104"
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const before = answerOf(await run(runtime, "chats_list", { limit: 1 }, "personal"))
+  validates(CHATS_LIST_SCHEMA, before)
+  assert.notEqual((before["options"] as ReadonlyArray<Record<string, unknown>>)[0]?.["id"], lee)
+  const planned = await preview(runtime, { to: lee, text: TEXT }, "personal")
+  await commit(runtime, planned, "personal")
+  const after = answerOf(await run(runtime, "chats_list", { limit: 1 }, "personal"))
+  validates(CHATS_LIST_SCHEMA, after)
+  const first = (after["options"] as ReadonlyArray<Record<string, unknown>>)[0]
+  assert.equal(first?.["id"], lee)
+  assert.equal(first?.["lastMessageAt"], SENT_AT)
 })
 
 test("the fake keeps sent messages per instance and never mutates the module data", async () => {

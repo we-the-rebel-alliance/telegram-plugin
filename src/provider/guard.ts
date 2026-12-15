@@ -13,6 +13,7 @@ import { noChat } from "./telegram.ts"
 export const SERVICE_CHAT_ID = "777000"
 
 const guarded = new WeakSet<TelegramPort>()
+const CANONICAL_CHAT_ID = /^(?:-?[1-9]\d{0,19})$/
 
 function visibleMessage(message: TelegramMessage): boolean {
   return message.chatId !== SERVICE_CHAT_ID && message.from?.id !== SERVICE_CHAT_ID
@@ -100,7 +101,7 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
       input: { readonly chat: string; readonly text: string; readonly replyToId?: number; readonly topicId?: number },
       signal?: AbortSignal,
     ): Promise<{ readonly id: number; readonly date: number }> {
-      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat)
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
       return port.send(alias, input, signal)
     },
   }

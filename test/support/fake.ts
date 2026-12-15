@@ -337,7 +337,7 @@ function inWindow(message: TelegramMessage, since: number | undefined, until: nu
 
 interface CopyData {
   readonly user: TelegramUser
-  readonly chats: readonly TelegramChat[]
+  chats: TelegramChat[]
   readonly folders: readonly TelegramFolder[]
   readonly discussions?: Readonly<Record<string, string>>
   messages: Record<string, readonly TelegramMessage[]>
@@ -362,7 +362,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     if (existing !== undefined) return existing
     const copy: CopyData = {
       user: source.user,
-      chats: source.chats,
+      chats: [...source.chats],
       folders: source.folders,
       ...(source.discussions === undefined ? {} : { discussions: source.discussions }),
       messages: Object.fromEntries(Object.entries(source.messages).map(([chatId, messages]) => [chatId, [...messages]])),
@@ -482,8 +482,9 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       if (sendFailure !== undefined) throw sendFailure
       const source = baseOf(alias)
       const data = copyOf(alias, source)
-      const chat = data.chats.find((entry) => entry.id === input.chat)
-      if (chat === undefined) throw noChat(input.chat)
+      const chatIndex = data.chats.findIndex((entry) => entry.id === input.chat)
+      if (chatIndex === -1) throw noChat(input.chat)
+      const chat = data.chats[chatIndex] as TelegramChat
       if (chat.canSend === false) throw cannotWrite(chat.id)
       const existing = data.messages[input.chat] ?? []
       let threadId = input.topicId
@@ -532,6 +533,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
         files: [],
       }
       data.messages[input.chat] = [...existing, sent]
+      data.chats[chatIndex] = { ...chat, lastMessageAt: date }
       return { id, date }
     },
   }

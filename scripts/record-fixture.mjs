@@ -84,54 +84,65 @@ const commitInput = { planId: "plan_fixture_send_1" }
 const replyCommitInput = { planId: "plan_fixture_reply_1" }
 let minted = 0
 
-/** One signed grant, for the fixture's own host key. */
-function token(overrides = {}) {
-  minted += 1
-  return signGrant({
-    key: keyPair.privateKey,
-    kid: "host_2026_12",
-    audience,
-    consumer,
-    capability,
-    account,
-    scope: {},
-    act,
-    input: commitInput,
-    manifest: manifestDigest,
-    iat: nowSeconds - 5,
-    exp: nowSeconds + 55,
-    jti: `telegram_send_${minted}`,
-    cfm: true,
-    ...overrides,
-  })
+/** One signer for an action, over the fixture's own host key. */
+function signer(defaults) {
+  return (overrides = {}) => {
+    minted += 1
+    return signGrant({
+      key: keyPair.privateKey,
+      kid: "host_2026_12",
+      audience,
+      consumer,
+      account,
+      scope: {},
+      manifest: manifestDigest,
+      iat: nowSeconds - 5,
+      exp: nowSeconds + 55,
+      jti: `telegram_send_${minted}`,
+      cfm: true,
+      ...defaults,
+      ...overrides,
+    })
+  }
+}
+
+/** The five grant cases for one action, with the token always written as shorthand. */
+function grantCases(prefix, sign, input, request) {
+  const cases = []
+  {
+    const token = sign()
+    cases.push({ name: `${prefix}valid`, token, input, request, store: { used: [] }, expect: { ok: true } })
+  }
+  {
+    const token = sign({ audience: "@we-the-rebel-alliance/other-plugin" })
+    cases.push({ name: `${prefix}wrong-audience`, token, input, request, store: { used: [] }, expect: { ok: false, code: "GRANT_AUDIENCE_MISMATCH" } })
+  }
+  {
+    const token = sign()
+    cases.push({ name: `${prefix}digest-mismatch`, token, input: { planId: "plan_fixture_other" }, request, store: { used: [] }, expect: { ok: false, code: "GRANT_DIGEST_MISMATCH" } })
+  }
+  {
+    const token = sign({ iat: nowSeconds - 120, exp: nowSeconds - 60 })
+    cases.push({ name: `${prefix}expired`, token, input, request, store: { used: [] }, expect: { ok: false, code: "GRANT_EXPIRED" } })
+  }
+  {
+    const token = sign()
+    const jti = JSON.parse(Buffer.from(token.split(".")[1], "base64url").toString("utf8")).jti
+    cases.push({ name: `${prefix}replayed`, token, input, request, store: { used: [jti] }, expect: { ok: false, code: "GRANT_REPLAYED" } })
+  }
+  return cases
 }
 
 const request = { act, actions: { [act]: "required" }, audience, consumer, capability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
-const valid = token()
-const wrongaud = token({ audience: "@we-the-rebel-alliance/other-plugin" })
-const expiredtoken = token({ iat: nowSeconds - 120, exp: nowSeconds - 60 })
-const replayed = token()
-const replayedJti = JSON.parse(Buffer.from(replayed.split(".")[1], "base64url").toString("utf8")).jti
 const replyRequest = { act: replyAct, actions: { [replyAct]: "required" }, audience, consumer, capability: replyCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
-const replyValid = token({ act: replyAct, capability: replyCapability, input: replyCommitInput })
-const replyWrongAud = token({ act: replyAct, capability: replyCapability, input: replyCommitInput, audience: "@we-the-rebel-alliance/other-plugin" })
-const replyExpired = token({ act: replyAct, capability: replyCapability, input: replyCommitInput, iat: nowSeconds - 120, exp: nowSeconds - 60 })
-const replyReplayed = token({ act: replyAct, capability: replyCapability, input: replyCommitInput })
-const replyReplayedJti = JSON.parse(Buffer.from(replyReplayed.split(".")[1], "base64url").toString("utf8")).jti
+const signSend = signer({ act, capability, input: commitInput })
+const signReply = signer({ act: replyAct, capability: replyCapability, input: replyCommitInput })
 
 const grants = {
   publicKey,
   cases: [
-    { name: "valid", token: valid, input: commitInput, request, store: { used: [] }, expect: { ok: true } },
-    { name: "wrong-audience", token: wrongaud, input: commitInput, request, store: { used: [] }, expect: { ok: false, code: "GRANT_AUDIENCE_MISMATCH" } },
-    { name: "digest-mismatch", token: valid, input: { planId: "plan_fixture_other" }, request, store: { used: [] }, expect: { ok: false, code: "GRANT_DIGEST_MISMATCH" } },
-    { name: "expired", token: expiredtoken, input: commitInput, request, store: { used: [] }, expect: { ok: false, code: "GRANT_EXPIRED" } },
-    { name: "replayed", token: replayed, input: commitInput, request, store: { used: [replayedJti] }, expect: { ok: false, code: "GRANT_REPLAYED" } },
-    { name: "reply-valid", token: replyValid, input: replyCommitInput, request: replyRequest, store: { used: [] }, expect: { ok: true } },
-    { name: "reply-wrong-audience", token: replyWrongAud, input: replyCommitInput, request: replyRequest, store: { used: [] }, expect: { ok: false, code: "GRANT_AUDIENCE_MISMATCH" } },
-    { name: "reply-digest-mismatch", token: replyValid, input: { planId: "plan_fixture_other" }, request: replyRequest, store: { used: [] }, expect: { ok: false, code: "GRANT_DIGEST_MISMATCH" } },
-    { name: "reply-expired", token: replyExpired, input: replyCommitInput, request: replyRequest, store: { used: [] }, expect: { ok: false, code: "GRANT_EXPIRED" } },
-    { name: "reply-replayed", token: replyReplayed, input: replyCommitInput, request: replyRequest, store: { used: [replyReplayedJti] }, expect: { ok: false, code: "GRANT_REPLAYED" } },
+    ...grantCases("", signSend, commitInput, request),
+    ...grantCases("reply-", signReply, replyCommitInput, replyRequest),
   ],
 }
 

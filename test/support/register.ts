@@ -27,10 +27,12 @@ export interface Asked {
   readonly source?: unknown
 }
 
-/** A registered plugin whose tools a test calls by method name. */
+/** A registered plugin whose tools and RPC methods a test calls by method name. */
 export interface Registered {
   /** Call one method's tool, as an agent would; a refusal rejects with the contract's message. */
   call(method: string, input: Readonly<Record<string, unknown>>): Promise<unknown>
+  /** Call one method through the RPC door, as an app would; a refusal rejects with its contract data. */
+  rpc(method: string, input: Readonly<Record<string, unknown>>): Promise<unknown>
   /** Every permission the gate was asked for. */
   readonly asked: readonly Asked[]
   dispose(): Promise<void>
@@ -48,6 +50,10 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
   const agents: { id: string; permissions: PermissionRule[] }[] = [{ id: "build", permissions: [] }]
   const asked: Asked[] = []
   const tools = new Map<string, Tool>()
+  let rpcMethods: Record<
+    string,
+    (raw: unknown, call: { readonly signal: AbortSignal; error(type: string, message: string, data?: unknown): Error }) => Promise<unknown>
+  > = {}
   const hooks = new Set<(event: { effect: "allow" | "ask" | "deny"; source?: { readonly id: string } }) => void | Promise<void>>()
   const answer = options.answer ?? "allow"
   const accounts = options.accounts ?? { work: {}, personal: {} }
@@ -149,10 +155,23 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
       },
     },
     rpc: {
-      async register() {
+      async register(definition: unknown, handlers: unknown) {
+        const held = definition as { readonly methods: Record<string, unknown> }
+        const table = handlers as Record<
+          string,
+          (raw: unknown, call: { readonly signal: AbortSignal; error(type: string, message: string, data?: unknown): Error }) => Promise<unknown>
+        >
+        rpcMethods = Object.fromEntries(
+          Object.keys(held.methods).flatMap((method) => {
+            const handler = table[method]
+            return handler === undefined ? [] : [[method, handler] as const]
+          }),
+        )
         return {
           events: { emit: async () => undefined },
-          dispose: async () => undefined,
+          async dispose() {
+            rpcMethods = {}
+          },
         }
       },
     },
@@ -172,6 +191,18 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
         progress: async () => undefined,
       })
       return result.output
+    },
+    async rpc(method, input) {
+      const handler = rpcMethods[method]
+      if (handler === undefined) throw new Error(`no RPC method ${method}: ${Object.keys(rpcMethods).join(", ")}`)
+      const result = await handler({ sessionID: "ses_unit", input }, {
+        signal: new AbortController().signal,
+        error(_type: string, message: string, data?: unknown) {
+          return Object.assign(new Error(message), { data })
+        },
+      })
+      if (result instanceof Error) throw result
+      return result
     },
     dispose: () => registration.dispose(),
   }

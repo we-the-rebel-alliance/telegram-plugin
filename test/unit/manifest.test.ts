@@ -124,8 +124,9 @@ test("the manifest declares the eleven read methods and the send and reply plans
     manifest.actions.map((entry) => entry.id),
     ["telegram.send", "telegram.reply"],
   )
-  const send = manifest.actions.find((entry) => entry.id === "telegram.send")
-  assert.ok(send !== undefined)
+  const send = manifest.actions[0]
+  const reply = manifest.actions[1]
+  assert.ok(send !== undefined && reply !== undefined)
   assert.deepEqual(send.input, SEND_INPUT, "the send action's input is the preview's own schema")
   assert.deepEqual(send.output, SEND_OUTPUT, "the send action's output is the commit's own schema")
   assert.equal(send.title, "Send a message")
@@ -133,8 +134,6 @@ test("the manifest declares the eleven read methods and the send and reply plans
   assert.equal(send.effect, "notify")
   assert.equal(send.preview, "plan_send")
   assert.equal(send.commit, "commit_send")
-  const reply = manifest.actions.find((entry) => entry.id === "telegram.reply")
-  assert.ok(reply !== undefined)
   assert.deepEqual(reply.input, REPLY_INPUT, "the reply action's input is the preview's own schema")
   assert.deepEqual(reply.output, REPLY_OUTPUT, "the reply action's output is the commit's own schema")
   assert.equal(reply.title, "Reply to a message")
