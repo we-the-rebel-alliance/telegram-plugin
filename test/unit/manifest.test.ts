@@ -9,8 +9,8 @@ import { manifest, packageName, version } from "../../src/manifest.ts"
 import { runtimeFor } from "../support/handlers.ts"
 
 test("the package is named for its repository, and the manifest keeps the plugin id", () => {
-  assert.equal(manifest.plugin.name, "example")
-  assert.equal(packageName, "@we-the-rebel-alliance/plugin-template")
+  assert.equal(manifest.plugin.name, "telegram")
+  assert.equal(packageName, "@we-the-rebel-alliance/telegram-plugin")
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }
   assert.equal(version, pkg.version)
   assert.equal(checkManifest(manifest).ok, true)
@@ -22,8 +22,8 @@ test("two aliases resolve to the names OpenCode signs in to", () => {
   assert.equal(plan.ok, true)
   if (!plan.ok) return
   assert.deepEqual(plan.value.accounts.map((account) => account.alias), ["work", "personal"])
-  assert.equal(accountName(manifest.plugin.name, "work"), "example-work")
-  assert.equal(accountName(manifest.plugin.name, "personal"), "example-personal")
+  assert.equal(accountName(manifest.plugin.name, "work"), "telegram-work")
+  assert.equal(accountName(manifest.plugin.name, "personal"), "telegram-personal")
 })
 
 test("the manifest and the handler table declare the same methods", () => {
@@ -33,11 +33,11 @@ test("the manifest and the handler table declare the same methods", () => {
   const events = entries.find((entry) => entry.name === "events_list")
   assert.ok(events !== undefined)
   assert.equal(events.item.class, "read")
-  assert.deepEqual(events.item.operations, ["example.messages.list", "example.users.get"])
+  assert.deepEqual(events.item.operations, ["telegram.messages.list", "telegram.users.get"])
 })
 
 test("every action is a declared preview and commit, and every input property carries a title", () => {
-  assert.ok(manifest.actions.length > 0, "the template declares no action")
+  assert.ok(manifest.actions.length > 0, "the plugin declares no action")
   for (const action of manifest.actions) {
     const preview = manifest.methods[action.preview]
     const commit = manifest.methods[action.commit]

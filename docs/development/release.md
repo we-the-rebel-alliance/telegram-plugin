@@ -44,6 +44,6 @@ and `sha256sum -c SHA256SUMS` is the check a person runs.
 
 The organisation's reusable plugin release runs `plugin-kit check` on the tagged tree. On this repository that exits 1
 with `names.package`, because contract section 3 derives `@we-the-rebel-alliance/<plugin>-plugin` from
-`capabilities.plugin.name` and no plugin id turns that into `@we-the-rebel-alliance/plugin-template`. A renamed copy
+`capabilities.plugin.name` and no plugin id turns that into `@we-the-rebel-alliance/telegram-plugin`. A renamed copy
 passes, so the job writes the copy's report and the tag publishes. It moves to the reusable workflow once the contract's
 name rule admits this repository.

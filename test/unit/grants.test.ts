@@ -21,7 +21,7 @@ function memory(): { readonly read: Map<string, unknown>; readonly storage: { ge
 }
 
 /** A grant claim, as the verifier hands the store: only the fields the receipt keeps. */
-const claims = (jti: string, exp = 1_900_000_000) => ({ act: "example.messages.send", digest: "sha256:" + "a".repeat(64), exp, cfm: true, jti }) as never
+const claims = (jti: string, exp = 1_900_000_000) => ({ act: "telegram.messages.send", digest: "sha256:" + "a".repeat(64), exp, cfm: true, jti }) as never
 
 test("the host's published key is read as one Ed25519 key, and a private one is refused", () => {
   const { privateKey, publicKey } = generateKeyPairSync("ed25519")
@@ -79,20 +79,20 @@ test("grantWiring needs both a key and durable storage, and never widens what th
   Object.defineProperty(scope, ACTION_KEY, { value: published, configurable: true })
 
   const { storage } = memory()
-  const wired = grantWiring({ storage }, "@we-the-rebel-alliance/plugin-template", scope)
+  const wired = grantWiring({ storage }, "@we-the-rebel-alliance/telegram-plugin", scope)
   assert.ok(wired !== undefined, "a key and storage must wire a verifier")
-  assert.equal(wired.audience, "@we-the-rebel-alliance/plugin-template")
+  assert.equal(wired.audience, "@we-the-rebel-alliance/telegram-plugin")
 
   // No storage: no verifier.
-  assert.equal(grantWiring({}, "@we-the-rebel-alliance/plugin-template", scope), undefined)
-  assert.equal(grantWiring({ storage: {} }, "@we-the-rebel-alliance/plugin-template", scope), undefined)
+  assert.equal(grantWiring({}, "@we-the-rebel-alliance/telegram-plugin", scope), undefined)
+  assert.equal(grantWiring({ storage: {} }, "@we-the-rebel-alliance/telegram-plugin", scope), undefined)
   // No key: no verifier.
-  assert.equal(grantWiring({ storage }, "@we-the-rebel-alliance/plugin-template", {}), undefined)
+  assert.equal(grantWiring({ storage }, "@we-the-rebel-alliance/telegram-plugin", {}), undefined)
 
   // An older host that publishes only under its own name still gets a verifier.
   const legacy: Record<PropertyKey, unknown> = {}
   Object.defineProperty(legacy, LEGACY_ACTION_KEY, { value: published, configurable: true })
-  assert.ok(grantWiring({ storage }, "@we-the-rebel-alliance/plugin-template", legacy) !== undefined, "an older host must still wire a verifier")
+  assert.ok(grantWiring({ storage }, "@we-the-rebel-alliance/telegram-plugin", legacy) !== undefined, "an older host must still wire a verifier")
 })
 
 test("the ledger spends a grant once, keys the receipt by jti, and refuses a second call", async () => {

@@ -40,7 +40,7 @@ test("a status writes one account.signed_in@1 event per ready account with plain
     )
     assert.deepEqual(
       first.map((event) => event.subjects?.acct),
-      ["mailto:work@example.test", "mailto:personal@example.test"],
+      ["mailto:work@telegram.test", "mailto:personal@telegram.test"],
     )
     assert.deepEqual(
       first.map((event) => event.data["account"]),

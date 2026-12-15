@@ -6,7 +6,7 @@ so nothing signs in and no network call leaves the machine.
 ## 1. Add an alias
 
 `opencode.json` holds one profile per account alias. With no profile the plugin serves `default`, and OpenCode registers
-the MCP server named `example`.
+the MCP server named `telegram`.
 
 ```json
 {

@@ -1,17 +1,17 @@
 {
-  "name": "@we-the-rebel-alliance/plugin-template",
-  "version": "0.0.3",
+  "name": "@we-the-rebel-alliance/telegram-plugin",
+  "version": "0.0.0",
   "private": true,
   "description": "A conforming OpenCode plugin on plugin-contract v0: accounts over MCP, a fake provider, an events source and docs",
   "license": "MIT",
   "type": "module",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/we-the-rebel-alliance/plugin-template.git"
+    "url": "git+https://github.com/we-the-rebel-alliance/telegram-plugin.git"
   },
-  "homepage": "https://github.com/we-the-rebel-alliance/plugin-template#readme",
+  "homepage": "https://github.com/we-the-rebel-alliance/telegram-plugin#readme",
   "bugs": {
-    "url": "https://github.com/we-the-rebel-alliance/plugin-template/issues"
+    "url": "https://github.com/we-the-rebel-alliance/telegram-plugin/issues"
   },
   "engines": {
     "node": ">=24"
@@ -30,13 +30,13 @@
   "capabilities": {
     "version": 1,
     "plugin": {
-      "name": "example",
-      "title": "Example",
+      "name": "telegram",
+      "title": "Telegram",
       "summary": "A fake MCP provider that shows the plugin layout: two accounts, one events source and a deterministic answer.",
       "vendor": {
-        "id": "example",
-        "name": "Example",
-        "domain": "example.test"
+        "id": "telegram",
+        "name": "Telegram",
+        "domain": "telegram.test"
       },
       "icons": [
         {
@@ -110,22 +110,22 @@
         "class": "read",
         "accounts": "optional",
         "operations": [
-          "example.users.get"
+          "telegram.users.get"
         ]
       },
       "events_list": {
         "class": "read",
         "accounts": "optional",
         "operations": [
-          "example.messages.list",
-          "example.users.get"
+          "telegram.messages.list",
+          "telegram.users.get"
         ]
       },
       "list_channels": {
         "class": "read",
         "accounts": "optional",
         "operations": [
-          "example.channels.list"
+          "telegram.channels.list"
         ]
       },
       "plan_send": {
@@ -133,8 +133,8 @@
         "accounts": "optional",
         "plans": true,
         "operations": [
-          "example.messages.send",
-          "example.channels.list"
+          "telegram.messages.send",
+          "telegram.channels.list"
         ]
       },
       "send_message": {
@@ -143,13 +143,13 @@
         "commits": "plan_send",
         "effect": "ask",
         "operations": [
-          "example.messages.send"
+          "telegram.messages.send"
         ]
       }
     },
     "sources": [
       {
-        "id": "example.messages",
+        "id": "telegram.messages",
         "kind": "events",
         "reads": "message",
         "method": "events_list",
@@ -157,12 +157,12 @@
           "source": "messages"
         },
         "service": {
-          "id": "example.messages",
+          "id": "telegram.messages",
           "label": "Messages"
         },
         "operations": [
-          "example.messages.list",
-          "example.users.get"
+          "telegram.messages.list",
+          "telegram.users.get"
         ],
         "scope": {
           "keys": [
@@ -172,7 +172,7 @@
           "suggest": {
             "method": "list_channels",
             "operations": [
-              "example.channels.list"
+              "telegram.channels.list"
             ]
           }
         },
@@ -185,13 +185,13 @@
         },
         "maxBytes": 65536,
         "urlHosts": [
-          "files.example.com"
+          "files.telegram.example.com"
         ]
       }
     ],
     "actions": [
       {
-        "id": "example.messages.send",
+        "id": "telegram.messages.send",
         "effect": "notify",
         "preview": "plan_send",
         "commit": "send_message",
@@ -273,7 +273,7 @@
     "fixtures": "node scripts/record-fixture.mjs",
     "docs": "plugin-kit docs",
     "docs:check": "plugin-kit docs --check",
-    "check": "npm run lint && npm run typecheck && npm run bundle && npm run test && npm run pack && plugin-kit docs --check && node scripts/check-copy.mjs",
+    "check": "npm run lint && npm run typecheck && npm run bundle && npm run test && npm run pack && plugin-kit docs --check && npx --no-install plugin-kit check",
     "pack": "node scripts/check-pack.mjs"
   },
   "devDependencies": {

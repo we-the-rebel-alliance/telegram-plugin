@@ -65,8 +65,8 @@ const publicKey = keyPair.publicKey.export({ type: "spki", format: "pem" }).toSt
 const nowSeconds = 1_800_000_000
 const audience = packageName
 const consumer = "consumer:fixture"
-const act = "example.messages.send"
-const capability = "example.send_message"
+const act = "telegram.messages.send"
+const capability = "telegram.send_message"
 const manifestDigest = manifestHash(manifest)
 const commitInput = { planId: "plan_fixture_send_1" }
 
@@ -142,7 +142,7 @@ const fixture = {
   events: { emitted: ["changed"], status },
   actions: [
     {
-      id: "example.messages.send",
+      id: "telegram.messages.send",
       preview: { answer: preview },
       commit: { answer: commit },
     },

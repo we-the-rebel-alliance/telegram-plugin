@@ -2,7 +2,7 @@
 
 ## What leaves the machine
 
-The template's provider is a fake: it makes no network call, and every owner, channel and message is invented. A real
+The plugin's provider is a fake: it makes no network call, and every owner, channel and message is invented. A real
 plugin replaces `src/provider/client.ts` with the vendor's client; what leaves the machine is then what the vendor's
 MCP server needs, and nothing else.
 

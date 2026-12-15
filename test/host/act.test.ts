@@ -31,7 +31,7 @@ const CONSUMER = "consumer:test"
 const NOW = 1_800_000_000
 
 /** The installed manifest, as an app reads it from disk: the action's declared output is what `act` checks. */
-const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version: "0.0.3" })
+const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version: "0.0.0" })
 assert.equal(read.ok, true, read.ok ? "" : read.problems.join("; "))
 if (!read.ok) throw new Error("fixtures")
 const installed = read.value
@@ -157,7 +157,7 @@ function handlers(): HandlerTable {
   if (!plan.ok) throw new Error("fixtures")
   return handlersFor({
     manifest,
-    version: "0.0.3",
+    version: "0.0.0",
     hostVersion: "2.5.1",
     accounts: plan.value.accounts,
     maxBytes,
@@ -212,7 +212,7 @@ test("act previews, confirms and commits the action through the real register, a
           return host.call(sessionID, method, input, grant === undefined ? undefined : { grant, consumer: consumer ?? CONSUMER })
         },
       }
-      const actId = "example.messages.send"
+      const actId = "telegram.messages.send"
       const grant = { consumer: CONSUMER, action: actId, account: ACCOUNT, manifestHash: value.hash }
 
       // 1. The preview, which writes nothing.
@@ -242,7 +242,7 @@ test("act previews, confirms and commits the action through the real register, a
         kid: "host_test",
         audience: packageName,
         consumer: CONSUMER,
-        capability: "example.send_message",
+        capability: "telegram.send_message",
         account: ACCOUNT,
         scope: {},
         act: actId,

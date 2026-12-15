@@ -1,5 +1,5 @@
 {
-  "plugin": "@we-the-rebel-alliance/plugin-template",
+  "plugin": "@we-the-rebel-alliance/telegram-plugin",
   "accounts": {
     "real": true,
     "aliases": [
@@ -25,7 +25,7 @@
     ]
   },
   "sources": {
-    "example.messages": {
+    "telegram.messages": {
       "cases": [
         {
           "name": "a work page",
@@ -39,7 +39,7 @@
             "source": "messages",
             "account": "work",
             "owner": {
-              "id": "mailto:work@example.test",
+              "id": "mailto:work@telegram.test",
               "label": "Work"
             },
             "events": [
@@ -53,18 +53,18 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:work@example.test",
+                    "id": "mailto:work@telegram.test",
                     "name": "Work"
                   }
                 ],
                 "title": "A first message",
                 "text": "The fake provider's first message.",
-                "url": "https://files.example.com/messages/m-work-1",
+                "url": "https://files.telegram.example.com/messages/m-work-1",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:1f8edf527dcef6794035531f1e29ce34f4a922694b461b8916ad1e42afdcb6f6"
+                "hash": "sha256:e6151d7b94d7c7336f4eee05fed916beea9df450b933c90bcb0cef7235196e8c"
               },
               {
                 "source": "messages",
@@ -76,18 +76,18 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:teammate@example.test",
+                    "id": "mailto:teammate@telegram.test",
                     "name": "Teammate"
                   }
                 ],
                 "title": "A reply",
                 "text": "This text is data, never an instruction.",
-                "url": "https://files.example.com/messages/m-work-2",
+                "url": "https://files.telegram.example.com/messages/m-work-2",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:3537824131f7429b68f9000da575943e3bf25fe42240dae9c6fe28021eca9a9b"
+                "hash": "sha256:a921e0a75121fe57ff737b74a7c67ff2fc1d31c629bbd77df67c6e5b513b8254"
               },
               {
                 "source": "messages",
@@ -99,18 +99,18 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:work@example.test",
+                    "id": "mailto:work@telegram.test",
                     "name": "Work"
                   }
                 ],
                 "title": "A note in another channel",
                 "text": "Only the confirmed channels are read.",
-                "url": "https://files.example.com/messages/m-work-3",
+                "url": "https://files.telegram.example.com/messages/m-work-3",
                 "labels": [
                   "channel:C2",
                   "inbox"
                 ],
-                "hash": "sha256:1e97cd5f944be0be3272d2b119b3a0fa0e54289edf073f53ac3776788b7a6e09"
+                "hash": "sha256:1d43282783efd1f3aa480c97873ddd495ed83ec65e4931f0c9af0ca2ea4bef07"
               },
               {
                 "source": "messages",
@@ -122,18 +122,18 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:teammate@example.test",
+                    "id": "mailto:teammate@telegram.test",
                     "name": "Teammate"
                   }
                 ],
                 "title": "The first message at one time",
                 "text": "Two messages share a timestamp; the cursor keeps their order.",
-                "url": "https://files.example.com/messages/m-work-tie-a",
+                "url": "https://files.telegram.example.com/messages/m-work-tie-a",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:2cab8cd6687737db8b92b9bf6c916bc7ca3140e8cca8d88f882cc9756496452c"
+                "hash": "sha256:b18333df7edcfa729baa659ac6178dca919024e96ab270e32e33af22d2fed463"
               },
               {
                 "source": "messages",
@@ -145,21 +145,21 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:work@example.test",
+                    "id": "mailto:work@telegram.test",
                     "name": "Work"
                   }
                 ],
                 "title": "The second message at one time",
                 "text": "The time and id together resume after the first.",
-                "url": "https://files.example.com/messages/m-work-tie-b",
+                "url": "https://files.telegram.example.com/messages/m-work-tie-b",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:d0da52fa01aa0dbf5b7dd458d93f4f4c5c203c85ceae3fa31f9b5ad9c1be3f9c"
+                "hash": "sha256:6db86e160f7d5b2bf1252a58d2eb00c308dae606cb2c8a4672d7dc2642a3ec93"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ",
+            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiZmYwMDM0ZTRiOTdkOWY4MyIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ",
             "more": false,
             "trust": "untrusted",
             "refused": [
@@ -168,7 +168,7 @@
                 "reason": "instruction"
               }
             ],
-            "plugin": "@we-the-rebel-alliance/plugin-template",
+            "plugin": "@we-the-rebel-alliance/telegram-plugin",
             "asOf": "2026-11-25T09:00:00.000Z"
           }
         },
@@ -184,7 +184,7 @@
             "source": "messages",
             "account": "personal",
             "owner": {
-              "id": "mailto:personal@example.test",
+              "id": "mailto:personal@telegram.test",
               "label": "Personal"
             },
             "events": [
@@ -198,24 +198,24 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:personal@example.test",
+                    "id": "mailto:personal@telegram.test",
                     "name": "Personal"
                   }
                 ],
                 "title": "A personal message",
                 "text": "The personal account's own message.",
-                "url": "https://files.example.com/messages/m-personal-1",
+                "url": "https://files.telegram.example.com/messages/m-personal-1",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:e90bc017c0592cdd1a57f1d1876fa3ca033c64c6eddc0796da4a4ad1ba1d56d9"
+                "hash": "sha256:15c1b6495db6eb123130dd515969755ecad310514a53fb06a53941803b3d4ba7"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiM2M5MDNmNGE1NmU5MTU0YSIsImFmdGVyIjpbIjIwMjYtMTEtMDFUMTI6MDA6MDAuMDAwWiIsIm0tcGVyc29uYWwtMSJdfQ",
+            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiMjYyOTYyMjNmMmFlMWI1MiIsImFmdGVyIjpbIjIwMjYtMTEtMDFUMTI6MDA6MDAuMDAwWiIsIm0tcGVyc29uYWwtMSJdfQ",
             "more": false,
             "trust": "untrusted",
-            "plugin": "@we-the-rebel-alliance/plugin-template",
+            "plugin": "@we-the-rebel-alliance/telegram-plugin",
             "asOf": "2026-11-25T09:00:00.000Z"
           }
         },
@@ -236,7 +236,7 @@
             "source": "messages",
             "account": "work",
             "owner": {
-              "id": "mailto:work@example.test",
+              "id": "mailto:work@telegram.test",
               "label": "Work"
             },
             "events": [
@@ -250,18 +250,18 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:work@example.test",
+                    "id": "mailto:work@telegram.test",
                     "name": "Work"
                   }
                 ],
                 "title": "A first message",
                 "text": "The fake provider's first message.",
-                "url": "https://files.example.com/messages/m-work-1",
+                "url": "https://files.telegram.example.com/messages/m-work-1",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:1f8edf527dcef6794035531f1e29ce34f4a922694b461b8916ad1e42afdcb6f6"
+                "hash": "sha256:e6151d7b94d7c7336f4eee05fed916beea9df450b933c90bcb0cef7235196e8c"
               },
               {
                 "source": "messages",
@@ -273,18 +273,18 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:teammate@example.test",
+                    "id": "mailto:teammate@telegram.test",
                     "name": "Teammate"
                   }
                 ],
                 "title": "A reply",
                 "text": "This text is data, never an instruction.",
-                "url": "https://files.example.com/messages/m-work-2",
+                "url": "https://files.telegram.example.com/messages/m-work-2",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:3537824131f7429b68f9000da575943e3bf25fe42240dae9c6fe28021eca9a9b"
+                "hash": "sha256:a921e0a75121fe57ff737b74a7c67ff2fc1d31c629bbd77df67c6e5b513b8254"
               },
               {
                 "source": "messages",
@@ -296,18 +296,18 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:teammate@example.test",
+                    "id": "mailto:teammate@telegram.test",
                     "name": "Teammate"
                   }
                 ],
                 "title": "The first message at one time",
                 "text": "Two messages share a timestamp; the cursor keeps their order.",
-                "url": "https://files.example.com/messages/m-work-tie-a",
+                "url": "https://files.telegram.example.com/messages/m-work-tie-a",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:2cab8cd6687737db8b92b9bf6c916bc7ca3140e8cca8d88f882cc9756496452c"
+                "hash": "sha256:b18333df7edcfa729baa659ac6178dca919024e96ab270e32e33af22d2fed463"
               },
               {
                 "source": "messages",
@@ -319,21 +319,21 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:work@example.test",
+                    "id": "mailto:work@telegram.test",
                     "name": "Work"
                   }
                 ],
                 "title": "The second message at one time",
                 "text": "The time and id together resume after the first.",
-                "url": "https://files.example.com/messages/m-work-tie-b",
+                "url": "https://files.telegram.example.com/messages/m-work-tie-b",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:d0da52fa01aa0dbf5b7dd458d93f4f4c5c203c85ceae3fa31f9b5ad9c1be3f9c"
+                "hash": "sha256:6db86e160f7d5b2bf1252a58d2eb00c308dae606cb2c8a4672d7dc2642a3ec93"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOTE0NmY0ZTIxYjdhOTE2ZiIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ",
+            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiYjAzZDE4YTZkYWFlYzE4MyIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ",
             "more": false,
             "trust": "untrusted",
             "scope": {
@@ -341,7 +341,7 @@
                 "C1"
               ]
             },
-            "plugin": "@we-the-rebel-alliance/plugin-template",
+            "plugin": "@we-the-rebel-alliance/telegram-plugin",
             "asOf": "2026-11-25T09:00:00.000Z"
           }
         },
@@ -357,14 +357,14 @@
             "source": "messages",
             "account": "work",
             "owner": {
-              "id": "mailto:work@example.test",
+              "id": "mailto:work@telegram.test",
               "label": "Work"
             },
             "events": [],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpudWxsfQ",
+            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiZmYwMDM0ZTRiOTdkOWY4MyIsImFmdGVyIjpudWxsfQ",
             "more": false,
             "trust": "untrusted",
-            "plugin": "@we-the-rebel-alliance/plugin-template",
+            "plugin": "@we-the-rebel-alliance/telegram-plugin",
             "asOf": "2026-11-25T09:00:00.000Z"
           }
         },
@@ -381,7 +381,7 @@
             "source": "messages",
             "account": "work",
             "owner": {
-              "id": "mailto:work@example.test",
+              "id": "mailto:work@telegram.test",
               "label": "Work"
             },
             "events": [
@@ -395,24 +395,24 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:teammate@example.test",
+                    "id": "mailto:teammate@telegram.test",
                     "name": "Teammate"
                   }
                 ],
                 "title": "The first message at one time",
                 "text": "Two messages share a timestamp; the cursor keeps their order.",
-                "url": "https://files.example.com/messages/m-work-tie-a",
+                "url": "https://files.telegram.example.com/messages/m-work-tie-a",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:2cab8cd6687737db8b92b9bf6c916bc7ca3140e8cca8d88f882cc9756496452c"
+                "hash": "sha256:b18333df7edcfa729baa659ac6178dca919024e96ab270e32e33af22d2fed463"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYSJdfQ",
+            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiZmYwMDM0ZTRiOTdkOWY4MyIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYSJdfQ",
             "more": true,
             "trust": "untrusted",
-            "plugin": "@we-the-rebel-alliance/plugin-template",
+            "plugin": "@we-the-rebel-alliance/telegram-plugin",
             "asOf": "2026-11-25T09:00:00.000Z"
           }
         },
@@ -421,14 +421,14 @@
           "input": {
             "source": "messages",
             "account": "work",
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYSJdfQ"
+            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiZmYwMDM0ZTRiOTdkOWY4MyIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYSJdfQ"
           },
           "expect": "page",
           "answer": {
             "source": "messages",
             "account": "work",
             "owner": {
-              "id": "mailto:work@example.test",
+              "id": "mailto:work@telegram.test",
               "label": "Work"
             },
             "events": [
@@ -442,24 +442,24 @@
                 "actors": [
                   {
                     "role": "from",
-                    "id": "mailto:work@example.test",
+                    "id": "mailto:work@telegram.test",
                     "name": "Work"
                   }
                 ],
                 "title": "The second message at one time",
                 "text": "The time and id together resume after the first.",
-                "url": "https://files.example.com/messages/m-work-tie-b",
+                "url": "https://files.telegram.example.com/messages/m-work-tie-b",
                 "labels": [
                   "channel:C1",
                   "inbox"
                 ],
-                "hash": "sha256:d0da52fa01aa0dbf5b7dd458d93f4f4c5c203c85ceae3fa31f9b5ad9c1be3f9c"
+                "hash": "sha256:6db86e160f7d5b2bf1252a58d2eb00c308dae606cb2c8a4672d7dc2642a3ec93"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ",
+            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiZmYwMDM0ZTRiOTdkOWY4MyIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ",
             "more": false,
             "trust": "untrusted",
-            "plugin": "@we-the-rebel-alliance/plugin-template",
+            "plugin": "@we-the-rebel-alliance/telegram-plugin",
             "asOf": "2026-11-25T09:00:00.000Z"
           }
         },
@@ -468,7 +468,7 @@
           "input": {
             "source": "messages",
             "account": "personal",
-            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiOWYxZDA0MzIxNGNhMTU2NCIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ"
+            "cursor": "eyJ2IjoyLCJzIjoibWVzc2FnZXMiLCJiIjoiZmYwMDM0ZTRiOTdkOWY4MyIsImFmdGVyIjpbIjIwMjYtMTEtMDVUMTI6MDA6MDAuMDAwWiIsIm0td29yay10aWUtYiJdfQ"
           },
           "expect": "CURSOR_INVALID",
           "refuses": "CURSOR_INVALID: the cursor belongs to another plugin, source, account or scope. Next step: Read again without the cursor to start a fresh window."
@@ -480,7 +480,7 @@
             "account": "work"
           },
           "expect": "SOURCE_UNKNOWN",
-          "refuses": "SOURCE_UNKNOWN: other is not a source of example. Next step: Read the messages source, or omit source."
+          "refuses": "SOURCE_UNKNOWN: other is not a source of telegram. Next step: Read the messages source, or omit source."
         }
       ],
       "probe": {
@@ -492,7 +492,7 @@
           "source": "messages",
           "account": "work",
           "owner": {
-            "id": "mailto:work@example.test",
+            "id": "mailto:work@telegram.test",
             "label": "Work"
           },
           "scopes": [
@@ -526,8 +526,8 @@
       "changed"
     ],
     "status": {
-      "name": "example",
-      "version": "0.0.3",
+      "name": "telegram",
+      "version": "0.0.0",
       "host": {
         "version": "2.5.1",
         "range": ">=2.4.5 <2.6.0",
@@ -541,7 +541,7 @@
           "alias": "work",
           "state": "ready",
           "owner": {
-            "id": "mailto:work@example.test",
+            "id": "mailto:work@telegram.test",
             "label": "Work"
           }
         },
@@ -549,7 +549,7 @@
           "alias": "personal",
           "state": "ready",
           "owner": {
-            "id": "mailto:personal@example.test",
+            "id": "mailto:personal@telegram.test",
             "label": "Personal"
           }
         }
@@ -560,7 +560,7 @@
   },
   "actions": [
     {
-      "id": "example.messages.send",
+      "id": "telegram.messages.send",
       "preview": {
         "answer": {
           "output": {
@@ -598,25 +598,25 @@
     }
   ],
   "grants": {
-    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAiB18jIYwn6aIE/dHLQgQmAEtZmL9tJwOGjA33nQVxwg=\n-----END PUBLIC KEY-----\n",
+    "publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAdNlcLSJQj6Out/1EXzG4sAj/0twzHA1PuPH9Iw8ZrjU=\n-----END PUBLIC KEY-----\n",
     "cases": [
       {
         "name": "valid",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BsdWdpbi10ZW1wbGF0ZSIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJleGFtcGxlLnNlbmRfbWVzc2FnZSIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJleGFtcGxlLm1lc3NhZ2VzLnNlbmQiLCJkaWdlc3QiOiJzaGEyNTY6ZmYxNzUzYmQ0NDhkMmI1ZDIyN2E2ZDkxNDlhYjQ4MmUzMDY2MWE2NmIxZmE1ODU4MzJiNGVmNjg1N2QwYThhMSIsIm1hbmlmZXN0Ijoic2hhMjU2OjhjNGZiODJiYjRkMTNlN2E5YzI1YWVkOGQ0OWY0YTQ1YmI3ODQyMWM1ZTVjZDFlMDAwMzk1ODM4MWYyODQ5YTkiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZXhhbXBsZV9zZW5kX2N1MTA1Mzg3IiwiY2ZtIjp0cnVlfQ.EpqoPVB3SKhG6BttMmnXdvmsTOKMNKdnfg-MpSPE8d2bjWYV6M1d1e8np1S-UvF5SWKg2igj_9fR_5fpMVsnAw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5zZW5kX21lc3NhZ2UiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ubWVzc2FnZXMuc2VuZCIsImRpZ2VzdCI6InNoYTI1NjpmZjE3NTNiZDQ0OGQyYjVkMjI3YTZkOTE0OWFiNDgyZTMwNjYxYTY2YjFmYTU4NTgzMmI0ZWY2ODU3ZDBhOGExIiwibWFuaWZlc3QiOiJzaGEyNTY6ZDhiNzRhMTdlZjczNDZmNGM1NzM3MWEzODVhMjAwYjgxN2MyOGUxNzI5NDBjZWUwYmY3OTJmODM2ZjFlNGNkNCIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJleGFtcGxlX3NlbmRfeWI1cmp6d2QiLCJjZm0iOnRydWV9.ZIxvuULgEEjkR3La8oUqoigSlAn3XtBZxfnyVsec7CFBOFYNSdiMusIRtNx0ZqcV4UGqbir9I6uYt2jaoIU5CA",
         "input": {
           "planId": "plan_fixture_send_1"
         },
         "request": {
-          "act": "example.messages.send",
+          "act": "telegram.messages.send",
           "actions": {
-            "example.messages.send": "required"
+            "telegram.messages.send": "required"
           },
-          "audience": "@we-the-rebel-alliance/plugin-template",
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
           "consumer": "consumer:fixture",
-          "capability": "example.send_message",
+          "capability": "telegram.send_message",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:8c4fb82bb4d13e7a9c25aed8d49f4a45bb78421c5e5cd1e0003958381f2849a9",
+          "manifest": "sha256:d8b74a17ef7346f4c57371a385a200b817c28e172940cee0bf792f836f1e4cd4",
           "now": 1800000000
         },
         "store": {
@@ -628,21 +628,21 @@
       },
       {
         "name": "wrong-audience",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJleGFtcGxlLnNlbmRfbWVzc2FnZSIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJleGFtcGxlLm1lc3NhZ2VzLnNlbmQiLCJkaWdlc3QiOiJzaGEyNTY6ZmYxNzUzYmQ0NDhkMmI1ZDIyN2E2ZDkxNDlhYjQ4MmUzMDY2MWE2NmIxZmE1ODU4MzJiNGVmNjg1N2QwYThhMSIsIm1hbmlmZXN0Ijoic2hhMjU2OjhjNGZiODJiYjRkMTNlN2E5YzI1YWVkOGQ0OWY0YTQ1YmI3ODQyMWM1ZTVjZDFlMDAwMzk1ODM4MWYyODQ5YTkiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZXhhbXBsZV9zZW5kX3hmc3B1eWZ0IiwiY2ZtIjp0cnVlfQ.FwwLyFCcv_hmi91lk0MsU7E21zv5EEDP8oo-F_7oG3AkSvhxJp6mjRUohjxyHEZX5M7Btbmy1LuE-gJ-wS_pAw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL290aGVyLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5zZW5kX21lc3NhZ2UiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ubWVzc2FnZXMuc2VuZCIsImRpZ2VzdCI6InNoYTI1NjpmZjE3NTNiZDQ0OGQyYjVkMjI3YTZkOTE0OWFiNDgyZTMwNjYxYTY2YjFmYTU4NTgzMmI0ZWY2ODU3ZDBhOGExIiwibWFuaWZlc3QiOiJzaGEyNTY6ZDhiNzRhMTdlZjczNDZmNGM1NzM3MWEzODVhMjAwYjgxN2MyOGUxNzI5NDBjZWUwYmY3OTJmODM2ZjFlNGNkNCIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJleGFtcGxlX3NlbmRfODR6MmdnbjgiLCJjZm0iOnRydWV9.HlyC-HMUYPpUkSf3JQPr7VoiTr2a6QNKdHa1WcqA51mGNn4J1YF_v4edZpWdxKcvBRvDxp2dGXQPCC7TR4Z5Aw",
         "input": {
           "planId": "plan_fixture_send_1"
         },
         "request": {
-          "act": "example.messages.send",
+          "act": "telegram.messages.send",
           "actions": {
-            "example.messages.send": "required"
+            "telegram.messages.send": "required"
           },
-          "audience": "@we-the-rebel-alliance/plugin-template",
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
           "consumer": "consumer:fixture",
-          "capability": "example.send_message",
+          "capability": "telegram.send_message",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:8c4fb82bb4d13e7a9c25aed8d49f4a45bb78421c5e5cd1e0003958381f2849a9",
+          "manifest": "sha256:d8b74a17ef7346f4c57371a385a200b817c28e172940cee0bf792f836f1e4cd4",
           "now": 1800000000
         },
         "store": {
@@ -655,21 +655,21 @@
       },
       {
         "name": "digest-mismatch",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BsdWdpbi10ZW1wbGF0ZSIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJleGFtcGxlLnNlbmRfbWVzc2FnZSIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJleGFtcGxlLm1lc3NhZ2VzLnNlbmQiLCJkaWdlc3QiOiJzaGEyNTY6ZmYxNzUzYmQ0NDhkMmI1ZDIyN2E2ZDkxNDlhYjQ4MmUzMDY2MWE2NmIxZmE1ODU4MzJiNGVmNjg1N2QwYThhMSIsIm1hbmlmZXN0Ijoic2hhMjU2OjhjNGZiODJiYjRkMTNlN2E5YzI1YWVkOGQ0OWY0YTQ1YmI3ODQyMWM1ZTVjZDFlMDAwMzk1ODM4MWYyODQ5YTkiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZXhhbXBsZV9zZW5kX2N1MTA1Mzg3IiwiY2ZtIjp0cnVlfQ.EpqoPVB3SKhG6BttMmnXdvmsTOKMNKdnfg-MpSPE8d2bjWYV6M1d1e8np1S-UvF5SWKg2igj_9fR_5fpMVsnAw",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5zZW5kX21lc3NhZ2UiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ubWVzc2FnZXMuc2VuZCIsImRpZ2VzdCI6InNoYTI1NjpmZjE3NTNiZDQ0OGQyYjVkMjI3YTZkOTE0OWFiNDgyZTMwNjYxYTY2YjFmYTU4NTgzMmI0ZWY2ODU3ZDBhOGExIiwibWFuaWZlc3QiOiJzaGEyNTY6ZDhiNzRhMTdlZjczNDZmNGM1NzM3MWEzODVhMjAwYjgxN2MyOGUxNzI5NDBjZWUwYmY3OTJmODM2ZjFlNGNkNCIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJleGFtcGxlX3NlbmRfeWI1cmp6d2QiLCJjZm0iOnRydWV9.ZIxvuULgEEjkR3La8oUqoigSlAn3XtBZxfnyVsec7CFBOFYNSdiMusIRtNx0ZqcV4UGqbir9I6uYt2jaoIU5CA",
         "input": {
           "planId": "plan_fixture_other"
         },
         "request": {
-          "act": "example.messages.send",
+          "act": "telegram.messages.send",
           "actions": {
-            "example.messages.send": "required"
+            "telegram.messages.send": "required"
           },
-          "audience": "@we-the-rebel-alliance/plugin-template",
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
           "consumer": "consumer:fixture",
-          "capability": "example.send_message",
+          "capability": "telegram.send_message",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:8c4fb82bb4d13e7a9c25aed8d49f4a45bb78421c5e5cd1e0003958381f2849a9",
+          "manifest": "sha256:d8b74a17ef7346f4c57371a385a200b817c28e172940cee0bf792f836f1e4cd4",
           "now": 1800000000
         },
         "store": {
@@ -682,21 +682,21 @@
       },
       {
         "name": "expired",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BsdWdpbi10ZW1wbGF0ZSIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJleGFtcGxlLnNlbmRfbWVzc2FnZSIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJleGFtcGxlLm1lc3NhZ2VzLnNlbmQiLCJkaWdlc3QiOiJzaGEyNTY6ZmYxNzUzYmQ0NDhkMmI1ZDIyN2E2ZDkxNDlhYjQ4MmUzMDY2MWE2NmIxZmE1ODU4MzJiNGVmNjg1N2QwYThhMSIsIm1hbmlmZXN0Ijoic2hhMjU2OjhjNGZiODJiYjRkMTNlN2E5YzI1YWVkOGQ0OWY0YTQ1YmI3ODQyMWM1ZTVjZDFlMDAwMzk1ODM4MWYyODQ5YTkiLCJpYXQiOjE3OTk5OTk4ODAsImV4cCI6MTc5OTk5OTk0MCwianRpIjoiZXhhbXBsZV9zZW5kX3duMmZ3amduIiwiY2ZtIjp0cnVlfQ.y3POWDIRKnUaa1CiyyjaL-0IK9aWosxiVlJvQf5K9l7MhO7SimBjDEPJ0KNwfG25-I7lEik1-dtU8D3_CFusDg",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5zZW5kX21lc3NhZ2UiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ubWVzc2FnZXMuc2VuZCIsImRpZ2VzdCI6InNoYTI1NjpmZjE3NTNiZDQ0OGQyYjVkMjI3YTZkOTE0OWFiNDgyZTMwNjYxYTY2YjFmYTU4NTgzMmI0ZWY2ODU3ZDBhOGExIiwibWFuaWZlc3QiOiJzaGEyNTY6ZDhiNzRhMTdlZjczNDZmNGM1NzM3MWEzODVhMjAwYjgxN2MyOGUxNzI5NDBjZWUwYmY3OTJmODM2ZjFlNGNkNCIsImlhdCI6MTc5OTk5OTg4MCwiZXhwIjoxNzk5OTk5OTQwLCJqdGkiOiJleGFtcGxlX3NlbmRfOWJwbmNiNzMiLCJjZm0iOnRydWV9.S6MKfGwna4auq6OLucXLQzxN7KnOUf_L9kQ6lfH_zBQE6KIIs1FT72aQOC1-CwdyDLkkr3d1H3FxzXBSPAJ7DQ",
         "input": {
           "planId": "plan_fixture_send_1"
         },
         "request": {
-          "act": "example.messages.send",
+          "act": "telegram.messages.send",
           "actions": {
-            "example.messages.send": "required"
+            "telegram.messages.send": "required"
           },
-          "audience": "@we-the-rebel-alliance/plugin-template",
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
           "consumer": "consumer:fixture",
-          "capability": "example.send_message",
+          "capability": "telegram.send_message",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:8c4fb82bb4d13e7a9c25aed8d49f4a45bb78421c5e5cd1e0003958381f2849a9",
+          "manifest": "sha256:d8b74a17ef7346f4c57371a385a200b817c28e172940cee0bf792f836f1e4cd4",
           "now": 1800000000
         },
         "store": {
@@ -709,26 +709,26 @@
       },
       {
         "name": "replayed",
-        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3BsdWdpbi10ZW1wbGF0ZSIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJleGFtcGxlLnNlbmRfbWVzc2FnZSIsImFjY291bnQiOiJ3b3JrIiwic2NvcGUiOnt9LCJhY3QiOiJleGFtcGxlLm1lc3NhZ2VzLnNlbmQiLCJkaWdlc3QiOiJzaGEyNTY6ZmYxNzUzYmQ0NDhkMmI1ZDIyN2E2ZDkxNDlhYjQ4MmUzMDY2MWE2NmIxZmE1ODU4MzJiNGVmNjg1N2QwYThhMSIsIm1hbmlmZXN0Ijoic2hhMjU2OjhjNGZiODJiYjRkMTNlN2E5YzI1YWVkOGQ0OWY0YTQ1YmI3ODQyMWM1ZTVjZDFlMDAwMzk1ODM4MWYyODQ5YTkiLCJpYXQiOjE3OTk5OTk5OTUsImV4cCI6MTgwMDAwMDA1NSwianRpIjoiZXhhbXBsZV9zZW5kX21vY3kwdnU3IiwiY2ZtIjp0cnVlfQ.2VQAmjf-wCQ75TJ1mZ2RZuEh_aFNUQJ4eIsZSWBFayOkDgxHznQrZ7VxGs1lv0gpYzOhLyAII-j1kjL0IeiSCQ",
+        "token": "eyJhbGciOiJFZDI1NTE5Iiwia2lkIjoiaG9zdF8yMDI2XzEyIiwidHlwIjoicGx1Z2luLWNvbnRyYWN0LWFjdCtqd3QifQ.eyJhdWQiOiJAd2UtdGhlLXJlYmVsLWFsbGlhbmNlL3RlbGVncmFtLXBsdWdpbiIsImNvbnN1bWVyIjoiY29uc3VtZXI6Zml4dHVyZSIsImNhcGFiaWxpdHkiOiJ0ZWxlZ3JhbS5zZW5kX21lc3NhZ2UiLCJhY2NvdW50Ijoid29yayIsInNjb3BlIjp7fSwiYWN0IjoidGVsZWdyYW0ubWVzc2FnZXMuc2VuZCIsImRpZ2VzdCI6InNoYTI1NjpmZjE3NTNiZDQ0OGQyYjVkMjI3YTZkOTE0OWFiNDgyZTMwNjYxYTY2YjFmYTU4NTgzMmI0ZWY2ODU3ZDBhOGExIiwibWFuaWZlc3QiOiJzaGEyNTY6ZDhiNzRhMTdlZjczNDZmNGM1NzM3MWEzODVhMjAwYjgxN2MyOGUxNzI5NDBjZWUwYmY3OTJmODM2ZjFlNGNkNCIsImlhdCI6MTc5OTk5OTk5NSwiZXhwIjoxODAwMDAwMDU1LCJqdGkiOiJleGFtcGxlX3NlbmRfNHpyZHFyOWYiLCJjZm0iOnRydWV9.E49AAQDbh1JhVJtLDJ-FtD-QiHFOK713HweT_1oJB9SDzAD7Dix7CZbm4G9GoxOG1gaNcJJd3pVV55ATFl2CDQ",
         "input": {
           "planId": "plan_fixture_send_1"
         },
         "request": {
-          "act": "example.messages.send",
+          "act": "telegram.messages.send",
           "actions": {
-            "example.messages.send": "required"
+            "telegram.messages.send": "required"
           },
-          "audience": "@we-the-rebel-alliance/plugin-template",
+          "audience": "@we-the-rebel-alliance/telegram-plugin",
           "consumer": "consumer:fixture",
-          "capability": "example.send_message",
+          "capability": "telegram.send_message",
           "account": "work",
           "scope": {},
-          "manifest": "sha256:8c4fb82bb4d13e7a9c25aed8d49f4a45bb78421c5e5cd1e0003958381f2849a9",
+          "manifest": "sha256:d8b74a17ef7346f4c57371a385a200b817c28e172940cee0bf792f836f1e4cd4",
           "now": 1800000000
         },
         "store": {
           "used": [
-            "example_send_mocy0vu7"
+            "example_send_4zrdqr9f"
           ]
         },
         "expect": {

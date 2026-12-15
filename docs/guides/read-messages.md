@@ -37,7 +37,7 @@ read, so `failed[]` and `gap` are absent; a real provider adds them when a read 
 In an automation, save the cursor in the automation's state after the page is applied:
 
 ```ts
-const page = await tools.example.events_list({ source: "messages", account: "work", cursor: state.cursor })
+const page = await tools.telegram.events_list({ source: "messages", account: "work", cursor: state.cursor })
 state.cursor = page.cursor
 ```
 

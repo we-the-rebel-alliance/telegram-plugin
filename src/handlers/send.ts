@@ -132,7 +132,7 @@ export function sendMessageHandler(runtime: HandlerRuntime): MethodHandler {
     async run(_input, call: MethodCall) {
       const plan = planned(call.plan)
       const posted = runtime.provider.send({ account: call.account, channel: plan.channel, text: plan.text, now: runtime.clock() })
-      await call.bus.emit("changed", { capability: "example.messages", account: call.account, reason: "send_message" })
+      await call.bus.emit("changed", { capability: "telegram.messages", account: call.account, reason: "send_message" })
       return {
         output: {
           account: call.account,

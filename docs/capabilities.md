@@ -8,27 +8,27 @@ Every method, source, action and bus event the manifest declares.
 | Method | Class | Accounts | Operations |
 |---|---|---|---|
 | `status` | read | none | none |
-| `probe` | read | optional | `example.users.get` |
-| `events_list` | read | optional | `example.messages.list`, `example.users.get` |
-| `list_channels` | read | optional | `example.channels.list` |
-| `plan_send` | read | optional | `example.messages.send`, `example.channels.list` |
-| `send_message` | send | optional | `example.messages.send` |
+| `probe` | read | optional | `telegram.users.get` |
+| `events_list` | read | optional | `telegram.messages.list`, `telegram.users.get` |
+| `list_channels` | read | optional | `telegram.channels.list` |
+| `plan_send` | read | optional | `telegram.messages.send`, `telegram.channels.list` |
+| `send_message` | send | optional | `telegram.messages.send` |
 
 ### Sources
 
 | Source | Kind | Reads or output | Method | Cost |
 |---|---|---|---|---|
-| `example.messages` | events | `message` | `events_list` | free |
+| `telegram.messages` | events | `message` | `events_list` | free |
 
 ### Actions
 
 | Action | Effect | Preview | Commit |
 |---|---|---|---|
-| `example.messages.send` | notify | `plan_send` | `send_message` |
+| `telegram.messages.send` | notify | `plan_send` | `send_message` |
 
 ### Bus events
 
-`rpc.example.changed`
+`rpc.telegram.changed`
 <!-- /generated:capabilities -->
 
 ## Notes
@@ -42,9 +42,9 @@ Every method, source, action and bus event the manifest declares.
   the call's `limit` and the source's `maxBytes`.
 - **`list_channels`** is the bind-time read behind the source's scope. It lists the channels a person may confirm, each
   `{ id, label }`.
-- **The source** is `example.messages`: an events feed of `message` items, private, free, 64 KB per answer. Its URLs are
-  on `files.example.com`.
-- **One action and one bus event.** `example.messages.send` is the write: `plan_send` previews `output`, `reaches`,
+- **The source** is `telegram.messages`: an events feed of `message` items, private, free, 64 KB per answer. Its URLs are
+  on `files.telegram.example.com`.
+- **One action and one bus event.** `telegram.messages.send` is the write: `plan_send` previews `output`, `reaches`,
   `changes`, `cost` and `trust`, and `send_message` receives `call.plan`, posts exactly the previewed words and emits
   `changed`. It declares `effect: "ask"`, so a person confirms it under `access: all` and `ask-changes`. The action's
   input schema gives every property a `title`, so a host can render the preview and the commit form without knowing the

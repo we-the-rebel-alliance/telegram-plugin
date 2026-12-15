@@ -44,14 +44,3 @@ bare-filename `SHA256SUMS`, checks the files against it and creates the non-draf
 `check` runs `npm run bundle && git diff --exit-code dist/`, so the committed bundle is exactly the one the sources
 produce. A source change without a fresh bundle fails there, not at install time.
 
-## Template
-
-The template's own package is named for its repository, `@we-the-rebel-alliance/plugin-template`, while its plugin id is
-`example`. `plugin-contract` derives a plugin package from the plugin id, so `npm run check` ends with
-`scripts/check-copy.mjs`: it copies the repository, renames the copy with `scripts/new-plugin.sh acme`, and runs
-`plugin-kit check` there. The copy is the `<name>-plugin` the contract checks.
-
-That same name rule is why the release job is this repository's own and not the organisation's reusable plugin release
-yet: the reusable workflow runs `plugin-kit check` on the tagged tree, which exits 1 here on `names.package`. A copy
-passes, so `release.yml` keeps writing the copy's report. The workflow moves to the reusable one once the contract's
-name rule admits this repository.

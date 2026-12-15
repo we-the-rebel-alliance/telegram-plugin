@@ -1,10 +1,10 @@
-# Example
+# Telegram
 
 <p class="subtitle">
 A conforming OpenCode plugin: one MCP account mechanism, one events source and a fake provider.
 </p>
 
-Example is a working OpenCode plugin on plugin-contract v0. It registers one MCP server per account alias, reads that
+Telegram is a working OpenCode plugin on plugin-contract v0. It registers one MCP server per account alias, reads that
 alias's messages through the vendor's MCP server, lists the channels a person may confirm, and answers status and probe
 without holding a credential. It sends one message, after a preview a person confirms.
 
@@ -27,6 +27,6 @@ client and keeps the handlers as they are.
 
 ## What it is not
 
-Example is not a chat client and not a second account. It reads what the vendor's MCP server already holds for the
+Telegram is not a chat client and not a second account. It reads what the vendor's MCP server already holds for the
 aliases the person signed in to, and it hands back one write: `send_message`, which commits only the message
 `plan_send` previewed.

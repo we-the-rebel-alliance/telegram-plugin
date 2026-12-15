@@ -95,8 +95,8 @@ test("the recorded status is what the status handler answers today", async () =>
 })
 
 test("the recorded preview replays through plan_send, which writes nothing", async () => {
-  const action = fixture.actions?.find((item) => item.id === "example.messages.send")
-  assert.ok(action !== undefined, "fixtures/conformance.json records no example.messages.send action")
+  const action = fixture.actions?.find((item) => item.id === "telegram.messages.send")
+  assert.ok(action !== undefined, "fixtures/conformance.json records no telegram.messages.send action")
   const recorded = action.preview?.answer
   assert.ok(recorded !== undefined, "the action records no preview")
   // The preview's fields sit at the top level of plan_send's answer; planId and method are the register's.
@@ -115,7 +115,7 @@ test("the recorded preview replays through plan_send, which writes nothing", asy
 })
 
 test("the recorded commit replays through send_message against the preview's plan, and answers { output, trust }", async () => {
-  const action = fixture.actions?.find((item) => item.id === "example.messages.send")
+  const action = fixture.actions?.find((item) => item.id === "telegram.messages.send")
   assert.ok(action !== undefined)
   const recorded = action.commit?.answer
   assert.ok(recorded !== undefined, "the action records no commit")
@@ -137,7 +137,7 @@ test("the recorded commit replays through send_message against the preview's pla
   assert.equal(output.message_id, recordedOutput.message_id)
   assert.equal(output.trust, "untrusted")
   assert.match(String(output.message_id), /\S/)
-  assert.deepEqual(emitted, [{ event: "changed", data: { capability: "example.messages", account: "work", reason: "send_message" } }])
+  assert.deepEqual(emitted, [{ event: "changed", data: { capability: "telegram.messages", account: "work", reason: "send_message" } }])
   const page = answerOf(await run(runtime, "events_list", { source: "messages", since: "2026-11-01T00:00:00.000Z" }, "work"))
   assert.ok((page.events as ReadonlyArray<{ readonly external_id: string }>).some((event) => event.external_id === output.message_id))
 })

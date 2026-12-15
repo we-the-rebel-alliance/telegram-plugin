@@ -1,8 +1,8 @@
-site_name: plugin-template
+site_name: telegram-plugin
 site_description: "A conforming OpenCode plugin skeleton: an MCP account mechanism, one events source and a fake provider"
-site_url: https://we-the-rebel-alliance.github.io/plugin-template/
-repo_url: https://github.com/we-the-rebel-alliance/plugin-template
-repo_name: plugin-template
+site_url: https://we-the-rebel-alliance.github.io/telegram-plugin/
+repo_url: https://github.com/we-the-rebel-alliance/telegram-plugin
+repo_name: telegram-plugin
 edit_uri: edit/master/docs/
 strict: true
 
@@ -85,7 +85,7 @@ markdown_extensions:
 extra:
   social:
     - icon: fontawesome/brands/github
-      link: https://github.com/we-the-rebel-alliance/plugin-template
+      link: https://github.com/we-the-rebel-alliance/telegram-plugin
   generator: false
 
 extra_css:

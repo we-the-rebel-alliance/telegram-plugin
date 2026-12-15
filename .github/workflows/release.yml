@@ -1,7 +1,7 @@
 name: Release
 
 # A tag v<package.json version> on a master commit whose CI passed creates the GitHub Release. Releases are not
-# published to npm: a consumer pins the tag, github:we-the-rebel-alliance/<name>-plugin#v<version>, and the committed
+# published to npm: a consumer pins the tag, github:we-the-rebel-alliance/telegram-plugin#v0.0.0, and the committed
 # dist/ is what that tag installs, with no build. Only the owner decides a release; an agent never pushes a tag on its
 # own.
 #
@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          node scripts/check-copy.mjs --json "$PWD/release/conformance.json"
+          npx --no-install plugin-kit check --json "$PWD/release/conformance.json"
           npm pack --pack-destination release
           (cd release && sha256sum -- *.tgz conformance.json > SHA256SUMS)
       - name: Check the files against SHA256SUMS

@@ -7,24 +7,24 @@
 | Entry | `src/index.ts` | `Plugin.define({ id, setup })`, `assertHost`, the skills, the account wiring and one `register` call |
 | Accounts | `src/accounts.ts` | one vendor MCP server per alias, through the contract's `accounts` module |
 | Manifest | `src/manifest.ts` | reads `package.json` `capabilities`, checks it with the contract's validator and reads the source's `maxBytes` |
-| Skills | `src/skills.ts` | reads every `skills/<name>/SKILL.md`, parses its YAML frontmatter (including `>` and `|` block scalars), checks it and registers it with `ctx.skill.transform` |
+| Skills | `src/skills.ts` | reads every `skills/telegram/SKILL.md`, parses its YAML frontmatter (including `>` and `|` block scalars), checks it and registers it with `ctx.skill.transform` |
 | Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work |
 | Provider | `src/provider/client.ts` | the fake MCP vendor: owners, channels, messages, pages, cursors and probes |
 
 The entry is deliberately thin. `assertHost` refuses a host outside the manifest's range before anything registers.
-`register` from the contract wires doors 1 to 3: one agent tool per method in the `example` namespace, the same tools in
-Code Mode, one RPC registration under `example`, the permission assertions on `<alias>:<operation>`, and the access rules
+`register` from the contract wires doors 1 to 3: one agent tool per method in the `telegram` namespace, the same tools in
+Code Mode, one RPC registration under `telegram`, the permission assertions on `<alias>:<operation>`, and the access rules
 inserted into every agent. This repository never calls `ctx.tool`, `ctx.rpc` or `ctx.permission` itself.
 
 ## The call path
 
 1. OpenCode loads `dist/index.js` through the package's `./server` export and calls `setup(ctx)`.
 2. `assertHost` refuses an OpenCode release outside `>=2.4.5 <2.6.0`, unless `allowUntestedHost` is set.
-3. The account wiring in `src/accounts.ts` adds one MCP server per alias through `ctx.mcp.transform`, named `example` or
-   `example-<alias>`.
+3. The account wiring in `src/accounts.ts` adds one MCP server per alias through `ctx.mcp.transform`, named `telegram` or
+   `telegram-<alias>`.
 4. `register` checks the handler table against `capabilities.methods`, resolves the accounts from the options,
    generates the access rules into every agent, and registers the tools and the single RPC id.
-5. `src/skills.ts` registers each `skills/<name>/SKILL.md` through `ctx.skill.transform`, because OpenCode does not
+5. `src/skills.ts` registers each `skills/telegram/SKILL.md` through `ctx.skill.transform`, because OpenCode does not
    discover a plugin's `skills/` directory on its own.
 6. A call resolves the account, validates the input against the handler's schema, asserts the method's operations,
    runs the handler against the provider, checks the answer and maps a failure to the contract's error table.
@@ -73,6 +73,6 @@ stays external, because OpenCode provides it; the contract modules are bundled, 
 
 `dist/` is committed, because a tag must install with no build. npm prepares a git dependency that declares a `build`,
 `prepare`, `prepack`, `preinstall`, `install` or `postinstall` script by running `npm install` inside the repository, and
-OpenCode's bundled npm fails at that with `git dep preparation failed`. The template declares none of those
+OpenCode's bundled npm fails at that with `git dep preparation failed`. The plugin declares none of those
 scripts and ships the bundle. CI runs `npm run bundle && git diff --exit-code dist/`, so the committed file is exactly
 what the sources produce; never edit it by hand.

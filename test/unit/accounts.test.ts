@@ -26,17 +26,17 @@ test("the mcp mechanism registers one server per alias, named for the account", 
   const { fake, servers } = context()
   const registration = await registerMcpAccounts(fake, manifest, { accounts: { work: {}, personal: {} } })
   assert.equal(registration.mechanism, "mcp")
-  assert.deepEqual(registration.accounts.map((account) => account.name), ["example-work", "example-personal"])
-  assert.deepEqual(servers.get("example-work"), { type: "remote", url: "https://mcp.example.test/example-work", oauth: true })
-  assert.deepEqual(servers.get("example-personal"), { type: "remote", url: "https://mcp.example.test/example-personal", oauth: true })
+  assert.deepEqual(registration.accounts.map((account) => account.name), ["telegram-work", "telegram-personal"])
+  assert.deepEqual(servers.get("telegram-work"), { type: "remote", url: "https://mcp.telegram.test/telegram-work", oauth: true })
+  assert.deepEqual(servers.get("telegram-personal"), { type: "remote", url: "https://mcp.telegram.test/telegram-personal", oauth: true })
   assert.deepEqual(registration.problems, [])
 })
 
 test("with no accounts option the plugin has one default server", async () => {
   const { fake, servers } = context()
   const registration = await registerMcpAccounts(fake, manifest, {})
-  assert.deepEqual(registration.accounts.map((account) => account.name), ["example"])
-  assert.deepEqual(servers.get("example"), { type: "remote", url: "https://mcp.example.test/example", oauth: true })
+  assert.deepEqual(registration.accounts.map((account) => account.name), ["telegram"])
+  assert.deepEqual(servers.get("telegram"), { type: "remote", url: "https://mcp.telegram.test/telegram", oauth: true })
 })
 
 test("a bad alias is reported and registers no server", async () => {

@@ -21,12 +21,12 @@ asks every repository to state the same five lines; this page is the full versio
   - `SHA256SUMS`, the SHA-256 digest of each file, each named by its bare file name.
 
   Nothing is published to npm; a consumer installs the tarball or pins the tag, as
-  `github:we-the-rebel-alliance/plugin-template#v<version>` does. The docs site is published separately to GitHub Pages
+  `github:we-the-rebel-alliance/telegram-plugin#v<version>` does. The docs site is published separately to GitHub Pages
   from `master`, not as a release artefact.
 
   `release.yml` makes the Release itself, because `plugin-kit check` over this tree reports `names.package` until the
   contract's name rule admits this repository. A copy renamed by `scripts/new-plugin.sh` passes, so the report it
-  publishes is the copy's, and `npm run check` proves it with `node scripts/check-copy.mjs`.
+  publishes is the copy's, and `npm run check` proves it with `npx --no-install plugin-kit check`.
 
 - **Consumes:** from other repositories:
 
@@ -37,4 +37,4 @@ asks every repository to state the same five lines; this page is the full versio
     `devDependencies`; the plugin accepts hosts in `>=2.4.5 <2.6.0` and is tested on 2.5.1.
   - the rest of the build and test toolchain, pinned in `package-lock.json`.
 
-- **Run by:** the plugin repositories that start from it; `deploy` does not run it.
+- **Run by:** the OpenCode hosts that install it; `deploy` does not run it.

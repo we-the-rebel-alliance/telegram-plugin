@@ -5,7 +5,7 @@ import { MAX_PAGE_BYTES, SourceError, type EventsListRequest } from "@we-the-reb
 import { createProvider, SOURCE } from "../../src/provider/client.ts"
 import { NOW } from "../support/handlers.ts"
 
-const provider = createProvider({ plugin: "example", package: "@we-the-rebel-alliance/plugin-template" })
+const provider = createProvider({ plugin: "telegram", package: "@we-the-rebel-alliance/telegram-plugin" })
 
 const request = (overrides: Partial<EventsListRequest> = {}): EventsListRequest => ({ limit: 100, ...overrides })
 
@@ -28,8 +28,8 @@ test("the work page is one account's messages, oldest first, marked untrusted", 
   const answer = page("work", request({ since: Date.parse("2026-11-01T00:00:00.000Z") }))
   assert.equal(answer.source, SOURCE)
   assert.equal(answer.account, "work")
-  assert.equal(answer.plugin, "@we-the-rebel-alliance/plugin-template")
-  assert.equal(answer.owner.id, "mailto:work@example.test")
+  assert.equal(answer.plugin, "@we-the-rebel-alliance/telegram-plugin")
+  assert.equal(answer.owner.id, "mailto:work@telegram.test")
   assert.equal(answer.trust, "untrusted")
   assert.equal(answer.events.length, 5)
   const times = answer.events.map((event) => Date.parse(event.occurred_at))
@@ -102,7 +102,7 @@ test("a malformed cursor is refused", () => {
 })
 
 test("a cursor whose position is not a time-and-id pair is refused", () => {
-  const binding = { plugin: "example", source: SOURCE, account: "work" }
+  const binding = { plugin: "telegram", source: SOURCE, account: "work" }
   for (const after of ["2026-11-05T12:00:00.000Z", ["2026-11-05T12:00:00.000Z"], ["2026-11-05T12:00:00.000Z", 7], { at: "2026-11-05T12:00:00.000Z" }]) {
     const cursor = encodeBoundCursor(binding, { after })
     assert.equal(refusalCode(() => page("work", request({ cursor }))), "CURSOR_INVALID")
@@ -137,7 +137,7 @@ test("probe reads the owner and the scopes, and no content", () => {
   assert.deepEqual(answer, {
     source: SOURCE,
     account: "personal",
-    owner: { id: "mailto:personal@example.test", label: "Personal" },
+    owner: { id: "mailto:personal@telegram.test", label: "Personal" },
     scopes: ["messages.read"],
     trust: "untrusted",
   })

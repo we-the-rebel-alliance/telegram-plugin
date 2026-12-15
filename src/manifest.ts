@@ -25,7 +25,7 @@ if (!checked.ok) {
   throw new Error(`OPTIONS_INVALID: capabilities does not validate: ${checked.problems.join("; ")}. Next step: fix capabilities in package.json.`)
 }
 
-/** The package name, such as `@we-the-rebel-alliance/plugin-template`. */
+/** The package name, such as `@we-the-rebel-alliance/telegram-plugin`. */
 export const packageName = file.name
 
 /** The package version, as `status` reports it. */
@@ -35,7 +35,7 @@ export const version = file.version
 export const manifest: Manifest = checked.value
 
 /** The events source this plugin reads. */
-export const sourceId = "example.messages"
+export const sourceId = "telegram.messages"
 
 /** The most bytes one page of the source may hold, from the source's manifest entry. */
 export const maxBytes = (() => {

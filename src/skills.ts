@@ -1,5 +1,5 @@
 /**
- * The plugin's skills, read from `skills/<name>/SKILL.md` and registered with the host.
+ * The plugin's skills, read from `skills/telegram/SKILL.md` and registered with the host.
  *
  * OpenCode does not discover a plugin's `skills/` directory: the installed package sits under the host's cache, outside
  * the directories it scans. A plugin adds its skills through `ctx.skill.transform`, so setup reads every file, checks
@@ -63,7 +63,7 @@ function frontmatter(text: string, file: string): Frontmatter {
   }
 }
 
-/** Read and check every `skills/<name>/SKILL.md` below `directory`, sorted by id. */
+/** Read and check every `skills/telegram/SKILL.md` below `directory`, sorted by id. */
 export function readSkills(directory = SKILLS): SkillFile[] {
   let entries: Dirent[]
   try {

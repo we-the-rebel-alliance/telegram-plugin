@@ -19,17 +19,17 @@ function fixture(files: Readonly<Record<string, string>>): string {
   return directory
 }
 
-test("the template's skill is checked, with its frontmatter name, folded description and body", () => {
+test("the plugin's skill is checked, with its frontmatter name, folded description and body", () => {
   const skills = readSkills()
-  assert.deepEqual(skills.map((skill) => skill.id), ["example"])
+  assert.deepEqual(skills.map((skill) => skill.id), ["telegram"])
   const skill = skills[0]
   assert.ok(skill !== undefined)
-  assert.equal(skill.name, "example")
-  assert.match(skill.description, /^Read the Example plugin's messages/)
+  assert.equal(skill.name, "telegram")
+  assert.match(skill.description, /^Read the Telegram plugin's messages/)
   assert.match(skill.description, /message history, and to send one message after previewing it/)
-  assert.match(skill.content, /^# Example\n/)
+  assert.match(skill.content, /^# Telegram\n/)
   assert.equal(skill.content.includes("---"), false)
-  assert.equal(skill.path, join(root, "skills", "example", "SKILL.md"))
+  assert.equal(skill.path, join(root, "skills", "telegram", "SKILL.md"))
 })
 
 test("YAML block scalars are folded, literal or stripped as YAML specifies", () => {
@@ -117,11 +117,11 @@ test("registerSkills adds every checked skill and returns a disposer", async () 
   assert.equal(added.length, 1)
   const skill = added[0]
   assert.ok(skill !== undefined)
-  assert.equal(skill.id, "example")
-  assert.equal(skill.name, "example")
-  assert.match(skill.description ?? "", /^Read the Example plugin's messages/)
-  assert.equal(skill.path, join(root, "skills", "example", "SKILL.md"))
-  assert.match(skill.content, /^# Example\n/)
+  assert.equal(skill.id, "telegram")
+  assert.equal(skill.name, "telegram")
+  assert.match(skill.description ?? "", /^Read the Telegram plugin's messages/)
+  assert.equal(skill.path, join(root, "skills", "telegram", "SKILL.md"))
+  assert.match(skill.content, /^# Telegram\n/)
   await registration.dispose()
   assert.equal(disposed, true)
 })

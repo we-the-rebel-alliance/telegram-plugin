@@ -157,7 +157,7 @@ async function setup(context: Record<string, unknown>): Promise<() => Promise<vo
   return dispose as () => Promise<void>
 }
 
-const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version: "0.0.3" })
+const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version: "0.0.0" })
 assert.equal(read.ok, true, read.ok ? "" : read.problems.join("; "))
 if (!read.ok) throw new Error("fixtures")
 const installed = read.value
@@ -183,7 +183,7 @@ test("the entry point's setup wires the grant verifier, so act previews and comm
           return host.call(sessionID, method, input, grant === undefined ? undefined : { grant, consumer: consumer ?? CONSUMER })
         },
       }
-      const actId = "example.messages.send"
+      const actId = "telegram.messages.send"
       const grant = { consumer: CONSUMER, action: actId, account: ACCOUNT, manifestHash: installed.hash }
 
       // 1. The preview, which writes nothing.
@@ -202,7 +202,7 @@ test("the entry point's setup wires the grant verifier, so act previews and comm
         kid: "host_test",
         audience: installed.package,
         consumer: CONSUMER,
-        capability: "example.send_message",
+        capability: "telegram.send_message",
         account: ACCOUNT,
         scope: {},
         act: actId,

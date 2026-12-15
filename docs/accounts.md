@@ -13,7 +13,7 @@ Accounts are held by the **mcp** mechanism: the vendor's MCP server holds them.
 ## Sign in
 
 The mechanism is `mcp`: the vendor's MCP server holds the credentials. OpenCode adds one server per alias, named
-`example` for `default` and `example-work` / `example-personal` for the other aliases. Each server has its own OAuth, so
+`telegram` for `default` and `telegram-work` / `telegram-personal` for the other aliases. Each server has its own OAuth, so
 two aliases are two independent sessions. Sign in through OpenCode's MCP sign-in, once per alias.
 
 ## Picking an account

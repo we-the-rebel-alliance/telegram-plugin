@@ -24,7 +24,7 @@ function answerOf(value: unknown): Record<string, unknown> {
 
 test("status names the plugin, its host, both accounts and no unguarded agent", async () => {
   const answer = answerOf(await run(runtime, "status", {}))
-  assert.equal(answer.name, "example")
+  assert.equal(answer.name, "telegram")
   const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version: string }
   assert.equal(answer.version, pkg.version)
   assert.equal(answer.state, "ready")
@@ -49,15 +49,15 @@ test("status reports a failed agent list as a problem and no agent", async () =>
 })
 
 test("status redacts a next step and reports an error state", async () => {
-  const answer = answerOf(await run(runtimeFor(undefined, { problems: ["the provider refused the refresh token at https://example.test/callback?token=secret-value"] }), "status", {}))
+  const answer = answerOf(await run(runtimeFor(undefined, { problems: ["the provider refused the refresh token at https://telegram.test/callback?token=secret-value"] }), "status", {}))
   assert.equal(answer.state, "error")
-  assert.equal(answer.nextStep, "the provider refused the refresh token at https://example.test/callback?token=…")
+  assert.equal(answer.nextStep, "the provider refused the refresh token at https://telegram.test/callback?token=…")
 })
 
 test("probe answers the account's owner and no content", async () => {
   const answer = answerOf(await run(runtime, "probe", {}, "personal"))
   assert.equal(answer.account, "personal")
-  assert.deepEqual(answer.owner, { id: "mailto:personal@example.test", label: "Personal" })
+  assert.deepEqual(answer.owner, { id: "mailto:personal@telegram.test", label: "Personal" })
   assert.equal(answer.trust, "untrusted")
   assert.equal(answer.events, undefined)
 })
@@ -125,7 +125,7 @@ test("send_message commits the planned message, emits changed and refuses a fore
   assert.equal(output.text, "A committed message.")
   assert.equal(output.trust, "untrusted")
   assert.match(String(output.message_id), /^m-work-sent-1$/)
-  assert.deepEqual(emitted, [{ event: "changed", data: { capability: "example.messages", account: "work", reason: "send_message" } }])
+  assert.deepEqual(emitted, [{ event: "changed", data: { capability: "telegram.messages", account: "work", reason: "send_message" } }])
   // The commit is a real write: the next page carries the message it posted.
   const page = answerOf(await run(runtime, "events_list", { source: "messages", since: "2026-11-01T00:00:00.000Z" }))
   const ids = (page.events as ReadonlyArray<{ readonly external_id: string }>).map((event) => event.external_id)
@@ -135,7 +135,7 @@ test("send_message commits the planned message, emits changed and refuses a fore
 test("a commit answers exactly the action's output and trust, as act checks it", async () => {
   // The action's declared output is what `act` checks the commit's `output` against; the commit's own schema is the
   // pair `{ output, trust }`. Keeping them in step is the difference between a working commit and SCHEMA_VIOLATION.
-  const action = manifest.actions.find((item) => item.id === "example.messages.send")
+  const action = manifest.actions.find((item) => item.id === "telegram.messages.send")
   assert.ok(action !== undefined)
   const shape = SEND_OUTPUT as { readonly properties?: Record<string, unknown>; readonly required?: readonly string[] }
   assert.deepEqual([...(shape.required ?? [])].sort(), ["output", "trust"])

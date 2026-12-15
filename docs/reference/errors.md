@@ -29,7 +29,7 @@ plugin's error means the same as another's.
 | `OPTIONS_INVALID` | the plugin's options do not match their schema |
 | `UNAVAILABLE` | the provider could not be reached |
 
-## Example's own codes
+## Telegram's own codes
 
 None. The plugin declares no code of its own, so every failure it answers is one of the contract's.
 

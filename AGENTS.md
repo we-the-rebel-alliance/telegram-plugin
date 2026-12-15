@@ -1,4 +1,4 @@
-# AGENTS.md: Example plugin (`example`)
+# AGENTS.md: Telegram plugin (`telegram`)
 
 For agents working in this repository. Read it fully before changing anything. The plugin follows
 [the plugin standard](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/docs/reference/plugin-standard.md)
@@ -7,9 +7,8 @@ this file is silent, they decide.
 
 ## What this plugin is
 
-A conforming OpenCode plugin whose vendor holds the credentials in an MCP server (`example`, `example-work`,
-`example-personal`), reading messages through `src/provider/` and sending one message after a preview. Copy it, run
-`npm ci`, then `scripts/new-plugin.sh <name>`, and replace the fake provider with the vendor's client.
+A conforming OpenCode plugin whose vendor holds the credentials in an MCP server (`telegram`, `telegram-work`,
+`telegram-personal`), reading messages through `src/provider/` and sending one message after a preview. Replace the fake provider with the vendor's client.
 
 ## Commands
 
@@ -28,7 +27,7 @@ A conforming OpenCode plugin whose vendor holds the credentials in an MCP server
 
 - `src/index.ts`: `Plugin.define({ id, setup })`, `assertHost`, skills, `registerMcpAccounts`, grant verifier and `register(..., { telemetry: { version } })`.
 - `src/accounts.ts`, `src/grants.ts`, `src/manifest.ts`, `src/skills.ts`, `src/provider/`, `src/handlers/`: accounts, grant verifier, manifest, skills, fake MCP client and method handlers.
-- `skills/example/SKILL.md`: agent guide; `docs/` + `mkdocs.yml`: Material site; `fixtures/conformance.json`: recorded answers.
+- `skills/telegram/SKILL.md`: agent guide; `docs/` + `mkdocs.yml`: Material site; `fixtures/conformance.json`: recorded answers.
 - `scripts/`: `build.mjs`, `check-pack.mjs`, `record-fixture.mjs`, `new-plugin.sh`, `check-copy.mjs`, `brand-guard.mjs`.
 
 ## Rules
@@ -47,11 +46,6 @@ A conforming OpenCode plugin whose vendor holds the credentials in an MCP server
 - `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`
 - `test/conformance/fixture.test.ts`
 - `test/host/act.test.ts`, `test/host/entry.test.ts`, `test/host/host.test.ts`, `test/host/skills.test.ts`
-
-## Template
-
-`npm run check` ends with `scripts/check-copy.mjs`, which copies the tree, runs `scripts/new-plugin.sh acme`, and runs
-`plugin-kit check` on that `@we-the-rebel-alliance/acme-plugin` copy.
 
 <!-- org-baseline:start -->
 ## Organisation baseline

@@ -6,12 +6,12 @@ the suggested interval; the provider's own floor, when it states one, is the min
 <!-- generated:automations -->
 | Source | Method | Provider floor | Suggested | Signals |
 |---|---|---|---|---|
-| `example.messages` | `tools.example.events_list` | none | 1 min | none |
+| `telegram.messages` | `tools.telegram.events_list` | none | 1 min | none |
 <!-- /generated:automations -->
 
 ## The recipe
 
-1. Read `tools.example.events_list` with the account and the cursor saved by the previous run.
+1. Read `tools.telegram.events_list` with the account and the cursor saved by the previous run.
 2. Apply the page's events, then save the `cursor` it answers in the automation's state.
 3. If `refused` is not empty, advance past those events: they are never delivered. If `failed` is not empty, keep the
    old cursor instead, because a failed read holds the cursor back.
@@ -19,7 +19,7 @@ the suggested interval; the provider's own floor, when it states one, is the min
 
 ```ts
 // The automation's state holds one cursor per account and source.
-const page = await tools.example.events_list({
+const page = await tools.telegram.events_list({
   source: "messages",
   account: "work",
   cursor: state.cursor,
