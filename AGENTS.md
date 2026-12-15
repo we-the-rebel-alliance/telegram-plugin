@@ -9,10 +9,8 @@ this file is silent, they decide.
 
 Telegram's connector for OpenCode, in skeleton form. It works with a person's own Telegram account through one OpenCode
 integration per account alias, and answers eleven reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
-`chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`, plus the eight action pairs:
-`plan_send` and `commit_send`, `plan_reply` and `commit_reply`, `plan_edit` and `commit_edit`, `plan_delete` and
-`commit_delete`, `plan_mark_read` and `commit_mark_read`, `plan_draft` and `commit_draft`, `plan_note` and
-`commit_note`, and `plan_react` and `commit_react`. Every handler asks the plain-data Telegram port in `src/provider/`,
+`chat_read`, `search`, `thread_read`, `events_list`, `direct_list` and `mentions_list`, plus eight action pairs named
+`plan_<x>` and `commit_<x>`. Every handler asks the plain-data Telegram port in `src/provider/`,
 wrapped by the login-code guard in `src/provider/guard.ts`. Sign-in arrives with a later change, so until then every
 account reports `needs_sign_in`. The plugin declares three private events sources, `telegram.chats`, `telegram.direct`
 and `telegram.mentions`, read by `events_list`, `direct_list` and `mentions_list`, the `changed` event and eight
@@ -62,10 +60,8 @@ no bot accounts and is not for talking to an agent from Telegram. The
   `guard.ts` (the login-code guard, `withLoginCodeGuard` and `SERVICE_CHAT_ID`, which covers folders, watch notes,
   filtered `newer` pages and every write).
 - `src/handlers/`: one file per method (`status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`,
-  `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `send` for `plan_send` and `commit_send`,
-  `reply` for `plan_reply` and `commit_reply`, `edit` for `plan_edit` and `commit_edit`, `delete` for `plan_delete` and
-  `commit_delete`, `mark-read` for `plan_mark_read` and `commit_mark_read`, `draft` for `plan_draft` and `commit_draft`,
-  `note` for `plan_note` and `commit_note`, `react` for `plan_react` and `commit_react`), plus `folder-feed.ts` (the
+  `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, and one per action pair: `send`, `reply`,
+  `edit`, `delete`, `mark-read`, `draft`, `note` and `react`), plus `folder-feed.ts` (the
   folder scope path, message id order and effective-date position cursor), `scope.ts` (the shared `chats` and `folders`
   scope keys and folder resolution), `access.ts` (the Read-only rule and shortfalls), `attribution.ts` (the agent line),
   `recipients.ts` (write recipient resolution and party labels), `own.ts` (the own-message check and changed nudge
@@ -83,11 +79,9 @@ no bot accounts and is not for talking to an agent from Telegram. The
 1. **The manifest is the source of truth.** Declare every method, source and action in `package.json` `capabilities`
    first; never register a tool outside `contract.register`.
 2. **Every method that reads Telegram takes the account.** `probe`, `chats_list`, `folders_list`, `chat_read`,
-   `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `plan_send`, `plan_reply`, `plan_edit`,
-   `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note` and `plan_react` take an optional account and resolve it
-   through `accounts`; `status` and `accounts_list` take none and read every alias. `commit_send`, `commit_reply`,
-   `commit_edit`, `commit_delete`, `commit_mark_read`, `commit_draft`, `commit_note` and `commit_react` take only
-   `{ planId }` and run as the account the plan named. Never assume `default`.
+   `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list` and every `plan_<x>` take an optional
+   account and resolve it through `accounts`; `status` and `accounts_list` take none and read every alias. Every
+   `commit_<x>` takes only `{ planId }` and runs as the account the plan named. Never assume `default`.
 3. **Classify truthfully and plan writes.** Never write in a read method; a preview writes nothing. The eleven read
    methods are reads; the eight `plan_<x>` methods are reads that plan; the eight `commit_<x>` methods are the eight
    actions' commits. Reads never mark anything read, while `commit_mark_read` marks up to the planned message id, and
