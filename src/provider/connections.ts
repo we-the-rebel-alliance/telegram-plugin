@@ -9,7 +9,7 @@
 import type { Message } from "@mtcute/core"
 import { failure } from "../errors.ts"
 import { failureOf, isSessionGone } from "./failures.ts"
-import { openLibraryClient, type ClientOpener, type LibraryClient } from "./client.ts"
+import { openClient, type ClientOpener, type LibraryClient } from "./client.ts"
 import type { StoredSession, TelegramRegistration } from "./sign-in.ts"
 import { needsSignIn, noRegistration, shuttingDown } from "./telegram.ts"
 
@@ -19,9 +19,6 @@ export interface ConnectionsOptions {
   readonly shared?: TelegramRegistration
   readonly ended?: (alias: string) => void | Promise<void>
   readonly open?: ClientOpener
-  readonly openClient?: ClientOpener
-  readonly createClient?: ClientOpener
-  readonly client?: ClientOpener | LibraryClient
 }
 
 /** The per-alias connection manager the adapter and sign-in share. */
@@ -72,33 +69,53 @@ async function destroyClient(client: LibraryClient): Promise<void> {
   }
 }
 
-function openerOf(options: ConnectionsOptions): ClientOpener {
-  const held = options.open ?? options.openClient ?? options.createClient
-  if (held !== undefined) return held
-  const client = options.client
-  if (typeof client === "function") return client
-  if (client !== undefined) return () => client
-  return openLibraryClient
-}
-
 /** Build the per-alias connection manager. */
 export function createConnections(options: ConnectionsOptions): Connections {
-  const open = openerOf(options)
+  const open = options.open ?? openClient
   const entries = new Map<string, Entry>()
   const openings = new Map<string, Opening>()
   const watchers = new Map<string, Set<Watcher>>()
+  const loops = new Map<string, LibraryClient>()
   const endedKeys = new Map<string, string>()
   let disposed = false
   let disposal: Promise<void> | undefined
 
+  const stopLoop = async (alias: string, client: LibraryClient): Promise<void> => {
+    if (loops.get(alias) !== client) return
+    loops.delete(alias)
+    try {
+      await client.stopUpdatesLoop()
+    } catch {
+      // Stopping updates on a client that is closing never throws to the caller.
+    }
+  }
+
+  const startLoop = async (alias: string, client: LibraryClient): Promise<void> => {
+    if (loops.get(alias) === client) return
+    const previous = loops.get(alias)
+    if (previous !== undefined) await stopLoop(alias, previous)
+    loops.set(alias, client)
+    try {
+      await client.startUpdatesLoop()
+    } catch (error) {
+      if (loops.get(alias) === client) loops.delete(alias)
+      throw error
+    }
+  }
+
   const attach = (alias: string, client: LibraryClient): void => {
     const held = watchers.get(alias)
-    if (held === undefined) return
+    if (held === undefined || held.size === 0) return
+    let attached = false
     for (const watcher of held) {
       if (watcher.attached === client) continue
       if (watcher.attached !== undefined) watcher.attached.onNewMessage.remove(watcher.wrapper)
       client.onNewMessage.add(watcher.wrapper)
       watcher.attached = client
+      attached = true
+    }
+    if (attached || loops.get(alias) !== client) {
+      void startLoop(alias, client).catch(() => undefined)
     }
   }
 
@@ -118,10 +135,13 @@ export function createConnections(options: ConnectionsOptions): Connections {
     if (entry === undefined) return
     entries.delete(alias)
     detachAll(alias, entry.client)
+    await stopLoop(alias, entry.client)
     await destroyClient(entry.client)
   }
 
-  const endSession = async (alias: string, key: string): Promise<void> => {
+  const endSession = async (alias: string, client: LibraryClient, key: string): Promise<void> => {
+    const current = entries.get(alias)
+    if (current === undefined || current.client !== client) return
     const once = endedKeys.get(alias) !== key
     if (once) endedKeys.set(alias, key)
     await dropAlias(alias)
@@ -216,14 +236,16 @@ export function createConnections(options: ConnectionsOptions): Connections {
       throw needsSignIn(alias)
     }
     if (ended !== undefined) endedKeys.delete(alias)
+    let heldClient: LibraryClient | undefined
     try {
       const entry = await ensureEntry(alias, stored.session, registration, key)
+      heldClient = entry.client
       if (disposed) throw shuttingDown()
       if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
       return await action(entry.client)
     } catch (error) {
       if (isSessionGone(error)) {
-        await endSession(alias, key)
+        if (heldClient !== undefined) await endSession(alias, heldClient, key)
         throw needsSignIn(alias)
       }
       throw error
@@ -250,15 +272,28 @@ export function createConnections(options: ConnectionsOptions): Connections {
       wrappers.add(watcher)
       watchers.set(alias, wrappers)
       client.onNewMessage.add(wrapper)
+      try {
+        await startLoop(alias, client)
+      } catch (error) {
+        wrappers.delete(watcher)
+        if (wrappers.size === 0 && watchers.get(alias) === wrappers) watchers.delete(alias)
+        client.onNewMessage.remove(wrapper)
+        watcher.attached = undefined
+        throw error
+      }
       const stop = (): void => {
         if (stopped) return
         stopped = true
         const held = watchers.get(alias)
         if (held !== undefined && watcher !== undefined) {
           held.delete(watcher)
-          if (watcher.attached !== undefined) watcher.attached.onNewMessage.remove(wrapper)
+          const attached = watcher.attached
+          if (attached !== undefined) attached.onNewMessage.remove(wrapper)
           watcher.attached = undefined
-          if (held.size === 0) watchers.delete(alias)
+          if (held.size === 0) {
+            watchers.delete(alias)
+            if (attached !== undefined) void stopLoop(alias, attached)
+          }
         }
         signal?.removeEventListener("abort", stop)
       }
@@ -273,6 +308,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
     for (const entry of held) {
       entries.delete(entry.alias)
       detachAll(entry.alias, entry.client)
+      await stopLoop(entry.alias, entry.client)
       await destroyClient(entry.client)
     }
     for (const opening of [...openings.values()].filter((entry) => entry.session === session)) {
@@ -281,6 +317,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
         if (entry.session === session && entries.get(entry.alias) === entry) {
           entries.delete(entry.alias)
           detachAll(entry.alias, entry.client)
+          await stopLoop(entry.alias, entry.client)
           await destroyClient(entry.client)
         }
       } catch {
@@ -297,8 +334,10 @@ export function createConnections(options: ConnectionsOptions): Connections {
       entries.clear()
       for (const entry of openEntries) {
         detachAll(entry.alias, entry.client)
+        await stopLoop(entry.alias, entry.client)
         await destroyClient(entry.client)
       }
+      for (const [alias, client] of [...loops]) await stopLoop(alias, client)
       openings.clear()
       for (const [alias, held] of watchers) {
         for (const watcher of held) {

@@ -57,8 +57,8 @@ export class NodeCryptoProvider extends BaseCryptoProvider implements ICryptoPro
     return bytesOf(createHash("sha256").update(data).digest())
   }
 
-  pbkdf2(password: Uint8Array, salt: Uint8Array, iterations: number, keylen = 64, algo = "sha512"): Uint8Array {
-    return bytesOf(pbkdf2Sync(password, salt, iterations, keylen, algo))
+  pbkdf2(secret: Uint8Array, salt: Uint8Array, iterations: number, keylen = 64, algo = "sha512"): Uint8Array {
+    return bytesOf(pbkdf2Sync(secret, salt, iterations, keylen, algo))
   }
 
   hmacSha256(data: Uint8Array, key: Uint8Array): Uint8Array {
@@ -110,11 +110,6 @@ export class NodeCryptoProvider extends BaseCryptoProvider implements ICryptoPro
 
 /** A fresh crypto provider for one Telegram client. */
 export function createCrypto(): NodeCryptoProvider {
-  return new NodeCryptoProvider()
-}
-
-/** Another name for {@link createCrypto}, for callers that name a provider rather than crypto. */
-export function createCryptoProvider(): NodeCryptoProvider {
   return new NodeCryptoProvider()
 }
 

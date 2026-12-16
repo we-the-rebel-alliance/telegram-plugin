@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { MtArgumentError, MtMessageNotFoundError, MtPeerNotFoundError, MtTimeoutError, MtUnsupportedError, TransportError } from "@mtcute/core"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { RefusalError } from "../../src/errors.ts"
 import { failureOf, isMessageNotFound, isPeerNotFound, isSessionGone, rpcNameOf } from "../../src/provider/failures.ts"
@@ -77,12 +78,12 @@ test("failureOf reports waits with their seconds and never retries", () => {
 })
 
 test("failureOf turns an ended session into NEEDS_SIGN_IN naming the alias", () => {
-  for (const code of [401, 406]) {
-    assert.equal(isSessionGone(rpc("ANY", code)), true)
-    assertSame(failureOf(rpc("ANY", code), { alias: "work" }), needsSignIn("work"))
-    const held = failureOf(rpc("ANY", code))
-    assert.equal(held.code, "NEEDS_SIGN_IN")
-  }
+  assert.equal(isSessionGone(rpc("SOMETHING_ELSE", 401)), false)
+  assert.equal(isSessionGone(rpc("SOMETHING_ELSE", 406)), false)
+  assert.equal(isSessionGone(rpc("SESSION_PASSWORD_NEEDED", 401)), false)
+  const unknown = failureOf(rpc("SOMETHING_ELSE", 401), { alias: "work" })
+  assert.equal(unknown.code, "UNAVAILABLE")
+  assert.equal(failureOf(rpc("SOMETHING_ELSE", 406), { alias: "work" }).code, "UNAVAILABLE")
   for (const name of [
     "AUTH_KEY_UNREGISTERED",
     "AUTH_KEY_INVALID",
@@ -97,6 +98,13 @@ test("failureOf turns an ended session into NEEDS_SIGN_IN naming the alias", () 
     assertSame(failureOf(rpc(name), { alias: "personal" }), needsSignIn("personal"))
   }
   assert.equal(isSessionGone(rpc("SOMETHING_ELSE", 400)), false)
+  for (const [name, code] of [
+    ["POLL_MEMBER_RESTRICTED", 406],
+    ["POLL_COUNTRY_RESTRICTED", 406],
+  ] as const) {
+    assert.equal(isSessionGone(rpc(name, code)), false, name)
+    assertSame(failureOf(rpc(name, code), { op: "createPoll", chat: "-100" }), cannotPoll("-100"))
+  }
 })
 
 test("failureOf maps the sign-in answers to their refusals", () => {
@@ -118,6 +126,7 @@ test("failureOf maps the sign-in answers to their refusals", () => {
     ["SRP_ID_INVALID", wrongPassword()],
     ["SRP_PASSWORD_CHANGED", wrongPassword()],
     ["UPDATE_APP_TO_LOGIN", unsupportedStep()],
+    ["SEND_CODE_UNAVAILABLE", unsupportedStep()],
     ["API_ID_INVALID", badRegistration("own")],
   ]
   for (const [name, expected] of cases) {
@@ -183,8 +192,17 @@ test("failureOf turns network and unknown errors into the reached refusal withou
   assert.equal(JSON.stringify({ ...held }).includes(marker), false)
   assert.equal(failureOf(new TypeError(marker)).what, "Telegram could not be reached")
   assert.equal(failureOf(marker).code, "UNAVAILABLE")
-  assert.equal(isPeerNotFound(Object.assign(new Error("x"), { name: "MtPeerNotFoundError" })), true)
-  assert.equal(isMessageNotFound(Object.assign(new Error("x"), { name: "MtMessageNotFoundError" })), true)
+  assert.equal(failureOf(new MtTimeoutError(10)).what, "Telegram could not be reached")
+  assert.equal(failureOf(new TransportError(42)).what, "Telegram could not be reached")
+  const argument = failureOf(new MtArgumentError(marker))
+  assert.equal(argument.code, "SCHEMA_VIOLATION")
+  assert.equal(argument.what, "this plugin sent Telegram something it would not take")
+  assert.equal(argument.message.includes(marker), false)
+  assertSame(failureOf(new MtUnsupportedError(marker), { signIn: true }), noTelegramAccount())
+  assert.equal(isPeerNotFound(new MtPeerNotFoundError("x")), true)
+  assert.equal(isMessageNotFound(new MtMessageNotFoundError(1, 2)), true)
+  assert.equal(isPeerNotFound(Object.assign(new Error("x"), { name: "MtPeerNotFoundError" })), false)
+  assert.equal(isMessageNotFound(Object.assign(new Error("x"), { name: "MtMessageNotFoundError" })), false)
   assert.equal(isPeerNotFound(rpc("PEER_ID_INVALID")), true)
   assert.equal(isMessageNotFound(rpc("MESSAGE_ID_INVALID")), true)
 })

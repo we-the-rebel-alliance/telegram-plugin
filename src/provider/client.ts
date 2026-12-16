@@ -2,7 +2,10 @@
  * The one place the bundled Telegram client is constructed and wired.
  *
  * The client uses memory storage because OpenCode stores the session; Node crypto and TCP need no WASM, native addon or
- * extra package. Flood waits and internal errors are never retried, so a write is sent once and waits reach the caller.
+ * extra package. Ordinary calls are never retried and never sleep through a flood wait: the middlewares allow one attempt
+ * and no flood sleep, so every wait reaches the caller. The library's file upload and download calls override that per
+ * call with unlimited retries and flood sleeps; the adapter bounds each file call with a FILE_DEADLINE_MS abort signal, so
+ * a file call is bounded by that deadline, while ordinary calls have no deadline beyond the caller's signal.
  */
 import { TelegramClient } from "@mtcute/core/client.js"
 import {
@@ -74,11 +77,10 @@ export async function openClient(registration: TelegramRegistration, session?: s
     platform,
     transport: Tcp,
     logLevel: 0,
+    // A sign-in client is opened without a stored session; it must never run the updates loop.
+    disableUpdates: session === undefined,
     network: { middlewares: middlewares() },
   })
   if (session !== undefined) await client.importSession(session)
   return client
 }
-
-export const openLibraryClient: ClientOpener = openClient
-export const createLibraryClient: ClientOpener = openClient

@@ -2071,6 +2071,47 @@ test("a name that looks like a phone number is kept out of metadata and the labe
   assert.equal(labelOf(manualDigitUsername), "Ana")
 })
 
+test("the phone guard runs after oneLine and the label strips bidi controls", () => {
+  const longName = `Ana${"x".repeat(80)}9996610001`
+  const longHeld = credentialOf({ session: "fake-session-1", user: { id: "1000009", name: longName } })
+  assert.equal(longHeld.metadata?.name, `Ana${"x".repeat(77)}`)
+  assert.equal(labelOf(longHeld), `Ana${"x".repeat(77)}`)
+  const bidi = credentialOf({ session: "fake-session-1", user: { id: "1000009", name: "Ana\u202eExample" } })
+  assert.equal(bidi.metadata?.name, "Ana\u202eExample")
+  assert.equal(labelOf(bidi), "AnaExample")
+})
+
+test("begin that answers something other than an attempt ends the state at once", async () => {
+  let cancelled = 0
+  const h = await harness({
+    shared: SHARED,
+    port: (service) => ({
+      async begin(input, signal) {
+        const attempt = await service.begin(input, signal)
+        return {
+          delivery: "bogus",
+          finish: () => Promise.reject(new Error("not called")),
+          cancel: async () => {
+            cancelled += 1
+            await attempt.cancel()
+          },
+        } as never
+      },
+      signOut: (input, signal) => service.signOut(input, signal),
+    }),
+  })
+  try {
+    await expectRefusal(
+      () => start(h, "telegram-personal", withTwoStep({ phone: FAKE_PERSONAL_PHONE }, TWO_STEP)),
+      failure("UNAVAILABLE", "the sign-in could not be completed", "Try the sign-in again, and tell the person if it repeats."),
+    )
+    assert.equal(h.timing.pending(), 0)
+    assert.equal(cancelled, 1)
+  } finally {
+    await h.registration.dispose()
+  }
+})
+
 test("two accounts end to end: status, accounts_list and each alias's own chats", async () => {
   const h = await harness({ shared: SHARED, accounts: OPTIONS.accounts })
   try {
@@ -2267,6 +2308,47 @@ test("revoke of an unreadable credential resolves and calls nothing", async () =
     await method.revoke({ type: "key", key: "not-a-key", metadata: {} } as never)
     await method.revoke(null as never)
     assert.equal(callsOf(h, "signOut").length, 0)
+  } finally {
+    await h.registration.dispose()
+  }
+})
+
+test("revoke joins the in-flight signOut set and answers within DISPOSE_WAIT_MS when signOut never settles", async () => {
+  let signedOut = 0
+  const h = await harness({
+    shared: SHARED,
+    port: (service) => ({
+      begin: (input, signal) => service.begin(input, signal),
+      signOut: () => {
+        signedOut += 1
+        return new Promise<void>(() => undefined)
+      },
+    }),
+  })
+  try {
+    const method = h.integrations.methodOf("telegram-work")
+    assert.ok(method?.revoke !== undefined)
+    let answered = false
+    const revoking = method
+      .revoke(credentialOf({ session: "fake-session-1", user: WORK_USER }))
+      .then(() => {
+        answered = true
+      })
+    for (let turn = 0; turn < 20 && signedOut === 0; turn += 1) await Promise.resolve()
+    assert.equal(signedOut, 1)
+    assert.equal(answered, false)
+    h.timing.tick(DISPOSE_WAIT_MS)
+    await revoking
+    assert.equal(answered, true)
+    let disposed = false
+    const disposing = h.registration.dispose().then(() => {
+      disposed = true
+    })
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    assert.equal(disposed, false)
+    h.timing.tick(DISPOSE_WAIT_MS)
+    await disposing
+    assert.equal(disposed, true)
   } finally {
     await h.registration.dispose()
   }

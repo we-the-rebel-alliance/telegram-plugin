@@ -3,13 +3,14 @@
  *
  * Sign-in begins by sending one code, then finishes with one sign-in call and, only when Telegram asks, one two-step
  * check. A wrong code keeps the open client for another try; every other failure and every cancel closes it. A cancel
- * starts closing the client and settles at once without waiting for the network, and a finish pending at that moment
- * rejects with the attempt-expired refusal. When a sign-in or password check wins a session after cancel, the adapter
- * signs that session out once and closes the client before discarding it; no session is exported or returned.
+ * rejects a pending finish at once with the attempt-expired refusal. If no server call is in flight it starts closing
+ * the client at once; otherwise it waits for that call, signs a won session out once on the still-open client, then
+ * closes it, with a CANCEL_GRACE_MS deadline closing the client anyway when the call never settles. No session is
+ * exported or returned after a cancel.
  */
 import type { SentCode, User } from "@mtcute/core"
 import { RefusalError } from "../errors.ts"
-import { openLibraryClient, type ClientOpener, type LibraryClient } from "./client.ts"
+import { openClient, type ClientOpener, type LibraryClient } from "./client.ts"
 import { failureOf, isSessionGone, rpcNameOf } from "./failures.ts"
 import {
   phoneOf,
@@ -22,14 +23,15 @@ import {
 import { attemptExpired, isWrongCode, passwordNeeded, shuttingDown, unsupportedStep } from "./telegram.ts"
 import { userOf } from "./adapter.ts"
 
+/** How long a cancelled attempt waits for its in-flight server call before closing the client anyway, in ms. */
+export const CANCEL_GRACE_MS = 30 * 1000
+
 /** Options for the real sign-in adapter. */
 export interface RealSignInOptions {
   readonly open?: ClientOpener
-  readonly openClient?: ClientOpener
-  readonly createClient?: ClientOpener
-  readonly client?: ClientOpener | LibraryClient
   readonly shared?: TelegramRegistration
   readonly dropSession?: (session: string) => void | Promise<void>
+  readonly later?: (fn: () => void, ms: number) => () => void
 }
 
 /** The real sign-in port with a dispose that closes every open attempt. */
@@ -38,13 +40,12 @@ export interface RealSignIn {
   dispose(): Promise<void>
 }
 
-function openerOf(options: RealSignInOptions): ClientOpener {
-  const held = options.open ?? options.openClient ?? options.createClient
-  if (held !== undefined) return held
-  const client = options.client
-  if (typeof client === "function") return client
-  if (client !== undefined) return () => client
-  return openLibraryClient
+function defaultLater(fn: () => void, ms: number): () => void {
+  const timer = setTimeout(fn, ms)
+  timer.unref()
+  return () => {
+    clearTimeout(timer)
+  }
 }
 
 function destroyNow(client: LibraryClient): Promise<void> {
@@ -104,21 +105,31 @@ interface AttemptState {
   readonly phoneCodeHash: string
   readonly delivery: CodeDelivery
   readonly registrationKind: "own" | "shared"
-  readonly waiters: Set<(error: unknown) => void>
   readonly active: Set<(error: unknown) => void>
   closing: Promise<void> | undefined
   closed: boolean
   cancelled: boolean
   authenticated: boolean
   signOutStarted: boolean
+  inFlight: number
+  cancelPending: boolean
+  graceTimer: (() => void) | undefined
+  forcedClose: boolean
 }
 
 /** Build the real sign-in adapter. */
 export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
-  const open = openerOf(options)
+  const open = options.open ?? openClient
+  const later = options.later ?? defaultLater
   const attempts = new Set<AttemptState>()
   let disposed = false
   let disposal: Promise<void> | undefined
+
+  const clearGrace = (state: AttemptState): void => {
+    const cancel = state.graceTimer
+    state.graceTimer = undefined
+    cancel?.()
+  }
 
   const startClose = (state: AttemptState): void => {
     if (state.closing !== undefined) return
@@ -126,6 +137,8 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
   }
 
   const close = async (state: AttemptState): Promise<void> => {
+    clearGrace(state)
+    state.cancelPending = false
     startClose(state)
     if (state.closing !== undefined) await state.closing
   }
@@ -154,6 +167,36 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
     )
   }
 
+  const finishStopped = (state: AttemptState): void => {
+    if (state.closing !== undefined) return
+    clearGrace(state)
+    state.cancelPending = false
+    if (state.authenticated && !state.signOutStarted) startSignOut(state)
+    else startClose(state)
+  }
+
+  const requestStop = (state: AttemptState): void => {
+    if (state.closing !== undefined) return
+    if (state.inFlight === 0) {
+      finishStopped(state)
+      return
+    }
+    if (state.cancelPending) return
+    state.cancelPending = true
+    state.graceTimer = later(() => {
+      state.graceTimer = undefined
+      state.forcedClose = true
+      startClose(state)
+    }, CANCEL_GRACE_MS)
+  }
+
+  const serverSettled = (state: AttemptState, won: boolean): void => {
+    state.inFlight = Math.max(0, state.inFlight - 1)
+    if (won && !state.forcedClose) state.authenticated = true
+    if (!state.cancelPending || state.inFlight > 0 || state.forcedClose) return
+    finishStopped(state)
+  }
+
   const fail = (error: unknown, signal: AbortSignal | undefined, kind: "own" | "shared") =>
     failureOf(error, {
       signIn: true,
@@ -164,24 +207,16 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
   const stoppedFailure = (signal: AbortSignal | undefined) =>
     failureOf(undefined, { signIn: true, ...(signal === undefined ? {} : { signal }) })
 
-  const watchServerCall = <T>(
-    state: AttemptState,
-    raw: Promise<T>,
-    signal: AbortSignal | undefined,
-    rejectOnCancel: boolean,
-  ): Promise<T> => {
+  const watchServerCall = <T>(state: AttemptState, raw: Promise<T>, signal: AbortSignal | undefined): Promise<T> => {
+    state.inFlight += 1
     // A late success after cancel must sign the newly won session out once, even though finish already rejected.
     raw.then(
-      () => {
-        state.authenticated = true
-        if (state.cancelled) startSignOut(state)
-      },
-      () => undefined,
+      () => serverSettled(state, true),
+      () => serverSettled(state, false),
     )
     return new Promise<T>((resolve, reject) => {
       let done = false
       const cleanup = (): void => {
-        state.waiters.delete(cancelCall)
         state.active.delete(cancelCall)
         signal?.removeEventListener("abort", onAbort)
       }
@@ -206,13 +241,11 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
           state.closed = true
           state.cancelled = true
           attempts.delete(state)
-          if (state.authenticated) startSignOut(state)
-          startClose(state)
+          requestStop(state)
         }
         finishReject(stoppedFailure(signal))
       }
       state.active.add(cancelCall)
-      if (rejectOnCancel) state.waiters.add(cancelCall)
       if (aborted(signal)) {
         onAbort()
         return
@@ -222,7 +255,6 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         (value) => {
           if (done) return
           if (state.closed || state.cancelled) {
-            if (state.authenticated) startSignOut(state)
             finishReject(aborted(signal) ? stoppedFailure(signal) : attemptExpired())
           } else {
             finishResolve(value)
@@ -298,13 +330,16 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         phoneCodeHash,
         delivery,
         registrationKind: kind,
-        waiters: new Set(),
         active: new Set(),
         closing: undefined,
         closed: false,
         cancelled: false,
         authenticated: false,
         signOutStarted: false,
+        inFlight: 0,
+        cancelPending: false,
+        graceTimer: undefined,
+        forcedClose: false,
       }
       attempts.add(state)
       const attempt: SignInAttempt = {
@@ -323,11 +358,9 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
                 ...(finishSignal === undefined ? {} : { abortSignal: finishSignal }),
               }),
               finishSignal,
-              false,
             )
           } catch (error) {
             if (state.closed || state.cancelled) {
-              if (state.authenticated) startSignOut(state)
               if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
               throw attemptExpired()
             }
@@ -352,11 +385,9 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
                     ...(finishSignal === undefined ? {} : { abortSignal: finishSignal }),
                   }),
                   finishSignal,
-                  false,
                 )
               } catch (passwordError) {
                 if (state.closed || state.cancelled) {
-                  if (state.authenticated) startSignOut(state)
                   if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
                   throw attemptExpired()
                 }
@@ -376,17 +407,18 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
               throw mapped
             }
           }
-          if (state.closed || state.cancelled || disposed) {
-            if (state.authenticated) startSignOut(state)
-            startClose(state)
-            throw attemptExpired()
+          if (state.closed || state.cancelled || disposed) throw attemptExpired()
+          try {
+            await client.stopUpdatesLoop()
+          } catch {
+            // The sign-in client's updates loop must not run; stopping it never fails the sign-in.
           }
+          if (state.closed || state.cancelled || disposed) throw attemptExpired()
           let session: string
           try {
-            session = await watchServerCall(state, client.exportSession(), finishSignal, true)
+            session = await watchServerCall(state, client.exportSession(), finishSignal)
           } catch (error) {
             if (state.closed || state.cancelled) {
-              if (state.authenticated) startSignOut(state)
               if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
               throw attemptExpired()
             }
@@ -396,11 +428,7 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
             await close(state)
             throw mapped
           }
-          if (state.closed || state.cancelled || disposed) {
-            if (state.authenticated) startSignOut(state)
-            startClose(state)
-            throw attemptExpired()
-          }
+          if (state.closed || state.cancelled || disposed) throw attemptExpired()
           let plainUser: ReturnType<typeof userOf>
           try {
             plainUser = userOf(user)
@@ -421,10 +449,9 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
           state.closed = true
           state.cancelled = true
           attempts.delete(state)
-          if (state.authenticated) startSignOut(state)
-          startClose(state)
-          for (const waiter of [...state.waiters]) waiter(attemptExpired())
-          state.waiters.clear()
+          for (const waiter of [...state.active]) waiter(attemptExpired())
+          state.active.clear()
+          requestStop(state)
         },
       }
       return attempt
@@ -484,11 +511,11 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         if (state.closed) continue
         state.closed = true
         state.cancelled = true
+        clearGrace(state)
+        state.cancelPending = false
         if (state.authenticated) startSignOut(state)
-        startClose(state)
-        for (const waiter of [...state.waiters]) waiter(attemptExpired())
+        else startClose(state)
         for (const waiter of [...state.active]) waiter(attemptExpired())
-        state.waiters.clear()
         state.active.clear()
       }
     })()
@@ -496,8 +523,4 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
   }
 
   return { signIn, dispose }
-}
-
-export function createSignInReal(options: RealSignInOptions = {}): RealSignIn {
-  return createRealSignIn(options)
 }

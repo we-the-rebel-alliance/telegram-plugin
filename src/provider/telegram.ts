@@ -9,7 +9,7 @@ import { accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { cutText } from "../cut.ts"
 import { RefusalError } from "../errors.ts"
 import { createAdapter } from "./adapter.ts"
-import type { ClientOpener, LibraryClient } from "./client.ts"
+import type { ClientOpener } from "./client.ts"
 import { createConnections } from "./connections.ts"
 import type { TelegramPort } from "./port.ts"
 import type { StoredSession, TelegramRegistration, TelegramSignIn } from "./sign-in.ts"
@@ -21,9 +21,6 @@ export interface TelegramOptions {
   readonly shared?: TelegramRegistration
   readonly ended?: (alias: string) => void | Promise<void>
   readonly open?: ClientOpener
-  readonly openClient?: ClientOpener
-  readonly createClient?: ClientOpener
-  readonly client?: ClientOpener | LibraryClient
 }
 
 /** What the real provider returns: the plain-data port, the sign-in port and one dispose for both. */
@@ -399,9 +396,6 @@ export function createTelegram(
   const port = createAdapter(connections)
   const real = createRealSignIn({
     ...(options.open === undefined ? {} : { open: options.open }),
-    ...(options.openClient === undefined ? {} : { openClient: options.openClient }),
-    ...(options.createClient === undefined ? {} : { createClient: options.createClient }),
-    ...(options.client === undefined ? {} : { client: options.client }),
     ...(options.shared === undefined ? {} : { shared: options.shared }),
     dropSession: (session) => connections.closeSession(session),
   })

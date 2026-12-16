@@ -79582,8 +79582,6 @@ var SESSION_GONE_NAMES = /* @__PURE__ */ new Set([
 ]);
 function isSessionGone(error2) {
   if (error2 instanceof SourceError) return error2.code === "NEEDS_SIGN_IN";
-  const code = codeOf(error2);
-  if (code === 401 || code === 406) return true;
   const name = rpcNameOf(error2);
   return name !== void 0 && SESSION_GONE_NAMES.has(name);
 }
@@ -79600,19 +79598,13 @@ var PEER_NAMES = /* @__PURE__ */ new Set([
   "USER_INVALID"
 ]);
 function isPeerNotFound(error2) {
-  if (!isObject3(error2)) return false;
-  const ctor = error2["constructor"];
-  if (isObject3(ctor) && ctor["name"] === "MtPeerNotFoundError") return true;
-  if (error2.name === "MtPeerNotFoundError") return true;
+  if (error2 instanceof MtPeerNotFoundError) return true;
   const name = rpcNameOf(error2);
   return name !== void 0 && PEER_NAMES.has(name);
 }
 var MESSAGE_NAMES = /* @__PURE__ */ new Set(["MESSAGE_ID_INVALID", "MSG_ID_INVALID", "MESSAGE_NOT_FOUND"]);
 function isMessageNotFound(error2) {
-  if (!isObject3(error2)) return false;
-  const ctor = error2["constructor"];
-  if (isObject3(ctor) && ctor["name"] === "MtMessageNotFoundError") return true;
-  if (error2.name === "MtMessageNotFoundError") return true;
+  if (error2 instanceof MtMessageNotFoundError) return true;
   const name = rpcNameOf(error2);
   return name !== void 0 && MESSAGE_NAMES.has(name);
 }
@@ -79635,18 +79627,12 @@ var NETWORK_CODES = /* @__PURE__ */ new Set([
   "UND_ERR_CONNECT_TIMEOUT",
   "UND_ERR_SOCKET"
 ]);
-var CONNECTION_CLASSES = /* @__PURE__ */ new Set(["TransportError", "MtTimeoutError", "MtSecurityError"]);
 function isConnectionFailure(error2) {
   if (!isObject3(error2)) return true;
   if (error2 instanceof TypeError) return true;
   const code = error2["code"];
   if (typeof code === "string" && NETWORK_CODES.has(code)) return true;
-  const ctor = error2["constructor"];
-  if (isObject3(ctor)) {
-    const name = ctor["name"];
-    if (typeof name === "string" && CONNECTION_CLASSES.has(name)) return true;
-  }
-  if (typeof error2["name"] === "string" && CONNECTION_CLASSES.has(error2["name"])) return true;
+  if (error2 instanceof TransportError || error2 instanceof MtTimeoutError || error2 instanceof MtSecurityError) return true;
   if (rpcNameOf(error2) === void 0 && codeOf(error2) === void 0) return true;
   return false;
 }
@@ -79655,6 +79641,20 @@ function connectionFailure() {
     "UNAVAILABLE",
     "Telegram could not be reached",
     "Check this device's network connection, then try again."
+  );
+}
+function schemaFailure() {
+  return failure3(
+    "SCHEMA_VIOLATION",
+    "this plugin sent Telegram something it would not take",
+    "Try again, then tell the person if it repeats."
+  );
+}
+function unsupportedFailure() {
+  return failure3(
+    "UNAVAILABLE",
+    "Telegram answered in a way this plugin does not support",
+    "Try again, then tell the person if it repeats."
   );
 }
 function stoppedFailure() {
@@ -79710,7 +79710,8 @@ var SIGN_IN_NAMES = {
   CONNECTION_API_ID_INVALID: (context) => badRegistration(context.registrationKind ?? "own"),
   AUTH_RESTART: () => attemptExpired(),
   "AUTH_RESTART_%d": () => attemptExpired(),
-  UPDATE_APP_TO_LOGIN: () => unsupportedStep()
+  UPDATE_APP_TO_LOGIN: () => unsupportedStep(),
+  SEND_CODE_UNAVAILABLE: () => unsupportedStep()
 };
 var POLL_INVALID_NAMES = /* @__PURE__ */ new Set([
   "POLL_ANSWERS_INVALID",
@@ -79792,7 +79793,7 @@ function operationFailure(name, context) {
   if (op === "sendFiles" && FILE_INVALID_NAMES.has(name)) {
     if (context.chat !== void 0) return badFiles(context.chat);
   }
-  if (name === "CHAT_SEND_POLL_FORBIDDEN") {
+  if (name === "POLL_MEMBER_RESTRICTED" || name === "POLL_COUNTRY_RESTRICTED" || name === "CHAT_SEND_POLL_FORBIDDEN") {
     if (context.chat !== void 0) return cannotPoll(context.chat);
   }
   if (op === "react" && REACTION_INVALID_NAMES.has(name)) {
@@ -79868,6 +79869,10 @@ function failureOf2(error2, context, signInFlag) {
     const wait = waitFailure(name, error2, held);
     if (wait !== void 0) return wait;
   }
+  if (held.signIn === true && name !== void 0) {
+    const signInRefusal = SIGN_IN_NAMES[name];
+    if (signInRefusal !== void 0) return signInRefusal(held);
+  }
   if (isSessionGone(error2)) return sessionGoneFailure(held);
   if (name !== void 0) {
     const signInRefusal = SIGN_IN_NAMES[name];
@@ -79883,11 +79888,51 @@ function failureOf2(error2, context, signInFlag) {
       "Try again, then tell the person if it repeats."
     );
   }
+  if (error2 instanceof MtArgumentError) return schemaFailure();
+  if (error2 instanceof MtUnsupportedError) return held.signIn === true ? noTelegramAccount() : unsupportedFailure();
   if (isConnectionFailure(error2)) return connectionFailure();
-  return connectionFailure();
+  return failure3(
+    "UNAVAILABLE",
+    "Telegram answered an error this plugin cannot read",
+    "Try again, then tell the person if it repeats."
+  );
 }
 
 // src/provider/adapter.ts
+var FILE_DEADLINE_MS = 12e4;
+var MAX_PAGES = 5;
+var REFILL_LIMIT = 300;
+var REFILL_INTERVAL_MS = 6e4;
+var NO_DISCUSSION_NAMES = /* @__PURE__ */ new Set(["CHANNEL_INVALID", "MSG_ID_INVALID"]);
+function withFileDeadline(signal, action2) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const onAbort = () => {
+    controller.abort(signal?.reason);
+  };
+  if (signal?.aborted === true) controller.abort(signal.reason);
+  else if (signal !== void 0) signal.addEventListener("abort", onAbort, { once: true });
+  let timer;
+  const deadline = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+      reject(connectionFailure());
+    }, FILE_DEADLINE_MS);
+    if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") timer.unref();
+  });
+  return (async () => {
+    try {
+      return await Promise.race([action2(controller.signal), deadline]);
+    } catch (error2) {
+      if (timedOut) throw connectionFailure();
+      throw error2;
+    } finally {
+      if (timer !== void 0) clearTimeout(timer);
+      if (signal !== void 0) signal.removeEventListener("abort", onAbort);
+    }
+  })();
+}
 function chatIdOf(id) {
   return String(id);
 }
@@ -80201,7 +80246,42 @@ function userNumber(user) {
 function byNewest(left, right) {
   return right.date - left.date || right.id - left.id || left.chatId.localeCompare(right.chatId);
 }
-function createAdapter(connections) {
+function oldestDate(list2) {
+  let oldest;
+  for (const message3 of list2) {
+    const date5 = unixOf(message3.date);
+    if (date5 === void 0) continue;
+    if (oldest === void 0 || date5 < oldest) oldest = date5;
+  }
+  return oldest;
+}
+function createAdapter(connections, options = {}) {
+  const now = options.now ?? Date.now;
+  const refilledAt = /* @__PURE__ */ new Map();
+  const savedCursors = /* @__PURE__ */ new Map();
+  let cursorCounter = 0;
+  const saveCursor = (state) => {
+    cursorCounter += 1;
+    const token = `s1:${cursorCounter}`;
+    savedCursors.set(token, state);
+    if (savedCursors.size > 256) {
+      const oldest = savedCursors.keys().next().value;
+      if (oldest !== void 0) savedCursors.delete(oldest);
+    }
+    return token;
+  };
+  const readCursor = (kind, token) => {
+    if (token === void 0) return { kind, skip: 0 };
+    const legacy = /^v1:([0-9]+)$/.exec(token);
+    if (legacy !== null) {
+      const skip = Number(legacy[1]);
+      if (!Number.isSafeInteger(skip)) throw badOffset();
+      return { kind, skip };
+    }
+    const held = savedCursors.get(token);
+    if (held === void 0 || held.kind !== kind) throw badOffset();
+    return held;
+  };
   const run = async (alias, signal, context, action2) => {
     if (signal?.aborted === true) throw failureOf2(void 0, { signal });
     try {
@@ -80217,10 +80297,37 @@ function createAdapter(connections) {
   const stopped = (signal) => {
     if (signal?.aborted === true) throw failureOf2(void 0, { signal });
   };
-  const collectChatSearch = async (client, peer, params, needed, accept, signal) => {
+  const peerOf = async (alias, client, chat, signal) => {
+    const peer = chatNumber(chat);
+    stopped(signal);
+    try {
+      await client.resolvePeer(peer);
+      return peer;
+    } catch (error2) {
+      if (!isPeerNotFound(error2)) throw error2;
+      const stamp = now();
+      const last = refilledAt.get(alias);
+      if (last !== void 0 && stamp - last < REFILL_INTERVAL_MS) throw noChat(chat);
+      refilledAt.set(alias, stamp);
+      stopped(signal);
+      for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
+        stopped(signal);
+      }
+      stopped(signal);
+      try {
+        await client.resolvePeer(peer);
+        return peer;
+      } catch (second) {
+        if (isPeerNotFound(second)) throw noChat(chat);
+        throw second;
+      }
+    }
+  };
+  const collectChatSearch = async (client, peer, params, needed, accept, signal, startOffset) => {
     const visible = [];
-    let offset;
-    while (visible.length < needed) {
+    let offset = startOffset;
+    let nextPage;
+    for (let pages = 0; pages < MAX_PAGES && visible.length < needed; pages += 1) {
       stopped(signal);
       const remaining = needed - visible.length;
       const page = await client.searchMessages({
@@ -80239,21 +80346,29 @@ function createAdapter(connections) {
         visible.push(message3);
         if (visible.length >= needed) break;
       }
-      if (visible.length >= needed) break;
+      const oldest = oldestDate(list2);
+      const sincePassed = params.since !== void 0 && oldest !== void 0 && oldest < params.since;
+      if (visible.length >= needed || sincePassed) break;
       const next = page.next;
       if (next === void 0 || next === offset) break;
+      if (pages === MAX_PAGES - 1) {
+        nextPage = next;
+        break;
+      }
       offset = next;
     }
-    return visible;
+    return { messages: visible, ...nextPage === void 0 ? {} : { nextPage } };
   };
-  const collectGlobalSearch = async (client, params, needed, accept, signal) => {
+  const collectGlobalSearch = async (client, params, needed, accept, signal, startOffset) => {
     const visible = [];
-    let offset;
-    while (visible.length < needed) {
+    let offset = startOffset;
+    let nextPage;
+    for (let pages = 0; pages < MAX_PAGES && visible.length < needed; pages += 1) {
       stopped(signal);
       const remaining = needed - visible.length;
       const page = await client.searchGlobal({
         query: params.query,
+        ...params.filter === void 0 ? {} : { filter: params.filter },
         limit: Math.min(100, Math.max(1, remaining)),
         ...params.since === void 0 ? {} : { minDate: params.since * 1e3 },
         ...params.until === void 0 ? {} : { maxDate: params.until * 1e3 },
@@ -80266,13 +80381,34 @@ function createAdapter(connections) {
         visible.push(message3);
         if (visible.length >= needed) break;
       }
-      if (visible.length >= needed) break;
+      const oldest = oldestDate(list2);
+      const sincePassed = params.since !== void 0 && oldest !== void 0 && oldest < params.since;
+      if (visible.length >= needed || sincePassed) break;
       const next = page.next;
       if (next === void 0) break;
       if (offset !== void 0 && next.id === offset.id && next.rate === offset.rate) break;
+      if (pages === MAX_PAGES - 1) {
+        nextPage = next;
+        break;
+      }
       offset = next;
     }
-    return visible;
+    return { messages: visible, ...nextPage === void 0 ? {} : { nextPage } };
+  };
+  const searchPage = (kind, state, collected, messages, limit) => {
+    const slice = messages.slice(state.skip, state.skip + limit);
+    const leftover = messages.length > state.skip + slice.length;
+    let next;
+    if (leftover) {
+      next = saveCursor({
+        kind,
+        skip: state.skip + slice.length,
+        ...state.offset === void 0 ? {} : { offset: state.offset }
+      });
+    } else if (collected.nextPage !== void 0) {
+      next = saveCursor({ kind, skip: 0, offset: collected.nextPage });
+    }
+    return { messages: slice, ...next === void 0 ? {} : { next } };
   };
   return {
     async user(alias, signal) {
@@ -80317,12 +80453,12 @@ function createAdapter(connections) {
     },
     async history(alias, input, signal) {
       return run(alias, signal, operation("history", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         const limit = Math.max(0, input.limit);
         if (limit === 0) return [];
         const kept = [];
         let offset;
-        for (; ; ) {
+        for (let pages = 0; pages < MAX_PAGES; pages += 1) {
           stopped(signal);
           const page = await client.getHistory(peer, {
             limit,
@@ -80332,15 +80468,21 @@ function createAdapter(connections) {
           });
           const list2 = [...page];
           if (list2.length === 0) break;
+          let sincePassed = false;
           for (const message3 of list2) {
             const held = messageOf(message3);
-            if (input.since !== void 0 && held.date < input.since) continue;
+            if (input.since !== void 0 && held.date < input.since) {
+              sincePassed = true;
+              continue;
+            }
             if (input.until !== void 0 && held.date > input.until) continue;
             if (input.fromId !== void 0 && held.from?.id !== input.fromId) continue;
             kept.push(held);
             if (kept.length >= limit) break;
           }
-          if (kept.length >= limit) break;
+          if (kept.length >= limit || sincePassed) break;
+          const oldest = oldestDate(list2);
+          if (input.since !== void 0 && oldest !== void 0 && oldest < input.since) break;
           const next = page.next;
           if (next === void 0) break;
           if (offset !== void 0 && next.id === offset.id && next.date === offset.date) break;
@@ -80352,14 +80494,14 @@ function createAdapter(connections) {
     },
     async newer(alias, input, signal) {
       return run(alias, signal, operation("newer", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         const limit = Math.max(0, input.limit);
         if (limit === 0) return [];
         stopped(signal);
         const page = await client.getHistory(peer, {
           limit,
           reverse: true,
-          offset: input.afterId !== void 0 ? { id: input.afterId + 1, date: 0 } : { id: 1, date: input.since ?? 0 }
+          offset: input.afterId !== void 0 ? { id: input.afterId + 1, date: 0 } : input.since !== void 0 ? { id: 0, date: input.since } : { id: 1, date: 0 }
         });
         let messages = [...page].map(messageOf).sort((left, right) => left.id - right.id);
         if (input.afterId !== void 0) {
@@ -80375,7 +80517,7 @@ function createAdapter(connections) {
     },
     async message(alias, input, signal) {
       return run(alias, signal, operation("message", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         try {
           stopped(signal);
           const found = await client.getMessages(peer, input.id);
@@ -80398,7 +80540,7 @@ function createAdapter(connections) {
           maxBytes: input.maxBytes
         }),
         async (client) => {
-          const peer = chatNumber(input.chat);
+          const peer = await peerOf(alias, client, input.chat, signal);
           let found;
           try {
             stopped(signal);
@@ -80416,11 +80558,14 @@ function createAdapter(connections) {
             throw noFile(input.chat, input.id, input.index);
           }
           if (file3.size !== void 0 && file3.size > input.maxBytes) throw fileTooLarge(input.maxBytes);
-          const bytes2 = await client.downloadAsBuffer(media, {
-            limit: input.maxBytes + 1,
-            ...file3.size === void 0 ? {} : { fileSize: file3.size },
-            ...signal === void 0 ? {} : { abortSignal: signal }
-          });
+          const unknownLimit = Math.ceil((input.maxBytes + 1) / 4096) * 4096;
+          const bytes2 = await withFileDeadline(
+            signal,
+            (deadlineSignal) => client.downloadAsBuffer(media, {
+              ...file3.size === void 0 ? { limit: unknownLimit, fileSize: unknownLimit } : { fileSize: file3.size },
+              abortSignal: deadlineSignal
+            })
+          );
           if (bytes2.length > input.maxBytes) throw fileTooLarge(input.maxBytes);
           return new Uint8Array(bytes2);
         }
@@ -80432,7 +80577,6 @@ function createAdapter(connections) {
         signal,
         operation("search", input.chat === void 0 ? {} : { chat: input.chat }),
         async (client) => {
-          const offset = parseOffset(input.offset);
           const limit = Math.max(0, input.limit);
           if (input.fromId !== void 0 && input.chat === void 0) {
             throw failure3(
@@ -80441,13 +80585,13 @@ function createAdapter(connections) {
               "Pass a chat with the sender filter."
             );
           }
-          const needed = offset + limit + 1;
-          let messages;
           if (input.chat !== void 0) {
-            const peer = chatNumber(input.chat);
+            const state2 = readCursor("chat-search", input.offset);
+            const needed2 = state2.skip + limit + 1;
+            const peer = await peerOf(alias, client, input.chat, signal);
             const fromNumber2 = input.fromId === void 0 ? void 0 : markedIdOf(input.fromId);
             if (input.fromId !== void 0 && fromNumber2 === void 0) return { messages: [] };
-            const raw = await collectChatSearch(
+            const collected2 = await collectChatSearch(
               client,
               peer,
               {
@@ -80456,43 +80600,45 @@ function createAdapter(connections) {
                 ...input.since === void 0 ? {} : { since: input.since },
                 ...input.until === void 0 ? {} : { until: input.until }
               },
-              needed,
+              needed2,
               (message3) => {
                 const held = messageOf(message3);
                 if (input.since !== void 0 && held.date < input.since) return false;
                 if (input.until !== void 0 && held.date > input.until) return false;
                 return input.fromId === void 0 || held.from?.id === input.fromId;
               },
-              signal
+              signal,
+              state2.offset
             );
-            messages = raw.map(messageOf).sort(byNewest);
-          } else {
-            const raw = await collectGlobalSearch(
-              client,
-              {
-                query: input.query,
-                ...input.since === void 0 ? {} : { since: input.since },
-                ...input.until === void 0 ? {} : { until: input.until }
-              },
-              needed,
-              (message3) => {
-                const held = messageOf(message3);
-                if (input.since !== void 0 && held.date < input.since) return false;
-                return input.until === void 0 || held.date <= input.until;
-              },
-              signal
-            );
-            messages = raw.map(messageOf).sort(byNewest);
+            const messages2 = collected2.messages.map(messageOf).sort(byNewest);
+            return searchPage("chat-search", state2, collected2, messages2, limit);
           }
-          const slice = messages.slice(offset, offset + limit);
-          const more = messages.length > offset + slice.length;
-          return { messages: slice, ...more ? { next: offsetToken(offset + slice.length) } : {} };
+          const state = readCursor("global-search", input.offset);
+          const needed = state.skip + limit + 1;
+          const collected = await collectGlobalSearch(
+            client,
+            {
+              query: input.query,
+              ...input.since === void 0 ? {} : { since: input.since },
+              ...input.until === void 0 ? {} : { until: input.until }
+            },
+            needed,
+            (message3) => {
+              const held = messageOf(message3);
+              if (input.since !== void 0 && held.date < input.since) return false;
+              return input.until === void 0 || held.date <= input.until;
+            },
+            signal,
+            state.offset
+          );
+          const messages = collected.messages.map(messageOf).sort(byNewest);
+          return searchPage("global-search", state, collected, messages, limit);
         }
       );
     },
     async thread(alias, input, signal) {
       return run(alias, signal, operation("thread", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         const limit = Math.max(0, input.limit);
         if (limit === 0) return [];
         stopped(signal);
@@ -80505,7 +80651,8 @@ function createAdapter(connections) {
             threadId = discussion.id;
           }
         } catch (error2) {
-          if (isSessionGone(error2)) throw error2;
+          const name = rpcNameOf(error2);
+          if (name === void 0 || !NO_DISCUSSION_NAMES.has(name)) throw error2;
         }
         stopped(signal);
         const page = await client.searchMessages({
@@ -80527,23 +80674,22 @@ function createAdapter(connections) {
     },
     async mentions(alias, input, signal) {
       return run(alias, signal, operation("mentions"), async (client) => {
-        const offset = parseOffset(input.offset);
+        const state = readCursor("mentions", input.offset);
         const limit = Math.max(0, input.limit);
-        const needed = offset + limit + 1;
-        const raw = await collectGlobalSearch(
+        const needed = state.skip + limit + 1;
+        const collected = await collectGlobalSearch(
           client,
-          { query: "@", since: input.since },
+          { query: "", filter: SearchFilters.MyMention, since: input.since },
           needed,
           (message3) => {
             const held = messageOf(message3);
             return held.mentioned && held.date >= input.since;
           },
-          signal
+          signal,
+          state.offset
         );
-        const visible = raw.map(messageOf).sort(byNewest);
-        const slice = visible.slice(offset, offset + limit);
-        const more = visible.length > offset + slice.length;
-        return { messages: slice, ...more ? { next: offsetToken(offset + slice.length) } : {} };
+        const visible = collected.messages.map(messageOf).sort(byNewest);
+        return searchPage("mentions", state, collected, visible, limit);
       });
     },
     async folders(alias, signal) {
@@ -80590,7 +80736,7 @@ function createAdapter(connections) {
     },
     async send(alias, input, signal) {
       return run(alias, signal, operation("send", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         stopped(signal);
         const sent = await client.sendText(peer, input.text, {
           ...input.replyToId === void 0 ? {} : { replyTo: input.replyToId },
@@ -80602,7 +80748,7 @@ function createAdapter(connections) {
     },
     async sendFiles(alias, input, signal) {
       return run(alias, signal, operation("sendFiles", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         const medias = input.files.map(
           (file3, index) => factories_exports.document(file3.bytes, {
             fileName: file3.name,
@@ -80610,10 +80756,16 @@ function createAdapter(connections) {
           })
         );
         stopped(signal);
-        const sent = await client.sendMediaGroup(peer, medias, {
-          ...signal === void 0 ? {} : { abortSignal: signal }
+        const list2 = await withFileDeadline(signal, async (deadlineSignal) => {
+          const params = { abortSignal: deadlineSignal };
+          if (medias.length === 1) {
+            const first = medias[0];
+            if (first === void 0) return [];
+            return [await client.sendMedia(peer, first, params)];
+          }
+          const sent = await client.sendMediaGroup(peer, medias, params);
+          return Array.isArray(sent) ? sent : [];
         });
-        const list2 = Array.isArray(sent) ? sent : [];
         return {
           ids: list2.map((message3) => message3.id),
           date: unixOf(list2[0]?.date) ?? 0
@@ -80622,29 +80774,38 @@ function createAdapter(connections) {
     },
     async edit(alias, input, signal) {
       return run(alias, signal, operation("edit", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         stopped(signal);
-        const edited = await client.editMessage({ chatId: peer, message: input.id, text: input.text });
-        return { date: unixOf(edited.editDate) ?? unixOf(edited.date) ?? 0 };
+        try {
+          const edited = await client.editMessage({ chatId: peer, message: input.id, text: input.text });
+          return { date: unixOf(edited.editDate) ?? unixOf(edited.date) ?? 0 };
+        } catch (error2) {
+          if (rpcNameOf(error2) !== "MESSAGE_NOT_MODIFIED") throw error2;
+          stopped(signal);
+          const found = await client.getMessages(peer, input.id);
+          const current = found[0];
+          if (current === null || current === void 0) throw noMessage(input.chat, input.id);
+          return { date: unixOf(current.editDate) ?? unixOf(current.date) ?? 0 };
+        }
       });
     },
     async remove(alias, input, signal) {
       return run(alias, signal, operation("remove", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         stopped(signal);
         await client.deleteMessagesById(peer, [input.id], { revoke: true });
       });
     },
     async markRead(alias, input, signal) {
       return run(alias, signal, operation("markRead", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         stopped(signal);
         await client.readHistory(peer, { maxId: input.maxId });
       });
     },
     async saveDraft(alias, input, signal) {
       return run(alias, signal, operation("saveDraft", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         stopped(signal);
         await client.saveDraft(peer, { message: input.text });
       });
@@ -80659,7 +80820,7 @@ function createAdapter(connections) {
           ...input.emoji === void 0 ? {} : { emoji: input.emoji }
         }),
         async (client) => {
-          const peer = chatNumber(input.chat);
+          const peer = await peerOf(alias, client, input.chat, signal);
           stopped(signal);
           try {
             await client.sendReaction({ chatId: peer, message: input.id, emoji: input.emoji ?? null });
@@ -80672,7 +80833,7 @@ function createAdapter(connections) {
     },
     async schedule(alias, input, signal) {
       return run(alias, signal, operation("schedule", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         stopped(signal);
         const sent = await client.sendText(peer, input.text, {
           schedule: input.sendAt * 1e3,
@@ -80683,7 +80844,7 @@ function createAdapter(connections) {
     },
     async scheduled(alias, input, signal) {
       return run(alias, signal, operation("scheduled", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         stopped(signal);
         const list2 = await client.getAllScheduledMessages(peer);
         return list2.map((message3) => scheduledOf(message3, input.chat)).sort((left, right) => left.sendAt - right.sendAt || left.id - right.id);
@@ -80695,7 +80856,7 @@ function createAdapter(connections) {
         signal,
         operation("cancelScheduled", { chat: input.chat, id: input.id }),
         async (client) => {
-          const peer = chatNumber(input.chat);
+          const peer = await peerOf(alias, client, input.chat, signal);
           stopped(signal);
           await client.deleteScheduledMessages(peer, [input.id]);
         }
@@ -80703,7 +80864,7 @@ function createAdapter(connections) {
     },
     async createPoll(alias, input, signal) {
       return run(alias, signal, operation("createPoll", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         stopped(signal);
         const sent = await client.sendMedia(
           peer,
@@ -80722,7 +80883,7 @@ function createAdapter(connections) {
     },
     async poll(alias, input, signal) {
       return run(alias, signal, operation("poll", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         let found;
         try {
           stopped(signal);
@@ -80749,7 +80910,7 @@ function createAdapter(connections) {
     },
     async invite(alias, input, signal) {
       return run(alias, signal, operation("invite", { chat: input.chat, user: input.user }), async (client) => {
-        const peer = chatNumber(input.chat);
+        const peer = await peerOf(alias, client, input.chat, signal);
         const user = userNumber(input.user);
         stopped(signal);
         const missing = await client.addChatMembers(peer, user, { forwardCount: 0 });
@@ -90580,8 +90741,8 @@ var NodeCryptoProvider = class extends BaseCryptoProvider {
   sha256(data) {
     return bytesOf(createHash6("sha256").update(data).digest());
   }
-  pbkdf2(password, salt, iterations, keylen = 64, algo = "sha512") {
-    return bytesOf(pbkdf2Sync(password, salt, iterations, keylen, algo));
+  pbkdf2(secret, salt, iterations, keylen = 64, algo = "sha512") {
+    return bytesOf(pbkdf2Sync(secret, salt, iterations, keylen, algo));
   }
   hmacSha256(data, key) {
     return bytesOf(createHmac("sha256", key).update(data).digest());
@@ -90667,12 +90828,13 @@ async function openClient(registration, session) {
     platform,
     transport: Tcp,
     logLevel: 0,
+    // A sign-in client is opened without a stored session; it must never run the updates loop.
+    disableUpdates: session === void 0,
     network: { middlewares: middlewares() }
   });
   if (session !== void 0) await client.importSession(session);
   return client;
 }
-var openLibraryClient = openClient;
 
 // src/provider/connections.ts
 function aborted2(signal) {
@@ -90689,30 +90851,48 @@ async function destroyClient(client) {
   } catch {
   }
 }
-function openerOf(options) {
-  const held = options.open ?? options.openClient ?? options.createClient;
-  if (held !== void 0) return held;
-  const client = options.client;
-  if (typeof client === "function") return client;
-  if (client !== void 0) return () => client;
-  return openLibraryClient;
-}
 function createConnections(options) {
-  const open4 = openerOf(options);
+  const open4 = options.open ?? openClient;
   const entries = /* @__PURE__ */ new Map();
   const openings = /* @__PURE__ */ new Map();
   const watchers = /* @__PURE__ */ new Map();
+  const loops = /* @__PURE__ */ new Map();
   const endedKeys = /* @__PURE__ */ new Map();
   let disposed = false;
   let disposal;
+  const stopLoop = async (alias, client) => {
+    if (loops.get(alias) !== client) return;
+    loops.delete(alias);
+    try {
+      await client.stopUpdatesLoop();
+    } catch {
+    }
+  };
+  const startLoop = async (alias, client) => {
+    if (loops.get(alias) === client) return;
+    const previous = loops.get(alias);
+    if (previous !== void 0) await stopLoop(alias, previous);
+    loops.set(alias, client);
+    try {
+      await client.startUpdatesLoop();
+    } catch (error2) {
+      if (loops.get(alias) === client) loops.delete(alias);
+      throw error2;
+    }
+  };
   const attach = (alias, client) => {
     const held = watchers.get(alias);
-    if (held === void 0) return;
+    if (held === void 0 || held.size === 0) return;
+    let attached = false;
     for (const watcher of held) {
       if (watcher.attached === client) continue;
       if (watcher.attached !== void 0) watcher.attached.onNewMessage.remove(watcher.wrapper);
       client.onNewMessage.add(watcher.wrapper);
       watcher.attached = client;
+      attached = true;
+    }
+    if (attached || loops.get(alias) !== client) {
+      void startLoop(alias, client).catch(() => void 0);
     }
   };
   const detachAll = (alias, client) => {
@@ -90730,9 +90910,12 @@ function createConnections(options) {
     if (entry === void 0) return;
     entries.delete(alias);
     detachAll(alias, entry.client);
+    await stopLoop(alias, entry.client);
     await destroyClient(entry.client);
   };
-  const endSession = async (alias, key) => {
+  const endSession = async (alias, client, key) => {
+    const current = entries.get(alias);
+    if (current === void 0 || current.client !== client) return;
     const once = endedKeys.get(alias) !== key;
     if (once) endedKeys.set(alias, key);
     await dropAlias(alias);
@@ -90819,14 +91002,16 @@ function createConnections(options) {
       throw needsSignIn(alias);
     }
     if (ended !== void 0) endedKeys.delete(alias);
+    let heldClient;
     try {
       const entry = await ensureEntry(alias, stored.session, registration, key);
+      heldClient = entry.client;
       if (disposed) throw shuttingDown();
       if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
       return await action2(entry.client);
     } catch (error2) {
       if (isSessionGone(error2)) {
-        await endSession(alias, key);
+        if (heldClient !== void 0) await endSession(alias, heldClient, key);
         throw needsSignIn(alias);
       }
       throw error2;
@@ -90851,15 +91036,28 @@ function createConnections(options) {
       wrappers.add(watcher);
       watchers.set(alias, wrappers);
       client.onNewMessage.add(wrapper);
+      try {
+        await startLoop(alias, client);
+      } catch (error2) {
+        wrappers.delete(watcher);
+        if (wrappers.size === 0 && watchers.get(alias) === wrappers) watchers.delete(alias);
+        client.onNewMessage.remove(wrapper);
+        watcher.attached = void 0;
+        throw error2;
+      }
       const stop2 = () => {
         if (stopped) return;
         stopped = true;
         const held = watchers.get(alias);
         if (held !== void 0 && watcher !== void 0) {
           held.delete(watcher);
-          if (watcher.attached !== void 0) watcher.attached.onNewMessage.remove(wrapper);
+          const attached = watcher.attached;
+          if (attached !== void 0) attached.onNewMessage.remove(wrapper);
           watcher.attached = void 0;
-          if (held.size === 0) watchers.delete(alias);
+          if (held.size === 0) {
+            watchers.delete(alias);
+            if (attached !== void 0) void stopLoop(alias, attached);
+          }
         }
         signal?.removeEventListener("abort", stop2);
       };
@@ -90873,6 +91071,7 @@ function createConnections(options) {
     for (const entry of held) {
       entries.delete(entry.alias);
       detachAll(entry.alias, entry.client);
+      await stopLoop(entry.alias, entry.client);
       await destroyClient(entry.client);
     }
     for (const opening of [...openings.values()].filter((entry) => entry.session === session)) {
@@ -90881,6 +91080,7 @@ function createConnections(options) {
         if (entry.session === session && entries.get(entry.alias) === entry) {
           entries.delete(entry.alias);
           detachAll(entry.alias, entry.client);
+          await stopLoop(entry.alias, entry.client);
           await destroyClient(entry.client);
         }
       } catch {
@@ -90895,8 +91095,10 @@ function createConnections(options) {
       entries.clear();
       for (const entry of openEntries) {
         detachAll(entry.alias, entry.client);
+        await stopLoop(entry.alias, entry.client);
         await destroyClient(entry.client);
       }
+      for (const [alias, client] of [...loops]) await stopLoop(alias, client);
       openings.clear();
       for (const [alias, held] of watchers) {
         for (const watcher of held) {
@@ -90912,13 +91114,13 @@ function createConnections(options) {
 }
 
 // src/provider/sign-in-real.ts
-function openerOf2(options) {
-  const held = options.open ?? options.openClient ?? options.createClient;
-  if (held !== void 0) return held;
-  const client = options.client;
-  if (typeof client === "function") return client;
-  if (client !== void 0) return () => client;
-  return openLibraryClient;
+var CANCEL_GRACE_MS = 30 * 1e3;
+function defaultLater(fn, ms) {
+  const timer = setTimeout(fn, ms);
+  timer.unref();
+  return () => {
+    clearTimeout(timer);
+  };
 }
 function destroyNow(client) {
   try {
@@ -90966,15 +91168,23 @@ function isSentCode(value) {
 }
 var WRONG_CODE_NAMES = /* @__PURE__ */ new Set(["PHONE_CODE_INVALID", "PHONE_CODE_EMPTY", "PHONE_CODE_HASH_EMPTY"]);
 function createRealSignIn(options = {}) {
-  const open4 = openerOf2(options);
+  const open4 = options.open ?? openClient;
+  const later = options.later ?? defaultLater;
   const attempts = /* @__PURE__ */ new Set();
   let disposed = false;
   let disposal;
+  const clearGrace = (state) => {
+    const cancel = state.graceTimer;
+    state.graceTimer = void 0;
+    cancel?.();
+  };
   const startClose = (state) => {
     if (state.closing !== void 0) return;
     state.closing = destroyNow(state.client);
   };
   const close = async (state) => {
+    clearGrace(state);
+    state.cancelPending = false;
     startClose(state);
     if (state.closing !== void 0) await state.closing;
   };
@@ -90999,24 +91209,48 @@ function createRealSignIn(options = {}) {
       () => void 0
     );
   };
+  const finishStopped = (state) => {
+    if (state.closing !== void 0) return;
+    clearGrace(state);
+    state.cancelPending = false;
+    if (state.authenticated && !state.signOutStarted) startSignOut(state);
+    else startClose(state);
+  };
+  const requestStop = (state) => {
+    if (state.closing !== void 0) return;
+    if (state.inFlight === 0) {
+      finishStopped(state);
+      return;
+    }
+    if (state.cancelPending) return;
+    state.cancelPending = true;
+    state.graceTimer = later(() => {
+      state.graceTimer = void 0;
+      state.forcedClose = true;
+      startClose(state);
+    }, CANCEL_GRACE_MS);
+  };
+  const serverSettled = (state, won) => {
+    state.inFlight = Math.max(0, state.inFlight - 1);
+    if (won && !state.forcedClose) state.authenticated = true;
+    if (!state.cancelPending || state.inFlight > 0 || state.forcedClose) return;
+    finishStopped(state);
+  };
   const fail2 = (error2, signal, kind) => failureOf2(error2, {
     signIn: true,
     registrationKind: kind,
     ...signal === void 0 ? {} : { signal }
   });
   const stoppedFailure2 = (signal) => failureOf2(void 0, { signIn: true, ...signal === void 0 ? {} : { signal } });
-  const watchServerCall = (state, raw, signal, rejectOnCancel) => {
+  const watchServerCall = (state, raw, signal) => {
+    state.inFlight += 1;
     raw.then(
-      () => {
-        state.authenticated = true;
-        if (state.cancelled) startSignOut(state);
-      },
-      () => void 0
+      () => serverSettled(state, true),
+      () => serverSettled(state, false)
     );
     return new Promise((resolve3, reject) => {
       let done = false;
       const cleanup = () => {
-        state.waiters.delete(cancelCall);
         state.active.delete(cancelCall);
         signal?.removeEventListener("abort", onAbort);
       };
@@ -91041,13 +91275,11 @@ function createRealSignIn(options = {}) {
           state.closed = true;
           state.cancelled = true;
           attempts.delete(state);
-          if (state.authenticated) startSignOut(state);
-          startClose(state);
+          requestStop(state);
         }
         finishReject(stoppedFailure2(signal));
       };
       state.active.add(cancelCall);
-      if (rejectOnCancel) state.waiters.add(cancelCall);
       if (aborted3(signal)) {
         onAbort();
         return;
@@ -91057,7 +91289,6 @@ function createRealSignIn(options = {}) {
         (value) => {
           if (done) return;
           if (state.closed || state.cancelled) {
-            if (state.authenticated) startSignOut(state);
             finishReject(aborted3(signal) ? stoppedFailure2(signal) : attemptExpired());
           } else {
             finishResolve(value);
@@ -91132,13 +91363,16 @@ function createRealSignIn(options = {}) {
         phoneCodeHash,
         delivery,
         registrationKind: kind,
-        waiters: /* @__PURE__ */ new Set(),
         active: /* @__PURE__ */ new Set(),
         closing: void 0,
         closed: false,
         cancelled: false,
         authenticated: false,
-        signOutStarted: false
+        signOutStarted: false,
+        inFlight: 0,
+        cancelPending: false,
+        graceTimer: void 0,
+        forcedClose: false
       };
       attempts.add(state);
       const attempt = {
@@ -91156,12 +91390,10 @@ function createRealSignIn(options = {}) {
                 phoneCode: answer.code,
                 ...finishSignal === void 0 ? {} : { abortSignal: finishSignal }
               }),
-              finishSignal,
-              false
+              finishSignal
             );
           } catch (error2) {
             if (state.closed || state.cancelled) {
-              if (state.authenticated) startSignOut(state);
               if (aborted3(finishSignal)) throw stoppedFailure2(finishSignal);
               throw attemptExpired();
             }
@@ -91181,12 +91413,10 @@ function createRealSignIn(options = {}) {
                     password: answer.password,
                     ...finishSignal === void 0 ? {} : { abortSignal: finishSignal }
                   }),
-                  finishSignal,
-                  false
+                  finishSignal
                 );
               } catch (passwordError) {
                 if (state.closed || state.cancelled) {
-                  if (state.authenticated) startSignOut(state);
                   if (aborted3(finishSignal)) throw stoppedFailure2(finishSignal);
                   throw attemptExpired();
                 }
@@ -91206,17 +91436,17 @@ function createRealSignIn(options = {}) {
               throw mapped;
             }
           }
-          if (state.closed || state.cancelled || disposed) {
-            if (state.authenticated) startSignOut(state);
-            startClose(state);
-            throw attemptExpired();
+          if (state.closed || state.cancelled || disposed) throw attemptExpired();
+          try {
+            await client.stopUpdatesLoop();
+          } catch {
           }
+          if (state.closed || state.cancelled || disposed) throw attemptExpired();
           let session;
           try {
-            session = await watchServerCall(state, client.exportSession(), finishSignal, true);
+            session = await watchServerCall(state, client.exportSession(), finishSignal);
           } catch (error2) {
             if (state.closed || state.cancelled) {
-              if (state.authenticated) startSignOut(state);
               if (aborted3(finishSignal)) throw stoppedFailure2(finishSignal);
               throw attemptExpired();
             }
@@ -91226,11 +91456,7 @@ function createRealSignIn(options = {}) {
             await close(state);
             throw mapped;
           }
-          if (state.closed || state.cancelled || disposed) {
-            if (state.authenticated) startSignOut(state);
-            startClose(state);
-            throw attemptExpired();
-          }
+          if (state.closed || state.cancelled || disposed) throw attemptExpired();
           let plainUser;
           try {
             plainUser = userOf(user);
@@ -91251,10 +91477,9 @@ function createRealSignIn(options = {}) {
           state.closed = true;
           state.cancelled = true;
           attempts.delete(state);
-          if (state.authenticated) startSignOut(state);
-          startClose(state);
-          for (const waiter of [...state.waiters]) waiter(attemptExpired());
-          state.waiters.clear();
+          for (const waiter of [...state.active]) waiter(attemptExpired());
+          state.active.clear();
+          requestStop(state);
         }
       };
       return attempt;
@@ -91311,11 +91536,11 @@ function createRealSignIn(options = {}) {
         if (state.closed) continue;
         state.closed = true;
         state.cancelled = true;
+        clearGrace(state);
+        state.cancelPending = false;
         if (state.authenticated) startSignOut(state);
-        startClose(state);
-        for (const waiter of [...state.waiters]) waiter(attemptExpired());
+        else startClose(state);
         for (const waiter of [...state.active]) waiter(attemptExpired());
-        state.waiters.clear();
         state.active.clear();
       }
     })();
@@ -91605,9 +91830,6 @@ function createTelegram(options = { sessions: async () => void 0 }) {
   const port = createAdapter(connections);
   const real = createRealSignIn({
     ...options.open === void 0 ? {} : { open: options.open },
-    ...options.openClient === void 0 ? {} : { openClient: options.openClient },
-    ...options.createClient === void 0 ? {} : { createClient: options.createClient },
-    ...options.client === void 0 ? {} : { client: options.client },
     ...options.shared === void 0 ? {} : { shared: options.shared },
     dropSession: (session) => connections.closeSession(session)
   });
@@ -91710,6 +91932,7 @@ function validSession(session) {
 function strippedOf(value) {
   return value.normalize("NFKC").replace(new RegExp("[\\s().\\-/+_]|\\p{Cf}", "gu"), "");
 }
+var BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
 function safeName(name) {
   return new RegExp("\\p{Nd}{7,}", "u").test(strippedOf(name)) ? "" : name;
 }
@@ -91745,14 +91968,11 @@ function credentialOf(stored) {
   });
   const user = stored.user;
   const held = user !== void 0 && typeof user.id === "string" && /^[0-9]{1,20}$/.test(user.id) ? user : void 0;
-  const name = held === void 0 ? "" : typeof held.name === "string" ? oneLine2(safeName(held.name), 80) : "";
+  const name = held === void 0 ? "" : typeof held.name === "string" ? safeName(oneLine2(held.name, 80)) : "";
   let username;
   if (held !== void 0 && typeof held.username === "string") {
-    const safe = safeUsername(held.username);
-    if (safe !== "") {
-      const text3 = oneLine2(safe, 64);
-      if (text3 !== "") username = text3;
-    }
+    const text3 = safeUsername(oneLine2(held.username, 64));
+    if (text3 !== "") username = text3;
   }
   const metadata = {
     registration: registration === void 0 ? "shared" : "own",
@@ -91814,8 +92034,9 @@ function storedOf(credential) {
 function labelOf(credential) {
   const user = storedOf(credential)?.user;
   if (user === void 0) return void 0;
-  const username = user.username !== void 0 && safeUsername(user.username) !== "" ? `@${user.username}` : void 0;
-  const name = safeName(user.name);
+  const usernameText = user.username === void 0 ? "" : safeUsername(oneLine2(user.username, 64));
+  const username = usernameText !== "" ? `@${usernameText}` : void 0;
+  const name = safeName(oneLine2(user.name.replace(BIDI, ""), 80));
   const candidate = username ?? name;
   if (candidate === "") return void 0;
   const text3 = oneLine2(candidate, 80);
@@ -91836,7 +92057,7 @@ var INSTRUCTIONS = {
   email: "Telegram sent a login code to your login email. Enter it here.",
   other: "Telegram sent a login code. Enter it here."
 };
-function defaultLater(fn, ms) {
+function defaultLater2(fn, ms) {
   const timer = setTimeout(fn, ms);
   timer.unref();
   const cancel = () => {
@@ -91847,12 +92068,20 @@ function defaultLater(fn, ms) {
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+function validAttempt(value) {
+  if (!isRecord2(value)) return false;
+  const delivery = value["delivery"];
+  if (delivery !== "telegram" && delivery !== "sms" && delivery !== "call" && delivery !== "email" && delivery !== "other") {
+    return false;
+  }
+  return typeof value["finish"] === "function" && typeof value["cancel"] === "function";
+}
 function refusalFor(error2) {
   return error2 instanceof RefusalError ? error2 : signInUnavailable();
 }
 async function registerTelegramAccounts(context, manifest2, options, signIn2) {
   const now = signIn2.now ?? Date.now;
-  const later = signIn2.later ?? defaultLater;
+  const later = signIn2.later ?? defaultLater2;
   const attempts = /* @__PURE__ */ new Map();
   const generations = /* @__PURE__ */ new Map();
   const inFlight = /* @__PURE__ */ new Set();
@@ -91932,7 +92161,6 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       generations.set(alias, generation);
       const previous = attempts.get(alias);
       if (previous !== void 0) endAttempt(alias, previous);
-      if (disposed || generations.get(alias) !== generation) throw attemptExpired();
       const beginning = track(Promise.resolve().then(() => signIn2.port.begin({ phone, registration: registration2 })));
       const attempt = await beginning;
       if (disposed || generations.get(alias) !== generation) {
@@ -91954,6 +92182,10 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       state.timer = later(() => {
         endAttempt(alias, state);
       }, ATTEMPT_MS);
+      if (!validAttempt(attempt)) {
+        endAttempt(alias, state);
+        throw signInUnavailable();
+      }
       const runCallback = async (rawCode) => {
         if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
           endAttempt(alias, state);
@@ -92034,7 +92266,24 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       if (stored === void 0) return;
       const registration2 = stored.registration ?? signIn2.shared;
       if (registration2 === void 0) return;
-      await signIn2.port.signOut({ session: stored.session, registration: registration2 });
+      const task = track(Promise.resolve().then(() => signIn2.port.signOut({ session: stored.session, registration: registration2 })));
+      let timedOut = false;
+      let fireTimeout;
+      const timeout = new Promise((resolve3) => {
+        fireTimeout = resolve3;
+      });
+      const cancelTimer = later(() => {
+        timedOut = true;
+        fireTimeout?.();
+      }, DISPOSE_WAIT_MS);
+      try {
+        await Promise.race([task.then(() => void 0), timeout]);
+      } finally {
+        cancelTimer();
+      }
+      if (timedOut) {
+        return;
+      }
     } catch (error2) {
       throw refusalFor(error2);
     }

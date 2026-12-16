@@ -13,11 +13,17 @@ interface Stub {
   readonly destroyed: () => number
   emit(message: unknown): void
   listenerCount(): number
+  updatesStarted(): number
+  updatesStopped(): number
+  updatesRunning(): boolean
 }
 
 function stubClient(): Stub {
   const listeners = new Set<(message: never) => void>()
   let destroyed = 0
+  let started = 0
+  let stopped = 0
+  let running = false
   const client = {
     onNewMessage: {
       add(listener: (message: never) => void) {
@@ -30,8 +36,17 @@ function stubClient(): Stub {
         for (const listener of [...listeners]) listener(value)
       },
     },
+    async startUpdatesLoop() {
+      started += 1
+      running = true
+    },
+    async stopUpdatesLoop() {
+      stopped += 1
+      running = false
+    },
     async destroy() {
       destroyed += 1
+      running = false
     },
   }
   return {
@@ -41,6 +56,9 @@ function stubClient(): Stub {
       client.onNewMessage.emit(message as never)
     },
     listenerCount: () => listeners.size,
+    updatesStarted: () => started,
+    updatesStopped: () => stopped,
+    updatesRunning: () => running,
   }
 }
 
@@ -203,6 +221,80 @@ test("connections close and forget an auth-gone client, call ended once and refu
   }
 })
 
+test("each listed session-gone name ends the session once and an unknown 401 does not", async () => {
+  for (const [name, code] of [
+    ["AUTH_KEY_UNREGISTERED", 401],
+    ["AUTH_KEY_INVALID", 401],
+    ["AUTH_KEY_PERM_EMPTY", 401],
+    ["SESSION_REVOKED", 401],
+    ["SESSION_EXPIRED", 401],
+    ["USER_DEACTIVATED", 401],
+    ["USER_DEACTIVATED_BAN", 401],
+    ["AUTH_KEY_DUPLICATED", 406],
+  ] as const) {
+    let ended = 0
+    let opens = 0
+    const stub = stubClient()
+    const connections = createConnections({
+      sessions: async () => ({ session: "fake-session-1", registration: REGISTRATION }),
+      ended: () => {
+        ended += 1
+      },
+      open: () => {
+        opens += 1
+        return stub.client
+      },
+    })
+    try {
+      await rejectsWith(
+        () =>
+          connections.use("work", undefined, async () => {
+            throw rpcRefusal(code, name)
+          }),
+        needsSignIn("work"),
+      )
+      assert.equal(ended, 1, name)
+      assert.equal(stub.destroyed(), 1, name)
+      await rejectsWith(() => connections.use("work", undefined, async () => undefined), needsSignIn("work"))
+      assert.equal(ended, 1, name)
+      assert.equal(opens, 1, name)
+    } finally {
+      await connections.dispose()
+    }
+  }
+
+  let ended = 0
+  let opens = 0
+  const stub = stubClient()
+  const connections = createConnections({
+    sessions: async () => ({ session: "fake-session-1", registration: REGISTRATION }),
+    ended: () => {
+      ended += 1
+    },
+    open: () => {
+      opens += 1
+      return stub.client
+    },
+  })
+  try {
+    let caught: unknown
+    try {
+      await connections.use("work", undefined, async () => {
+        throw rpcRefusal(401, "SOMETHING_ELSE")
+      })
+    } catch (error) {
+      caught = error
+    }
+    assert.equal((caught as { readonly text?: unknown } | undefined)?.text, "SOMETHING_ELSE")
+    assert.equal(ended, 0)
+    assert.equal(stub.destroyed(), 0)
+    await connections.use("work", undefined, async () => undefined)
+    assert.equal(opens, 1)
+  } finally {
+    await connections.dispose()
+  }
+})
+
 test("watch listeners survive a session change and detach on stop and dispose", async () => {
   const stored: Record<string, StoredSession> = {
     work: { session: "fake-session-1", registration: REGISTRATION },
@@ -232,6 +324,92 @@ test("watch listeners survive a session change and detach on stop and dispose", 
     stop()
     assert.equal(clients[1]?.listenerCount(), 0)
   } finally {
+    await connections.dispose()
+  }
+})
+
+test("watch starts the updates loop once for the first watcher and stops it when the last watcher goes", async () => {
+  const clients: Stub[] = []
+  const connections = createConnections({
+    sessions: async () => ({ session: "fake-session-1", registration: REGISTRATION }),
+    open: () => {
+      const next = stubClient()
+      clients.push(next)
+      return next.client
+    },
+  })
+  try {
+    await connections.use("work", undefined, async () => undefined)
+    assert.equal(clients[0]?.updatesStarted(), 0)
+    assert.equal(clients[0]?.updatesRunning(), false)
+    const stopOne = await connections.watch("work", () => undefined)
+    assert.equal(clients[0]?.updatesStarted(), 1)
+    assert.equal(clients[0]?.updatesRunning(), true)
+    const stopTwo = await connections.watch("work", () => undefined)
+    assert.equal(clients[0]?.updatesStarted(), 1)
+    assert.equal(clients[0]?.listenerCount(), 2)
+    stopOne()
+    assert.equal(clients[0]?.updatesStopped(), 0)
+    assert.equal(clients[0]?.updatesRunning(), true)
+    stopTwo()
+    assert.equal(clients[0]?.updatesStopped(), 1)
+    assert.equal(clients[0]?.updatesRunning(), false)
+    assert.equal(clients[0]?.listenerCount(), 0)
+  } finally {
+    await connections.dispose()
+  }
+})
+
+test("a late auth-gone answer from an old session does not drop the replacement client", async () => {
+  const stored: Record<string, StoredSession> = {
+    work: { session: "fake-session-1", registration: REGISTRATION },
+  }
+  const clients: Stub[] = []
+  let ended = 0
+  const connections = createConnections({
+    sessions: async (alias) => stored[alias],
+    ended: () => {
+      ended += 1
+    },
+    open: () => {
+      const next = stubClient()
+      clients.push(next)
+      return next.client
+    },
+  })
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let entered: () => void = () => undefined
+  const arrived = new Promise<void>((resolve) => {
+    entered = resolve
+  })
+  try {
+    const first = connections.use("work", undefined, async () => {
+      entered()
+      await gate
+      throw rpcRefusal(401, "AUTH_KEY_UNREGISTERED")
+    })
+    await arrived
+    assert.equal(clients.length, 1)
+    stored["work"] = { session: "fake-session-2", registration: REGISTRATION }
+    await connections.use("work", undefined, async () => undefined)
+    assert.equal(clients.length, 2)
+    assert.equal(clients[0]?.destroyed(), 1)
+    release()
+    await rejectsWith(() => first, needsSignIn("work"))
+    assert.equal(clients[1]?.destroyed(), 0)
+    assert.equal(ended, 0)
+    let used: LibraryClient | undefined
+    await connections.use("work", undefined, async (client) => {
+      used = client
+    })
+    assert.equal(used, clients[1]?.client)
+    assert.equal(clients.length, 2)
+    assert.equal(ended, 0)
+  } finally {
+    release()
     await connections.dispose()
   }
 })

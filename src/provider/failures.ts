@@ -7,6 +7,15 @@
  * known Telegram answers map to the plugin's refusals; an unknown Telegram answer names only its checked RPC name; and
  * anything else is the connection failure.
  */
+import {
+  MtArgumentError,
+  MtMessageNotFoundError,
+  MtPeerNotFoundError,
+  MtSecurityError,
+  MtTimeoutError,
+  MtUnsupportedError,
+  TransportError,
+} from "@mtcute/core"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { failure } from "../errors.ts"
 import {
@@ -174,8 +183,6 @@ const SESSION_GONE_NAMES = new Set([
 /** True when Telegram answered that the account's saved session is gone and the person must sign in again. */
 export function isSessionGone(error: unknown): boolean {
   if (error instanceof SourceError) return error.code === "NEEDS_SIGN_IN"
-  const code = codeOf(error)
-  if (code === 401 || code === 406) return true
   const name = rpcNameOf(error)
   return name !== undefined && SESSION_GONE_NAMES.has(name)
 }
@@ -195,10 +202,7 @@ const PEER_NAMES = new Set([
 
 /** True when Telegram answered that the peer or username does not name a chat this account can see. */
 export function isPeerNotFound(error: unknown): boolean {
-  if (!isObject(error)) return false
-  const ctor = error["constructor"]
-  if (isObject(ctor) && ctor["name"] === "MtPeerNotFoundError") return true
-  if ((error as { readonly name?: unknown }).name === "MtPeerNotFoundError") return true
+  if (error instanceof MtPeerNotFoundError) return true
   const name = rpcNameOf(error)
   return name !== undefined && PEER_NAMES.has(name)
 }
@@ -207,10 +211,7 @@ const MESSAGE_NAMES = new Set(["MESSAGE_ID_INVALID", "MSG_ID_INVALID", "MESSAGE_
 
 /** True when Telegram answered that a chat has no such message. */
 export function isMessageNotFound(error: unknown): boolean {
-  if (!isObject(error)) return false
-  const ctor = error["constructor"]
-  if (isObject(ctor) && ctor["name"] === "MtMessageNotFoundError") return true
-  if ((error as { readonly name?: unknown }).name === "MtMessageNotFoundError") return true
+  if (error instanceof MtMessageNotFoundError) return true
   const name = rpcNameOf(error)
   return name !== undefined && MESSAGE_NAMES.has(name)
 }
@@ -236,28 +237,38 @@ const NETWORK_CODES = new Set([
   "UND_ERR_SOCKET",
 ])
 
-const CONNECTION_CLASSES = new Set(["TransportError", "MtTimeoutError", "MtSecurityError"])
-
 function isConnectionFailure(error: unknown): boolean {
   if (!isObject(error)) return true
   if (error instanceof TypeError) return true
   const code = error["code"]
   if (typeof code === "string" && NETWORK_CODES.has(code)) return true
-  const ctor = error["constructor"]
-  if (isObject(ctor)) {
-    const name = ctor["name"]
-    if (typeof name === "string" && CONNECTION_CLASSES.has(name)) return true
-  }
-  if (typeof error["name"] === "string" && CONNECTION_CLASSES.has(error["name"])) return true
+  if (error instanceof TransportError || error instanceof MtTimeoutError || error instanceof MtSecurityError) return true
   if (rpcNameOf(error) === undefined && codeOf(error) === undefined) return true
   return false
 }
 
-function connectionFailure(): SourceError {
+/** The refusal for an error that is not a Telegram answer and not a stopped call. */
+export function connectionFailure(): SourceError {
   return failure(
     "UNAVAILABLE",
     "Telegram could not be reached",
     "Check this device's network connection, then try again.",
+  )
+}
+
+function schemaFailure(): SourceError {
+  return failure(
+    "SCHEMA_VIOLATION",
+    "this plugin sent Telegram something it would not take",
+    "Try again, then tell the person if it repeats.",
+  )
+}
+
+function unsupportedFailure(): SourceError {
+  return failure(
+    "UNAVAILABLE",
+    "Telegram answered in a way this plugin does not support",
+    "Try again, then tell the person if it repeats.",
   )
 }
 
@@ -321,6 +332,7 @@ const SIGN_IN_NAMES: Readonly<Record<string, (context: FailureContext) => Source
   AUTH_RESTART: () => attemptExpired(),
   "AUTH_RESTART_%d": () => attemptExpired(),
   UPDATE_APP_TO_LOGIN: () => unsupportedStep(),
+  SEND_CODE_UNAVAILABLE: () => unsupportedStep(),
 }
 
 const POLL_INVALID_NAMES = new Set([
@@ -409,7 +421,7 @@ function operationFailure(name: string, context: FailureContext): SourceError | 
   if (op === "sendFiles" && FILE_INVALID_NAMES.has(name)) {
     if (context.chat !== undefined) return badFiles(context.chat)
   }
-  if (name === "CHAT_SEND_POLL_FORBIDDEN") {
+  if (name === "POLL_MEMBER_RESTRICTED" || name === "POLL_COUNTRY_RESTRICTED" || name === "CHAT_SEND_POLL_FORBIDDEN") {
     if (context.chat !== undefined) return cannotPoll(context.chat)
   }
   if (op === "react" && REACTION_INVALID_NAMES.has(name)) {
@@ -508,6 +520,11 @@ export function failureOf(
     if (wait !== undefined) return wait
   }
 
+  if (held.signIn === true && name !== undefined) {
+    const signInRefusal = SIGN_IN_NAMES[name]
+    if (signInRefusal !== undefined) return signInRefusal(held)
+  }
+
   if (isSessionGone(error)) return sessionGoneFailure(held)
 
   if (name !== undefined) {
@@ -525,6 +542,12 @@ export function failureOf(
       "Try again, then tell the person if it repeats.",
     )
   }
+  if (error instanceof MtArgumentError) return schemaFailure()
+  if (error instanceof MtUnsupportedError) return held.signIn === true ? noTelegramAccount() : unsupportedFailure()
   if (isConnectionFailure(error)) return connectionFailure()
-  return connectionFailure()
+  return failure(
+    "UNAVAILABLE",
+    "Telegram answered an error this plugin cannot read",
+    "Try again, then tell the person if it repeats.",
+  )
 }

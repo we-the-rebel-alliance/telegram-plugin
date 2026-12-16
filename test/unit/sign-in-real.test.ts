@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { LibraryClient } from "../../src/provider/client.ts"
 import { failureOf } from "../../src/provider/failures.ts"
-import { createRealSignIn, type RealSignInOptions } from "../../src/provider/sign-in-real.ts"
+import { CANCEL_GRACE_MS, createRealSignIn, type RealSignInOptions } from "../../src/provider/sign-in-real.ts"
 import type { TelegramUser } from "../../src/provider/port.ts"
 import type { CodeDelivery, TelegramRegistration } from "../../src/provider/sign-in.ts"
 import {
@@ -26,6 +26,7 @@ import {
   FAKE_REGISTRATION_TWO,
   TWO_STEP,
   WRONG_TWO_STEP,
+  withTwoStep,
 } from "../support/sign-in.ts"
 
 const SESSION = "fake-session-1"
@@ -39,38 +40,80 @@ const USER = {
 }
 const PLAIN_USER: TelegramUser = { id: "1000001", name: "Ana Example", username: "anaexample" }
 
-const METHODS = ["sendCode", "signIn", "checkPassword", "exportSession", "logOut", "destroy"] as const
+const METHODS = [
+  "sendCode",
+  "signIn",
+  "checkPassword",
+  "exportSession",
+  "logOut",
+  "destroy",
+  "startUpdatesLoop",
+  "stopUpdatesLoop",
+] as const
 type StubMethod = (typeof METHODS)[number]
+type OverrideName =
+  | "sendCode"
+  | "signIn"
+  | "check"
+  | "exportSession"
+  | "logOut"
+  | "destroy"
+  | "startUpdatesLoop"
+  | "stopUpdatesLoop"
 type Handler = (...args: unknown[]) => unknown
 
 interface Stub {
   readonly client: LibraryClient
   readonly calls: readonly { readonly method: StubMethod; readonly args: readonly unknown[] }[]
   callsOf(method: StubMethod): readonly { readonly method: StubMethod; readonly args: readonly unknown[] }[]
+  updatesRunning(): boolean
 }
 
-function stubClient(overrides: Partial<Record<StubMethod, Handler>> = {}): Stub {
+function stubClient(overrides: Partial<Record<OverrideName, Handler>> = {}): Stub {
   const calls: Array<{ readonly method: StubMethod; readonly args: readonly unknown[] }> = []
-  const handlers: Record<StubMethod, Handler> = {
-    sendCode: () => ({ type: "app", phoneCodeHash: "hash-1" }),
-    signIn: () => USER,
-    checkPassword: () => USER,
-    exportSession: async () => SESSION,
-    logOut: async () => undefined,
-    destroy: async () => undefined,
-    ...overrides,
+  let destroyed = false
+  let updatesRunning = false
+  const defaultSendCode: Handler = () => ({ type: "app", phoneCodeHash: "hash-1" })
+  const defaultSignIn: Handler = () => USER
+  const checkDefault: Handler = () => USER
+  const defaultExport: Handler = async () => SESSION
+  const defaultLogOut: Handler = async () => undefined
+  const defaultDestroy: Handler = async () => undefined
+  const defaultStart: Handler = () => {
+    updatesRunning = true
   }
+  const defaultStop: Handler = () => {
+    updatesRunning = false
+  }
+  const handlers: Record<StubMethod, Handler> = {
+    sendCode: overrides.sendCode ?? defaultSendCode,
+    signIn: overrides.signIn ?? defaultSignIn,
+    exportSession: overrides.exportSession ?? defaultExport,
+    logOut: overrides.logOut ?? defaultLogOut,
+    destroy: overrides.destroy ?? defaultDestroy,
+    startUpdatesLoop: overrides.startUpdatesLoop ?? defaultStart,
+    stopUpdatesLoop: overrides.stopUpdatesLoop ?? defaultStop,
+  } as Record<StubMethod, Handler>
+  handlers["checkPassword"] = overrides.check ?? checkDefault
   const client: Record<string, unknown> = {}
   for (const method of METHODS) {
     client[method] = async (...args: unknown[]) => {
       calls.push({ method, args })
-      return handlers[method](...args)
+      if (destroyed && method !== "destroy") throw new Error("client is destroyed")
+      if (method === "destroy") {
+        destroyed = true
+        updatesRunning = false
+      }
+      const result = await handlers[method](...args)
+      if ((method === "signIn" || method === "checkPassword") && !destroyed) updatesRunning = true
+      return result
     }
   }
   return {
     client: client as unknown as LibraryClient,
     calls,
     callsOf: (method) => calls.filter((call) => call.method === method),
+    updatesRunning: () => updatesRunning,
   }
 }
 
@@ -273,7 +316,7 @@ test("real begin stops on a signal and closes a client that finishes opening aft
   assert.equal(stub.callsOf("destroy").length, 1)
 })
 
-test("real finish signs in once, exports the session, maps the user and closes the client", async () => {
+test("real finish signs in once, exports the session, maps the user, stops updates and closes the client", async () => {
   const stub = stubClient({
     signIn: () => ({ id: 1000001, firstName: "", lastName: null, username: null, phoneNumber: FAKE_PERSONAL_PHONE }),
   })
@@ -293,6 +336,8 @@ test("real finish signs in once, exports the session, maps the user and closes t
     })
     assert.equal(stub.callsOf("signIn").length, 1)
     assert.equal(stub.callsOf("exportSession").length, 1)
+    assert.equal(stub.callsOf("stopUpdatesLoop").length, 1)
+    assert.equal(stub.updatesRunning(), false)
     assert.equal(stub.callsOf("logOut").length, 0)
     assert.equal(stub.callsOf("destroy").length, 1)
     await attempt.cancel()
@@ -347,19 +392,20 @@ test("real finish keeps the client for a wrong code and succeeds on a later try"
 })
 
 test("real finish runs one two-step check only when Telegram asks and maps password refusals", async () => {
+  const check = (params: unknown): unknown => {
+    assert.deepEqual(params, withTwoStep({}, TWO_STEP))
+    return USER
+  }
   const stub = stubClient({
     signIn: () => {
       throw rpc("SESSION_PASSWORD_NEEDED")
     },
-    checkPassword: (params) => {
-      assert.deepEqual(params, { password: TWO_STEP })
-      return USER
-    },
+    check,
   })
   const real = realWith(stub)
   try {
     const attempt = await real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
-    const result = await attempt.finish({ code: FAKE_CODE, password: TWO_STEP })
+    const result = await attempt.finish(withTwoStep({ code: FAKE_CODE }, TWO_STEP))
     assert.deepEqual(result.user, PLAIN_USER)
     assert.equal(stub.callsOf("checkPassword").length, 1)
     assert.equal(stub.callsOf("exportSession").length, 1)
@@ -387,14 +433,14 @@ test("real finish runs one two-step check only when Telegram asks and maps passw
     signIn: () => {
       throw rpc("SESSION_PASSWORD_NEEDED")
     },
-    checkPassword: () => {
+    check: () => {
       throw rpc("PASSWORD_HASH_INVALID")
     },
   })
   const wrongReal = realWith(wrong)
   try {
     const attempt = await wrongReal.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
-    assertRefusal(await refusalOf(() => attempt.finish({ code: FAKE_CODE, password: WRONG_TWO_STEP })), wrongPassword())
+    assertRefusal(await refusalOf(() => attempt.finish(withTwoStep({ code: FAKE_CODE }, WRONG_TWO_STEP))), wrongPassword())
     assert.equal(wrong.callsOf("checkPassword").length, 1)
     assert.equal(wrong.callsOf("exportSession").length, 0)
     assert.equal(wrong.callsOf("logOut").length, 0)
@@ -405,7 +451,7 @@ test("real finish runs one two-step check only when Telegram asks and maps passw
 })
 
 test("real finish closes and maps other sign-in, password and export failures", async () => {
-  const cases: ReadonlyArray<readonly [Partial<Record<StubMethod, Handler>>, SourceError, "signIn" | "checkPassword" | "export"]> = [
+  const cases: ReadonlyArray<readonly [Partial<Record<OverrideName, Handler>>, SourceError, "signIn" | "checkPassword" | "export"]> = [
     [
       {
         signIn: () => {
@@ -420,7 +466,7 @@ test("real finish closes and maps other sign-in, password and export failures", 
         signIn: () => {
           throw rpc("SESSION_PASSWORD_NEEDED")
         },
-        checkPassword: () => {
+        check: () => {
           throw new Error(MARKER)
         },
       },
@@ -442,7 +488,7 @@ test("real finish closes and maps other sign-in, password and export failures", 
     const real = realWith(stub)
     try {
       const attempt = await real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
-      const answer = stage === "checkPassword" ? { code: FAKE_CODE, password: TWO_STEP } : { code: FAKE_CODE }
+      const answer = stage === "checkPassword" ? withTwoStep({ code: FAKE_CODE }, TWO_STEP) : { code: FAKE_CODE }
       const error = await refusalOf(() => attempt.finish(answer))
       if (stage === "export") {
         assert.equal(error.code, "NEEDS_SIGN_IN")
@@ -458,16 +504,21 @@ test("real finish closes and maps other sign-in, password and export failures", 
   }
 })
 
-test("real cancel starts closing promptly, rejects a pending finish and settles without waiting for the network", async () => {
-  let rejectSignIn: (error: unknown) => void = () => undefined
-  const gate = new Promise<never>((_resolve, reject) => {
-    rejectSignIn = reject
+test("a cancelled finish rejects at once, destroys at CANCEL_GRACE_MS when the call never settles, and destroy happens only at the deadline", async () => {
+  const gate = new Promise<never>(() => undefined)
+  let deadline: (() => void) | undefined
+  let delay: number | undefined
+  const stub = stubClient({ signIn: () => gate })
+  const real = createRealSignIn({
+    open: () => stub.client,
+    later: (fn, ms) => {
+      delay = ms
+      deadline = fn
+      return () => {
+        if (deadline === fn) deadline = undefined
+      }
+    },
   })
-  const stub = stubClient({
-    signIn: () => gate,
-    destroy: () => new Promise<void>(() => undefined),
-  })
-  const real = realWith(stub)
   try {
     const attempt = await real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
     const pending = attempt.finish({ code: FAKE_CODE })
@@ -476,14 +527,18 @@ test("real cancel starts closing promptly, rejects a pending finish and settles 
     const cancelling = attempt.cancel().then(() => {
       settled = true
     })
+    const error = await refusalOf(() => pending)
+    assertRefusal(error, attemptExpired())
     for (let turn = 0; turn < 20 && !settled; turn += 1) await Promise.resolve()
     assert.equal(settled, true)
-    assert.equal(stub.callsOf("destroy").length, 1)
+    assert.equal(delay, CANCEL_GRACE_MS)
+    assert.equal(stub.callsOf("destroy").length, 0)
     assert.equal(stub.callsOf("logOut").length, 0)
     assert.equal(stub.callsOf("exportSession").length, 0)
-    rejectSignIn(rpc("AUTH_RESTART"))
-    assertRefusal(await refusalOf(() => pending), attemptExpired())
-    assertRefusal(await refusalOf(() => attempt.finish({ code: FAKE_CODE })), attemptExpired())
+    assert.ok(deadline !== undefined)
+    deadline()
+    assert.equal(stub.callsOf("destroy").length, 1)
+    assert.equal(stub.callsOf("logOut").length, 0)
     await cancelling
     await attempt.cancel()
     assert.equal(stub.callsOf("destroy").length, 1)
@@ -492,12 +547,47 @@ test("real cancel starts closing promptly, rejects a pending finish and settles 
   }
 })
 
-test("a cancelled finish that wins at Telegram signs out once, keeps no session and rejects attempt expired", async () => {
+test("a cancelled finish whose sign-in rejects destroys the open client without signing out", async () => {
+  let rejectSignIn: (error: unknown) => void = () => undefined
+  const gate = new Promise<never>((_resolve, reject) => {
+    rejectSignIn = reject
+  })
+  const stub = stubClient({ signIn: () => gate })
+  const real = realWith(stub)
+  try {
+    const attempt = await real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
+    const pending = attempt.finish({ code: FAKE_CODE })
+    await waitFor(() => stub.callsOf("signIn").length === 1)
+    await attempt.cancel()
+    assertRefusal(await refusalOf(() => pending), attemptExpired())
+    assert.equal(stub.callsOf("destroy").length, 0)
+    rejectSignIn(rpc("AUTH_RESTART"))
+    await waitFor(() => stub.callsOf("destroy").length === 1)
+    assert.equal(stub.callsOf("logOut").length, 0)
+    assert.equal(stub.callsOf("exportSession").length, 0)
+    assertRefusal(await refusalOf(() => attempt.finish({ code: FAKE_CODE })), attemptExpired())
+  } finally {
+    await real.dispose()
+  }
+})
+
+test("a cancelled finish that wins at Telegram signs out once on the open client before destroy, keeps no session and rejects attempt expired", async () => {
   let release: () => void = () => undefined
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
-  const stub = stubClient({ signIn: () => gate.then(() => USER) })
+  const order: string[] = []
+  const stub = stubClient({
+    signIn: () => gate.then(() => USER),
+    logOut: () => {
+      order.push("logOut")
+      return undefined
+    },
+    destroy: () => {
+      order.push("destroy")
+      return undefined
+    },
+  })
   const real = realWith(stub)
   try {
     const attempt = await real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
@@ -509,11 +599,13 @@ test("a cancelled finish that wins at Telegram signs out once, keeps no session 
     })
     await cancelling
     assert.equal(cancelResolved, true)
-    assert.equal(stub.callsOf("destroy").length, 1)
+    assertRefusal(await refusalOf(() => pending), attemptExpired())
+    assert.equal(stub.callsOf("destroy").length, 0)
     assert.equal(stub.callsOf("logOut").length, 0)
     assert.equal(stub.callsOf("exportSession").length, 0)
     release()
-    assertRefusal(await refusalOf(() => pending), attemptExpired())
+    await waitFor(() => stub.callsOf("destroy").length === 1)
+    assert.deepEqual(order, ["logOut", "destroy"])
     assert.equal(stub.callsOf("logOut").length, 1)
     assert.equal(stub.callsOf("exportSession").length, 0)
     assert.equal(stub.callsOf("destroy").length, 1)
@@ -522,7 +614,7 @@ test("a cancelled finish that wins at Telegram signs out once, keeps no session 
   }
 })
 
-test("a cancelled two-step check that wins signs out once, swallows its logOut error and rejects attempt expired", async () => {
+test("a cancelled two-step check that wins signs out once before destroy, swallows its logOut error and rejects attempt expired", async () => {
   let release: () => void = () => undefined
   const gate = new Promise<void>((resolve) => {
     release = resolve
@@ -531,7 +623,7 @@ test("a cancelled two-step check that wins signs out once, swallows its logOut e
     signIn: () => {
       throw rpc("SESSION_PASSWORD_NEEDED")
     },
-    checkPassword: () => gate.then(() => USER),
+    check: () => gate.then(() => USER),
     logOut: () => {
       throw new Error(MARKER)
     },
@@ -539,11 +631,13 @@ test("a cancelled two-step check that wins signs out once, swallows its logOut e
   const real = realWith(stub)
   try {
     const attempt = await real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
-    const pending = attempt.finish({ code: FAKE_CODE, password: TWO_STEP })
+    const pending = attempt.finish(withTwoStep({ code: FAKE_CODE }, TWO_STEP))
     await waitFor(() => stub.callsOf("checkPassword").length === 1)
     await attempt.cancel()
-    release()
     assertRefusal(await refusalOf(() => pending), attemptExpired())
+    assert.equal(stub.callsOf("destroy").length, 0)
+    release()
+    await waitFor(() => stub.callsOf("destroy").length === 1)
     assert.equal(stub.callsOf("logOut").length, 1)
     assert.equal(stub.callsOf("exportSession").length, 0)
     assert.equal(stub.callsOf("destroy").length, 1)
@@ -568,10 +662,10 @@ test("real finish with an aborted signal stops, closes and signs out a late win"
     const error = await refusalOf(() => pending)
     assert.equal(error.code, "UNAVAILABLE")
     assert.equal(error.what, "the call was stopped")
-    assert.equal(stub.callsOf("destroy").length, 1)
+    assert.equal(stub.callsOf("destroy").length, 0)
     assert.equal(stub.callsOf("exportSession").length, 0)
     release()
-    for (let turn = 0; turn < 20 && stub.callsOf("logOut").length === 0; turn += 1) await Promise.resolve()
+    await waitFor(() => stub.callsOf("destroy").length === 1)
     assert.equal(stub.callsOf("logOut").length, 1)
     assert.equal(stub.callsOf("exportSession").length, 0)
     assert.equal(stub.callsOf("destroy").length, 1)

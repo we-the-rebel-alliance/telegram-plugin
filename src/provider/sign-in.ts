@@ -153,6 +153,8 @@ function strippedOf(value: string): string {
   return value.normalize("NFKC").replace(/[\s().\-/+_]|\p{Cf}/gu, "")
 }
 
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu
+
 function safeName(name: string): string {
   return /\p{Nd}{7,}/u.test(strippedOf(name)) ? "" : name
 }
@@ -191,14 +193,11 @@ export function credentialOf(stored: StoredSession): Credential.OAuth {
   })
   const user = stored.user
   const held = user !== undefined && typeof user.id === "string" && /^[0-9]{1,20}$/.test(user.id) ? user : undefined
-  const name = held === undefined ? "" : typeof held.name === "string" ? oneLine(safeName(held.name), 80) : ""
+  const name = held === undefined ? "" : typeof held.name === "string" ? safeName(oneLine(held.name, 80)) : ""
   let username: string | undefined
   if (held !== undefined && typeof held.username === "string") {
-    const safe = safeUsername(held.username)
-    if (safe !== "") {
-      const text = oneLine(safe, 64)
-      if (text !== "") username = text
-    }
+    const text = safeUsername(oneLine(held.username, 64))
+    if (text !== "") username = text
   }
   const metadata: Record<string, unknown> = {
     registration: registration === undefined ? "shared" : "own",
@@ -266,9 +265,9 @@ export function storedOf(credential: unknown): StoredSession | undefined {
 export function labelOf(credential: unknown): string | undefined {
   const user = storedOf(credential)?.user
   if (user === undefined) return undefined
-  const username =
-    user.username !== undefined && safeUsername(user.username) !== "" ? `@${user.username}` : undefined
-  const name = safeName(user.name)
+  const usernameText = user.username === undefined ? "" : safeUsername(oneLine(user.username, 64))
+  const username = usernameText !== "" ? `@${usernameText}` : undefined
+  const name = safeName(oneLine(user.name.replace(BIDI, ""), 80))
   const candidate = username ?? name
   if (candidate === "") return undefined
   const text = oneLine(candidate, 80)

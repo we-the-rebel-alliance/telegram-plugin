@@ -3,7 +3,12 @@ import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { createTelegram } from "../../src/provider/telegram.ts"
 
-const provider = createTelegram({ sessions: async () => undefined })
+const provider = createTelegram({
+  sessions: async () => undefined,
+  open: () => {
+    throw new Error("the provider test opened a client")
+  },
+})
 const telegram = provider.port
 
 /** Run one read and return the refusal it throws. */
@@ -43,7 +48,12 @@ test("the next step names the alias's own integration and gives one true instruc
 })
 
 test("createTelegram disposes once and refuses later port and sign-in calls", async () => {
-  const made = createTelegram({ sessions: async () => undefined })
+  const made = createTelegram({
+    sessions: async () => undefined,
+    open: () => {
+      throw new Error("the provider test opened a client")
+    },
+  })
   await made.dispose()
   await made.dispose()
   const portError = await refusalForWith(made, "work")

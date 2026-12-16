@@ -108,6 +108,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+function validAttempt(value: unknown): value is SignInAttempt {
+  if (!isRecord(value)) return false
+  const delivery = value["delivery"]
+  if (delivery !== "telegram" && delivery !== "sms" && delivery !== "call" && delivery !== "email" && delivery !== "other") {
+    return false
+  }
+  return typeof value["finish"] === "function" && typeof value["cancel"] === "function"
+}
+
 function refusalFor(error: unknown): RefusalError {
   return error instanceof RefusalError ? error : signInUnavailable()
 }
@@ -216,7 +225,6 @@ export async function registerTelegramAccounts(
       generations.set(alias, generation)
       const previous = attempts.get(alias)
       if (previous !== undefined) endAttempt(alias, previous)
-      if (disposed || generations.get(alias) !== generation) throw attemptExpired()
 
       const beginning = track(Promise.resolve().then(() => signIn.port.begin({ phone, registration })))
       const attempt = await beginning
@@ -240,6 +248,10 @@ export async function registerTelegramAccounts(
       state.timer = later(() => {
         endAttempt(alias, state)
       }, ATTEMPT_MS)
+      if (!validAttempt(attempt)) {
+        endAttempt(alias, state)
+        throw signInUnavailable()
+      }
 
       const runCallback = async (rawCode: string): Promise<ReturnType<typeof credentialOf>> => {
         if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
@@ -326,7 +338,25 @@ export async function registerTelegramAccounts(
       if (stored === undefined) return
       const registration = stored.registration ?? signIn.shared
       if (registration === undefined) return
-      await signIn.port.signOut({ session: stored.session, registration })
+      const task = track(Promise.resolve().then(() => signIn.port.signOut({ session: stored.session, registration })))
+      let timedOut = false
+      let fireTimeout: (() => void) | undefined
+      const timeout = new Promise<void>((resolve) => {
+        fireTimeout = resolve
+      })
+      const cancelTimer = later(() => {
+        timedOut = true
+        fireTimeout?.()
+      }, DISPOSE_WAIT_MS)
+      try {
+        await Promise.race([task.then(() => undefined), timeout])
+      } finally {
+        cancelTimer()
+      }
+      if (timedOut) {
+        // The host still removes the credential; the session may stay listed at Telegram until it is removed there.
+        return
+      }
     } catch (error) {
       throw refusalFor(error)
     }

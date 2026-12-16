@@ -32,7 +32,26 @@ test("the bundle inlines only notified packages and includes the real provider f
   assert.ok(result.metafile !== undefined)
   const inputs = Object.keys(result.metafile.inputs)
   const notified = notifiedPackages()
-  assert.ok(notified.size >= 8, "NOTICE names fewer packages than the bundle bundles")
+  const bundled = new Set(
+    inputs
+      .map((input) => packageOf(input))
+      .filter((name): name is string => name !== undefined),
+  )
+  assert.deepEqual(
+    [...bundled].sort(),
+    [
+      "@fuman/io",
+      "@fuman/net",
+      "@fuman/node",
+      "@fuman/utils",
+      "@mtcute/core",
+      "@mtcute/file-id",
+      "@mtcute/tl-runtime",
+      "@we-the-rebel-alliance/plugin-contract",
+      "long",
+      "yaml",
+    ],
+  )
   for (const input of inputs) {
     const name = packageOf(input)
     if (name !== undefined) assert.ok(notified.has(name), `${input} inlines ${name}, which NOTICE does not name`)

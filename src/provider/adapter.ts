@@ -3,42 +3,45 @@
  *
  * Adapter table (`port method` -> library calls):
  *
- * | Port method | Library calls |
- * |---|---|
- * | `user` | `getMe` |
- * | `chats` | `iterDialogs` |
- * | `chat` | `findDialogs` |
- * | `history` | `getHistory` |
- * | `newer` | `getHistory` with `reverse: true` |
- * | `message` | `getMessages` |
- * | `download` | `getMessages`, then `downloadAsBuffer` |
- * | `search` | `searchMessages` inside one chat, `searchGlobal` across chats |
- * | `thread` | `getDiscussionMessage`, then `searchMessages` with `threadId` |
- * | `mentions` | `searchGlobal` with query `@` |
- * | `folders` | `getFolders` |
- * | `folderChats` | `getFolders`, then `iterDialogs` with the folder |
- * | `watch` | `onNewMessage` through the connection manager |
- * | `send` | `sendText` with `replyTo` and `threadId` |
- * | `sendFiles` | `sendMediaGroup` with document inputs |
- * | `edit` | `editMessage` |
- * | `remove` | `deleteMessagesById` with `revoke: true` |
- * | `markRead` | `readHistory` |
- * | `saveDraft` | `saveDraft` |
- * | `react` | `sendReaction` |
- * | `schedule` | `sendText` with `schedule` |
- * | `scheduled` | `getAllScheduledMessages` |
- * | `cancelScheduled` | `deleteScheduledMessages` |
- * | `createPoll` | `sendMedia` with `InputMedia.poll` |
- * | `poll` | `getMessages`, then `getPollResults` |
- * | `invite` | `addChatMembers` with `forwardCount: 0` |
+ * | Port method | Library calls | Status |
+ * |---|---|---|
+ * | `user` | `getMe` | unverified |
+ * | `chats` | `iterDialogs` | unverified |
+ * | `chat` | `findDialogs` | unverified |
+ * | `history` | `getHistory`, capped at `MAX_PAGES`, stopping once a page is older than `since` | unverified |
+ * | `newer` | `getHistory` with `reverse: true`; page ordering is unverified | unverified |
+ * | `message` | `getMessages` | unverified |
+ * | `download` | `getMessages`, then `downloadAsBuffer` | unverified |
+ * | `search` | `searchMessages` inside one chat, `searchGlobal` across chats | unverified |
+ * | `thread` | `getDiscussionMessage`, then `searchMessages` with `threadId` | unverified |
+ * | `mentions` | `searchGlobal` with `SearchFilters.MyMention` | unverified |
+ * | `folders` | `getFolders` | unverified |
+ * | `folderChats` | `getFolders`, then `iterDialogs` with the folder | unverified |
+ * | `watch` | `onNewMessage` and the updates loop through the connection manager; live delivery is unverified | unverified |
+ * | `send` | `sendText` with `replyTo` and `threadId` | unverified |
+ * | `sendFiles` | `sendMedia` for one file, `sendMediaGroup` for two or more, with document inputs | unverified |
+ * | `edit` | `editMessage`, then `getMessages` when Telegram answers `MESSAGE_NOT_MODIFIED` | unverified |
+ * | `remove` | `deleteMessagesById` with `revoke: true` | unverified |
+ * | `markRead` | `readHistory` | unverified |
+ * | `saveDraft` | `saveDraft` | unverified |
+ * | `react` | `sendReaction` | unverified |
+ * | `schedule` | `sendText` with `schedule` | unverified |
+ * | `scheduled` | `getAllScheduledMessages` | unverified |
+ * | `cancelScheduled` | `deleteScheduledMessages` | unverified |
+ * | `createPoll` | `sendMedia` with `InputMedia.poll` | unverified |
+ * | `poll` | `getMessages`, then `getPollResults` | unverified |
+ * | `invite` | `addChatMembers` with `forwardCount: 0` | unverified |
  *
- * Reads never mark anything read. Every caught library error goes through `failureOf`. Signals are checked before every
- * library call and passed to every library call that accepts one. The library reads a bare string given as a file as a
- * Telegram file id rather than a local path, so `sendFiles` gives it each file's bytes as a buffer with `fileName` set to
- * the port's name.
+ * Every row is unverified because no test opens a connection; in particular, live delivery through `watch` and the
+ * ordering of `newer` pages are unverified. Reads never mark anything read. Every caught library error goes through
+ * `failureOf`. Signals are checked before every library call and passed to every library call that accepts one. The
+ * library reads a bare string given as a file as a Telegram file id rather than a local path, so `sendFiles` gives it
+ * each file's bytes as a buffer with `fileName` set to the port's name. File calls are bounded by `FILE_DEADLINE_MS`
+ * with an abort signal because the library overrides the no-retry middlewares for uploads and downloads.
  */
 import {
   InputMedia,
+  SearchFilters,
   type Audio,
   type Chat,
   type Dialog,
@@ -55,7 +58,15 @@ import {
 } from "@mtcute/core"
 import { failure } from "../errors.ts"
 import type { Connections } from "./connections.ts"
-import { failureOf, isMessageNotFound, isPeerNotFound, isSessionGone, rpcNameOf, type FailureContext, type FailureOperation } from "./failures.ts"
+import {
+  connectionFailure,
+  failureOf,
+  isMessageNotFound,
+  isPeerNotFound,
+  rpcNameOf,
+  type FailureContext,
+  type FailureOperation,
+} from "./failures.ts"
 import type { LibraryClient } from "./client.ts"
 import type {
   ChatKind,
@@ -78,6 +89,54 @@ type SearchGlobalOffset = NonNullable<SearchGlobalParams["offset"]>
 type GetHistoryParams = NonNullable<Parameters<LibraryClient["getHistory"]>[1]>
 type GetHistoryOffset = NonNullable<GetHistoryParams["offset"]>
 
+/** The longest one file call may run before its abort signal stops it, in milliseconds. */
+export const FILE_DEADLINE_MS = 120_000
+
+/** The most library pages one port call may read. */
+const MAX_PAGES = 5
+
+/** How many dialogs one chat-list refill reads, and how long until the same alias may refill again. */
+const REFILL_LIMIT = 300
+const REFILL_INTERVAL_MS = 60_000
+
+/** The errors `getDiscussionMessage` answers when the chat or message has no discussion. */
+const NO_DISCUSSION_NAMES = new Set(["CHANNEL_INVALID", "MSG_ID_INVALID"])
+
+/** Options for the real adapter: the clock used to throttle chat-list refills. */
+export interface AdapterOptions {
+  readonly now?: () => number
+}
+
+function withFileDeadline<T>(signal: AbortSignal | undefined, action: (deadlineSignal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController()
+  let timedOut = false
+  const onAbort = (): void => {
+    controller.abort(signal?.reason)
+  }
+  if (signal?.aborted === true) controller.abort(signal.reason)
+  else if (signal !== undefined) signal.addEventListener("abort", onAbort, { once: true })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+      reject(connectionFailure())
+    }, FILE_DEADLINE_MS)
+    if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") timer.unref()
+  })
+  return (async () => {
+    try {
+      return await Promise.race([action(controller.signal), deadline])
+    } catch (error) {
+      if (timedOut) throw connectionFailure()
+      throw error
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      if (signal !== undefined) signal.removeEventListener("abort", onAbort)
+    }
+  })()
+}
+
 /** The signed decimal chat id from a marked library peer id. */
 export function chatIdOf(id: number): string {
   return String(id)
@@ -89,9 +148,6 @@ export function markedIdOf(chat: string): number | undefined {
   const value = Number(chat)
   return Number.isSafeInteger(value) ? value : undefined
 }
-
-export const parseChatId = markedIdOf
-export const chatIdNumber = markedIdOf
 
 function unixOf(value: unknown): number | undefined {
   if (value instanceof Date) {
@@ -443,8 +499,58 @@ function byNewest(left: TelegramMessage, right: TelegramMessage): number {
   return right.date - left.date || right.id - left.id || left.chatId.localeCompare(right.chatId)
 }
 
+interface Collected<Offset> {
+  readonly messages: Message[]
+  readonly nextPage?: Offset
+}
+
+interface SearchCursorState<Offset> {
+  readonly kind: string
+  readonly skip: number
+  readonly offset?: Offset
+}
+
+function oldestDate(list: readonly Message[]): number | undefined {
+  let oldest: number | undefined
+  for (const message of list) {
+    const date = unixOf(message.date)
+    if (date === undefined) continue
+    if (oldest === undefined || date < oldest) oldest = date
+  }
+  return oldest
+}
+
 /** Build the real Telegram port over the per-alias connection manager. */
-export function createAdapter(connections: Connections): TelegramPort {
+export function createAdapter(connections: Connections, options: AdapterOptions = {}): TelegramPort {
+  const now = options.now ?? Date.now
+  const refilledAt = new Map<string, number>()
+  const savedCursors = new Map<string, SearchCursorState<unknown>>()
+  let cursorCounter = 0
+
+  const saveCursor = (state: SearchCursorState<unknown>): string => {
+    cursorCounter += 1
+    const token = `s1:${cursorCounter}`
+    savedCursors.set(token, state)
+    if (savedCursors.size > 256) {
+      const oldest = savedCursors.keys().next().value
+      if (oldest !== undefined) savedCursors.delete(oldest)
+    }
+    return token
+  }
+
+  const readCursor = <Offset>(kind: string, token: string | undefined): SearchCursorState<Offset> => {
+    if (token === undefined) return { kind, skip: 0 }
+    const legacy = /^v1:([0-9]+)$/.exec(token)
+    if (legacy !== null) {
+      const skip = Number(legacy[1])
+      if (!Number.isSafeInteger(skip)) throw badOffset()
+      return { kind, skip }
+    }
+    const held = savedCursors.get(token)
+    if (held === undefined || held.kind !== kind) throw badOffset()
+    return held as SearchCursorState<Offset>
+  }
+
   const run = async <T>(
     alias: string,
     signal: AbortSignal | undefined,
@@ -471,6 +577,33 @@ export function createAdapter(connections: Connections): TelegramPort {
     if (signal?.aborted === true) throw failureOf(undefined, { signal })
   }
 
+  const peerOf = async (alias: string, client: LibraryClient, chat: string, signal: AbortSignal | undefined): Promise<number> => {
+    const peer = chatNumber(chat)
+    stopped(signal)
+    try {
+      await client.resolvePeer(peer)
+      return peer
+    } catch (error) {
+      if (!isPeerNotFound(error)) throw error
+      const stamp = now()
+      const last = refilledAt.get(alias)
+      if (last !== undefined && stamp - last < REFILL_INTERVAL_MS) throw noChat(chat)
+      refilledAt.set(alias, stamp)
+      stopped(signal)
+      for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
+        stopped(signal)
+      }
+      stopped(signal)
+      try {
+        await client.resolvePeer(peer)
+        return peer
+      } catch (second) {
+        if (isPeerNotFound(second)) throw noChat(chat)
+        throw second
+      }
+    }
+  }
+
   const collectChatSearch = async (
     client: LibraryClient,
     peer: number,
@@ -483,10 +616,12 @@ export function createAdapter(connections: Connections): TelegramPort {
     needed: number,
     accept: (message: Message) => boolean,
     signal: AbortSignal | undefined,
-  ): Promise<Message[]> => {
+    startOffset?: number,
+  ): Promise<Collected<number>> => {
     const visible: Message[] = []
-    let offset: number | undefined
-    while (visible.length < needed) {
+    let offset = startOffset
+    let nextPage: number | undefined
+    for (let pages = 0; pages < MAX_PAGES && visible.length < needed; pages += 1) {
       stopped(signal)
       const remaining = needed - visible.length
       const page = await client.searchMessages({
@@ -505,28 +640,42 @@ export function createAdapter(connections: Connections): TelegramPort {
         visible.push(message)
         if (visible.length >= needed) break
       }
-      if (visible.length >= needed) break
+      const oldest = oldestDate(list)
+      const sincePassed = params.since !== undefined && oldest !== undefined && oldest < params.since
+      if (visible.length >= needed || sincePassed) break
       const next = page.next
       if (next === undefined || next === offset) break
+      if (pages === MAX_PAGES - 1) {
+        nextPage = next
+        break
+      }
       offset = next
     }
-    return visible
+    return { messages: visible, ...(nextPage === undefined ? {} : { nextPage }) }
   }
 
   const collectGlobalSearch = async (
     client: LibraryClient,
-    params: { readonly query: string; readonly since?: number; readonly until?: number },
+    params: {
+      readonly query: string
+      readonly filter?: SearchGlobalParams["filter"]
+      readonly since?: number
+      readonly until?: number
+    },
     needed: number,
     accept: (message: Message) => boolean,
     signal: AbortSignal | undefined,
-  ): Promise<Message[]> => {
+    startOffset?: SearchGlobalOffset,
+  ): Promise<Collected<SearchGlobalOffset>> => {
     const visible: Message[] = []
-    let offset: SearchGlobalOffset | undefined
-    while (visible.length < needed) {
+    let offset = startOffset
+    let nextPage: SearchGlobalOffset | undefined
+    for (let pages = 0; pages < MAX_PAGES && visible.length < needed; pages += 1) {
       stopped(signal)
       const remaining = needed - visible.length
       const page = await client.searchGlobal({
         query: params.query,
+        ...(params.filter === undefined ? {} : { filter: params.filter }),
         limit: Math.min(100, Math.max(1, remaining)),
         ...(params.since === undefined ? {} : { minDate: params.since * 1000 }),
         ...(params.until === undefined ? {} : { maxDate: params.until * 1000 }),
@@ -539,13 +688,41 @@ export function createAdapter(connections: Connections): TelegramPort {
         visible.push(message)
         if (visible.length >= needed) break
       }
-      if (visible.length >= needed) break
+      const oldest = oldestDate(list)
+      const sincePassed = params.since !== undefined && oldest !== undefined && oldest < params.since
+      if (visible.length >= needed || sincePassed) break
       const next = page.next
       if (next === undefined) break
       if (offset !== undefined && next.id === offset.id && next.rate === offset.rate) break
+      if (pages === MAX_PAGES - 1) {
+        nextPage = next
+        break
+      }
       offset = next
     }
-    return visible
+    return { messages: visible, ...(nextPage === undefined ? {} : { nextPage }) }
+  }
+
+  const searchPage = <Offset>(
+    kind: string,
+    state: SearchCursorState<Offset>,
+    collected: Collected<Offset>,
+    messages: TelegramMessage[],
+    limit: number,
+  ): { messages: TelegramMessage[]; next?: string } => {
+    const slice = messages.slice(state.skip, state.skip + limit)
+    const leftover = messages.length > state.skip + slice.length
+    let next: string | undefined
+    if (leftover) {
+      next = saveCursor({
+        kind,
+        skip: state.skip + slice.length,
+        ...(state.offset === undefined ? {} : { offset: state.offset }),
+      })
+    } else if (collected.nextPage !== undefined) {
+      next = saveCursor({ kind, skip: 0, offset: collected.nextPage })
+    }
+    return { messages: slice, ...(next === undefined ? {} : { next }) }
   }
 
   return {
@@ -595,12 +772,12 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async history(alias, input, signal) {
       return run(alias, signal, operation("history", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         const limit = Math.max(0, input.limit)
         if (limit === 0) return []
         const kept: TelegramMessage[] = []
         let offset: GetHistoryOffset | undefined
-        for (;;) {
+        for (let pages = 0; pages < MAX_PAGES; pages += 1) {
           stopped(signal)
           const page = await client.getHistory(peer, {
             limit,
@@ -610,15 +787,21 @@ export function createAdapter(connections: Connections): TelegramPort {
           })
           const list = [...page]
           if (list.length === 0) break
+          let sincePassed = false
           for (const message of list) {
             const held = messageOf(message)
-            if (input.since !== undefined && held.date < input.since) continue
+            if (input.since !== undefined && held.date < input.since) {
+              sincePassed = true
+              continue
+            }
             if (input.until !== undefined && held.date > input.until) continue
             if (input.fromId !== undefined && held.from?.id !== input.fromId) continue
             kept.push(held)
             if (kept.length >= limit) break
           }
-          if (kept.length >= limit) break
+          if (kept.length >= limit || sincePassed) break
+          const oldest = oldestDate(list)
+          if (input.since !== undefined && oldest !== undefined && oldest < input.since) break
           const next = page.next
           if (next === undefined) break
           if (offset !== undefined && next.id === offset.id && next.date === offset.date) break
@@ -631,7 +814,7 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async newer(alias, input, signal) {
       return run(alias, signal, operation("newer", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         const limit = Math.max(0, input.limit)
         if (limit === 0) return []
         stopped(signal)
@@ -641,7 +824,9 @@ export function createAdapter(connections: Connections): TelegramPort {
           offset:
             input.afterId !== undefined
               ? { id: input.afterId + 1, date: 0 }
-              : { id: 1, date: input.since ?? 0 },
+              : input.since !== undefined
+                ? { id: 0, date: input.since }
+                : { id: 1, date: 0 },
         })
         let messages = [...page].map(messageOf).sort((left, right) => left.id - right.id)
         if (input.afterId !== undefined) {
@@ -658,7 +843,7 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async message(alias, input, signal) {
       return run(alias, signal, operation("message", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         try {
           stopped(signal)
           const found = await client.getMessages(peer, input.id)
@@ -682,7 +867,7 @@ export function createAdapter(connections: Connections): TelegramPort {
           maxBytes: input.maxBytes,
         }),
         async (client) => {
-          const peer = chatNumber(input.chat)
+          const peer = await peerOf(alias, client, input.chat, signal)
           let found: Message | null | undefined
           try {
             stopped(signal)
@@ -700,11 +885,15 @@ export function createAdapter(connections: Connections): TelegramPort {
             throw noFile(input.chat, input.id, input.index)
           }
           if (file.size !== undefined && file.size > input.maxBytes) throw fileTooLarge(input.maxBytes)
-          const bytes = await client.downloadAsBuffer(media, {
-            limit: input.maxBytes + 1,
-            ...(file.size === undefined ? {} : { fileSize: file.size }),
-            ...(signal === undefined ? {} : { abortSignal: signal }),
-          })
+          const unknownLimit = Math.ceil((input.maxBytes + 1) / 4096) * 4096
+          const bytes = await withFileDeadline(signal, (deadlineSignal) =>
+            client.downloadAsBuffer(media, {
+              ...(file.size === undefined
+                ? { limit: unknownLimit, fileSize: unknownLimit }
+                : { fileSize: file.size }),
+              abortSignal: deadlineSignal,
+            }),
+          )
           if (bytes.length > input.maxBytes) throw fileTooLarge(input.maxBytes)
           return new Uint8Array(bytes)
         },
@@ -717,7 +906,6 @@ export function createAdapter(connections: Connections): TelegramPort {
         signal,
         operation("search", input.chat === undefined ? {} : { chat: input.chat }),
         async (client) => {
-          const offset = parseOffset(input.offset)
           const limit = Math.max(0, input.limit)
           if (input.fromId !== undefined && input.chat === undefined) {
             throw failure(
@@ -726,13 +914,13 @@ export function createAdapter(connections: Connections): TelegramPort {
               "Pass a chat with the sender filter.",
             )
           }
-          const needed = offset + limit + 1
-          let messages: TelegramMessage[]
           if (input.chat !== undefined) {
-            const peer = chatNumber(input.chat)
+            const state = readCursor<number>("chat-search", input.offset)
+            const needed = state.skip + limit + 1
+            const peer = await peerOf(alias, client, input.chat, signal)
             const fromNumber = input.fromId === undefined ? undefined : markedIdOf(input.fromId)
             if (input.fromId !== undefined && fromNumber === undefined) return { messages: [] }
-            const raw = await collectChatSearch(
+            const collected = await collectChatSearch(
               client,
               peer,
               {
@@ -749,36 +937,38 @@ export function createAdapter(connections: Connections): TelegramPort {
                 return input.fromId === undefined || held.from?.id === input.fromId
               },
               signal,
+              state.offset,
             )
-            messages = raw.map(messageOf).sort(byNewest)
-          } else {
-            const raw = await collectGlobalSearch(
-              client,
-              {
-                query: input.query,
-                ...(input.since === undefined ? {} : { since: input.since }),
-                ...(input.until === undefined ? {} : { until: input.until }),
-              },
-              needed,
-              (message) => {
-                const held = messageOf(message)
-                if (input.since !== undefined && held.date < input.since) return false
-                return input.until === undefined || held.date <= input.until
-              },
-              signal,
-            )
-            messages = raw.map(messageOf).sort(byNewest)
+            const messages = collected.messages.map(messageOf).sort(byNewest)
+            return searchPage("chat-search", state, collected, messages, limit)
           }
-          const slice = messages.slice(offset, offset + limit)
-          const more = messages.length > offset + slice.length
-          return { messages: slice, ...(more ? { next: offsetToken(offset + slice.length) } : {}) }
+          const state = readCursor<SearchGlobalOffset>("global-search", input.offset)
+          const needed = state.skip + limit + 1
+          const collected = await collectGlobalSearch(
+            client,
+            {
+              query: input.query,
+              ...(input.since === undefined ? {} : { since: input.since }),
+              ...(input.until === undefined ? {} : { until: input.until }),
+            },
+            needed,
+            (message) => {
+              const held = messageOf(message)
+              if (input.since !== undefined && held.date < input.since) return false
+              return input.until === undefined || held.date <= input.until
+            },
+            signal,
+            state.offset,
+          )
+          const messages = collected.messages.map(messageOf).sort(byNewest)
+          return searchPage("global-search", state, collected, messages, limit)
         },
       )
     },
 
     async thread(alias, input, signal) {
       return run(alias, signal, operation("thread", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         const limit = Math.max(0, input.limit)
         if (limit === 0) return []
         stopped(signal)
@@ -791,7 +981,8 @@ export function createAdapter(connections: Connections): TelegramPort {
             threadId = discussion.id
           }
         } catch (error) {
-          if (isSessionGone(error)) throw error
+          const name = rpcNameOf(error)
+          if (name === undefined || !NO_DISCUSSION_NAMES.has(name)) throw error
         }
         stopped(signal)
         const page = await client.searchMessages({
@@ -814,23 +1005,22 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async mentions(alias, input, signal) {
       return run(alias, signal, operation("mentions"), async (client) => {
-        const offset = parseOffset(input.offset)
+        const state = readCursor<SearchGlobalOffset>("mentions", input.offset)
         const limit = Math.max(0, input.limit)
-        const needed = offset + limit + 1
-        const raw = await collectGlobalSearch(
+        const needed = state.skip + limit + 1
+        const collected = await collectGlobalSearch(
           client,
-          { query: "@", since: input.since },
+          { query: "", filter: SearchFilters.MyMention, since: input.since },
           needed,
           (message) => {
             const held = messageOf(message)
             return held.mentioned && held.date >= input.since
           },
           signal,
+          state.offset,
         )
-        const visible = raw.map(messageOf).sort(byNewest)
-        const slice = visible.slice(offset, offset + limit)
-        const more = visible.length > offset + slice.length
-        return { messages: slice, ...(more ? { next: offsetToken(offset + slice.length) } : {}) }
+        const visible = collected.messages.map(messageOf).sort(byNewest)
+        return searchPage("mentions", state, collected, visible, limit)
       })
     },
 
@@ -886,7 +1076,7 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async send(alias, input, signal) {
       return run(alias, signal, operation("send", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         stopped(signal)
         const sent = await client.sendText(peer, input.text, {
           ...(input.replyToId === undefined ? {} : { replyTo: input.replyToId }),
@@ -899,7 +1089,7 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async sendFiles(alias, input, signal) {
       return run(alias, signal, operation("sendFiles", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         const medias = input.files.map((file, index) =>
           InputMedia.document(file.bytes, {
             fileName: file.name,
@@ -907,10 +1097,16 @@ export function createAdapter(connections: Connections): TelegramPort {
           }),
         )
         stopped(signal)
-        const sent = await client.sendMediaGroup(peer, medias, {
-          ...(signal === undefined ? {} : { abortSignal: signal }),
+        const list = await withFileDeadline(signal, async (deadlineSignal) => {
+          const params = { abortSignal: deadlineSignal }
+          if (medias.length === 1) {
+            const first = medias[0]
+            if (first === undefined) return []
+            return [await client.sendMedia(peer, first, params)]
+          }
+          const sent = await client.sendMediaGroup(peer, medias, params)
+          return Array.isArray(sent) ? sent : []
         })
-        const list = Array.isArray(sent) ? sent : []
         return {
           ids: list.map((message) => message.id),
           date: unixOf(list[0]?.date) ?? 0,
@@ -920,24 +1116,34 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async edit(alias, input, signal) {
       return run(alias, signal, operation("edit", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         stopped(signal)
-        const edited = await client.editMessage({ chatId: peer, message: input.id, text: input.text })
-        return { date: unixOf(edited.editDate) ?? unixOf(edited.date) ?? 0 }
+        try {
+          const edited = await client.editMessage({ chatId: peer, message: input.id, text: input.text })
+          return { date: unixOf(edited.editDate) ?? unixOf(edited.date) ?? 0 }
+        } catch (error) {
+          if (rpcNameOf(error) !== "MESSAGE_NOT_MODIFIED") throw error
+          stopped(signal)
+          const found = await client.getMessages(peer, input.id)
+          const current = found[0]
+          if (current === null || current === undefined) throw noMessage(input.chat, input.id)
+          return { date: unixOf(current.editDate) ?? unixOf(current.date) ?? 0 }
+        }
       })
     },
 
     async remove(alias, input, signal) {
       return run(alias, signal, operation("remove", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         stopped(signal)
+        // In a private chat or basic group the library's messages.deleteMessages call takes no chat; the delete handler reads the message in the planned chat and proves it is the account's own before this port call.
         await client.deleteMessagesById(peer, [input.id], { revoke: true })
       })
     },
 
     async markRead(alias, input, signal) {
       return run(alias, signal, operation("markRead", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         stopped(signal)
         await client.readHistory(peer, { maxId: input.maxId })
       })
@@ -945,7 +1151,7 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async saveDraft(alias, input, signal) {
       return run(alias, signal, operation("saveDraft", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         stopped(signal)
         await client.saveDraft(peer, { message: input.text })
       })
@@ -961,7 +1167,7 @@ export function createAdapter(connections: Connections): TelegramPort {
           ...(input.emoji === undefined ? {} : { emoji: input.emoji }),
         }),
         async (client) => {
-          const peer = chatNumber(input.chat)
+          const peer = await peerOf(alias, client, input.chat, signal)
           stopped(signal)
           try {
             await client.sendReaction({ chatId: peer, message: input.id, emoji: input.emoji ?? null })
@@ -975,7 +1181,7 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async schedule(alias, input, signal) {
       return run(alias, signal, operation("schedule", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         stopped(signal)
         const sent = await client.sendText(peer, input.text, {
           schedule: input.sendAt * 1000,
@@ -987,7 +1193,7 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async scheduled(alias, input, signal) {
       return run(alias, signal, operation("scheduled", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         stopped(signal)
         const list = await client.getAllScheduledMessages(peer)
         return list
@@ -1002,7 +1208,7 @@ export function createAdapter(connections: Connections): TelegramPort {
         signal,
         operation("cancelScheduled", { chat: input.chat, id: input.id }),
         async (client) => {
-          const peer = chatNumber(input.chat)
+          const peer = await peerOf(alias, client, input.chat, signal)
           stopped(signal)
           await client.deleteScheduledMessages(peer, [input.id])
         },
@@ -1011,7 +1217,7 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async createPoll(alias, input, signal) {
       return run(alias, signal, operation("createPoll", { chat: input.chat }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         stopped(signal)
         const sent = await client.sendMedia(
           peer,
@@ -1031,7 +1237,7 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async poll(alias, input, signal) {
       return run(alias, signal, operation("poll", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         let found: Message | null | undefined
         try {
           stopped(signal)
@@ -1059,7 +1265,7 @@ export function createAdapter(connections: Connections): TelegramPort {
 
     async invite(alias, input, signal) {
       return run(alias, signal, operation("invite", { chat: input.chat, user: input.user }), async (client) => {
-        const peer = chatNumber(input.chat)
+        const peer = await peerOf(alias, client, input.chat, signal)
         const user = userNumber(input.user)
         stopped(signal)
         const missing = await client.addChatMembers(peer, user, { forwardCount: 0 })
@@ -1068,5 +1274,3 @@ export function createAdapter(connections: Connections): TelegramPort {
     },
   }
 }
-
-export const createPort = createAdapter
