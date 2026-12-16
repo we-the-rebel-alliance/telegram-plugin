@@ -22541,14 +22541,534 @@ function assertHost(context, manifest2) {
   );
 }
 
+// src/cut.ts
+function cutText(value, max) {
+  if (value.length <= max) return value;
+  let end = Math.max(0, max);
+  if (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    if (code >= 55296 && code <= 56319) end -= 1;
+  }
+  return value.slice(0, end);
+}
+function oneLine2(value, max) {
+  let out = "";
+  let pendingSpace = false;
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    const blank = code <= 31 || code >= 127 && code <= 159 || char.trim() === "";
+    if (blank) {
+      if (out !== "") pendingSpace = true;
+    } else {
+      if (pendingSpace) out += " ";
+      out += char;
+      pendingSpace = false;
+    }
+  }
+  return cutText(out, max);
+}
+
+// src/errors.ts
+var RefusalError = class extends SourceError {
+  account;
+  shortfall;
+  constructor(code, what, next, details = {}) {
+    super({ code, what, next, ...details.retryAfterSec === void 0 ? {} : { retryAfterSec: details.retryAfterSec } });
+    if (details.account !== void 0) this.account = details.account;
+    if (details.shortfall !== void 0) this.shortfall = details.shortfall;
+  }
+};
+function failure3(code, what, next, extra = {}) {
+  return new RefusalError(code, what, next, extra);
+}
+
+// src/provider/telegram.ts
+function needsSignIn(alias) {
+  const integration = accountName("telegram", alias);
+  return new SourceError({
+    code: "NEEDS_SIGN_IN",
+    what: `the account "${alias}" has no Telegram sign-in (${integration})`,
+    next: `Sign in to ${integration} from OpenCode's sign-in screen.`
+  });
+}
+function noChat(chat) {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `no chat has the id ${cutText(chat, 60)}`,
+    next: "Run chats_list and pass a chat id from it."
+  });
+}
+function cannotWrite(chat) {
+  return new SourceError({
+    code: "PERMISSION_DENIED",
+    what: `Telegram does not let this account write in the chat ${cutText(chat, 60)}`,
+    next: "Ask the person where to send it instead."
+  });
+}
+function cannotSendFiles(chat) {
+  return new SourceError({
+    code: "PERMISSION_DENIED",
+    what: `Telegram does not let this account send a file in the chat ${cutText(chat, 60)}`,
+    next: "Send the text alone, or tell the person."
+  });
+}
+function noMessage(chat, id) {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `the chat ${cutText(chat, 60)} has no message ${id}`,
+    next: "Read the chat with chat_read and pass a message id from it."
+  });
+}
+function noFile(chat, id, index) {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `the message ${id} in the chat ${cutText(chat, 60)} has no file ${index}`,
+    next: "Read the message and pass the position of one of its files, counted from 0."
+  });
+}
+function noScheduled(chat, id) {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: `the chat ${cutText(chat, 60)} has no scheduled message ${id}`,
+    next: "Run scheduled_list for the chat and pass a scheduled id from it."
+  });
+}
+function cannotInvite(chat) {
+  return new SourceError({
+    code: "PERMISSION_DENIED",
+    what: `Telegram does not let this account add members to the chat ${cutText(chat, 60)}`,
+    next: "Tell the person; an administrator of the group can invite, or give this account the right to."
+  });
+}
+var WRONG_CODE_WHAT = "Telegram did not accept that login code";
+function wrongCode() {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: WRONG_CODE_WHAT,
+    next: "Enter the newest code Telegram sent. Do not guess: Telegram limits wrong tries."
+  });
+}
+function isWrongCode(error2) {
+  return error2 instanceof SourceError && error2.code === "INPUT_INVALID" && error2.what === WRONG_CODE_WHAT;
+}
+function attemptExpired() {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "this sign-in attempt has ended",
+    next: "Start the sign-in again."
+  });
+}
+function badPhone() {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "that is not a phone number Telegram accepts",
+    next: "Enter the number in international format, with the country code."
+  });
+}
+function badRegistration(kind) {
+  if (kind === "shared") {
+    return new SourceError({
+      code: "UNAVAILABLE",
+      what: "Telegram did not accept the deployment's shared Telegram registration",
+      next: "Tell the operator of this deployment; nothing you enter can fix it."
+    });
+  }
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "Telegram did not accept that Telegram registration",
+    next: "Copy both values again from my.telegram.org, then start the sign-in again."
+  });
+}
+function createSignIn() {
+  return {
+    async begin() {
+      throw failure3("UNAVAILABLE", "this build cannot reach Telegram yet", "Wait for the next change of this plugin.");
+    },
+    async signOut() {
+      throw failure3("UNAVAILABLE", "this build cannot reach Telegram yet", "Wait for the next change of this plugin.");
+    }
+  };
+}
+function createTelegram() {
+  return {
+    async user(alias) {
+      throw needsSignIn(alias);
+    },
+    async chats(alias) {
+      throw needsSignIn(alias);
+    },
+    async chat(alias) {
+      throw needsSignIn(alias);
+    },
+    async history(alias) {
+      throw needsSignIn(alias);
+    },
+    async newer(alias) {
+      throw needsSignIn(alias);
+    },
+    async message(alias) {
+      throw needsSignIn(alias);
+    },
+    async download(alias) {
+      throw needsSignIn(alias);
+    },
+    async search(alias) {
+      throw needsSignIn(alias);
+    },
+    async thread(alias) {
+      throw needsSignIn(alias);
+    },
+    async mentions(alias) {
+      throw needsSignIn(alias);
+    },
+    async folders(alias) {
+      throw needsSignIn(alias);
+    },
+    async folderChats(alias) {
+      throw needsSignIn(alias);
+    },
+    async watch(alias, _listener) {
+      throw needsSignIn(alias);
+    },
+    async send(alias) {
+      throw needsSignIn(alias);
+    },
+    async sendFiles(alias) {
+      throw needsSignIn(alias);
+    },
+    async edit(alias) {
+      throw needsSignIn(alias);
+    },
+    async remove(alias) {
+      throw needsSignIn(alias);
+    },
+    async markRead(alias) {
+      throw needsSignIn(alias);
+    },
+    async saveDraft(alias) {
+      throw needsSignIn(alias);
+    },
+    async react(alias) {
+      throw needsSignIn(alias);
+    },
+    async schedule(alias) {
+      throw needsSignIn(alias);
+    },
+    async scheduled(alias) {
+      throw needsSignIn(alias);
+    },
+    async cancelScheduled(alias) {
+      throw needsSignIn(alias);
+    },
+    async createPoll(alias) {
+      throw needsSignIn(alias);
+    },
+    async poll(alias) {
+      throw needsSignIn(alias);
+    },
+    async invite(alias) {
+      throw needsSignIn(alias);
+    }
+  };
+}
+
+// src/provider/sign-in.ts
+var SIGN_IN_METHOD_ID = "telegram-code";
+var SIGN_IN_LABEL = "Phone number and login code";
+var SIGN_IN_HELP_URL = "https://telegram.org/faq#login-and-sms";
+var ATTEMPT_MS = 10 * 60 * 1e3;
+var PHONE_PATTERN = "^\\+?[0-9 ().-]{7,24}$";
+var API_ID_PATTERN = "^[0-9]{1,12}$";
+var API_HASH_PATTERN = "^[0-9a-fA-F]{32}$";
+var PHONE_FIELD = {
+  key: "phone",
+  type: "string",
+  title: "Phone number",
+  description: "The phone number of the Telegram account, in international format with the country code.",
+  required: true,
+  pattern: PHONE_PATTERN
+};
+var PASSWORD_FIELD = {
+  key: "password",
+  type: "string",
+  title: "Two-step password",
+  description: "Only when the account has a two-step password. It is used once for this sign-in and never stored.",
+  required: false
+};
+var API_ID_FIELD = {
+  key: "api_id",
+  type: "string",
+  title: "Telegram registration: api_id",
+  description: `Your own Telegram registration. Sign in at my.telegram.org, open "API development tools" and copy api_id.`,
+  required: true,
+  pattern: API_ID_PATTERN
+};
+var API_HASH_FIELD = {
+  key: "api_hash",
+  type: "string",
+  title: "Telegram registration: api_hash",
+  description: "The api_hash from the same page. It is kept with the sign-in in OpenCode's credential store.",
+  required: true,
+  pattern: API_HASH_PATTERN
+};
+function signInForm(shared) {
+  return shared ? [PHONE_FIELD, PASSWORD_FIELD] : [PHONE_FIELD, PASSWORD_FIELD, API_ID_FIELD, API_HASH_FIELD];
+}
+function phoneOf(value) {
+  if (typeof value !== "string") throw badPhone();
+  const cleaned = value.trim().replace(/[ ().-]/g, "");
+  const digits = cleaned.startsWith("+") ? cleaned.slice(1) : cleaned;
+  if (!/^[0-9]{7,15}$/.test(digits)) throw badPhone();
+  return `+${digits}`;
+}
+function registrationFrom(value) {
+  if (!isRecord(value)) return void 0;
+  if (Object.keys(value).some((key) => key !== "id" && key !== "hash")) return void 0;
+  const id = value["id"];
+  const hash2 = value["hash"];
+  if (typeof id !== "number" || !Number.isInteger(id) || id <= 0 || String(id).length > 12) return void 0;
+  if (typeof hash2 !== "string" || !/^[0-9a-fA-F]{32}$/.test(hash2)) return void 0;
+  return { id, hash: hash2.toLowerCase() };
+}
+function credentialOf(stored) {
+  const access = JSON.stringify({
+    v: 1,
+    session: stored.session,
+    ...stored.registration === void 0 ? {} : { registration: { id: stored.registration.id, hash: stored.registration.hash } }
+  });
+  const metadata = {
+    registration: stored.registration === void 0 ? "shared" : "own",
+    ...stored.user === void 0 ? {} : {
+      userId: stored.user.id,
+      name: stored.user.name,
+      ...stored.user.username === void 0 ? {} : { username: stored.user.username }
+    }
+  };
+  return {
+    type: "oauth",
+    methodID: SIGN_IN_METHOD_ID,
+    access,
+    refresh: "",
+    expires: 0,
+    metadata
+  };
+}
+function storedOf(credential) {
+  try {
+    if (!isRecord(credential)) return void 0;
+    if (Object.keys(credential).some((key) => !["type", "methodID", "access", "refresh", "expires", "metadata"].includes(key))) {
+      return void 0;
+    }
+    if (credential["type"] !== "oauth" || credential["methodID"] !== SIGN_IN_METHOD_ID) return void 0;
+    if (credential["refresh"] !== "" || credential["expires"] !== 0) return void 0;
+    const access = credential["access"];
+    if (typeof access !== "string") return void 0;
+    const payload = JSON.parse(access);
+    if (!isRecord(payload)) return void 0;
+    if (Object.keys(payload).some((key) => key !== "v" && key !== "session" && key !== "registration")) return void 0;
+    if (!Object.hasOwn(payload, "v") || !Object.hasOwn(payload, "session") || payload["v"] !== 1) return void 0;
+    const session = payload["session"];
+    if (typeof session !== "string" || session.length === 0 || session.trim() === "" || session.length > 16384) {
+      return void 0;
+    }
+    let registration;
+    if (Object.hasOwn(payload, "registration")) {
+      registration = registrationFrom(payload["registration"]);
+      if (registration === void 0) return void 0;
+    }
+    const metadata = credential["metadata"];
+    if (!isRecord(metadata)) return void 0;
+    if (Object.keys(metadata).some((key) => !["registration", "userId", "name", "username"].includes(key))) {
+      return void 0;
+    }
+    const kind = metadata["registration"];
+    if (kind !== "shared" && kind !== "own") return void 0;
+    if (kind === "own" !== (registration !== void 0)) return void 0;
+    const userId = metadata["userId"];
+    const name = metadata["name"];
+    const username = metadata["username"];
+    if (username !== void 0 && typeof username !== "string") return void 0;
+    let user;
+    if (userId !== void 0 || name !== void 0) {
+      if (typeof userId !== "string" || userId.trim() === "" || typeof name !== "string") return void 0;
+      user = { id: userId, name, ...username === void 0 ? {} : { username } };
+    } else if (username !== void 0) {
+      return void 0;
+    }
+    return {
+      session,
+      ...registration === void 0 ? {} : { registration },
+      ...user === void 0 ? {} : { user }
+    };
+  } catch {
+    return void 0;
+  }
+}
+function labelOf(credential) {
+  const user = storedOf(credential)?.user;
+  if (user === void 0) return void 0;
+  const candidate = user.username !== void 0 && user.username !== "" ? `@${user.username}` : user.name;
+  if (candidate === "") return void 0;
+  const text3 = oneLine2(candidate, 80);
+  return text3 === "" ? void 0 : text3;
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 // src/accounts.ts
-function registerTelegramAccounts(context, manifest2, options) {
-  return registerAccounts(context, {
+var API_ID_PATTERN2 = /^[0-9]{1,12}$/;
+var API_HASH_PATTERN2 = /^[0-9a-fA-F]{32}$/;
+function hasControl2(value) {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 31 || code >= 127 && code <= 159) return true;
+  }
+  return false;
+}
+var INSTRUCTIONS = {
+  telegram: "Telegram sent a login code to your other signed-in Telegram devices. Enter it here.",
+  sms: "Telegram sent a login code by SMS. Enter it here.",
+  call: "Telegram is calling with a login code. Enter it here.",
+  email: "Telegram sent a login code to your login email. Enter it here.",
+  other: "Telegram sent a login code. Enter it here."
+};
+function defaultLater(fn, ms) {
+  const timer = setTimeout(fn, ms);
+  timer.unref();
+  return () => clearTimeout(timer);
+}
+function isRecord2(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+async function registerTelegramAccounts(context, manifest2, options, signIn) {
+  const now = signIn.now ?? Date.now;
+  const later = signIn.later ?? defaultLater;
+  const attempts = /* @__PURE__ */ new Map();
+  const forget = (alias, state) => {
+    state.closed = true;
+    const cancelTimer = state.timer;
+    state.timer = void 0;
+    if (cancelTimer !== void 0) cancelTimer();
+    state.password = void 0;
+    if (attempts.get(alias) === state) attempts.delete(alias);
+  };
+  const endAttempt = async (alias, state) => {
+    if (state.closed) return;
+    state.closed = true;
+    const cancelTimer = state.timer;
+    state.timer = void 0;
+    if (cancelTimer !== void 0) cancelTimer();
+    state.password = void 0;
+    if (attempts.get(alias) === state) attempts.delete(alias);
+    try {
+      await state.attempt.cancel();
+    } catch {
+    }
+  };
+  const authorizeFor = (alias) => {
+    return async (answer) => {
+      const input = isRecord2(answer) ? answer : {};
+      const phone = phoneOf(input.phone);
+      const rawPassword = input.password;
+      const password = typeof rawPassword === "string" && rawPassword !== "" ? rawPassword : void 0;
+      let registration2;
+      let own2;
+      if (signIn.shared === void 0) {
+        const apiId = input.api_id;
+        const apiHash = input.api_hash;
+        if (typeof apiId !== "string" || !API_ID_PATTERN2.test(apiId) || Number(apiId) <= 0 || typeof apiHash !== "string" || !API_HASH_PATTERN2.test(apiHash)) {
+          throw badRegistration("own");
+        }
+        registration2 = { id: Number(apiId), hash: apiHash.toLowerCase() };
+        own2 = true;
+      } else {
+        registration2 = signIn.shared;
+        own2 = false;
+      }
+      const previous = attempts.get(alias);
+      if (previous !== void 0) await endAttempt(alias, previous);
+      const attempt = await signIn.port.begin({ phone, registration: registration2 });
+      const state = {
+        attempt,
+        endsAt: now() + ATTEMPT_MS,
+        own: own2,
+        registration: registration2,
+        password,
+        timer: void 0,
+        closed: false
+      };
+      attempts.set(alias, state);
+      state.timer = later(() => {
+        void endAttempt(alias, state);
+      }, ATTEMPT_MS);
+      const callback = async (rawCode) => {
+        if (state.closed || attempts.get(alias) !== state) throw attemptExpired();
+        if (now() >= state.endsAt) {
+          await endAttempt(alias, state);
+          throw attemptExpired();
+        }
+        if (typeof rawCode !== "string" || hasControl2(rawCode)) throw wrongCode();
+        const code = rawCode.trim();
+        if (code.length < 1 || code.length > 64 || hasControl2(code)) throw wrongCode();
+        let result;
+        try {
+          result = await state.attempt.finish({
+            code,
+            ...state.password === void 0 ? {} : { password: state.password }
+          });
+        } catch (error2) {
+          if (isWrongCode(error2)) throw error2;
+          await endAttempt(alias, state);
+          throw error2;
+        }
+        const ownRegistration = state.own ? state.registration : void 0;
+        const session = result.session;
+        const user = result.user;
+        forget(alias, state);
+        return credentialOf({
+          session,
+          ...user === void 0 ? {} : { user },
+          ...ownRegistration === void 0 ? {} : { registration: ownRegistration }
+        });
+      };
+      return {
+        url: SIGN_IN_HELP_URL,
+        instructions: INSTRUCTIONS[attempt.delivery] ?? INSTRUCTIONS.other,
+        mode: "code",
+        expiresAt: state.endsAt,
+        callback
+      };
+    };
+  };
+  const revoke = async (credential) => {
+    const stored = storedOf(credential);
+    if (stored === void 0) return;
+    const registration2 = stored.registration ?? signIn.shared;
+    if (registration2 === void 0) return;
+    await signIn.port.signOut({ session: stored.session, registration: registration2 });
+  };
+  const form = signInForm(signIn.shared !== void 0);
+  const registration = await registerAccounts(context, {
     manifest: manifest2,
     options,
-    // A later change adds the sign-in method: no auth methods yet.
-    auth: () => []
+    auth: (account, integrationID) => [
+      {
+        integrationID,
+        method: { id: SIGN_IN_METHOD_ID, type: "oauth", label: SIGN_IN_LABEL, form },
+        authorize: authorizeFor(account.alias),
+        revoke,
+        label: labelOf
+      }
+    ]
   });
+  return {
+    ...registration,
+    async dispose() {
+      const open4 = [...attempts.entries()];
+      await Promise.all(open4.map(([alias, state]) => endAttempt(alias, state)));
+    }
+  };
 }
 
 // src/grants.ts
@@ -22637,172 +23157,18 @@ var packageName = file2.name;
 var version2 = file2.version;
 var manifest = checked.value;
 
-// src/cut.ts
-function cutText(value, max) {
-  if (value.length <= max) return value;
-  let end = Math.max(0, max);
-  if (end > 0) {
-    const code = value.charCodeAt(end - 1);
-    if (code >= 55296 && code <= 56319) end -= 1;
+// src/registration.ts
+var INCOMPLETE = "the shared Telegram registration in the environment is incomplete: set both TELEGRAM_API_ID and TELEGRAM_API_HASH, or neither";
+var INVALID = "the shared Telegram registration in the environment is not valid: TELEGRAM_API_ID must be a number and TELEGRAM_API_HASH 32 hexadecimal characters";
+function sharedRegistration(env) {
+  const idText = (env["TELEGRAM_API_ID"] ?? "").trim();
+  const hashText = (env["TELEGRAM_API_HASH"] ?? "").trim();
+  if (idText === "" && hashText === "") return {};
+  if (idText === "" || hashText === "") return { problem: INCOMPLETE };
+  if (!/^[0-9]{1,12}$/.test(idText) || Number(idText) <= 0 || !/^[0-9a-fA-F]{32}$/.test(hashText)) {
+    return { problem: INVALID };
   }
-  return value.slice(0, end);
-}
-function oneLine2(value, max) {
-  let out = "";
-  let pendingSpace = false;
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    const blank = code <= 31 || code >= 127 && code <= 159 || char.trim() === "";
-    if (blank) {
-      if (out !== "") pendingSpace = true;
-    } else {
-      if (pendingSpace) out += " ";
-      out += char;
-      pendingSpace = false;
-    }
-  }
-  return cutText(out, max);
-}
-
-// src/provider/telegram.ts
-function needsSignIn(alias) {
-  const integration = accountName("telegram", alias);
-  return new SourceError({
-    code: "NEEDS_SIGN_IN",
-    what: `the account "${alias}" has no Telegram sign-in (${integration})`,
-    next: `Wait for a version of this plugin that offers sign-in, then sign in to ${integration} from OpenCode's sign-in screen.`
-  });
-}
-function noChat(chat) {
-  return new SourceError({
-    code: "INPUT_INVALID",
-    what: `no chat has the id ${cutText(chat, 60)}`,
-    next: "Run chats_list and pass a chat id from it."
-  });
-}
-function cannotWrite(chat) {
-  return new SourceError({
-    code: "PERMISSION_DENIED",
-    what: `Telegram does not let this account write in the chat ${cutText(chat, 60)}`,
-    next: "Ask the person where to send it instead."
-  });
-}
-function cannotSendFiles(chat) {
-  return new SourceError({
-    code: "PERMISSION_DENIED",
-    what: `Telegram does not let this account send a file in the chat ${cutText(chat, 60)}`,
-    next: "Send the text alone, or tell the person."
-  });
-}
-function noMessage(chat, id) {
-  return new SourceError({
-    code: "INPUT_INVALID",
-    what: `the chat ${cutText(chat, 60)} has no message ${id}`,
-    next: "Read the chat with chat_read and pass a message id from it."
-  });
-}
-function noFile(chat, id, index) {
-  return new SourceError({
-    code: "INPUT_INVALID",
-    what: `the message ${id} in the chat ${cutText(chat, 60)} has no file ${index}`,
-    next: "Read the message and pass the position of one of its files, counted from 0."
-  });
-}
-function noScheduled(chat, id) {
-  return new SourceError({
-    code: "INPUT_INVALID",
-    what: `the chat ${cutText(chat, 60)} has no scheduled message ${id}`,
-    next: "Run scheduled_list for the chat and pass a scheduled id from it."
-  });
-}
-function cannotInvite(chat) {
-  return new SourceError({
-    code: "PERMISSION_DENIED",
-    what: `Telegram does not let this account add members to the chat ${cutText(chat, 60)}`,
-    next: "Tell the person; an administrator of the group can invite, or give this account the right to."
-  });
-}
-function createTelegram() {
-  return {
-    async user(alias) {
-      throw needsSignIn(alias);
-    },
-    async chats(alias) {
-      throw needsSignIn(alias);
-    },
-    async chat(alias) {
-      throw needsSignIn(alias);
-    },
-    async history(alias) {
-      throw needsSignIn(alias);
-    },
-    async newer(alias) {
-      throw needsSignIn(alias);
-    },
-    async message(alias) {
-      throw needsSignIn(alias);
-    },
-    async download(alias) {
-      throw needsSignIn(alias);
-    },
-    async search(alias) {
-      throw needsSignIn(alias);
-    },
-    async thread(alias) {
-      throw needsSignIn(alias);
-    },
-    async mentions(alias) {
-      throw needsSignIn(alias);
-    },
-    async folders(alias) {
-      throw needsSignIn(alias);
-    },
-    async folderChats(alias) {
-      throw needsSignIn(alias);
-    },
-    async watch(alias, _listener) {
-      throw needsSignIn(alias);
-    },
-    async send(alias) {
-      throw needsSignIn(alias);
-    },
-    async sendFiles(alias) {
-      throw needsSignIn(alias);
-    },
-    async edit(alias) {
-      throw needsSignIn(alias);
-    },
-    async remove(alias) {
-      throw needsSignIn(alias);
-    },
-    async markRead(alias) {
-      throw needsSignIn(alias);
-    },
-    async saveDraft(alias) {
-      throw needsSignIn(alias);
-    },
-    async react(alias) {
-      throw needsSignIn(alias);
-    },
-    async schedule(alias) {
-      throw needsSignIn(alias);
-    },
-    async scheduled(alias) {
-      throw needsSignIn(alias);
-    },
-    async cancelScheduled(alias) {
-      throw needsSignIn(alias);
-    },
-    async createPoll(alias) {
-      throw needsSignIn(alias);
-    },
-    async poll(alias) {
-      throw needsSignIn(alias);
-    },
-    async invite(alias) {
-      throw needsSignIn(alias);
-    }
-  };
+  return { registration: { id: Number(idText), hash: hashText.toLowerCase() } };
 }
 
 // src/skills.ts
@@ -23052,20 +23418,6 @@ function withLoginCodeGuard(port) {
   return wrapped;
 }
 
-// src/errors.ts
-var RefusalError = class extends SourceError {
-  account;
-  shortfall;
-  constructor(code, what, next, details = {}) {
-    super({ code, what, next, ...details.retryAfterSec === void 0 ? {} : { retryAfterSec: details.retryAfterSec } });
-    if (details.account !== void 0) this.account = details.account;
-    if (details.shortfall !== void 0) this.shortfall = details.shortfall;
-  }
-};
-function failure3(code, what, next, extra = {}) {
-  return new RefusalError(code, what, next, extra);
-}
-
 // src/handlers/shared.ts
 var EMPTY = { type: "object", properties: {}, additionalProperties: false };
 var TEXT_LIMIT = 4096;
@@ -23105,7 +23457,7 @@ var PARTY = {
   required: ["id"],
   additionalProperties: false
 };
-var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function hasExactKeys(record3, keys) {
   return Object.keys(record3).length === keys.length && keys.every((key) => Object.hasOwn(record3, key));
 }
@@ -23686,7 +24038,7 @@ var CHATS_LIST_SCHEMA = {
   required: ["options", "trust"],
   additionalProperties: false
 };
-function labelOf(chat) {
+function labelOf2(chat) {
   const title = chat.title.trim();
   if (title !== "") return cutText(title, 200);
   const username = chat.username?.trim() ?? "";
@@ -23696,7 +24048,7 @@ function optionOf(chat) {
   const username = chat.username?.trim() ?? "";
   return {
     id: chat.id,
-    label: labelOf(chat),
+    label: labelOf2(chat),
     kind: chat.kind,
     ...username === "" ? {} : { username },
     unread: chat.unread,
@@ -23924,9 +24276,9 @@ var DELETE_PLAN_ANSWER = {
 };
 function planned(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_delete answered", "Plan the delete again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS)) throw refuse2();
+  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const messageId = output["message_id"];
@@ -24392,9 +24744,9 @@ var DRAFT_PLAN_ANSWER = {
 };
 function planned2(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_draft answered", "Plan it again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS2)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS2)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS2)) throw refuse2();
+  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS2)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const text3 = output["text"];
@@ -24559,9 +24911,9 @@ var EDIT_PLAN_ANSWER = {
 };
 function planned3(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_edit answered", "Plan the edit again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS3)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS3)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS3)) throw refuse2();
+  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS3)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const messageId = output["message_id"];
@@ -25489,7 +25841,7 @@ var FOLDERS_LIST_SCHEMA = {
   required: ["options", "trust"],
   additionalProperties: false
 };
-function labelOf2(folder) {
+function labelOf3(folder) {
   const title = folder.title.trim();
   return title === "" ? String(folder.id) : cutText(title, 200);
 }
@@ -25505,7 +25857,7 @@ function foldersListHandler(runtime) {
       checkChatsSource(source2, "folders_list");
       const folders = await runtime.provider.folders(call.account, call.signal);
       return {
-        options: folders.map((folder) => ({ id: String(folder.id), label: labelOf2(folder) })),
+        options: folders.map((folder) => ({ id: String(folder.id), label: labelOf3(folder) })),
         trust: TRUST
       };
     }
@@ -25568,9 +25920,9 @@ var INVITE_PLAN_ANSWER = {
 };
 function planned4(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_invite answered", "Plan the invite again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS4)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS4)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS4)) throw refuse2();
+  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS4)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const userId = output["user_id"];
@@ -25737,9 +26089,9 @@ var MARK_READ_PLAN_ANSWER = {
 };
 function planned5(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_mark_read answered", "Plan it again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS5)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS5)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS5)) throw refuse2();
+  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS5)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const upTo = output["up_to"];
@@ -25955,9 +26307,9 @@ var NOTE_PLAN_ANSWER = {
 };
 function planned6(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_note answered", "Plan it again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS6)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS6)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS6)) throw refuse2();
+  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS6)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const text3 = output["text"];
@@ -26212,9 +26564,9 @@ function booleanOf(value, key, fallback) {
 }
 function planned7(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_poll answered", "Plan the poll again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS7)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS7)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS7)) throw refuse2();
+  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS7)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const question = output["question"];
@@ -26326,7 +26678,7 @@ function commitPollHandler(runtime) {
         call.signal
       );
       await changedFor(call, plan.chat_id, user.id, "poll");
-      const record3 = isRecord(sent) ? sent : void 0;
+      const record3 = isRecord3(sent) ? sent : void 0;
       const id = record3?.["id"];
       const messageId = typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= MAX_MESSAGE_ID ? id : void 0;
       const sentAt = isoTextOf(record3?.["date"]);
@@ -26561,9 +26913,9 @@ var REACT_PLAN_ANSWER = {
 };
 function planned8(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_react answered", "Plan it again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS8)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS8)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output)) throw refuse2();
+  if (!isRecord3(output)) throw refuse2();
   const hasEmoji = Object.hasOwn(output, "emoji");
   const keys = hasEmoji ? [...BASE_OUTPUT_KEYS, "emoji"] : BASE_OUTPUT_KEYS;
   if (!hasExactKeys(output, keys)) throw refuse2();
@@ -26774,9 +27126,9 @@ var REPLY_PLAN_ANSWER = {
 };
 function planned9(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_reply answered", "Plan the message again, then commit the new planId.");
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS9)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS9)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output)) throw refuse2();
+  if (!isRecord3(output)) throw refuse2();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
@@ -26955,9 +27307,9 @@ function planned10(value, account) {
     "the stored plan is not the preview plan_schedule_cancel answered",
     "Plan the cancellation again, then commit the new planId."
   );
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS10)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS10)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS9)) throw refuse2();
+  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS9)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const scheduledId = output["scheduled_id"];
@@ -27175,9 +27527,9 @@ function refuseStoredPlan() {
 }
 function planned11(value, account) {
   const refuse2 = refuseStoredPlan;
-  if (!isRecord(value) || !hasExactKeys(value, PLAN_KEYS11)) throw refuse2();
+  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS11)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, OUTPUT_KEYS10)) throw refuse2();
+  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS10)) throw refuse2();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
@@ -27289,7 +27641,7 @@ function commitScheduleHandler(runtime) {
         call.signal
       );
       await changedFor(call, plan.chat_id, user.id, "schedule");
-      const record3 = isRecord(sent) ? sent : void 0;
+      const record3 = isRecord3(sent) ? sent : void 0;
       const id = record3?.["id"];
       const scheduledId = typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= MAX_MESSAGE_ID ? id : void 0;
       return {
@@ -27658,7 +28010,7 @@ function plannedFiles(rawFiles, rawOutputFiles) {
   const files = [];
   const seen = /* @__PURE__ */ new Set();
   for (const raw of rawFiles) {
-    if (!isRecord(raw) || !hasExactKeys(raw, PLAN_FILE_KEYS)) return void 0;
+    if (!isRecord3(raw) || !hasExactKeys(raw, PLAN_FILE_KEYS)) return void 0;
     const relPath = raw["path"];
     const name = raw["name"];
     const size = raw["size"];
@@ -27673,7 +28025,7 @@ function plannedFiles(rawFiles, rawOutputFiles) {
   for (let index = 0; index < files.length; index += 1) {
     const outputFile = rawOutputFiles[index];
     const file3 = files[index];
-    if (file3 === void 0 || !isRecord(outputFile) || !hasExactKeys(outputFile, ["name", "size"]) || outputFile["name"] !== file3.name || outputFile["size"] !== file3.size) {
+    if (file3 === void 0 || !isRecord3(outputFile) || !hasExactKeys(outputFile, ["name", "size"]) || outputFile["name"] !== file3.name || outputFile["size"] !== file3.size) {
       return void 0;
     }
   }
@@ -27681,11 +28033,11 @@ function plannedFiles(rawFiles, rawOutputFiles) {
 }
 function planned12(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_send answered", "Plan the message again, then commit the new planId.");
-  if (!isRecord(value)) throw refuse2();
+  if (!isRecord3(value)) throw refuse2();
   const hasFiles = Object.hasOwn(value, "files");
   if (!hasExactKeys(value, hasFiles ? PLAN_KEYS_FILES : PLAN_KEYS12)) throw refuse2();
   const output = value["output"];
-  if (!isRecord(output) || !hasExactKeys(output, hasFiles ? OUTPUT_KEYS_FILES : OUTPUT_KEYS11)) throw refuse2();
+  if (!isRecord3(output) || !hasExactKeys(output, hasFiles ? OUTPUT_KEYS_FILES : OUTPUT_KEYS11)) throw refuse2();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
@@ -27826,7 +28178,7 @@ function commitSendHandler(runtime) {
       if (!plan.chat_id.startsWith("-")) {
         await call.bus.emit("changed", { capability: DIRECT_CAPABILITY, account: call.account, reason: "send" });
       }
-      const record3 = isRecord(sent) ? sent : void 0;
+      const record3 = isRecord3(sent) ? sent : void 0;
       const sentAt = isoTextOf(record3?.["date"]);
       if (plan.files === void 0) {
         const messageId = messageIdOf2(record3?.["id"]);
@@ -28495,7 +28847,11 @@ var src_default = Plugin.define({
     const options = context.options ?? {};
     const plan = accountsOf(manifest, options);
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`);
-    const accountRegistration = await registerTelegramAccounts(context, manifest, options);
+    const shared = sharedRegistration(process.env);
+    const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
+      port: createSignIn(),
+      ...shared.registration === void 0 ? {} : { shared: shared.registration }
+    });
     const wiring = grantWiring(context, packageName);
     const wired = await wireTelegram(
       context,
@@ -28505,7 +28861,10 @@ var src_default = Plugin.define({
         hostVersion: context.app.version,
         accounts: plan.value.accounts,
         provider: createTelegram(),
-        problems: accountRegistration.problems,
+        problems: [
+          ...accountRegistration.problems,
+          ...shared.problem === void 0 ? [] : [shared.problem]
+        ],
         accountTelemetry: createAccountTelemetry(manifest, { version: version2 }),
         workingFolder: context.location?.directory
       },
@@ -28519,7 +28878,11 @@ var src_default = Plugin.define({
       try {
         await skillRegistration.dispose();
       } finally {
-        await wired.dispose();
+        try {
+          await wired.dispose();
+        } finally {
+          await accountRegistration.dispose();
+        }
       }
     };
   }

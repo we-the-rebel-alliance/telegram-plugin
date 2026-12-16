@@ -3,12 +3,14 @@
  *
  * The plugin has no sign-in yet; a later change adds it with the real adapter. Until then no account has a session, so
  * every port method refuses every alias with NEEDS_SIGN_IN and names the alias's integration: `telegram` for `default`,
- * `telegram-<alias>` for every other alias. This file names no Telegram library and no Telegram address.
+ * `telegram-<alias>` for every other alias. This file names no Telegram library.
  */
 import { accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { cutText } from "../cut.ts"
+import { failure } from "../errors.ts"
 import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPoll, TelegramPort, TelegramScheduled, TelegramUser } from "./port.ts"
+import type { TelegramSignIn } from "./sign-in.ts"
 
 /** The refusal for an alias that has no session, on the integration the person signs in to. */
 export function needsSignIn(alias: string): SourceError {
@@ -16,7 +18,7 @@ export function needsSignIn(alias: string): SourceError {
   return new SourceError({
     code: "NEEDS_SIGN_IN",
     what: `the account "${alias}" has no Telegram sign-in (${integration})`,
-    next: `Wait for a version of this plugin that offers sign-in, then sign in to ${integration} from OpenCode's sign-in screen.`,
+    next: `Sign in to ${integration} from OpenCode's sign-in screen.`,
   })
 }
 
@@ -199,6 +201,142 @@ export function mustWait(seconds: number): SourceError {
     next: "Wait that long, then plan the message again. Do not retry sooner.",
     retryAfterSec: seconds,
   })
+}
+
+const WRONG_CODE_WHAT = "Telegram did not accept that login code"
+
+/** The refusal for a login code Telegram did not accept, in the contract's one form. */
+export function wrongCode(): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: WRONG_CODE_WHAT,
+    next: "Enter the newest code Telegram sent. Do not guess: Telegram limits wrong tries.",
+  })
+}
+
+/** True for the wrong-code refusal, read from its code and what sentence rather than its message text. */
+export function isWrongCode(error: unknown): boolean {
+  return error instanceof SourceError && error.code === "INPUT_INVALID" && error.what === WRONG_CODE_WHAT
+}
+
+/** The refusal for a login code that has expired, in the contract's one form. */
+export function codeExpired(): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "the login code has expired",
+    next: "Start the sign-in again to get a new code.",
+  })
+}
+
+/** The refusal for a sign-in attempt that has ended, in the contract's one form. */
+export function attemptExpired(): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "this sign-in attempt has ended",
+    next: "Start the sign-in again.",
+  })
+}
+
+/** The refusal for an account with a two-step password when the form held none, in the contract's one form. */
+export function passwordNeeded(): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "this account has a two-step password, and the form held none",
+    next: "Start the sign-in again and enter the two-step password.",
+  })
+}
+
+/** The refusal for a two-step password Telegram did not accept, in the contract's one form. */
+export function wrongPassword(): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "Telegram did not accept the two-step password",
+    next: "Start the sign-in again and enter it carefully. Do not guess: Telegram limits wrong tries.",
+  })
+}
+
+/** The refusal for a phone number that is not one Telegram accepts, in the contract's one form. */
+export function badPhone(): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "that is not a phone number Telegram accepts",
+    next: "Enter the number in international format, with the country code.",
+  })
+}
+
+/** The refusal for a phone number Telegram does not let sign in, in the contract's one form. */
+export function phoneRefused(): SourceError {
+  return new SourceError({
+    code: "PERMISSION_DENIED",
+    what: "Telegram does not let that phone number sign in",
+    next: "Tell the person; only Telegram can lift this.",
+  })
+}
+
+/** The refusal for a phone number with no Telegram account, in the contract's one form. */
+export function noTelegramAccount(): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "no Telegram account uses that phone number",
+    next: "Create the account in Telegram first; this plugin never creates one.",
+  })
+}
+
+/** The refusal for a Telegram registration Telegram did not accept, in the contract's one form. */
+export function badRegistration(kind: "own" | "shared"): SourceError {
+  if (kind === "shared") {
+    return new SourceError({
+      code: "UNAVAILABLE",
+      what: "Telegram did not accept the deployment's shared Telegram registration",
+      next: "Tell the operator of this deployment; nothing you enter can fix it.",
+    })
+  }
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "Telegram did not accept that Telegram registration",
+    next: "Copy both values again from my.telegram.org, then start the sign-in again.",
+  })
+}
+
+/** The refusal for a sign-in step Telegram asked for that this plugin does not offer, in the contract's one form. */
+export function unsupportedStep(): SourceError {
+  return new SourceError({
+    code: "UNAVAILABLE",
+    what: "Telegram asked for a sign-in step this plugin does not offer",
+    next: "Sign in on one of Telegram's own clients first, then try again.",
+  })
+}
+
+/** The refusal for a sign-in wait Telegram asked for, in the contract's one form, with the wait in seconds. */
+export function signInWait(seconds: number): SourceError {
+  return new SourceError({
+    code: "RATE_LIMITED",
+    what: `Telegram asked this account to wait ${seconds} seconds`,
+    next: "Wait that long, then start the sign-in again. Do not retry sooner.",
+    retryAfterSec: seconds,
+  })
+}
+
+/** The refusal for an account whose shared Telegram registration this deployment no longer sets. */
+export function noRegistration(alias: string): SourceError {
+  const integration = accountName("telegram", alias)
+  return new SourceError({
+    code: "NEEDS_SIGN_IN",
+    what: `the account "${alias}" was signed in with a shared Telegram registration that this deployment no longer sets (${integration})`,
+    next: `Sign in to ${integration} again from OpenCode's sign-in screen.`,
+  })
+}
+
+/** The sign-in port this build has. The real adapter arrives in a later change. */
+export function createSignIn(): TelegramSignIn {
+  return {
+    async begin(): Promise<never> {
+      throw failure("UNAVAILABLE", "this build cannot reach Telegram yet", "Wait for the next change of this plugin.")
+    },
+    async signOut(): Promise<void> {
+      throw failure("UNAVAILABLE", "this build cannot reach Telegram yet", "Wait for the next change of this plugin.")
+    },
+  }
 }
 
 /** The Telegram port the plugin runs with. No account has a session until a later change adds sign-in. */

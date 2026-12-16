@@ -49,14 +49,14 @@ no bot accounts and is not for talking to an agent from Telegram. The
 - `src/index.ts`: `Plugin.define({ id, setup })`, `assertHost`, skills, `registerTelegramAccounts`, grant verifier and
   the shared `wireTelegram` call; `src/wiring.ts` builds the handlers with the watch, registers them, binds the late bus
   and disposes the watch before the registration.
-- `src/accounts.ts`, `src/grants.ts`, `src/manifest.ts`, `src/skills.ts`: integration accounts, grant verifier, manifest
+- `src/accounts.ts`, `src/registration.ts`, `src/sessions.ts`, `src/grants.ts`, `src/manifest.ts`, `src/skills.ts`: integration accounts, the shared Telegram registration, the stored-session reader, grant verifier, manifest
   and skills. `src/nudges.ts` turns guarded message notes into coalesced `changed` nudges.
 - `src/cut.ts`: the text cut helper that bounds caller values echoed in refusals.
 - `src/errors.ts`: `RefusalError` and `failure`, carrying a rate limit, account or shortfall beside the code and next
   step.
 - `src/provider/`: `port.ts` (the plain-data Telegram port, including `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`,
-  `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`), `telegram.ts` (`createTelegram`, which refuses every alias with `NEEDS_SIGN_IN`
-  until sign-in arrives, and `noChat`, `noMessage`, `noFile`, `fileTooLarge`, `cannotWrite`, `cannotSendFiles`, `badFiles`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember` and `mustWait`) and
+  `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`), `sign-in.ts` (the plain-data sign-in port, form fields, stored-session codec, `phoneOf` and `registrationOf`), `telegram.ts` (`createTelegram`, which refuses every alias with `NEEDS_SIGN_IN`
+  until sign-in arrives, `createSignIn`, and `noChat`, `noMessage`, `noFile`, `fileTooLarge`, `cannotWrite`, `cannotSendFiles`, `badFiles`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember`, `wrongCode`, `isWrongCode`, `codeExpired`, `attemptExpired`, `passwordNeeded`, `wrongPassword`, `badPhone`, `phoneRefused`, `noTelegramAccount`, `badRegistration`, `unsupportedStep`, `signInWait`, `noRegistration` and `mustWait`) and
   `guard.ts` (the login-code guard, `withLoginCodeGuard` and `SERVICE_CHAT_ID`, which covers folders, watch notes, poll and schedule queues, service users,
   downloads, file sends, filtered `newer` pages and every write).
 - `src/handlers/`: one file per method (`status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`,
@@ -99,7 +99,7 @@ no bot accounts and is not for talking to an agent from Telegram. The
 
 ## Tests
 
-- `test/unit/accounts.test.ts`, `test/unit/provider.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
+- `test/unit/accounts.test.ts`, `test/unit/registration.test.ts`, `test/unit/sign-in.test.ts`, `test/unit/sign-in-host.test.ts`, `test/unit/port-fake.test.ts`, `test/unit/provider.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
 - `test/unit/guard.test.ts`, `test/unit/chats.test.ts`, `test/unit/reads.test.ts`, `test/unit/feeds.test.ts`
 - `test/unit/sources.test.ts`, `test/unit/send.test.ts`, `test/unit/send-files.test.ts`, `test/unit/reply.test.ts`, `test/unit/edit.test.ts`, `test/unit/delete.test.ts`, `test/unit/mark-read.test.ts`, `test/unit/draft.test.ts`, `test/unit/note.test.ts`, `test/unit/react.test.ts`, `test/unit/schedule.test.ts`, `test/unit/scheduled-list.test.ts`, `test/unit/schedule-cancel.test.ts`, `test/unit/poll.test.ts`, `test/unit/poll-read.test.ts`, `test/unit/file-read.test.ts`, `test/unit/invite.test.ts`, `test/unit/actions.test.ts`, `test/unit/nudges.test.ts`
 - `test/unit/notice.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`

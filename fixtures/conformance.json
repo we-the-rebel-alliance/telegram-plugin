@@ -142,7 +142,7 @@
   },
   "probe_refusal": {
     "account": "work",
-    "refuses": "NEEDS_SIGN_IN: the account \"work\" has no Telegram sign-in (telegram-work). Next step: Wait for a version of this plugin that offers sign-in, then sign in to telegram-work from OpenCode's sign-in screen."
+    "refuses": "NEEDS_SIGN_IN: the account \"work\" has no Telegram sign-in (telegram-work). Next step: Sign in to telegram-work from OpenCode's sign-in screen."
   },
   "events": {
     "emitted": [

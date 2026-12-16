@@ -12,7 +12,8 @@ import { assertHost } from "@we-the-rebel-alliance/plugin-contract/register"
 import { registerTelegramAccounts } from "./accounts.ts"
 import { grantWiring } from "./grants.ts"
 import { manifest, packageName, version } from "./manifest.ts"
-import { createTelegram } from "./provider/telegram.ts"
+import { sharedRegistration } from "./registration.ts"
+import { createSignIn, createTelegram } from "./provider/telegram.ts"
 import { readSkills, registerSkills } from "./skills.ts"
 import { wireTelegram } from "./wiring.ts"
 
@@ -28,7 +29,11 @@ export default Plugin.define({
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`)
 
     // The plugin holds each account's credential: one integration per alias, named <plugin> or <plugin>-<alias>.
-    const accountRegistration = await registerTelegramAccounts(context, manifest, options)
+    const shared = sharedRegistration(process.env)
+    const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
+      port: createSignIn(),
+      ...(shared.registration === undefined ? {} : { shared: shared.registration }),
+    })
 
     // A host that publishes its action key and keeps durable storage gets a grant verifier, so a commit can run with
     // the grant a person's confirmation signs. A host that publishes neither gets no verifier: the plugin starts, and
@@ -42,7 +47,10 @@ export default Plugin.define({
         hostVersion: context.app.version,
         accounts: plan.value.accounts,
         provider: createTelegram(),
-        problems: accountRegistration.problems,
+        problems: [
+          ...accountRegistration.problems,
+          ...(shared.problem === undefined ? [] : [shared.problem]),
+        ],
         accountTelemetry: createAccountTelemetry(manifest, { version }),
         workingFolder: context.location?.directory,
       },
@@ -56,7 +64,11 @@ export default Plugin.define({
       try {
         await skillRegistration.dispose()
       } finally {
-        await wired.dispose()
+        try {
+          await wired.dispose()
+        } finally {
+          await accountRegistration.dispose()
+        }
       }
     }
   },

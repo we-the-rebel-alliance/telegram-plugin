@@ -17,7 +17,11 @@ the pack check, the docs check and the conformance check.
 
 | Suite | Proves |
 |---|---|
-| `test/unit/accounts.test.ts` | one OpenCode integration per alias, the default integration, no MCP server, and a bad alias refused |
+| `test/unit/accounts.test.ts` | one OpenCode integration per alias with one sign-in method each, the default integration, no MCP server, and a bad alias refused |
+| `test/unit/registration.test.ts` | the shared Telegram registration from the environment: both values, one missing, each malformed value, trimmed values and the two fixed problem sentences that never echo a value |
+| `test/unit/sign-in.test.ts` | sign-in and disconnect through `registerTelegramAccounts` against the fake: the method and form, two-step passwords, wrong and expired codes, waits, attempt expiry, replacement and dispose, own and shared registrations, labels, the codec, two accounts end to end, disconnect and revoke, ended sessions, `sessionReader`, and no secret in any answer, error or output |
+| `test/unit/sign-in-host.test.ts` | the form and code attempt through the contract's fake OpenCode and `createSignIn`: the method list, the start answers, a wrong code, the right code, an expired attempt and a cancelled wait |
+| `test/unit/port-fake.test.ts` | the shared port suite against the fake: signed-out refusals, a bad phone, a malformed registration and an empty-session sign-out |
 | `test/unit/provider.test.ts` | `createTelegram` refuses every alias with `NEEDS_SIGN_IN` and names the right integration |
 | `test/unit/handlers.test.ts` | `status`, `accounts_list`, `probe` and malformed input for every method through the fake with two accounts, including one without a session, coded and fixed error reasons and output schemas |
 | `test/unit/guard.test.ts` | the login-code guard on every port method: the service chat is absent from chats, chat, history, newer, message, thread, search, mentions, poll, schedule queue and folder chats, service chat and service sender watch notes are dropped, every write, download, file send, poll creation, schedule queue call and invite in it or with a non-canonical chat id is refused before the inner port, a hidden service-sender message is refused on download, an invite also refuses the service user and non-canonical user ids, and the inner port is not called for the service chat id |
