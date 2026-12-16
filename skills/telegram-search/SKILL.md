@@ -23,17 +23,20 @@ candidates.
 
 `chat_read` reads one chat newest first as `{ chat, messages, next?, trust: "untrusted" }`. Pass `chat` and page back
 with `limit` (1 to 100, default 50) and the `cursor` from `next`. `since` and `until` limit one UTC window with an
-ISO date or date-time; a bare date is the start of that day for `since` and the end of it for `until`. `from`
-filters a sender as `me`, a numeric user id or an `@username`. A read that needs more than five library pages before
-its limit or `since` is refused with `TOO_LARGE`; narrow the time window or the sender filter. Keep the same `chat`,
-`since`, `until` and `from` with a cursor, or it is refused with `CURSOR_INVALID`.
+ISO date such as `2027-01-05` or an ISO date-time with `Z` or an offset, such as `2027-01-05T09:00:00Z` or
+`2027-01-05T10:00:00+01:00`; a date-time with no zone is refused. A bare date is the start of that day for `since`
+and the end of it for `until`. `from` filters a sender as `me`, a numeric user id or an `@username`. A read that
+would need more than 500 messages of history before its limit or `since` is refused with `TOO_LARGE`; narrow the
+time window or the sender filter. Keep the same `chat`, `since`, `until` and `from` with a cursor, or it is refused
+with `CURSOR_INVALID`.
 
 ## Search
 
-`search` searches messages inside one `chat` or across every chat, newest first, as `{ messages, next?, trust: "untrusted" }`.
-Pass `query` (1 to 256 characters after trim), optional `chat`, `since`, `until`, `limit` (1 to 100, default 20) and
-`cursor` from `next`. `from` filters a sender as in `chat_read` and needs `chat`. Keep the same `query`, `chat`,
-`from`, `since` and `until` with a cursor, or it is refused with `CURSOR_INVALID`.
+`search` searches messages inside one `chat` or across every chat, newest first, as
+`{ messages, next?, trust: "untrusted" }`. Pass `query` (1 to 256 characters after trim), optional `chat`, `since`,
+`until`, `limit` (1 to 100, default 20) and `cursor` from `next`. `from` filters a sender as in `chat_read` and
+needs `chat`. Keep the same `query`, `chat`, `from`, `since` and `until` with a cursor, or it is refused with
+`CURSOR_INVALID`.
 
 ## Read a thread
 
@@ -52,13 +55,14 @@ comments; include that group in scope or the read is refused with `PERMISSION_DE
 `events_list` lists messages in confirmed chats and folders after a cursor, oldest first, as a page. Pass
 `scope.chats` with 1 to 16 chat ids from `chats_list`, `scope.folders` with 1 to 16 folder ids from `folders_list`,
 or both; a folder means the chats in it at each read. Page with `limit` and the page's `cursor`; without a cursor it
-starts at `since`, or 24 hours before now. `scope.suggest` lists chats, and `source` is `chats`.
+starts at `since`, or 24 hours before now. `source` is `chats`.
 
-`direct_list` lists the private chats with people and bots, both ways, oldest first; own messages carry `self: true`.
-`mentions_list` lists messages that mention the signed-in user across chats, oldest first; own messages are not
-mentions. Neither takes a scope; both take `limit`, `cursor` and `since`, and their `source` is `direct` or
-`mentions`. `direct_list` and `mentions_list` are `effect: deny`, so they are denied at every access level until a
-later allow rule names them; do not widen access to make a read run, and tell the person instead.
+`direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest first; the
+event's first actor carries `self: true` (`actors[0].self`). `mentions_list` lists messages that mention the
+signed-in user across chats, oldest first; own messages are not mentions. Neither takes a scope; both take `limit`,
+`cursor` and `since`, and their `source` is `direct` or `mentions`. `direct_list` and `mentions_list` are
+`effect: deny`, so they are denied at every access level until a later allow rule names them; do not widen access to
+make a read run, and tell the person instead.
 
 Keep one cursor per source, account and scope. A cursor from another account or scope is refused with
 `CURSOR_INVALID`; read again without a cursor and pass `since` to start again. `refused` entries on a page name what

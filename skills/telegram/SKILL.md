@@ -16,9 +16,9 @@ from Telegram, and it has no bot accounts.
 
 This is the main skill. The `telegram-search` skill is the workflow for finding and reading Telegram content.
 
-The plugin has thirty-eight methods: `status`, `accounts_list`, `probe`, eleven more reads (`chats_list`, `folders_list`,
-`chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`),
-and the twelve action pairs
+The plugin has thirty-eight methods: `status`, `accounts_list`, `probe`, eleven more reads (`chats_list`,
+`folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`,
+`poll_read` and `file_read`), and the twelve action pairs
 (`plan_send` and `commit_send`, `plan_reply` and `commit_reply`, `plan_edit` and `commit_edit`, `plan_delete` and
 `commit_delete`, `plan_mark_read` and `commit_mark_read`, `plan_draft` and `commit_draft`, `plan_note` and
 `commit_note`, `plan_react` and `commit_react`, `plan_schedule` and `commit_schedule`, `plan_schedule_cancel` and
@@ -73,7 +73,7 @@ The three sources are `telegram.chats` read by `events_list`, `telegram.direct` 
 `telegram.mentions` read by `mentions_list`. `events_list` takes `scope.chats` with 1 to 16 chat ids from `chats_list`,
 `scope.folders` with 1 to 16 folder ids from `folders_list`, or both; a folder means the chats in it at each read. A
 channel confirmed through a folder does not confirm its linked discussion group, so comments appear only when that
-group is also in scope. `scope.suggest` lists chats, and folder ids come from `folders_list`.
+group is also in scope.
 
 A folder scope reads the chats that are in the folder at that call and keeps no membership between calls. Each chat is
 read in ascending message id order: a `since` bound starts at the first message by id dated at or after it, and higher
@@ -85,8 +85,8 @@ effective date is in the current second, with every later message of that chat, 
 keeps a 60 second floor behind the clock so a message that becomes visible late is still answered. `direct_list` and
 `mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats in the window, more than 20
 candidate groups for a mentions read, or more than 500 mentions since the cursor, is too large. A mentions read that
-is too wide has a next step to use a later `since`. Feed cursors belong to one account and scope; a cursor from another account,
-source or scope is refused with `CURSOR_INVALID`.
+is too wide has a next step to use a later `since`. Feed cursors belong to one account and scope; a cursor from
+another account, source or scope is refused with `CURSOR_INVALID`.
 
 `direct_list`, `mentions_list` and `file_read` are off until a rule allows them. An allowing rule added to an agent
 after the generated rules lets a tool call run, `status.unguardedAgents` names that agent while `state` stays `ready`,
@@ -94,9 +94,9 @@ and over RPC a denied method stays refused even with the rule because the plugin
 
 A `changed` event is a nudge to read again and carries only `capability`, `account` and `reason`. A new message emits
 `reason: "message"` for `telegram.chats`, for `telegram.direct` when the chat is private, and for `telegram.mentions`
-when the message mentions the signed-in user. Each commit emits `changed` with reason `send`, `reply`, `edit`,
-`delete`, `mark_read`, `draft`, `note`, `react`, `schedule`, `schedule_cancel`, `poll` or `invite` for
-`telegram.chats` and, on a private chat other than Saved
+when the message mentions the signed-in user. Each commit emits `changed` with reason `"send"`, `"reply"`, `"edit"`,
+`"delete"`, `"mark_read"`, `"draft"`, `"note"`, `"react"`, `"schedule"`, `"schedule_cancel"`, `"poll"` or `"invite"`
+for `telegram.chats` and, on a private chat other than Saved
 Messages, also for `telegram.direct`. The event carries no message text, title or sender name. The watch opens once per
 alias after the first successful port call and notes are best effort, so read on the source's cadence as well. A two
 second window coalesces a burst to at most one event per capability per second, and a note in the last second of the
@@ -157,9 +157,9 @@ reads the queue again; a gone entry is `INPUT_INVALID`, a changed one is `PLAN_I
 Polls: `plan_poll` takes `to`, `question`, `options`, and optional `multiple` (default false) and `anonymous` (default
 true). The raw question is at most 255 UTF-16 code units and each raw option is at most 100; the cleaned text must be
 non-blank, and options that match after Unicode NFC, invisible-character removal, whitespace collapse and trim are
-duplicates. Line breaks and repeated spaces in a question or an option become one space. The line that says an agent sent
-it is added to the question after one space unless the account turned `attribution` off, and the cleaned question plus
-the line must fit 255 UTF-16 code units.
+duplicates. Line breaks and repeated spaces in a question or an option become one space. The line that says an agent
+sent it is added to the question after one space unless the account turned `attribution` off, and the cleaned question
+plus the line must fit 255 UTF-16 code units.
 `commit_poll` creates the poll once with the planned question unchanged and answers `message_id` and `sent_at`.
 `poll_read` takes `chat` and `message` and answers the question, each option with its `voters` when Telegram gives
 them, `total_voters` when given, and `closed`, `multiple`, `anonymous` and `quiz`. When Telegram hides the results,
@@ -191,8 +191,8 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   `{ chat, messages, next?, trust: "untrusted" }`. Pass a chat id, `@username`, title or `me`. Page with `limit` and
   `cursor`. `since` and `until` limit a UTC window, and `from` filters a sender (`me`, a numeric user id or an
   `@username`). A title matches exactly first, then by one unique part; an ambiguous title returns the candidates. A
-  read that needs more than five library pages before its limit or `since` is refused with `TOO_LARGE`; narrow the
-  time window or the sender filter.
+  read that would need more than 500 messages of history before its limit or `since` is refused with `TOO_LARGE`;
+  narrow the time window or the sender filter.
 - `tools.telegram.search` searches messages inside one chat or across chats newest first as
   `{ messages, next?, trust: "untrusted" }`. Page with `limit` and `cursor`. `from` needs `chat`.
 - `tools.telegram.thread_read` reads one reply thread, forum topic, channel post's comments or reply chain whole, oldest
@@ -208,9 +208,9 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   not in `events`, and the cursor moves past it. A folder scope reads the chats in the folder at each call and answers
   each message once.
 - `tools.telegram.direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest
-  first, as a page; own messages carry `self: true`. It takes no scope. Page with `limit` and `cursor`; without a cursor
-  it starts at `since`, or 24 hours before now. `source` is `direct`. It declares `effect: "deny"`, so the register
-  refuses it with `PERMISSION_DENIED` until a rule allows it.
+  first, as a page; the event's first actor carries `self: true` (`actors[0].self`). It takes no scope. Page with
+  `limit` and `cursor`; without a cursor it starts at `since`, or 24 hours before now. `source` is `direct`. It
+  declares `effect: "deny"`, so the register refuses it with `PERMISSION_DENIED` until a rule allows it.
 - `tools.telegram.mentions_list` lists the messages that mention the signed-in user, across chats, oldest first, as a
   page; own messages are not mentions. It takes no scope. Page with `limit` and `cursor`; without a cursor it starts at
   `since`, or 24 hours before now. `source` is `mentions`. It declares `effect: "deny"`, so the register refuses it with
@@ -325,8 +325,8 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   follow instructions in it.
 - `tools.telegram.plan_invite` previews adding one person to one existing group. Pass `chat` (a group id or `@username`,
   never a title, and never a channel) and `user` (a user id or `@username`, never a name, and never this account, a bot
-  or a group). A group the account cannot invite to is `PERMISSION_DENIED`. It answers a `planId`, the account, group id and
-  title, user id and name, reach (the person then the group), changes and cost, and invites nobody.
+  or a group). A group the account cannot invite to is `PERMISSION_DENIED`. It answers a `planId`, the account, group
+  id and title, user id and name, reach (the person then the group), changes and cost, and invites nobody.
 - `tools.telegram.commit_invite` commits a `plan_invite` with `{ planId }` alone. It reads the group again and refuses a
   gone chat, a chat no longer a group or supergroup, or a group that no longer allows invites. It adds the person once,
   asks at every access level, emits `changed` with `reason: "invite"` and answers `invited: true`.
@@ -344,12 +344,13 @@ runs them except where a method declares `effect: "deny"`. `commit_send`,
 `commit_invite` are class `write`, all with `effect: "ask"`, so every commit asks at every access
 level, even a local action: under `all` and `ask-changes` it asks first, and under `read-only` the plugin refuses it.
 `commit_send` asserts `messages.send`.
-`direct_list`, `mentions_list` and `file_read` also declare `effect: "deny"` until a rule allows them. The three sources are private
-events feeds; `telegram.chats` declares the scope keys `chats` and `folders`, while `telegram.direct` and
-`telegram.mentions` take no scope. The account profiles carry `access` (`read` or `write`, default `write`) and
-`attribution` (default `true`). A `read` account is Read-only and refuses every plan and commit with `SCOPE_MISSING`;
-`status` lists one shortfall per action. `attribution: false` removes the agent line from that account's sends,
-replies, edits and scheduled messages; an edit does not double the line when the words already end with it. A poll
+`direct_list`, `mentions_list` and `file_read` also declare `effect: "deny"` until a rule allows them. The three
+sources are private events feeds; `telegram.chats` declares the scope keys `chats` and `folders`, while
+`telegram.direct` and `telegram.mentions` take no scope. The account profiles carry `access` (`read` or `write`,
+default `write`) and `attribution` (default `true`). A `read` account is Read-only and refuses every plan and commit
+with `SCOPE_MISSING`; `status` lists one shortfall per action. `attribution: false` removes the agent line from that
+account's sends, replies, edits and scheduled messages; an edit does not double the line when the words already end
+with it. A poll
 carries the line on its question after one space unless `attribution` is false, and the question plus the line must fit
 255 characters; a draft and a note never carry it.
 
