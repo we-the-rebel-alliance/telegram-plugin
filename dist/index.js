@@ -80582,7 +80582,6 @@ function createAdapter(connections, options = {}) {
           }
         }
         const found = /* @__PURE__ */ new Map();
-        let stoppedWithMore = false;
         for (const peer of candidates) {
           stopped(signal);
           let skipped = false;
@@ -80622,14 +80621,12 @@ function createAdapter(connections, options = {}) {
               held.push(one);
               if (held.length >= needed) break;
             }
-            if (held.length >= needed) {
-              stoppedWithMore = true;
-              break;
-            }
-            const total = typeof page.total === "number" && page.total > list2.length ? page.total : void 0;
+            if (held.length >= needed) break;
+            const total = typeof page.total === "number" ? page.total : void 0;
             const exhausted = total !== void 0 && rawSeen >= total;
+            const hasMore = total !== void 0 ? !exhausted : list2.length === PAGE_SIZE;
             const next2 = page.next;
-            if (list2.length < PAGE_SIZE || next2 === void 0 || next2 === offset || exhausted) break;
+            if (!hasMore || next2 === void 0 || next2 === offset) break;
             if (pages === MAX_PAGES - 1) {
               tooWide2 = true;
               break;
@@ -80642,7 +80639,7 @@ function createAdapter(connections, options = {}) {
         }
         const merged = [...found.values()].sort(byNewestMention);
         const slice = merged.slice(0, limit);
-        const more = merged.length > limit || stoppedWithMore;
+        const more = merged.length > limit;
         let next;
         const last = slice[slice.length - 1];
         if (more && last !== void 0) {
@@ -80651,6 +80648,13 @@ function createAdapter(connections, options = {}) {
             op: "mentions",
             kind: "mentions",
             anchor: { date: last.date, chatId: last.chatId, id: last.id }
+          });
+        } else if (more) {
+          next = saveCursor({
+            alias,
+            op: "mentions",
+            kind: "mentions",
+            ...anchor2 === void 0 ? {} : { anchor: anchor2 }
           });
         }
         return { messages: slice, ...next === void 0 ? {} : { next } };

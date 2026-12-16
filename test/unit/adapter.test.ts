@@ -93,10 +93,20 @@ function asyncIterableOf<T>(items: readonly T[]): AsyncIterableIterator<T> {
   })()
 }
 
-function paginated<T>(items: readonly T[], next?: unknown): T[] & { readonly total: number; readonly next?: unknown } {
+function paginated<T>(
+  items: readonly T[],
+  next?: unknown,
+  total = items.length,
+): T[] & { readonly total: number; readonly next?: unknown } {
   const result = [...items] as T[] & { readonly total: number; readonly next?: unknown }
-  ;(result as { total: number }).total = items.length
-  if (next !== undefined) (result as { next?: unknown }).next = next
+  ;(result as { total: number }).total = total
+  const last = items.at(-1)
+  const computed =
+    next ??
+    (last !== undefined && typeof last === "object" && last !== null && "id" in last
+      ? (last as { readonly id?: unknown }).id
+      : undefined)
+  if (computed !== undefined) (result as { next?: unknown }).next = computed
   return result
 }
 
@@ -633,7 +643,7 @@ test("adapter maps user, chats and chat through findDialogs with the port's chat
   })
 })
 
-test("adapter maps every library chat type explicitly and treats an unknown type as not a group", async () => {
+test("adapter maps every library chat type explicitly and guards a value the library does not produce today", async () => {
   const types = ["group", "supergroup", "channel", "gigagroup", "monoforum", "community", "mystery"]
   const dialogs = types.map((chatType, index) =>
     dialogOf(chatPeer({ id: -4000390 - index, chatType, title: `Chat ${index}` }), {
@@ -659,6 +669,31 @@ test("adapter maps every library chat type explicitly and treats an unknown type
   })
 })
 
+test("adapter mentions maps a chat whose chatType getter throws through failureOf without the library message", async () => {
+  const since = at("2026-12-15T00:00:00Z")
+  const throwingPeer = {
+    ...chatPeer({ id: -4000395, title: "Throwing" }),
+    get chatType(): never {
+      throw new MtArgumentError(MARKER)
+    },
+  }
+  const dialog = dialogOf(throwingPeer, { lastMessage: { date: new Date("2026-12-16T09:00:00Z") } })
+  const expected = failure(
+    "SCHEMA_VIOLATION",
+    "this plugin sent Telegram something it would not take",
+    "Try again, then tell the person if it repeats.",
+  )
+  const stub = stubClient({
+    handlers: {
+      iterDialogs: libraryDialogs([dialog]),
+    },
+  })
+  await withPort(stub, async (port) => {
+    assertRefusal(await refusalOf(() => port.mentions("work", { since, limit: 10 })), expected)
+    assertRefusal(await refusalOf(() => port.chats("work", { limit: 10 })), expected)
+  })
+})
+
 test("adapter history, newer and message filter, sort and paginate as the port promises", async () => {
   const messages = [
     messageOfStub({ id: 5, date: new Date("2026-12-15T10:00:00Z"), sender: userPeer({ id: 2000101 }) }),
@@ -673,8 +708,8 @@ test("adapter history, newer and message filter, sort and paginate as the port p
     }),
   )
   const pages = [
-    paginated([messages[0], messages[1], ...fillers], { id: 5, date: 0 }),
-    paginated([messages[2]]),
+    paginated([messages[0], messages[1], ...fillers], { id: 5, date: 0 }, 101),
+    paginated([messages[2]], undefined, 101),
   ]
   let pageIndex = 0
   const stub = stubClient({
@@ -846,18 +881,25 @@ test("adapter search and thread map their library calls and cursors", async () =
           readonly minDate?: unknown
           readonly maxDate?: unknown
           readonly threadId?: unknown
+          readonly offset?: number
+          readonly limit?: number
         }
         assert.equal(held.chatId, -4000303)
         if (held.threadId === 7) return paginated([first, second, other])
         assert.equal(held.fromUser, 2000101)
         assert.equal(held.minDate, since * 1000)
         assert.equal(held.maxDate, until * 1000)
-        return paginated([first, second])
+        const base = [second, first]
+        const items = base
+          .filter((message) => held.offset === undefined || (message.id as number) < held.offset)
+          .slice(0, held.limit ?? 100)
+        return paginated(items, undefined, base.length)
       },
       searchGlobal: (params) => {
-        const held = params as { readonly query?: unknown }
+        const held = params as { readonly query?: unknown; readonly offset?: unknown }
         assert.equal(held.query, "code")
-        return paginated([second, first])
+        if (held.offset !== undefined) return paginated([], undefined, 2)
+        return paginated([second, first], { rate: 0, peer: { _: "inputPeerEmpty" }, id: first.id }, 2)
       },
       getDiscussionMessage: (params) => {
         assert.deepEqual(params, { chatId: -4000303, message: 7 })
@@ -1132,7 +1174,7 @@ test("adapter mentions pages one chat in hundreds and answers 150 mentions once 
         const start = found === -1 ? 0 : found + 1
         const items = all.slice(start, start + held.limit)
         const last = items.at(-1)
-        return paginated(items, last?.id)
+        return paginated(items, last?.id, all.length)
       },
     },
   })
@@ -1179,7 +1221,7 @@ test("adapter mentions answers six mentions over three calls without dropping th
         const start = found === -1 ? 0 : found + 1
         const items = visible.slice(start, start + held.limit)
         const last = items.at(-1)
-        return paginated(items, last?.id)
+        return paginated(items, last?.id, visible.length)
       },
     },
   })
@@ -1230,7 +1272,7 @@ test("adapter mentions keeps interleaved chats stable with two new mentions betw
     const start = found === -1 ? 0 : found + 1
     const items = visible.slice(start, start + held.limit)
     const last = items.at(-1)
-    return paginated(items, last?.id)
+    return paginated(items, last?.id, visible.length)
   }
   const stub = stubClient({
     handlers: {
@@ -1349,7 +1391,7 @@ test("adapter mentions does not refuse a full fifth page that already holds limi
         const start = found === -1 ? 0 : found + 1
         const items = all.slice(start, start + held.limit)
         const last = items.at(-1)
-        return paginated(items, last?.id)
+        return paginated(items, last?.id, all.length)
       },
     },
   })
@@ -1361,6 +1403,184 @@ test("adapter mentions does not refuse a full fifth page that already holds limi
     assert.ok(answer.next !== undefined)
   })
   assert.equal(pages, 5)
+})
+
+test("adapter mentions answers exactly 500 matching mentions over five full pages without refusing", async () => {
+  const since = at("2026-12-15T00:00:00Z")
+  const peer = chatPeer({ id: -4000375, title: "Exactly Five Hundred" })
+  const dialog = dialogOf(peer, { lastMessage: { date: new Date("2026-12-16T12:00:00Z") } })
+  const all = Array.from({ length: 500 }, (_, index) =>
+    messageOfStub({
+      id: 500 - index,
+      date: new Date(Date.UTC(2026, 11, 16, 12, 0, 0) - index * 1000),
+      chat: peer,
+      isMention: true,
+    }),
+  )
+  let pages = 0
+  const stub = stubClient({
+    handlers: {
+      iterDialogs: libraryDialogs([dialog]),
+      searchMessages: (params) => {
+        const held = params as { readonly limit: number; readonly offset?: number }
+        pages += 1
+        const found = held.offset === undefined ? -1 : all.findIndex((message) => message.id === held.offset)
+        const start = found === -1 ? 0 : found + 1
+        const items = all.slice(start, start + held.limit)
+        const last = items.at(-1)
+        return paginated(items, last?.id, all.length)
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    const answer = await port.mentions("work", { since, limit: 500 })
+    assert.equal(answer.messages.length, 500)
+    assert.equal(answer.messages[0]?.id, 500)
+    assert.equal(answer.messages.at(-1)?.id, 1)
+    assert.equal(answer.next, undefined)
+  })
+  assert.equal(pages, 5)
+})
+
+test("adapter mentions orders same-second mentions in one chat by id over three calls", async () => {
+  const since = at("2026-12-15T00:00:00Z")
+  const peer = chatPeer({ id: -4000376, title: "Same Second" })
+  const dialog = dialogOf(peer, { lastMessage: { date: new Date("2026-12-16T12:00:00Z") } })
+  const second = new Date("2026-12-16T12:00:00Z")
+  const all = [
+    messageOfStub({ id: 3, date: second, chat: peer, isMention: true }),
+    messageOfStub({ id: 2, date: second, chat: peer, isMention: true }),
+    messageOfStub({ id: 1, date: second, chat: peer, isMention: true }),
+  ]
+  const stub = stubClient({
+    handlers: {
+      iterDialogs: libraryDialogs([dialog]),
+      searchMessages: (params) => {
+        const held = params as { readonly limit: number; readonly offset?: number }
+        const found = held.offset === undefined ? -1 : all.findIndex((message) => message.id === held.offset)
+        const start = found === -1 ? 0 : found + 1
+        const items = all.slice(start, start + held.limit)
+        const last = items.at(-1)
+        return paginated(items, last?.id, all.length)
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    const first = await port.mentions("work", { since, limit: 1 })
+    assert.deepEqual(first.messages.map((message) => message.id), [3])
+    assert.ok(first.next !== undefined)
+    const secondCall = await port.mentions("work", { since, limit: 1, offset: first.next })
+    assert.deepEqual(secondCall.messages.map((message) => message.id), [2])
+    assert.ok(secondCall.next !== undefined)
+    const third = await port.mentions("work", { since, limit: 1, offset: secondCall.next })
+    assert.deepEqual(third.messages.map((message) => message.id), [1])
+    assert.equal(third.next, undefined)
+  })
+})
+
+test("adapter mentions keeps two chats with same-second mentions ordered across continuation calls", async () => {
+  const since = at("2026-12-15T00:00:00Z")
+  const firstPeer = chatPeer({ id: -4000391, title: "First Same Second" })
+  const secondPeer = chatPeer({ id: -4000392, title: "Second Same Second" })
+  const firstDialog = dialogOf(firstPeer, { lastMessage: { date: new Date("2026-12-16T12:00:00Z") } })
+  const secondDialog = dialogOf(secondPeer, { lastMessage: { date: new Date("2026-12-16T12:00:00Z") } })
+  const second = new Date("2026-12-16T12:00:00Z")
+  const first = [
+    messageOfStub({ id: 4, date: second, chat: firstPeer, isMention: true }),
+    messageOfStub({ id: 2, date: second, chat: firstPeer, isMention: true }),
+  ]
+  const secondChat = [
+    messageOfStub({ id: 3, date: second, chat: secondPeer, isMention: true }),
+    messageOfStub({ id: 1, date: second, chat: secondPeer, isMention: true }),
+  ]
+  const stub = stubClient({
+    handlers: {
+      iterDialogs: libraryDialogs([firstDialog, secondDialog]),
+      searchMessages: (params) => {
+        const held = params as { readonly chatId: number; readonly limit: number; readonly offset?: number }
+        const base = held.chatId === firstPeer["id"] ? first : secondChat
+        const found = held.offset === undefined ? -1 : base.findIndex((message) => message.id === held.offset)
+        const start = found === -1 ? 0 : found + 1
+        const items = base.slice(start, start + held.limit)
+        const last = items.at(-1)
+        return paginated(items, last?.id, base.length)
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    const page = await port.mentions("work", { since, limit: 2 })
+    assert.deepEqual(page.messages.map((message) => message.id), [4, 2])
+    assert.ok(page.next !== undefined)
+    const next = await port.mentions("work", { since, limit: 2, offset: page.next })
+    assert.deepEqual(next.messages.map((message) => message.id), [3, 1])
+    assert.equal(next.next, undefined)
+  })
+})
+
+test("adapter mentions continues short pages while the page total says more remain", async () => {
+  const since = at("2026-12-15T00:00:00Z")
+  const peer = chatPeer({ id: -4000377, title: "Short Pages" })
+  const dialog = dialogOf(peer, { lastMessage: { date: new Date("2026-12-16T12:00:00Z") } })
+  const all = Array.from({ length: 5 }, (_, index) =>
+    messageOfStub({
+      id: 5 - index,
+      date: new Date(Date.UTC(2026, 11, 16, 12, 0, 0) - index * 1000),
+      chat: peer,
+      isMention: true,
+    }),
+  )
+  let pages = 0
+  const stub = stubClient({
+    handlers: {
+      iterDialogs: libraryDialogs([dialog]),
+      searchMessages: (params) => {
+        const held = params as { readonly offset?: number }
+        pages += 1
+        const found = held.offset === undefined ? -1 : all.findIndex((message) => message.id === held.offset)
+        const start = found === -1 ? 0 : found + 1
+        const items = all.slice(start, start + 2)
+        const last = items.at(-1)
+        return paginated(items, last?.id, all.length)
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    const answer = await port.mentions("work", { since, limit: 10 })
+    assert.deepEqual(answer.messages.map((message) => message.id), [5, 4, 3, 2, 1])
+    assert.equal(answer.next, undefined)
+  })
+  assert.equal(pages, 3)
+})
+
+test("adapter mentions answers next for a zero limit and resumes from it", async () => {
+  const since = at("2026-12-15T00:00:00Z")
+  const peer = chatPeer({ id: -4000378, title: "Zero Limit" })
+  const dialog = dialogOf(peer, { lastMessage: { date: new Date("2026-12-16T12:00:00Z") } })
+  const all = [
+    messageOfStub({ id: 3, date: new Date("2026-12-16T12:00:03Z"), chat: peer, isMention: true }),
+    messageOfStub({ id: 2, date: new Date("2026-12-16T12:00:02Z"), chat: peer, isMention: true }),
+    messageOfStub({ id: 1, date: new Date("2026-12-16T12:00:01Z"), chat: peer, isMention: true }),
+  ]
+  const stub = stubClient({
+    handlers: {
+      iterDialogs: libraryDialogs([dialog]),
+      searchMessages: () => paginated(all, undefined, all.length),
+    },
+  })
+  await withPort(stub, async (port) => {
+    const zero = await port.mentions("work", { since, limit: 0 })
+    assert.deepEqual(zero.messages, [])
+    assert.ok(zero.next !== undefined)
+    const resumed = await port.mentions("work", { since, limit: 2, offset: zero.next })
+    assert.deepEqual(resumed.messages.map((message) => message.id), [3, 2])
+    assert.ok(resumed.next !== undefined)
+    const zeroAgain = await port.mentions("work", { since, limit: 0, offset: resumed.next })
+    assert.deepEqual(zeroAgain.messages, [])
+    assert.ok(zeroAgain.next !== undefined)
+    const last = await port.mentions("work", { since, limit: 2, offset: zeroAgain.next })
+    assert.deepEqual(last.messages.map((message) => message.id), [1])
+    assert.equal(last.next, undefined)
+  })
 })
 
 test("adapter mentions skips chat types that are not truly a group or a supergroup", async () => {
@@ -1458,7 +1678,7 @@ test("adapter mentions refuses when a chat needs more than five pages", async ()
             isMention: true,
           }),
         )
-        return paginated(items, 4000 - searches * 100)
+        return paginated(items, 4000 - searches * 100, 10_000)
       },
     },
   })
@@ -2335,7 +2555,7 @@ test("history fetches a fixed page of 100 so limit 1 with fromId finds the 150th
         const start = found === -1 ? 0 : found + 1
         const items = all.slice(start, start + (held.limit ?? 100))
         const last = items.at(-1) as { readonly id?: number } | undefined
-        return paginated(items, last?.id === undefined ? undefined : { id: last.id, date: 0 })
+        return paginated(items, last?.id === undefined ? undefined : { id: last.id, date: 0 }, all.length)
       },
     },
   })
@@ -2365,6 +2585,7 @@ test("history answers a short fifth page without refusing the read as too wide",
     }),
   )
   const pages = [...fullPages, shortPage]
+  const totalCount = pages.reduce((sum, page) => sum + page.length, 0)
   let pageIndex = 0
   const stub = stubClient({
     handlers: {
@@ -2372,7 +2593,7 @@ test("history answers a short fifth page without refusing the read as too wide",
         const items = pages[pageIndex] ?? []
         pageIndex += 1
         const last = items.at(-1) as { readonly id?: number } | undefined
-        return paginated(items, last?.id === undefined ? undefined : { id: last.id, date: 0 })
+        return paginated(items, last?.id === undefined ? undefined : { id: last.id, date: 0 }, totalCount)
       },
     },
   })
@@ -2391,7 +2612,7 @@ test("history starts at until, stops at since, and refuses rather than cutting a
     handlers: {
       getHistory: () => {
         sinceCalls += 1
-        return paginated(old, { id: 50 - sinceCalls, date: 0 })
+        return paginated(old, { id: 50 - sinceCalls, date: 0 }, old.length)
       },
     },
   })
@@ -2412,10 +2633,14 @@ test("history starts at until, stops at since, and refuses rather than cutting a
         const offset = (params as { readonly offset?: { readonly id: number; readonly date: number } }).offset
         if (firstOffset === undefined) firstOffset = offset
         if (offset?.id === 0 && offset.date === until + 1) {
-          return paginated([
-            messageOfStub({ id: 500, date: new Date(until * 1000) }),
-            messageOfStub({ id: 499, date: new Date((until - 86_400) * 1000) }),
-          ])
+          return paginated(
+            [
+              messageOfStub({ id: 500, date: new Date(until * 1000) }),
+              messageOfStub({ id: 499, date: new Date((until - 86_400) * 1000) }),
+            ],
+            undefined,
+            2,
+          )
         }
         const busy = Array.from({ length: 20 }, (_, index) =>
           messageOfStub({
@@ -2423,7 +2648,7 @@ test("history starts at until, stops at since, and refuses rather than cutting a
             date: new Date(Date.UTC(2026, 11, 16, 12, 0, 0) - index * 86_400_000),
           }),
         )
-        return paginated(busy, { id: 900, date: 0 })
+        return paginated(busy, { id: 900, date: 0 }, busy.length)
       },
     },
   })
@@ -2445,7 +2670,7 @@ test("history starts at until, stops at since, and refuses rather than cutting a
     handlers: {
       getHistory: () => {
         historyCalls += 1
-        return paginated(other, { id: 500 - historyCalls, date: 0 })
+        return paginated(other, { id: 500 - historyCalls, date: 0 }, 500)
       },
     },
   })
@@ -2474,7 +2699,7 @@ test("history starts at until, stops at since, and refuses rather than cutting a
         const start = found === -1 ? 0 : found + 1
         const items = all.slice(Math.max(0, start), Math.max(0, start) + 6)
         const last = items.at(-1)
-        return paginated(items, last?.id)
+        return paginated(items, last?.id, all.length)
       },
     },
   })
@@ -2494,7 +2719,7 @@ test("history starts at until, stops at since, and refuses rather than cutting a
       searchMessages: () => {
         searchCapCalls += 1
         const items = all.slice(0, 6)
-        return paginated(items, 5000 + searchCapCalls)
+        return paginated(items, 5000 + searchCapCalls, all.length)
       },
     },
   })
@@ -2720,13 +2945,18 @@ test("search with fromId and invite resolve a missing user once through the shar
         return asyncIterableOf([])
       },
       searchMessages: (params) => {
+        const held = params as { readonly offset?: number }
+        if (held.offset !== undefined) {
+          assert.equal(held.offset, 7)
+          return paginated([], undefined, 1)
+        }
         assert.deepEqual(params, {
           query: "",
           chatId: -4000303,
           limit: 2,
           fromUser: 2000101,
         })
-        return paginated([messageOfStub({ id: 7, date: new Date("2026-12-15T12:00:00Z") })])
+        return paginated([messageOfStub({ id: 7, date: new Date("2026-12-15T12:00:00Z") })], undefined, 1)
       },
     },
   })
@@ -2741,7 +2971,7 @@ test("search with fromId and invite resolve a missing user once through the shar
   })
   assert.equal(searchListCalls, 1)
   assert.equal(searchStub.callsOf("resolvePeer").length, 3)
-  assert.equal(searchStub.callsOf("searchMessages").length, 1)
+  assert.equal(searchStub.callsOf("searchMessages").length, 2)
 
   const resolveOrder: unknown[] = []
   let inviteListCalls = 0

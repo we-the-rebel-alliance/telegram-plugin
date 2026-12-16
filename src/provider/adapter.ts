@@ -1194,7 +1194,6 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
           }
         }
         const found = new Map<string, TelegramMessage>()
-        let stoppedWithMore = false
         for (const peer of candidates) {
           stopped(signal)
           let skipped = false
@@ -1234,14 +1233,12 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
               held.push(one)
               if (held.length >= needed) break
             }
-            if (held.length >= needed) {
-              stoppedWithMore = true
-              break
-            }
-            const total = typeof page.total === "number" && page.total > list.length ? page.total : undefined
+            if (held.length >= needed) break
+            const total = typeof page.total === "number" ? page.total : undefined
             const exhausted = total !== undefined && rawSeen >= total
+            const hasMore = total !== undefined ? !exhausted : list.length === PAGE_SIZE
             const next = page.next
-            if (list.length < PAGE_SIZE || next === undefined || next === offset || exhausted) break
+            if (!hasMore || next === undefined || next === offset) break
             if (pages === MAX_PAGES - 1) {
               tooWide = true
               break
@@ -1254,7 +1251,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
         }
         const merged = [...found.values()].sort(byNewestMention)
         const slice = merged.slice(0, limit)
-        const more = merged.length > limit || stoppedWithMore
+        const more = merged.length > limit
         let next: string | undefined
         const last = slice[slice.length - 1]
         if (more && last !== undefined) {
@@ -1263,6 +1260,13 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
             op: "mentions",
             kind: "mentions",
             anchor: { date: last.date, chatId: last.chatId, id: last.id },
+          })
+        } else if (more) {
+          next = saveCursor({
+            alias,
+            op: "mentions",
+            kind: "mentions",
+            ...(anchor === undefined ? {} : { anchor }),
           })
         }
         return { messages: slice, ...(next === undefined ? {} : { next }) }

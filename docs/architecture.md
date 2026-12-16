@@ -85,12 +85,13 @@ message is older than `since`, a page is empty, a page is shorter than 100 or th
 `historyTooWide` (`TOO_LARGE`) only when capped with more to read; search answers a cursor for the rest. Mentions reads
 the chat list by recency with pinned chats excluded and reads pinned chats from both the main and archive lists, stops
 at the first unpinned chat older than `since`, skips a chat with no last message, searches at most 20 group or
-supergroup candidate chats once each with `searchMessages` and `SearchFilters.MyMention` in pages of 100, skips a chat
-Telegram refuses as unreadable, refuses with `mentionsTooWide` (`TOO_LARGE`) when more than 20 candidate chats or a
-chat's page cap runs out, and merges every chat's messages into one newest-first order with an anchor cursor holding
-the last answered message. On continuation it bounds each chat's search by the anchor's date and reads only messages
-older than the anchor, so a message is never answered twice, a newer arrival is left to the next read and no older
-mention is skipped, because global search does not support that filter. Each file is uploaded with `uploadFile` before the send call, and a
+supergroup candidate chats once each with `searchMessages` and `SearchFilters.MyMention` in pages of 100 because
+global search does not support that filter, skips a chat Telegram refuses as unreadable, refuses with `mentionsTooWide`
+(`TOO_LARGE`) when more than 20 candidate chats or a chat's page cap runs out, follows short pages while their total
+says more remain, and merges every chat's messages into one newest-first order with an anchor cursor holding the last
+answered message. On continuation it bounds each chat's search by the anchor's date and reads only messages older than
+the anchor. A message is never answered twice; a newer arrival is left to the next read, and no older mention is
+skipped. Each file is uploaded with `uploadFile` before the send call, and a
 download uses a library-valid limit; each file upload and each download is bounded by `FILE_DEADLINE_MS` (120000 ms)
 with an abort signal, while the send call that follows uploads is not deadline-bounded and follows only the caller's
 signal, so a caller abort during the send can still answer stopped. Ordinary calls are not retried and never sleep
