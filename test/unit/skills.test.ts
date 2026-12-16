@@ -27,9 +27,13 @@ function undeclaredMethods(content: string): string[] {
   for (const match of content.matchAll(/`([^`\n]+)`/g)) {
     const raw = match[1] ?? ""
     if (raw.includes("<")) continue
-    let token = raw
-    if (token.startsWith("tools.telegram.")) token = token.slice("tools.telegram.".length)
-    if (token.endsWith("()")) token = token.slice(0, -2)
+    const prefixed = raw.startsWith("tools.telegram.")
+    let token = prefixed ? raw.slice("tools.telegram.".length) : raw
+    token = token.replace(/\([^()]*\)$/, "")
+    if (prefixed) {
+      if (!declared.has(token)) undeclared.push(raw)
+      continue
+    }
     const looksLikeMethod =
       /^[a-z]+(_[a-z]+)*$/.test(token) &&
       (token.startsWith("plan_") ||
@@ -47,20 +51,22 @@ function undeclaredMethods(content: string): string[] {
   return undeclared
 }
 
-/** Whether one paragraph names both denied feeds with their effect and the later allow rule. */
+/** Whether one paragraph names both denied feeds with no negation before effect: deny until a later rule. */
 function deniedFeeds(content: string): boolean {
   return content.split(/\n\s*\n/).some((block) => {
-    return (
-      block.includes("direct_list") &&
-      block.includes("mentions_list") &&
-      /effect:\s*"?deny"?/.test(block) &&
-      block.includes("until") &&
-      block.includes("allow")
-    )
+    if (!/\buntil\b[\s\S]*\brule\b/.test(block)) return false
+    return block.split(/\. |; /).some((sentence) => {
+      if (!sentence.includes("direct_list") || !sentence.includes("mentions_list")) return false
+      const effect = /effect:\s*["']?deny["']?/.exec(sentence)
+      if (effect === null) return false
+      const first = Math.min(sentence.indexOf("direct_list"), sentence.indexOf("mentions_list"))
+      return !/\b(never|not|no|freely)\b/.test(sentence.slice(first, effect.index))
+    })
   })
 }
 
-const CONTRACTION = /\b\w+n['\u2019]t\b|\b(it|that|there)['\u2019]s\b|\b\w+['\u2019](re|ve|ll)\b/i
+const CONTRACTION =
+  /\b\w+n['\u2019]t\b|\b(it|that|there|let|what|who|here|he|she)['\u2019]s\b|\bi['\u2019]m\b|\b\w+['\u2019](re|ve|ll|d)\b/i
 
 test("the Telegram skills are checked, with their frontmatter names, descriptions and bodies", () => {
   const skills = readSkills()
@@ -91,6 +97,14 @@ test("the Telegram skills are checked, with their frontmatter names, description
 
 test("both skills describe plan then commit, the recipient rules and the denied feeds", () => {
   assert.equal(deniedFeeds("`direct_list` and `mentions_list` are never deny"), false)
+  assert.equal(
+    deniedFeeds("`direct_list` and `mentions_list` are never `effect: deny`; pass `until`, both are allowed by a rule"),
+    false,
+  )
+  assert.equal(
+    deniedFeeds("`direct_list` and `mentions_list` run freely. `file_read` is `effect: deny` until a rule allows it."),
+    false,
+  )
   for (const skill of readSkills()) {
     assert.match(skill.content, /`planId`/, `${skill.id} does not name planId`)
     assert.match(skill.content, /`plan_(?:[a-z_]+|<x>)`/, `${skill.id} does not name a plan_ method`)
@@ -104,7 +118,7 @@ test("both skills describe plan then commit, the recipient rules and the denied 
   }
 })
 
-test("every method a skill names in backticks is declared in the manifest", () => {
+test("every tools.telegram name and every method-shaped name a skill puts in backticks is declared in the manifest", () => {
   const skills = readSkills()
   assert.deepEqual(undeclaredMethods("call `mark_read` now"), ["mark_read"])
   assert.deepEqual(undeclaredMethods("call `foo_list`"), ["foo_list"])
@@ -112,6 +126,12 @@ test("every method a skill names in backticks is declared in the manifest", () =
   assert.deepEqual(undeclaredMethods("call `tools.telegram.chats_lists`"), ["tools.telegram.chats_lists"])
   assert.deepEqual(undeclaredMethods("call `thread_read()`"), [])
   assert.deepEqual(undeclaredMethods("call `thread_reads()`"), ["thread_reads()"])
+  assert.deepEqual(undeclaredMethods("call `tools.telegram.send`"), ["tools.telegram.send"])
+  assert.deepEqual(undeclaredMethods("call `tools.telegram.vote`"), ["tools.telegram.vote"])
+  assert.deepEqual(undeclaredMethods("call `tools.telegram.poll_vote()`"), ["tools.telegram.poll_vote()"])
+  assert.deepEqual(undeclaredMethods("call `commit_vote({ planId })`"), ["commit_vote({ planId })"])
+  assert.deepEqual(undeclaredMethods("call `tools.telegram.plan_send`"), [])
+  assert.deepEqual(undeclaredMethods("call `commit_send({ planId })`"), [])
   for (const skill of skills) {
     assert.deepEqual(undeclaredMethods(skill.content), [], `${skill.id} names an undeclared method-shaped token`)
   }
@@ -123,7 +143,39 @@ test("every method a skill names in backticks is declared in the manifest", () =
 })
 
 test("the skills hold no contraction and no em or en dash", () => {
-  assert.deepEqual([CONTRACTION.test("don\u2019t"), CONTRACTION.test("don't"), CONTRACTION.test("do not")], [true, true, false])
+  const samples: readonly (readonly [string, boolean])[] = [
+    ["don't", true],
+    ["don\u2019t", true],
+    ["I'm", true],
+    ["I\u2019m", true],
+    ["let's", true],
+    ["let\u2019s", true],
+    ["what's", true],
+    ["what\u2019s", true],
+    ["who's", true],
+    ["who\u2019s", true],
+    ["here's", true],
+    ["here\u2019s", true],
+    ["he's", true],
+    ["he\u2019s", true],
+    ["she's", true],
+    ["she\u2019s", true],
+    ["you'd", true],
+    ["you\u2019d", true],
+    ["we'd", true],
+    ["we\u2019d", true],
+    ["they'd", true],
+    ["they\u2019d", true],
+    ["do not", false],
+    ["Telegram's", false],
+    ["post's", false],
+    ["Telegram\u2019s", false],
+    ["post\u2019s", false],
+  ]
+  assert.deepEqual(
+    samples.map(([sample]) => CONTRACTION.test(sample)),
+    samples.map(([, matches]) => matches),
+  )
   for (const skill of readSkills()) {
     assert.equal(skill.content.includes("—"), false, `${skill.id} holds an em dash`)
     assert.equal(skill.content.includes("–"), false, `${skill.id} holds an en dash`)

@@ -57,8 +57,8 @@ comments; include that group in scope or the read is refused with `PERMISSION_DE
 or both; a folder means the chats in it at each read. Page with `limit` and the page's `cursor`; without a cursor it
 starts at `since`, or 24 hours before now. `source` is `chats`.
 
-`direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest first; the
-event's first actor carries `self: true` (`actors[0].self`). `mentions_list` lists messages that mention the
+`direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest first; an own
+message's first actor carries `self: true` (`actors[0].self`). `mentions_list` lists messages that mention the
 signed-in user across chats, oldest first; own messages are not mentions. Neither takes a scope; both take `limit`,
 `cursor` and `since`, and their `source` is `direct` or `mentions`. `direct_list` and `mentions_list` are
 `effect: deny`, so they are denied at every access level until a later allow rule names them; do not widen access to

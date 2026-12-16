@@ -208,8 +208,8 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   not in `events`, and the cursor moves past it. A folder scope reads the chats in the folder at each call and answers
   each message once.
 - `tools.telegram.direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest
-  first, as a page; the event's first actor carries `self: true` (`actors[0].self`). It takes no scope. Page with
-  `limit` and `cursor`; without a cursor it starts at `since`, or 24 hours before now. `source` is `direct`. It
+  first, as a page; an own message's first actor carries `self: true` (`actors[0].self`). It takes no scope. Page
+  with `limit` and `cursor`; without a cursor it starts at `since`, or 24 hours before now. `source` is `direct`. It
   declares `effect: "deny"`, so the register refuses it with `PERMISSION_DENIED` until a rule allows it.
 - `tools.telegram.mentions_list` lists the messages that mention the signed-in user, across chats, oldest first, as a
   page; own messages are not mentions. It takes no scope. Page with `limit` and `cursor`; without a cursor it starts at

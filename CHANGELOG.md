@@ -138,6 +138,7 @@ scheduled message, create a poll and invite actions.
   plugin does now.
 - **Two skills, tests and packaging:** `telegram` is the main skill and `telegram-search` is the find and read
   workflow. The skills tests pin both skills' frontmatter and bodies, that both describe plan then commit, the
-  recipient rules and the denied feeds, that every method a skill names in backticks is declared in the manifest and
-  the main skill names every method, and that neither skill holds a contraction or an em or en dash. The host skills
-  test pins that both load in a real OpenCode 2.5.1 host, and the pack check expects both skill files.
+  recipient rules and the denied feeds, that every `tools.telegram.` name and every method-shaped name a skill puts
+  in backticks is declared in the manifest and the main skill names every method, and that neither skill holds a
+  contraction or an em or en dash. The host skills test pins that both load in a real OpenCode 2.5.1 host, and the
+  pack check expects both skill files.
