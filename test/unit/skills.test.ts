@@ -87,6 +87,11 @@ test("the Telegram skills are checked, with their frontmatter names, description
     0,
     `an unpaired backtick in the ${skill.id} skill would hide every later name from the method check`,
   )
+  assert.equal(
+    skill.content.includes("``"),
+    false,
+    `an empty code span in the ${skill.id} skill would shift the pairing of every later name`,
+  )
   assert.equal(skill.path, join(root, "skills", "telegram", "SKILL.md"))
 
   const search = skills[1]
@@ -102,6 +107,11 @@ test("the Telegram skills are checked, with their frontmatter names, description
     (search.content.match(/`/g) ?? []).length % 2,
     0,
     `an unpaired backtick in the ${search.id} skill would hide every later name from the method check`,
+  )
+  assert.equal(
+    search.content.includes("``"),
+    false,
+    `an empty code span in the ${search.id} skill would shift the pairing of every later name`,
   )
   assert.equal(search.path, join(root, "skills", "telegram-search", "SKILL.md"))
 })
