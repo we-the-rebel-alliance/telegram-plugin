@@ -1,11 +1,12 @@
 /**
  * `plan_reply` and `commit_reply`: one text reply to one message, previewed and then committed (contract §8).
  *
- * The preview resolves the recipient from a chat id or an `@username` only, never a title, reads the message it
- * answers, and answers the exact text it will send and the topic when the message sits in a forum topic other than
- * General or its own top message. It copies none of the replied message's text into the plan. The commit takes only
- * `{ planId }`, checks the account is still signed in as the user the plan was made as, sends the reply once, and
- * nudges the affected capabilities.
+ * The caller passes either `external_id` alone, a feed event's `<chat id>:<message id>` as it is, or `chat` with
+ * `message`. The preview resolves the recipient from a chat id or an `@username` only, never a title, reads the message
+ * it answers, and answers the exact text it will send and the topic when the message sits in a forum topic other than
+ * General or its own top message. It copies none of the replied message's text into the plan. The plan does not store
+ * the reference. The commit takes only `{ planId }`, checks the account is still signed in as the user the plan was
+ * made as, sends the reply once, and nudges the affected capabilities.
  */
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -36,14 +37,21 @@ export const REPLY_INPUT: JsonSchema = {
       title: "Chat",
       minLength: 1,
       maxLength: 34,
-      description: "One recipient: a chat id from chats_list, or an @username. Never a title.",
+      description: "One recipient, needed when external_id is not given: a chat id from chats_list, or an @username. Never a title.",
     },
     message: {
       type: "integer",
       title: "Message id",
       minimum: 1,
       maximum: MAX_MESSAGE_ID,
-      description: "The id of the message to reply to, from chat_read, search or thread_read.",
+      description: "The id of the message to reply to, needed when external_id is not given, from chat_read, search or thread_read.",
+    },
+    external_id: {
+      type: "string",
+      title: "Event id",
+      minLength: 3,
+      maxLength: 32,
+      description: "The external_id of a feed event or message, \"<chat id>:<message id>\", in place of chat and message.",
     },
     text: {
       type: "string",
@@ -53,7 +61,7 @@ export const REPLY_INPUT: JsonSchema = {
       description: "The message's text, exactly as it will be sent, with the line that says an agent sent it unless the account turned that line off.",
     },
   },
-  required: ["chat", "message", "text"],
+  required: ["text"],
   additionalProperties: false,
 }
 
@@ -150,15 +158,44 @@ export function planReplyHandler(runtime: HandlerRuntime): MethodHandler {
   return {
     description:
       "Preview a Telegram reply to one message: the recipient, the message it answers, the forum topic when one applies " +
-      "and the exact text, with nothing sent. Pass a chat id from chats_list or an @username, never a title. " +
+      "and the exact text, with nothing sent. Pass a feed event's external_id as it is in place of chat and message, " +
+      "or pass a chat id from chats_list or an @username, never a title, with a message id. " +
       "It answers the planId commit_reply commits.",
     input: REPLY_INPUT,
     output: REPLY_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
       const input = inputObject(raw, "plan_reply")
-      checkKeys(input, ["chat", "message", "text"], "plan_reply")
-      const reference = requiredText(input, "chat", 1, 34)
-      const message = messageIdOf(input["message"])
+      checkKeys(input, ["chat", "message", "text", "external_id"], "plan_reply")
+      const hasExternal = input["external_id"] !== undefined
+      const hasChat = input["chat"] !== undefined
+      const hasMessage = input["message"] !== undefined
+      const refuseForm = (what: string): Error =>
+        failure("INPUT_INVALID", what, "Pass external_id alone, or chat with message, and text.")
+      let reference: string
+      let message: number
+      if (hasExternal) {
+        if (hasChat || hasMessage) throw refuseForm('"external_id" cannot be combined with "chat" or "message"')
+        const rawExternal = input["external_id"]
+        if (typeof rawExternal !== "string") throw refuseForm('"external_id" must be text')
+        const matched = /^(-?\d{1,20}):([1-9]\d{0,9})$/.exec(rawExternal)
+        if (matched === null) {
+          throw refuseForm(`${JSON.stringify(cutText(rawExternal, 60))} is not an event id of the form "<chat id>:<message id>"`)
+        }
+        reference = matched[1] ?? ""
+        message = Number(matched[2] ?? "0")
+        if (message > MAX_MESSAGE_ID) {
+          throw refuseForm(`the message id in ${JSON.stringify(cutText(rawExternal, 60))} is above ${MAX_MESSAGE_ID}`)
+        }
+      } else if (hasChat && hasMessage) {
+        reference = requiredText(input, "chat", 1, 34)
+        message = messageIdOf(input["message"])
+      } else if (hasChat) {
+        throw refuseForm('"message" is required')
+      } else if (hasMessage) {
+        throw refuseForm('"chat" is required')
+      } else {
+        throw refuseForm('pass "external_id" alone, or "chat" and "message" together')
+      }
       const words = wordsOf(input["text"], "message", "Pass the words to send as text.")
       refuseReadOnly(runtime, call.account, ACTION)
       const text = postedText(words, runtime.accounts, call.account)

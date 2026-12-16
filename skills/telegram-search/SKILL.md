@@ -57,6 +57,15 @@ comments; include that group in scope or the read is refused with `PERMISSION_DE
 or both; a folder means the chats in it at each read. Page with `limit` and the page's `cursor`; without a cursor it
 starts at `since`, or 24 hours before now. `source` is `chats`.
 
+An `events_list` or `thread_read` event carries `https://t.me/<username>/<message id>` for a supergroup or channel
+with a username, `https://t.me/c/<channel>/<message id>` for a supergroup or channel with no username, and
+`https://t.me/<username>` for a private chat whose other person or bot has a username, which opens the chat and not the
+message; it carries `url: null` for a private chat whose other person or bot has no username, a basic group and Saved
+Messages. A `direct_list` event carries a link only when the other person or bot has a username. A
+`mentions_list` event carries a link only for a supergroup or channel, in the `https://t.me/c/<channel>/<message id>`
+form; the read holds no chat, so every mention outside a supergroup or channel has `url: null`, with or without a
+username. A feed event's `external_id` is what `plan_reply` takes in place of `chat` and `message`.
+
 `direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest first; an own
 message's first actor carries `self: true` (`actors[0].self`). `mentions_list` lists messages that mention the
 signed-in user across chats, oldest first; own messages are not mentions. Neither takes a scope; both take `limit`,

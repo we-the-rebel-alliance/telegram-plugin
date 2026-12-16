@@ -8,6 +8,7 @@ import { AGENT_LINE } from "../../src/handlers/attribution.ts"
 import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
 import { CHATS_LIST_SCHEMA } from "../../src/handlers/chats-list.ts"
 import { REPLY_INPUT, REPLY_OUTPUT, REPLY_PLAN_ANSWER } from "../../src/handlers/reply.ts"
+import { MAX_MESSAGE_ID } from "../../src/handlers/shared.ts"
 import { manifest } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
 import type { TelegramMessage, TelegramSender } from "../../src/provider/port.ts"
@@ -85,6 +86,112 @@ function withoutKey(record: Answer, key: string): Answer {
   const copy: Answer = {}
   for (const [name, value] of Object.entries(record)) if (name !== key) copy[name] = value
   return copy
+}
+
+// This helper mirrors `grounded_value` in the Decisions engine: it fills `externalid` from the event's external id
+// and `text` from the draft, by property name only. It is not a run against Decisions. It still simplifies the engine:
+// Decisions grounds its own stored source id and occurred time, keeps only `http` and `https` links, and then checks
+// the whole input against the schema. It also does not mirror how Decisions treats an empty thread, `reply_to`, actor
+// id, actor name, source or account, none of which this plugin writes.
+function groundedValue(
+  event: Readonly<Record<string, unknown>>,
+  name: string,
+  schema: Readonly<Record<string, unknown>>,
+  draft: string,
+): string | string[] | undefined {
+  const key = name.replace(/[^A-Za-z0-9]/g, "").toLowerCase()
+  const type = schema["type"]
+  const wantsString = typeof type !== "string" || type === "string"
+  const actors = Array.isArray(event["actors"])
+    ? (event["actors"] as ReadonlyArray<Record<string, unknown>>)
+    : []
+  const actor = actors.find((entry) => entry["role"] === "from") ?? actors[0]
+  const rawActorId = actor?.["id"]
+  const actorId = typeof rawActorId === "string" && rawActorId !== "" ? rawActorId : "unknown"
+  const address =
+    actor === undefined
+      ? "unknown"
+      : actorId.startsWith("mailto:")
+        ? actorId.slice("mailto:".length)
+        : actorId.startsWith("slack:")
+          ? actorId.slice("slack:".length)
+          : actorId
+  const rawActorName = actor?.["name"]
+  const actorName =
+    typeof rawActorName === "string" && rawActorName !== ""
+      ? rawActorName
+      : actor === undefined
+        ? "Unknown"
+        : address
+  let value: unknown
+  if (key.includes("thread")) {
+    const thread = event["thread"]
+    let threadKey: string
+    if (typeof thread === "string" && thread !== "") {
+      threadKey = thread
+    } else {
+      const labels = Array.isArray(event["labels"]) ? (event["labels"] as readonly unknown[]) : []
+      const channelLabel = labels.find(
+        (label): label is string => typeof label === "string" && label.startsWith("channel:"),
+      )
+      const source = typeof event["source"] === "string" ? event["source"] : ""
+      if (channelLabel !== undefined) {
+        threadKey = `${source}:${channelLabel}`
+      } else if (typeof event["reply_to"] === "string" && event["reply_to"] !== "") {
+        threadKey = `${source}:reply_to:${event["reply_to"]}`
+      } else {
+        const account = typeof event["account"] === "string" ? event["account"] : ""
+        const external = typeof event["external_id"] === "string" ? event["external_id"] : ""
+        threadKey = `${source}:${account}:${external}`
+      }
+    }
+    const colon = threadKey.lastIndexOf(":")
+    value = colon === -1 ? threadKey : threadKey.slice(colon + 1)
+  } else if (key === "url" || key === "link" || key === "href" || key.includes("permalink")) {
+    value = event["url"]
+  } else if (key === "source" || key === "sourceid") {
+    value = event["source"]
+  } else if (key === "account" || key === "channel") {
+    value = event["account"]
+  } else if (key === "sender" || key === "senderaddress" || key === "from" || key === "author") {
+    value = address
+  } else if (key === "senderid") {
+    value = actorId
+  } else if (
+    key === "id" ||
+    key === "externalid" ||
+    key === "eventid" ||
+    key === "messageid" ||
+    key === "recordid" ||
+    key === "itemid" ||
+    key === "identifier"
+  ) {
+    value = event["external_id"]
+  } else if (key === "title" || key === "subject" || key === "headline") {
+    value = event["title"]
+  } else if (key === "sendername" || key === "authorname") {
+    value = actorName
+  } else if (key === "occurredat" || key === "timestamp" || key === "when" || key === "at") {
+    const occurred = event["occurred_at"]
+    value = occurred === undefined || occurred === null ? undefined : String(occurred)
+  } else if (
+    key === "body" ||
+    key === "text" ||
+    key === "message" ||
+    key === "draft" ||
+    key === "content" ||
+    key === "note" ||
+    key === "comment" ||
+    key === "reply"
+  ) {
+    value = draft
+  } else if (type === "array" && (key === "labels" || key === "tags")) {
+    const labels = event["labels"]
+    value = Array.isArray(labels) ? (labels as string[]) : undefined
+  }
+  if (Array.isArray(value)) return value
+  if (!wantsString || typeof value !== "string" || value === "") return undefined
+  return value
 }
 
 function readOnlyPersonalId(): string {
@@ -529,6 +636,139 @@ test("the service chat is refused for a reply at plan time exactly like an unkno
     serviceName.message.replaceAll(String(service.username), "<name>"),
     unknownName.message.replaceAll("nobodyhere", "<name>"),
   )
+})
+
+test("plan_reply takes external_id alone or chat and message together and refuses every other form before the port", async () => {
+  const cases: ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>]> = [
+    ["external_id with chat", { external_id: `${KAI}:10`, chat: KAI, text: TEXT }],
+    ["external_id with message", { external_id: `${KAI}:10`, message: 10, text: TEXT }],
+    ["external_id with chat and message", { external_id: `${KAI}:10`, chat: KAI, message: 10, text: TEXT }],
+    ["neither form", { text: TEXT }],
+    ["only chat", { chat: KAI, text: TEXT }],
+    ["only message", { message: 10, text: TEXT }],
+  ]
+  for (const [name, input] of cases) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const error = await refusalOf(() => run(runtime, "plan_reply", input, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.ok(error.next.includes("external_id"), name)
+    assert.ok(error.next.includes("chat"), name)
+    assert.ok(error.next.includes("message"), name)
+    assert.deepEqual(fake.calls, [], name)
+  }
+})
+
+test("plan_reply refuses a malformed external_id before the port", async () => {
+  const bad: ReadonlyArray<readonly [string, unknown]> = [
+    ["no colon", "12"],
+    ["empty message", "12:"],
+    ["empty chat", ":5"],
+    ["zero message", "12:0"],
+    ["leading zero message", "12:05"],
+    ["leading space", " 12:5"],
+    ["trailing space", "12:5 "],
+    ["username", "@name:5"],
+    ["extra part", "12:5:6"],
+    ["above maximum", `12:${MAX_MESSAGE_ID + 1}`],
+    ["too many chat digits", `1${"0".repeat(20)}:5`],
+    ["not text", 12],
+  ]
+  for (const [name, external_id] of bad) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const error = await refusalOf(() => run(runtime, "plan_reply", { external_id, text: TEXT }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.deepEqual(fake.calls, [], name)
+  }
+})
+
+test("plan_reply with external_id equals chat and message, and its commit sends once to the right message", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const byReference = await previewReply(runtime, { external_id: `${KAI}:10`, text: TEXT }, "personal")
+  const byFields = await previewReply(runtime, { chat: KAI, message: 10, text: TEXT }, "personal")
+  assert.deepEqual(byReference, byFields)
+  const receipt = await commitReply(runtime, byReference, "personal")
+  assert.equal(receipt["message_id"], 12)
+  assert.deepEqual(withoutSignal(fake), [
+    { method: "send", alias: "personal", input: { chat: KAI, text: POSTED_TEXT, replyToId: 10 } },
+  ])
+})
+
+test("a reference to the service chat is refused exactly like chat with that id and nothing is sent", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const byReference = await refusalOf(() =>
+    run(runtime, "plan_reply", { external_id: `${SERVICE_CHAT_ID}:1`, text: TEXT }, "personal"),
+  )
+  const byFields = await refusalOf(() =>
+    run(runtime, "plan_reply", { chat: SERVICE_CHAT_ID, message: 1, text: TEXT }, "personal"),
+  )
+  assert.equal(byReference.code, "INPUT_INVALID")
+  assert.equal(byReference.code, byFields.code)
+  assert.equal(byReference.message, byFields.message)
+  assert.equal(sends(fake).length, 0)
+})
+
+test("a direct_list event grounds the telegram.reply action input by property name", async () => {
+  const runtime = runtimeFor(undefined, { provider: fakeTelegram() })
+  const listed = answerOf(
+    await run(runtime, "direct_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "personal"),
+  )
+  const event = (listed["events"] as ReadonlyArray<Record<string, unknown>>).find(
+    (entry) => entry["external_id"] === `${KAI}:10`,
+  )
+  assert.ok(event !== undefined)
+  const action = manifest.actions.find((entry) => entry.id === "telegram.reply")
+  assert.ok(action !== undefined)
+  const schema = action.input as {
+    readonly properties?: Record<string, Record<string, unknown>>
+    readonly required?: readonly string[]
+  }
+  const input: Record<string, unknown> = {}
+  const draft = "Thanks, I will check it."
+  for (const [name, property] of Object.entries(schema.properties ?? {})) {
+    const value = groundedValue(event, name, property, draft)
+    if (value !== undefined) input[name] = value
+  }
+  const expectedInput: Record<string, unknown> = { external_id: event["external_id"], text: draft }
+  assert.deepEqual(input, expectedInput)
+  for (const name of schema.required ?? []) {
+    assert.equal(input[name] !== undefined, true, `required property ${name} is filled`)
+  }
+  for (const [name, value] of Object.entries(input)) {
+    assert.equal(name in (schema.properties ?? {}), true, `unknown property ${name}`)
+    if (typeof value !== "string") continue
+    const property = schema.properties?.[name]
+    const minLength = property?.["minLength"]
+    const maxLength = property?.["maxLength"]
+    if (typeof minLength === "number") {
+      assert.ok(value.length >= minLength, `${name} is at least ${minLength} characters`)
+    }
+    if (typeof maxLength === "number") {
+      assert.ok(value.length <= maxLength, `${name} is at most ${maxLength} characters`)
+    }
+  }
+  const plan = await previewReply(runtime, input, "personal")
+  const output = plan["output"] as Answer
+  assert.equal(output["chat_id"], KAI)
+  assert.equal(output["reply_to"], 10)
+})
+
+test("groundedValue derives the thread chat id from the channel label and keeps the Telegram sender address", async () => {
+  const runtime = runtimeFor(undefined, { provider: fakeTelegram() })
+  const listed = answerOf(
+    await run(runtime, "direct_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "personal"),
+  )
+  const event = (listed["events"] as ReadonlyArray<Record<string, unknown>>).find(
+    (entry) => entry["external_id"] === `${KAI}:10`,
+  )
+  assert.ok(event !== undefined)
+  assert.equal(event["thread"], null)
+  const stringSchema = { type: "string" }
+  assert.equal(groundedValue(event, "thread", stringSchema, "Draft"), KAI)
+  assert.equal(groundedValue(event, "from", stringSchema, "Draft"), "telegram:2000101")
 })
 
 test("reply attribution is on by default and off for the account switch, and the 4096 limit counts the line", async () => {

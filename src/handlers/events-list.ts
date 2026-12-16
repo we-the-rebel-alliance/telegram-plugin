@@ -20,7 +20,7 @@ import {
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import { packageName } from "../manifest.ts"
-import type { TelegramMessage } from "../provider/port.ts"
+import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import { noChat } from "../provider/telegram.ts"
 import {
   CHATS_SOURCE,
@@ -96,9 +96,11 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
       }
 
       const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
+      const chatsById = new Map<string, TelegramChat>()
       for (const chatId of chats) {
         const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal)
         if (found === undefined) throw noChat(chatId)
+        chatsById.set(chatId, found)
       }
 
       const listed: Array<{
@@ -126,7 +128,7 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
             chatId,
             order,
             message: item.message,
-            event: messageEvent(CHATS_SOURCE, call.account, item.message),
+            event: messageEvent(CHATS_SOURCE, call.account, item.message, true, chatsById.get(chatId)),
             at: item.at,
           })
         }

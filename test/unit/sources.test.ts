@@ -56,6 +56,7 @@ const EXPECTED_SOURCES = [
     cost: { class: "free" },
     maxBytes: 65536,
     details: [{ id: "telegram.chats.thread", method: "thread_read", from: ["thread"] }],
+    urlHosts: ["t.me"],
   },
   {
     id: "telegram.direct",
@@ -70,6 +71,7 @@ const EXPECTED_SOURCES = [
     private: true,
     cost: { class: "free" },
     maxBytes: 65536,
+    urlHosts: ["t.me"],
   },
   {
     id: "telegram.mentions",
@@ -84,6 +86,7 @@ const EXPECTED_SOURCES = [
     private: true,
     cost: { class: "free" },
     maxBytes: 65536,
+    urlHosts: ["t.me"],
   },
 ] as const
 
@@ -189,6 +192,13 @@ test("no feed shows the service chat, its mention, its new messages or its curso
       assert.equal(String(event["external_id"]).startsWith(`${SERVICE_CHAT_ID}:`), false, entry.method)
       const labels = event["labels"] as readonly string[]
       assert.equal(labels.includes(`chat:${SERVICE_CHAT_ID}`), false, entry.method)
+      for (const field of ["url", "labels", "external_id", "thread"] as const) {
+        assert.equal(
+          JSON.stringify(event[field]).includes(SERVICE_CHAT_ID),
+          false,
+          `${entry.method} ${field} names the service chat`,
+        )
+      }
     }
     for (const refused of page.refused ?? []) {
       assert.equal(String(refused["external_id"]).startsWith(`${SERVICE_CHAT_ID}:`), false, entry.method)

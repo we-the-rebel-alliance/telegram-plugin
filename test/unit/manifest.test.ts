@@ -233,6 +233,9 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     manifest.sources.map((source) => source.id),
     ["telegram.chats", "telegram.direct", "telegram.mentions"],
   )
+  for (const source of manifest.sources) {
+    assert.deepEqual(source.urlHosts, ["t.me"], `${source.id} urlHosts`)
+  }
   assert.deepEqual(
     manifest.actions.map((entry) => entry.id),
     [
@@ -285,6 +288,9 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
   assert.equal(send.commit, "commit_send")
   assert.deepEqual(reply.input, REPLY_INPUT, "the reply action's input is the preview's own schema")
   assert.deepEqual(reply.output, REPLY_OUTPUT, "the reply action's output is the commit's own schema")
+  assert.deepEqual(REPLY_INPUT["required"], ["text"], "the reply input requires only text")
+  const replyProperties = REPLY_INPUT["properties"] as Record<string, unknown>
+  assert.equal(Object.hasOwn(replyProperties, "external_id"), true, "the reply input has external_id")
   assert.equal(reply.title, "Reply to a message")
   assert.equal(reply.reversible, false)
   assert.equal(reply.effect, "notify")

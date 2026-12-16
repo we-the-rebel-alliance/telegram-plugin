@@ -10,7 +10,7 @@ this file is silent, they decide.
 Telegram's connector for OpenCode. It works with a person's own Telegram account through one OpenCode integration per account alias, and answers fourteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`, plus twelve action pairs named `plan_<x>` and `commit_<x>`.
 Every handler asks the plain-data Telegram port in `src/provider/`, wrapped by the login-code guard in `src/provider/guard.ts`. Each account signs in from OpenCode's sign-in screen with the method `Phone number and login code`; there is no QR sign-in.
 The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to Telegram: every test uses fakes and stub clients and no test opens a connection.
-The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, read by `events_list`, `direct_list` and `mentions_list`, the `changed` event and twelve actions: send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite a person to a group. The plugin never votes in a poll and never creates, joins or leaves a group.
+The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, read by `events_list`, `direct_list` and `mentions_list`, the `changed` event and twelve actions: send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite a person to a group. The plugin never votes in a poll and never creates, joins or leaves a group. Feed events carry a link when one can be built, and `plan_reply` takes an event's `external_id`.
 A folder scope reads the chats in the folder at each call, and after the first successful port call for an alias one watch through the guarded port feeds content-free `changed` nudges. `direct_list`, `mentions_list` and `file_read` carry `effect: "deny"` until a rule allows them, and the plugin has
 no bot accounts and is not for talking to an agent from Telegram. The [decision record](docs/decisions/0001-personal-accounts-only.md) says so.
 
@@ -61,7 +61,7 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
   scope keys and folder resolution), `access.ts` (the Read-only rule and shortfalls), `attribution.ts` (the agent line),
   `recipients.ts` (write recipient resolution and party labels), `own.ts` (the own-message and own-scheduled checks and changed nudge
   emission), `capabilities.ts` (the changed capability ids), `chats.ts` (the documented chat and sender matching rules),
-  `messages.ts` (the shared message shape, `MESSAGE_SCHEMA`, `messageOf`, `fileMetadataOf`, `threadKey` and `threadOf`), `events.ts` (feed
+  `messages.ts` (the shared message shape, `MESSAGE_SCHEMA`, `messageOf`, `fileMetadataOf`, `threadKey` and `threadOf`), `links.ts` (the message link builder), `events.ts` (feed
   events, page extras, bound cursors and total-order positions), `inputs.ts` (input checks, time windows and bound
   cursors) and `shared.ts` (the owner mapping and refuse helpers).
 - `skills/telegram/SKILL.md` (the main skill) and `skills/telegram-search/SKILL.md` (the find and read workflow): agent guides; `docs/` and `mkdocs.yml`: Material site; `fixtures/conformance.json`:
@@ -95,7 +95,7 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
 ## Tests
 
 - `test/unit/accounts.test.ts`, `test/unit/registration.test.ts`, `test/unit/sign-in.test.ts`, `test/unit/sign-in-host.test.ts`, `test/unit/sign-in-real.test.ts`, `test/unit/port-fake.test.ts`, `test/unit/port-real.test.ts`, `test/unit/provider.test.ts`, `test/unit/adapter.test.ts`, `test/unit/connections.test.ts`, `test/unit/crypto.test.ts`, `test/unit/failures.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
-- `test/unit/guard.test.ts`, `test/unit/chats.test.ts`, `test/unit/reads.test.ts`, `test/unit/feeds.test.ts`
+- `test/unit/guard.test.ts`, `test/unit/chats.test.ts`, `test/unit/reads.test.ts`, `test/unit/feeds.test.ts`, `test/unit/links.test.ts`
 - `test/unit/sources.test.ts`, `test/unit/send.test.ts`, `test/unit/send-files.test.ts`, `test/unit/reply.test.ts`, `test/unit/edit.test.ts`, `test/unit/delete.test.ts`, `test/unit/mark-read.test.ts`, `test/unit/draft.test.ts`, `test/unit/note.test.ts`, `test/unit/react.test.ts`, `test/unit/schedule.test.ts`, `test/unit/scheduled-list.test.ts`, `test/unit/schedule-cancel.test.ts`, `test/unit/poll.test.ts`, `test/unit/poll-read.test.ts`, `test/unit/file-read.test.ts`, `test/unit/invite.test.ts`, `test/unit/actions.test.ts`, `test/unit/nudges.test.ts`
 - `test/unit/notice.test.ts`, `test/unit/bundle.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
 - `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`, `test/unit/names.test.ts`, `test/unit/boundary.test.ts`

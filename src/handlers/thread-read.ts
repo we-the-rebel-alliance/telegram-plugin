@@ -21,7 +21,7 @@ import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import { cutText } from "../cut.ts"
 import { packageName } from "../manifest.ts"
-import type { TelegramMessage } from "../provider/port.ts"
+import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import { noChat } from "../provider/telegram.ts"
 import { resolveChat } from "./chats.ts"
 import {
@@ -174,9 +174,11 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
       let topId: number
       let namedMessage: TelegramMessage | undefined
       let scopeIds: ReadonlySet<string> | undefined
+      let threadChat: TelegramChat | undefined
       if (messageWay) {
         const chat = await resolveChat(provider, call.account, chatReference as string, signal)
         chatId = chat.id
+        threadChat = chat
         scopeIds = (
           await resolveScopeChats(provider, call.account, parsedScope, { verifyChats: false, signal })
         )?.chatIds
@@ -204,6 +206,7 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
         topId = parsed.id
         const foundChat = await provider.chat(call.account, { id: chatId }, signal)
         if (foundChat === undefined) throw noChat(chatId)
+        threadChat = foundChat
         scopeIds = (
           await resolveScopeChats(provider, call.account, parsedScope, { verifyChats: false, signal })
         )?.chatIds
@@ -298,7 +301,9 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
         }
       }
 
-      const screened = screenEvents(pageMessages.map((message) => messageEvent(CHATS_SOURCE, call.account, message, true)))
+      const screened = screenEvents(
+        pageMessages.map((message) => messageEvent(CHATS_SOURCE, call.account, message, true, threadChat)),
+      )
       const pageScope: Scope | undefined = scopeNamed ? parsedScope.given : undefined
       const extras: PageExtras = pageExtras(packageName, now, pageScope, screened.refused)
       const binding = {
