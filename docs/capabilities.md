@@ -78,10 +78,12 @@ Every method, source, action and bus event the manifest declares.
 
 ## Notes
 
-- **`status`** reads no account. It reports the plugin's version, the OpenCode host, one entry per alias with its
-  `integrationID`, state and owner, the agents whose rules miss the generated ones and any next step. It carries no
-  content, no credential and no state kept after `register`. One failing alias never hides another alias's state.
-- **`accounts_list`** reads no account. It lists every signed-in alias in the options' order as
+- **`status`** takes no account argument. It reports the plugin's version, the OpenCode host, one entry per alias with
+  its `integrationID`, state and owner, the agents whose rules miss the generated ones and any next step. After sign-in
+  a signed-in alias is `ready` with its owner; an alias without a session is `needs_sign_in` with a next step to sign
+  in. It carries no content, no credential and no state kept after `register`. One failing alias never hides another
+  alias's state.
+- **`accounts_list`** takes no account argument. It lists every signed-in alias in the options' order as
   `{ accounts: [{ account, userId, user?, username? }], trust: "untrusted" }`. An alias without a session, or whose
   read fails for another reason, is left out; `status` reports its state.
 - **`probe`** takes an optional account and an optional `source`. It reads one alias's owner from the Telegram port as
@@ -182,9 +184,9 @@ Every method, source, action and bus event the manifest declares.
   becomes visible late is caught for up to 60 seconds only after a read that drained, not in the middle of paging.
   `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats in the
   window, or more than 500 mentions since the cursor. The message watch is best effort, so a consumer still reads on
-  its cadence. `status` and `accounts_list` read every account and so start every account's watch; a watch is not
-  restarted after a session ends, which belongs with sign-in. `scope.suggest` lists chats, and folder ids come from
-  `folders_list`.
+  its cadence. `status` and `accounts_list` read every account and so start every account's watch; a watch stays with
+  the alias and moves to the replacement client after a session changes. `scope.suggest` lists chats, and folder ids
+  come from `folders_list`.
 - **Feed events carry files as labels only.** `messageEvent` builds one contract event per message: the external id is
   `<chat id>:<message id>`, the thread is the thread key when the message has one, labels name the chat, thread
   position, mention and one `file:<kind>` per distinct file kind. No event carries a file name, size, path or URL, and
@@ -254,6 +256,8 @@ Every method, source, action and bus event the manifest declares.
   `invite`, `folderChats` and `watch`. `download` fetches one file's bytes up to a limit and never retries. `sendFiles`
   sends 1 to 10 files as documents in one send and answers their ids in order. It has no
   member that votes, creates a chat, joins a chat or leaves a chat.
-  `createTelegram` in `src/provider/telegram.ts` has no
-  sign-in yet, so every method refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration. The tests
-  and the conformance fixture use the fake port with two synthetic accounts; see [architecture](architecture.md).
+  `createTelegram` in `src/provider/telegram.ts` returns the port, the sign-in port and one dispose, and wires the real
+  adapter and sign-in inside `src/provider/`; a missing or ended session refuses with `NEEDS_SIGN_IN` and names the
+  alias's integration. The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has
+  never talked to Telegram: every test uses fakes and stub clients and no test opens a connection. The conformance
+  fixture uses the fake port with two synthetic accounts; see [architecture](architecture.md).

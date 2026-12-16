@@ -36,7 +36,8 @@ The plugin declares three private events sources, `telegram.chats`, `telegram.di
 Each account profile carries two fields:
 
 - `access` is `read` or `write`, default `write`. A `read` account is Read-only and refuses every plan and commit with
-  `SCOPE_MISSING`; `status` lists one shortfall per action. Sign-in arrives with a later change.
+  `SCOPE_MISSING`; `status` lists one shortfall per action. The profile does not change how the alias signs in: each
+  integration uses `Phone number and login code` from OpenCode's sign-in screen.
 - `attribution` is a boolean, default `true`. When it is `false`, messages sent, replied, edited or scheduled through
   that account carry only the person's words, without the agent line, and a poll's question goes without the line too.
   When it is `true`, a poll adds the line to its question after one space, and the question plus the line must fit 255

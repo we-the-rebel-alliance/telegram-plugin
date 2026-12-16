@@ -3,7 +3,8 @@
 //   npm run fixtures
 //
 // This script records this plugin's fake port: it is deterministic, so every recorded answer can be rebuilt after a
-// change to the fake port, the handlers or the manifest. Recording from real accounts comes with a later change.
+// change to the fake port, the handlers or the manifest. Recording from a real account needs a signed-in account and
+// `npx plugin-kit record --account <alias>`; nobody has run it, so the committed fixture comes from this fake script.
 import { createHash, createPrivateKey, createPublicKey } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"

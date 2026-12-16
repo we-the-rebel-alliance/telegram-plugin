@@ -36,23 +36,24 @@ plugin-contract · personal accounts · integration accounts · plain-data port
 <!-- header:end -->
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
-v0.6.0, in skeleton form. It works with a person's own Telegram account: it declares accounts through one OpenCode
-integration per alias and answers fourteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
+v0.6.0. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
+and answers fourteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
 `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and
-`file_read`. It
+`file_read`. Each account signs in from OpenCode's sign-in screen with the method `Phone number and login code`; there
+is no QR sign-in. It
 also declares twelve actions, each previewed and then committed: send, reply, edit, delete, mark read, draft, note,
 react, schedule, cancel a scheduled message, create a poll and invite a person to a group, with
 `plan_send` and `commit_send`, `plan_reply` and `commit_reply`, `plan_edit` and `commit_edit`, `plan_delete` and
 `commit_delete`, `plan_mark_read` and `commit_mark_read`, `plan_draft` and `commit_draft`, `plan_note` and
 `commit_note`, `plan_react` and `commit_react`, `plan_schedule` and `commit_schedule`, `plan_schedule_cancel` and
 `commit_schedule_cancel`, `plan_poll` and `commit_poll`, and `plan_invite` and `commit_invite`. Every handler asks the
-plain-data Telegram port in `src/provider/`,
-wrapped by the login-code guard. The tests and the conformance fixture use a deterministic fake port with two synthetic
-accounts, so they make no network call. Sign-in arrives with a later change, so until then every account reports
-`needs_sign_in`. The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and
-`telegram.mentions`, the `changed` event and the twelve actions. `events_list` reads confirmed chats or folders at each
-call, the watch emits content-free `changed` nudges, and `direct_list`, `mentions_list` and `file_read` declare
-`effect: "deny"` until a rule allows them.
+plain-data Telegram port in `src/provider/`, wrapped by the login-code guard. The real adapter is built on one bundled
+client library, kept inside `src/provider/`, and it has never talked to Telegram: every test uses fakes and stub
+clients and no test opens a connection. The tests and the conformance fixture use a deterministic fake port with two
+synthetic accounts, so they make no network call. The plugin declares three private events sources, `telegram.chats`,
+`telegram.direct` and `telegram.mentions`, the `changed` event and the twelve actions. `events_list` reads confirmed
+chats or folders at each call, the watch emits content-free `changed` nudges, and `direct_list`, `mentions_list` and
+`file_read` declare `effect: "deny"` until a rule allows them.
 
 The plugin serves personal accounts only. It has no bot accounts and it is not for talking to an agent from Telegram;
 see the [decision record](docs/decisions/0001-personal-accounts-only.md).
@@ -60,7 +61,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 ## What it does
 
 - **Says what is running.** `status` reports the plugin's version, the OpenCode host, every alias with its integration
-  id, state and owner, and the one next step.
+  id, state and owner, and the one next step. After sign-in an alias is `ready` with its owner; an alias without a
+  session reports `needs_sign_in` with a next step to sign in, and an ended session reports `needs_sign_in` again.
 - **Lists signed-in accounts.** `accounts_list` names each signed-in alias in the options' order, with its Telegram user
   id, name and username, and marks the answer `trust: "untrusted"`. Aliases without a session are left out; `status`
   reports their state.
@@ -94,8 +96,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   the account. A new message emits `changed` with reason `message` for `telegram.chats`, also `telegram.direct` for a
   private chat and `telegram.mentions` when mentioned. Events carry only capability, account and reason, never message
   text, and a two second window coalesces a burst to at most one emit a second. Notes are best effort, so read on the
-  source's cadence as well. `status` and `accounts_list` read every account and so start every account's watch, and a
-  watch is not restarted after a session ends, which belongs with sign-in.
+  source's cadence as well. `status` and `accounts_list` read every account and so start every account's watch. A
+  watch stays with the alias and moves to the replacement client after a session changes.
 - **Sends, replies, edits and deletes with a preview and a commit.** `plan_send`, `plan_reply`, `plan_edit` and
   `plan_delete` write nothing and answer a `planId`, the output, changes, cost and trust; send, reply and edit also name
   who the message reaches. A chat is a chat id or `@username` from `chats_list`, never a title, and one send or reply
@@ -144,27 +146,33 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 
 ## Contract
 
-- **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares the account
-  mechanism, the guarded Telegram port, fourteen reads, three private events sources, twelve actions, send, reply, edit,
-  delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite a person to a
-  group, and the `changed` nudge; sign-in arrives with a later change. It never votes in a poll and never creates, joins
-  or leaves a group.
+- **For:** a person who wants OpenCode to work with their own Telegram account. The plugin declares the integration
+  account mechanism with the `Phone number and login code` sign-in method, the guarded Telegram port with the real
+  adapter behind it, fourteen reads, three private events sources, twelve actions, send, reply, edit, delete, mark read,
+  draft, note, react, schedule, cancel a scheduled message, create a poll and invite a person to a group, and the
+  `changed` nudge. It never votes in a poll and never creates, joins or leaves a group.
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
   version 1, on plugin-contract v0), its `conformance.json` and `SHA256SUMS`; nothing to npm.
 - **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.6.0, pinned in `package-lock.json` at commit
   `b3af392c48abf670a85706b13230af0db119d63e`; OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.5.1, pinned exactly
-  in `devDependencies`. It has no runtime dependency: the contract modules are bundled into `dist/index.js`.
+  in `devDependencies`. It has no runtime dependency: the contract modules and the bundled client library packages are
+  inlined into `dist/index.js`.
 - **Run by:** the OpenCode hosts that install it; `deploy` does not run it.
 
 ## Highlights
 
-- **No runtime dependency.** The contract is bundled into the committed `dist/index.js`, so an install builds nothing.
-- **No Telegram library yet.** The port is plain data, so the plugin and its tests depend on no Telegram client and no
-  network. The real adapter and its library arrive with the sign-in change.
-- **Accounts through integrations.** OpenCode holds each account's credential; the plugin registers one integration per
-  alias, with no auth method until sign-in arrives.
+- **No runtime dependency.** The committed `dist/index.js` inlines `@we-the-rebel-alliance/plugin-contract` 0.6.0,
+  `yaml` 2.9.1, `zod` 4.6.7, `@fuman/io` 0.0.24, `@fuman/net` 0.0.24, `@fuman/node` 0.0.24, `@fuman/utils` 0.0.24,
+  `@mtcute/core` 0.32.9, `@mtcute/file-id` 0.32.9, `@mtcute/tl-runtime` 0.32.9 and `long` 5.3.2 under MIT, ISC and
+  Apache-2.0 licences; `NOTICE` carries each licence text. An install builds nothing.
+- **Sign-in through integrations.** OpenCode holds each account's credential and registers one integration per alias.
+  The sign-in method is `Phone number and login code`; there is no QR sign-in. A deployment can set a shared Telegram
+  registration in `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, or the person enters their own `api_id` and `api_hash`
+  from my.telegram.org. The credential store holds the session and any own registration; the phone number, login code
+  and two-step password are never stored in it. Removing the sign-in signs the session out at Telegram and removes the
+  credential.
 - **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Thirteen reads and the
   twelve plans are class `read`, `file_read` is class `export`, `commit_send`, `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are sends,
   `commit_delete` is a delete, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`,
@@ -182,7 +190,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
 - **One recorded fixture.** The conformance answers, the three sources' pages, probes, detail and suggest answers,
   scheduled list, poll read and file read answers, and the previews and commits for all twelve actions and the non-local grant cases
-  replay through the handlers, so an answer cannot drift.
+  replay through the handlers, so an answer cannot drift. The fixture is recorded from the fake port with
+  `npm run fixtures`; recording from a real account needs a signed-in account and has not been run.
 
 ## 30-second start
 
@@ -191,10 +200,11 @@ opencode plugin add github:we-the-rebel-alliance/telegram-plugin
 opencode
 ```
 
-On first use, ask the agent for the plugin's `status`: it names the version, the OpenCode host, each alias, any
-shortfalls and the one next step. Sign-in arrives with a later change. The
+Sign in each account from OpenCode's sign-in screen for its integration (`telegram` for `default`, `telegram-<alias>`
+for others) with the method `Phone number and login code`. Then ask the agent for the plugin's `status`: it names the
+version, the OpenCode host, each alias, any shortfalls and the one next step. The
 [quick start](https://we-the-rebel-alliance.github.io/telegram-plugin/getting-started/quick-start/) configures aliases,
-calls the reads and plans and commits every action.
+signs in, calls the reads and plans and commits every action.
 
 ## Documentation
 

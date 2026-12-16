@@ -1,7 +1,9 @@
 # Testing
 
-The tests are the plugin's evidence: every answer, every refusal and the host gate. They need no network, no credential
-and no sign-in, because the Telegram port is a fake in tests.
+The tests are the plugin's evidence: every answer, every refusal and the host gate. They need no network and no
+credential, because the Telegram port is a fake in tests and the adapter and sign-in tests use stub clients. The real
+adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to Telegram: every
+test uses fakes and stub clients and no test opens a connection.
 
 ## Run them
 
@@ -76,8 +78,9 @@ the `register` tests, so a test builds one call and not a whole plugin.
 ## The recorded fixture
 
 `fixtures/conformance.json` is the plugin's evidence to the conformance kit. The fixture is recorded from the fake
-Telegram port with `npm run fixtures` today, and `test/conformance/fixture.test.ts` replays it. Recording from two real
-accounts with `npx plugin-kit record --account <alias>` comes with a later change that adds sign-in.
+Telegram port with `npm run fixtures`, and `test/conformance/fixture.test.ts` replays it. Recording from a real account
+with `npx plugin-kit record --account <alias>` needs a signed-in account; nobody has run it, so the committed fixture
+stays the one made from the fake with `npm run fixtures`.
 
 ## The real host
 

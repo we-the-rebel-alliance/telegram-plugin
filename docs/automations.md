@@ -33,7 +33,7 @@ refuses with `TOO_LARGE` beyond that; it holds back messages whose effective dat
 later message of that chat, and a drained cursor keeps a 60 second floor behind the clock. `direct_list` and
 `mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats in the window or more than 500
 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
-is not restarted after a session ends, which belongs with sign-in.
+stays with the alias and moves to the replacement client after a session changes.
 
 The plugin declares thirty-eight methods: fourteen reads, the twelve plans `plan_send`, `plan_reply`, `plan_edit`,
 `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note`, `plan_react`, `plan_schedule`, `plan_schedule_cancel`,
@@ -43,4 +43,5 @@ The plugin declares thirty-eight methods: fourteen reads, the twelve plans `plan
 class `export` with `effect: "deny"`. It also declares
 twelve actions, send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create
 a poll and invite a person to a group, and the `changed` bus event. It never votes in a poll and never creates, joins
-or leaves a group, and it does not declare sign-in.
+or leaves a group. Accounts sign in through their OpenCode integrations with the method `Phone number and login code`,
+so sign-in is not a tool method.

@@ -36,6 +36,23 @@ The options and their defaults, generated from `capabilities.options`.
   edits and scheduled messages; an edit does not double the line when the words already end with it. A poll carries the
   line on its question after one space unless `attribution` is false, and the question plus the line must fit 255
   characters. Line breaks and repeated spaces in a question or an option become one space. A draft and a note never carry
-  the line. The other account keeps its own profile. Sign-in still arrives with a later change.
+  the line. The other account keeps its own profile. Each alias signs in separately through OpenCode with the method
+  `Phone number and login code`; see [accounts](accounts.md).
 - `allowUntestedHost` starts the plugin outside `>=2.4.5 <2.6.0`. Leave it `false`: the plugin refuses an untested host
   with `HOST_UNTESTED` and a next step.
+
+## Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `TELEGRAM_API_ID` | The api_id of the deployment's shared Telegram registration, 1 to 12 digits. |
+| `TELEGRAM_API_HASH` | The api_hash of the deployment's shared Telegram registration, 32 hexadecimal characters. |
+
+The plugin reads these two variables once when it starts. When both are set and valid, every alias signs in with that
+shared Telegram registration and the form has no registration fields. When neither is set, each alias uses an own
+registration and the form asks the person for the two values from my.telegram.org. When only one is set, `status`
+reports "the shared Telegram registration in the environment is incomplete: set both TELEGRAM_API_ID and
+TELEGRAM_API_HASH, or neither". When a value is malformed, `status` reports "the shared Telegram registration in the
+environment is not valid: TELEGRAM_API_ID must be a number and TELEGRAM_API_HASH 32 hexadecimal characters". Neither
+sentence echoes a value. In both cases no shared registration is used and the form asks for an own registration. The
+values are trimmed, the id must be positive, and an upper-case hash is stored in lower case.

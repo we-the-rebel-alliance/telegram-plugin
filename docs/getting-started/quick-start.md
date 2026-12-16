@@ -1,7 +1,8 @@
 # Quick start
 
-This page starts once the plugin is installed; [installation](installation.md) has the command. The Telegram port is
-plain data, so nothing signs in yet and no network call leaves the machine.
+This page starts once the plugin is installed; [installation](installation.md) has the command. After sign-in the real
+adapter talks to Telegram through the bundled client library. The real adapter has never talked to Telegram: every test
+uses fakes and stub clients and no test opens a connection.
 
 ## 1. Add accounts
 
@@ -17,31 +18,49 @@ registers the integration named `telegram`.
 }
 ```
 
-A profile has `access` (`read` or `write`, default `write`) and `attribution` (default `true`). Sign-in arrives with a
-later change; both profile fields take effect for the write actions now. With two aliases configured, a call that takes
-an account must name one, or it is refused with `ACCOUNT_REQUIRED`.
+A profile has `access` (`read` or `write`, default `write`) and `attribution` (default `true`). Both profile fields take
+effect once the account is signed in. With two aliases configured, a call that takes an account must name one, or it is
+refused with `ACCOUNT_REQUIRED`.
 
-## 2. Ask for status
+## 2. Sign in
+
+Each account signs in from OpenCode's sign-in screen for its integration: `telegram` for `default`, or `telegram-<alias>`
+for another alias. Choose the method `Phone number and login code`. There is no QR sign-in.
+
+The form asks for the account's phone number in international format, the two-step password when the account has one,
+and the Telegram registration values when the deployment sets no shared registration. OpenCode then asks for the login
+code Telegram sends; the attempt's instructions say where the code went. The deployment's shared registration comes
+from `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`; when neither is set, the form asks for `api_id` and `api_hash` from
+my.telegram.org. See [configuration](../configuration.md) and [accounts](../accounts.md) for the shared and own
+registration rules and the known limits.
+
+The attempt lasts ten minutes. The host form has no masked field, so the two-step password shows in clear as it is
+typed. A wrong code is refused and the attempt stays open for another try until the attempt ends. Removing the sign-in
+in OpenCode signs the session out at Telegram and removes the stored credential; if Telegram cannot be reached, the
+disconnect answers `UNAVAILABLE` with the next step to check the network and try again, and OpenCode still removes the
+stored credential.
+
+## 3. Ask for status
 
 Start OpenCode and ask the agent for the plugin's `status`. It names the version, the OpenCode host, one entry per alias
-with its `integrationID`, state and owner, and the one next step. It needs no account and reads no content. Sign-in
-arrives with a later change, so until then every alias reports `needs_sign_in`.
+with its `integrationID`, state and owner, and the one next step. It needs no account and reads no content. An alias
+without a session reports `needs_sign_in` with a next step to sign in. After sign-in it reports `ready` with its owner.
+If Telegram ends a session, `status` reports `needs_sign_in` again with a next step to sign in.
 
-## 3. List signed-in accounts
+## 4. List signed-in accounts
 
 Ask for `accounts_list`. It needs no account and answers every signed-in alias in the options' order as
 `{ accounts: [{ account, userId, user?, username? }], trust: "untrusted" }`. An alias without a session is left out;
-`status` reports its state. Until sign-in arrives no alias is signed in, so the answer is
-`{ "accounts": [], "trust": "untrusted" }`.
+`status` reports its state. With no signed-in alias the answer is `{ "accounts": [], "trust": "untrusted" }`.
 
-## 4. Probe one account
+## 5. Probe one account
 
 Ask for `probe` with an account alias to read its owner and `trust: "untrusted"`. With two aliases, leaving `account`
-out is refused with `ACCOUNT_REQUIRED`, and an alias the plugin does not serve is `ACCOUNT_UNKNOWN`. Until sign-in
-arrives `probe` refuses with `NEEDS_SIGN_IN` and names the alias's integration. Pass `source` as `chats`, `direct` or
+out is refused with `ACCOUNT_REQUIRED`, and an alias the plugin does not serve is `ACCOUNT_UNKNOWN`. Without a session
+`probe` refuses with `NEEDS_SIGN_IN` and names the alias's integration. Pass `source` as `chats`, `direct` or
 `mentions` to name a declared source in the answer; any other source is `SOURCE_UNKNOWN`.
 
-## 5. Read chats, threads and feeds
+## 6. Read chats, threads and feeds
 
 When an account is signed in, `chats_list` lists its chats by recency and `folders_list` lists its folders. `chat_read`
 reads one chat's messages newest first, and `search` searches one chat or every chat. Pass a chat id, `@username`, `me`
@@ -70,7 +89,7 @@ Reads never mark anything read. Message reads and feeds carry files as metadata 
 and thread events; `file_read` alone fetches one file's bytes into `telegram-files` inside the working folder, is off
 until a rule allows it, and answers a path inside the working folder.
 
-## 6. Send, reply and change messages
+## 7. Send, reply and change messages
 
 With a signed-in account, every action is two calls. A send is previewed with `plan_send`:
 

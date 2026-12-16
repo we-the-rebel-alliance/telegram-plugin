@@ -2,27 +2,41 @@
 
 ## 0.0.0 (unreleased)
 
-The repository becomes the Telegram plugin skeleton with reads, file download and send with files, and confirmed send,
-reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite
-actions.
+The repository becomes the Telegram plugin with sign-in and disconnect through OpenCode integrations, reads, file
+download and send with files, and confirmed send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a
+scheduled message, create a poll and invite actions.
 
 - **Integration accounts:** `accounts.via` is `integration`, with one OpenCode integration per alias named `telegram`
-  for `default` and `telegram-<alias>` for others. The profile declares `access` (`read` or `write`, default `write`)
-  and `attribution` (default `true`). Both take effect for writes: a `read` account is Read-only, and
-  `attribution: false` removes the agent line. Sign-in arrives with a later change; until then each integration
-  registers with no auth method and every alias reports `needs_sign_in`.
-- **The Telegram port and the login-code guard:** `src/provider/port.ts` is a plain-data port with the reads,
-  `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`,
+  for `default` and `telegram-<alias>` for others. Each integration holds one sign-in method, `Phone number and login
+  code`. The profile declares `access` (`read` or `write`, default `write`) and `attribution` (default `true`). Both
+  take effect for writes once the account is signed in: a `read` account is Read-only, and `attribution: false`
+  removes the agent line.
+- **Sign-in and disconnect:** accounts sign in from OpenCode's sign-in screen with the method `Phone number and login
+  code`, and there is no QR sign-in. A shared Telegram registration comes from `TELEGRAM_API_ID` and
+  `TELEGRAM_API_HASH`, read once at start; when both are set the form has no registration fields, when neither is set
+  the form asks for the person's own `api_id` and `api_hash` from my.telegram.org, and when only one is set or a value
+  is malformed `status` reports the fixed problem sentence from `src/registration.ts`. OpenCode's credential store
+  holds the session and any own registration; the plugin keeps no credential file, and the phone number, login code and
+  two-step password are never stored, logged or put in an answer. The two-step password stays in memory only until the
+  attempt ends, and an attempt lasts ten minutes. The host form has no masked field; a wrong code keeps the attempt
+  open for another try until it ends; switching from shared to own registration is not offered while a shared one is
+  set. Removing the sign-in signs the session out at Telegram and removes the stored credential; if Telegram cannot be
+  reached, the disconnect reports `UNAVAILABLE` and OpenCode still removes the credential. An ended session reports
+  `needs_sign_in` again with a next step to sign in.
+- **The Telegram port, the real adapter and the login-code guard:** `src/provider/port.ts` is a plain-data port with the
+  reads, `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`,
   `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`, and no member that votes, creates a
-  chat, joins a chat or leaves a chat.
-  `createTelegram` refuses every
-  method with `NEEDS_SIGN_IN` and a next step that names the alias's integration. `withLoginCodeGuard` drops the
-  service chat from every answer, poll and schedule queue and refuses every write, download, file send, poll creation,
-  schedule queue call and invite in it or with a non-canonical chat id, and an invite of the service user. The fake in
+  chat, joins a chat or leaves a chat. `createTelegram` wires per-alias connections, the real adapter and the real
+  sign-in behind the port; a missing or ended session refuses with `NEEDS_SIGN_IN` and a next step that names the
+  alias's integration. The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has
+  never talked to Telegram: every test uses fakes and stub clients and no test opens a connection. The bundled packages
+  and their licences are in `NOTICE`, and there are no runtime dependencies. `withLoginCodeGuard` drops the service
+  chat from every answer, poll and schedule queue and refuses every write, download, file send, poll creation, schedule
+  queue call and invite in it or with a non-canonical chat id, and an invite of the service user. The fake in
   `test/support/fake.ts` holds two synthetic accounts, `personal` and `work`, records every call, changes per-instance
   copies for writes, holds seeded and sent file bytes, and refuses missing targets, reactions outside its list,
-  disallowed polls, files it cannot send, existing members and privacy-refused invites. The plugin names no Telegram
-  library and no Telegram address.
+  disallowed polls, files it cannot send, existing members and privacy-refused invites. The plugin source outside
+  `src/provider/` names no Telegram library and no Telegram address.
 - **Reads:** `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`,
   `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`. Reads never mark a chat
   read, list files as metadata only, screen secrets in feeds, bind cursors to their account and scope, and keep the
@@ -81,8 +95,11 @@ actions.
 - **Fixed terms and a decision:** `AGENTS.md` has the Names table with personal account, Telegram registration (shared or
   own) and account. The decision record in `docs/decisions/0001-personal-accounts-only.md` says the plugin serves
   personal accounts only and that bots belong to another product.
-- **Tests, fixture and docs:** the unit, conformance and host suites cover the reads, the three sources, the watch and
-  all twelve action pairs through the fake with two accounts, the provider boundary, the fixed terms, the pinned port
-  members and fixture safety. The fixture records status, probe, the three sources' pages, probes, detail and suggest
-  answers, scheduled list, poll read and file read answers, account cursor refusals, every action's preview and commit,
-  the non-local grant cases and the `changed` event. The docs, skill and README describe only what the plugin does now.
+- **Tests, fixture and docs:** the unit, conformance and host suites cover sign-in and disconnect, the real adapter
+  over stub clients, the reads, the three sources, the watch and all twelve action pairs through the fake with two
+  accounts, the provider boundary, the fixed terms, the pinned port members and fixture safety. The fixture is recorded
+  from the fake port with `npm run fixtures` and records status, probe, the three sources' pages, probes, detail and
+  suggest answers, scheduled list, poll read and file read answers, account cursor refusals, every action's preview and
+  commit, the non-local grant cases and the `changed` event. Recording from a real account needs a signed-in account
+  with `npx plugin-kit record --account <alias>`; nobody has run it. The docs, skill and README describe only what the
+  plugin does now.

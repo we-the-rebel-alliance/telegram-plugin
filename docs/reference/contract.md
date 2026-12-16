@@ -4,12 +4,12 @@ What this repository is for, what it is not for, what it publishes, what it cons
 [repository style](https://github.com/we-the-rebel-alliance/principles/blob/master/how-we-work/repository-style.md#the-contract)
 asks every repository to state the same five lines; this page is the full version.
 
-- **For:** a person who wants OpenCode to work with their own Telegram account. This skeleton declares accounts through
-  one OpenCode integration per alias, a plain-data Telegram port with a fake behind it, thirty-eight methods: fourteen
-  reads (`status`, `accounts_list`, `probe` and the eleven content reads `chats_list`, `folders_list`, `chat_read`,
-  `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`,
-  with `file_read` class `export` and `effect: "deny"`) and the
-  twelve action pairs (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`,
+- **For:** a person who wants OpenCode to work with their own Telegram account. The plugin declares accounts through
+  one OpenCode integration per alias with the `Phone number and login code` sign-in method, a plain-data Telegram port
+  with the real adapter behind it, thirty-eight methods: fourteen reads (`status`, `accounts_list`, `probe` and the
+  eleven content reads `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`,
+  `mentions_list`, `scheduled_list`, `poll_read` and `file_read`, with `file_read` class `export` and `effect: "deny"`)
+  and the twelve action pairs (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`,
   `plan_delete`, `commit_delete`, `plan_mark_read`, `commit_mark_read`, `plan_draft`, `commit_draft`, `plan_note`,
   `commit_note`, `plan_react`, `commit_react`, `plan_schedule`, `commit_schedule`, `plan_schedule_cancel`,
   `commit_schedule_cancel`, `plan_poll`, `commit_poll`, `plan_invite` and `commit_invite`), twelve actions, send,
@@ -17,8 +17,10 @@ asks every repository to state the same five lines; this page is the full versio
   person to a group, and three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, read
   by `events_list`, `direct_list` and `mentions_list`. The plugin never votes in a poll and never creates, joins or
   leaves a group.
-  The plugin declares the `changed` bus event and the three sources are bound to their methods. Every answer is
-  deterministic in the tests and the tests make no network call.
+  The plugin declares the `changed` bus event and the three sources are bound to their methods. The real adapter is
+  built on one bundled client library, kept inside `src/provider/`, and it has never talked to Telegram: every test
+  uses fakes and stub clients and no test opens a connection. Every answer is deterministic in the tests and the tests
+  make no network call.
 
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; the [decision record](../decisions/0001-personal-accounts-only.md) records that rule. A plugin of another
@@ -42,6 +44,8 @@ asks every repository to state the same five lines; this page is the full versio
     bundled into `dist/index.js`, so an install needs no package from npm.
   - OpenCode's `@opencode/plugin` 2.5.1 host API and `@opencode/sdk` 2.5.1 for the host tests, pinned exactly in
     `devDependencies`; the plugin accepts hosts in `>=2.4.5 <2.6.0` and is tested on 2.5.1.
+  - the bundled client library packages, pinned in `package-lock.json` and inlined into `dist/index.js`; there are no
+    runtime dependencies, and `NOTICE` carries each bundled package's licence text.
   - the rest of the build and test toolchain, pinned in `package-lock.json`.
 
 - **Run by:** the OpenCode hosts that install it; `deploy` does not run it.

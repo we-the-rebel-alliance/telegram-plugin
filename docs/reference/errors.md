@@ -33,6 +33,30 @@ plugin's error means the same as another's.
 
 None. The plugin declares no code of its own, so every failure it answers is one of the contract's.
 
+## Sign-in refusals
+
+Sign-in uses the same contract codes, with these next steps:
+
+- `NEEDS_SIGN_IN` when an alias has no session, Telegram ended its session, or the shared Telegram registration it used
+  is no longer set. The next step names the integration, `telegram` or `telegram-<alias>`, and says to sign in to it
+  from OpenCode's sign-in screen. An ended session also reports `needs_sign_in` in `status`.
+- `INPUT_INVALID` for a phone number Telegram does not accept (enter it in international format with the country code),
+  a phone number with no Telegram account (create the account in Telegram first; the plugin never creates one), a wrong
+  login code (the attempt stays open for another try until it ends; enter the newest code Telegram sent, and do not
+  guess because Telegram limits wrong tries), an expired code or ended attempt (start the sign-in again), a missing
+  two-step password (start again and enter it), a two-step password with a character that
+  cannot be sent (type it again on one line), a two-step password Telegram does not accept (start again and enter it
+  carefully), and an own Telegram registration Telegram does not accept (copy both values again from my.telegram.org
+  and start again). A second code while one is already being checked is refused; wait for it to finish.
+- `PERMISSION_DENIED` when Telegram does not let that phone number sign in; tell the person, because only Telegram can
+  lift it.
+- `RATE_LIMITED` with `retryAfterSec` when Telegram asks for a wait at sign-in; wait that long, then start the sign-in
+  again, and do not retry sooner. A phone flood with no wait length reports one day as a conservative wait.
+- `UNAVAILABLE` when Telegram rejects the deployment's shared Telegram registration (tell the operator of the
+  deployment), when Telegram asks for a sign-in step this plugin does not offer (sign in on one of Telegram's own
+  clients first, then try again), when the sign-in could not be completed for another reason (try the sign-in again,
+  and tell the person if it repeats), or when the plugin is shutting down (try again after OpenCode restarts it).
+
 ## Reads and limits
 
 `INPUT_INVALID` covers a malformed scope and folder ids that are not canonical decimal strings from `folders_list`.
