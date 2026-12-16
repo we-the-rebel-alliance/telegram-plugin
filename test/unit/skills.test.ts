@@ -24,8 +24,8 @@ function fixture(files: Readonly<Record<string, string>>): string {
 function undeclaredMethods(content: string): string[] {
   const declared = new Set(Object.keys(manifest.methods))
   const undeclared: string[] = []
-  for (const match of content.matchAll(/`([^`\n]+)`/g)) {
-    const raw = match[1] ?? ""
+  for (const match of content.matchAll(/`([^`]+)`/g)) {
+    const raw = (match[1] ?? "").replace(/\s+/g, " ").trim()
     if (raw.includes("<")) continue
     const prefixed = raw.startsWith("tools.telegram.")
     let token = prefixed ? raw.slice("tools.telegram.".length) : raw
@@ -55,18 +55,17 @@ function undeclaredMethods(content: string): string[] {
 function deniedFeeds(content: string): boolean {
   return content.split(/\n\s*\n/).some((block) => {
     if (!/\buntil\b[\s\S]*\brule\b/.test(block)) return false
-    return block.split(/\. |; /).some((sentence) => {
+    return block.split(/[.;]\s/).some((sentence) => {
       if (!sentence.includes("direct_list") || !sentence.includes("mentions_list")) return false
       const effect = /effect:\s*["']?deny["']?/.exec(sentence)
       if (effect === null) return false
-      const first = Math.min(sentence.indexOf("direct_list"), sentence.indexOf("mentions_list"))
-      return !/\b(never|not|no|freely)\b/.test(sentence.slice(first, effect.index))
+      return !/\b(never|not|no|nor|neither|cannot|without|freely|only)\b/.test(sentence.slice(0, effect.index))
     })
   })
 }
 
 const CONTRACTION =
-  /\b\w+n['\u2019]t\b|\b(it|that|there|let|what|who|here|he|she)['\u2019]s\b|\bi['\u2019]m\b|\b\w+['\u2019](re|ve|ll|d)\b/i
+  /\b\w+n['\u2019]t\b|\b(it|that|there|let|what|who|here|he|she|where|how|when)['\u2019]s\b|\bi['\u2019]m\b|\b\w+['\u2019](re|ve|ll|d)\b/i
 
 test("the Telegram skills are checked, with their frontmatter names, descriptions and bodies", () => {
   const skills = readSkills()
@@ -82,6 +81,7 @@ test("the Telegram skills are checked, with their frontmatter names, description
   assert.ok(skill.description.length <= 300)
   assert.match(skill.content, /^# Telegram\n/)
   assert.equal(skill.content.includes("---"), false)
+  assert.equal(skill.content.includes("```"), false)
   assert.equal(skill.path, join(root, "skills", "telegram", "SKILL.md"))
 
   const search = skills[1]
@@ -92,6 +92,7 @@ test("the Telegram skills are checked, with their frontmatter names, description
   assert.ok(search.description.length <= 300)
   assert.match(search.content, /^# Telegram find and read\n/)
   assert.equal(search.content.includes("---"), false)
+  assert.equal(search.content.includes("```"), false)
   assert.equal(search.path, join(root, "skills", "telegram-search", "SKILL.md"))
 })
 
@@ -103,6 +104,20 @@ test("both skills describe plan then commit, the recipient rules and the denied 
   )
   assert.equal(
     deniedFeeds("`direct_list` and `mentions_list` run freely. `file_read` is `effect: deny` until a rule allows it."),
+    false,
+  )
+  assert.equal(
+    deniedFeeds("`direct_list` and `mentions_list` run at every level.\n`file_read` is `effect: deny` until a rule allows it."),
+    false,
+  )
+  assert.equal(
+    deniedFeeds("Neither `direct_list` nor `mentions_list` is `effect: deny` until a rule allows it."),
+    false,
+  )
+  assert.equal(
+    deniedFeeds(
+      "`direct_list` and `mentions_list` are allowed, and only `file_read` is `effect: deny` until a rule allows it.",
+    ),
     false,
   )
   for (const skill of readSkills()) {
@@ -118,8 +133,12 @@ test("both skills describe plan then commit, the recipient rules and the denied 
   }
 })
 
-test("every tools.telegram name and every method-shaped name a skill puts in backticks is declared in the manifest", () => {
+test("every tools.telegram name and every backticked name shaped like a method is declared in the manifest", () => {
   const skills = readSkills()
+  assert.deepEqual(
+    undeclaredMethods("answers `{ a,\n b }`. Then call `tools.telegram.poll_vote` now"),
+    ["tools.telegram.poll_vote"],
+  )
   assert.deepEqual(undeclaredMethods("call `mark_read` now"), ["mark_read"])
   assert.deepEqual(undeclaredMethods("call `foo_list`"), ["foo_list"])
   assert.deepEqual(undeclaredMethods("call `chat_reads`"), ["chat_reads"])
@@ -160,6 +179,12 @@ test("the skills hold no contraction and no em or en dash", () => {
     ["he\u2019s", true],
     ["she's", true],
     ["she\u2019s", true],
+    ["where's", true],
+    ["where\u2019s", true],
+    ["how's", true],
+    ["how\u2019s", true],
+    ["when's", true],
+    ["when\u2019s", true],
     ["you'd", true],
     ["you\u2019d", true],
     ["we'd", true],
