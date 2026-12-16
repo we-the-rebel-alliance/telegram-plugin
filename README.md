@@ -91,7 +91,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   reads at most 100 active chats since the cursor, holds back messages whose effective date is in the current second
   with every later message of that chat, and keeps a 60 second floor behind the clock on a drained cursor. `direct_list`
   and `mentions_list` stay denied until a rule allows them and refuse with `TOO_LARGE` after a long idle, over 50
-  private chats or 500 mentions. `scope.suggest` lists chats, and folder ids come from `folders_list`.
+  private chats, more than 20 candidate groups or 500 mentions. `scope.suggest` lists chats, and folder ids come from
+  `folders_list`.
 - **Nudges on new messages.** After the first successful port call for an alias the plugin opens one guarded watch for
   the account. A new message emits `changed` with reason `message` for `telegram.chats`, also `telegram.direct` for a
   private chat and `telegram.mentions` when mentioned. Events carry only capability, account and reason, never message
@@ -114,7 +115,7 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   `edit` or `delete`. A plan lasts 15 minutes and commits once. A Read-only account refuses every plan and commit, and
   `status` lists one shortfall per action. On `RATE_LIMITED`, ordinary calls report the wait and never retry; each
   file upload and each download is bounded by `FILE_DEADLINE_MS` (120000 ms), and the send call that follows uploads
-  is not deadline-bounded.
+  is not deadline-bounded, so a caller abort during the send can answer stopped.
 - **Schedules a message, lists a chat's queue and cancels one.** `plan_schedule` and `commit_schedule` schedule one text
   message for a future time. Its `at` needs seconds and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute
   and at most 365 days ahead, and the commit refuses a planned time under 30 seconds away. A scheduled message carries the agent line as a sent message does. Each
@@ -180,8 +181,10 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within that bound, `revoke` rejects
   with the fixed could-not-be-reached refusal and OpenCode logs its warning, then removes the stored credential either
   way, and the removal looks the same to the person. Nothing on screen says the sign-out was not confirmed. The
-  background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms). After a
-  disconnect, check the device list in Telegram's own settings and end the session there if it is still listed.
+  background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms), and the
+  sign-in port's `signOut` rejects with the fixed could-not-be-reached refusal at that deadline, so a caller knows the
+  session may still be signed in at Telegram; `revoke` consumes that late rejection. After a disconnect, check the
+  device list in Telegram's own settings and end the session there if it is still listed.
 - **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Thirteen reads and the
   twelve plans are class `read`, `file_read` is class `export`, `commit_send`, `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are sends,
   `commit_delete` is a delete, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`,

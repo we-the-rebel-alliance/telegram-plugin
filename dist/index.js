@@ -79679,7 +79679,7 @@ function withLoginCodeGuard(port) {
     },
     async invite(alias, input, signal) {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      if (input.user === SERVICE_CHAT_ID || !CANONICAL_USER_ID.test(input.user)) throw noChat(input.user);
+      if (input.user === SERVICE_CHAT_ID || !CANONICAL_USER_ID.test(input.user)) throw noUser(input.user);
       return port.invite(alias, input, signal);
     }
   };
@@ -79690,7 +79690,20 @@ function withLoginCodeGuard(port) {
 // src/provider/adapter.ts
 var FILE_DEADLINE_MS = 12e4;
 var MAX_PAGES = 5;
-var MENTION_CHATS = 10;
+var PAGE_SIZE = 100;
+var MENTION_CHATS = 20;
+var UNREADABLE_CHAT_NAMES = /* @__PURE__ */ new Set([
+  "CHANNEL_BANNED",
+  "CHANNEL_FORBIDDEN",
+  "CHANNEL_INVALID",
+  "CHANNEL_PRIVATE",
+  "CHAT_FORBIDDEN",
+  "CHAT_ID_INVALID",
+  "CHAT_INVALID",
+  "PEER_ID_INVALID",
+  "USER_BANNED_IN_CHANNEL",
+  "USER_NOT_PARTICIPANT"
+]);
 var REFILL_LIMIT = 300;
 var REFILL_INTERVAL_MS = 6e4;
 var NO_DISCUSSION_NAMES = /* @__PURE__ */ new Set(["CHANNEL_INVALID", "MSG_ID_INVALID"]);
@@ -80017,13 +80030,27 @@ function chatNumber(chat) {
   return value;
 }
 function userNumber(user) {
-  if (!/^[1-9][0-9]{0,19}$/.test(user)) throw noChat(user);
+  if (!/^[1-9][0-9]{0,19}$/.test(user)) throw noUser(user);
   const value = Number(user);
-  if (!Number.isSafeInteger(value)) throw noChat(user);
+  if (!Number.isSafeInteger(value)) throw noUser(user);
   return value;
 }
 function byNewest(left, right) {
   return right.date - left.date || right.id - left.id || left.chatId.localeCompare(right.chatId);
+}
+function compareChatIds(left, right) {
+  if (/^-?\d+$/.test(left) && /^-?\d+$/.test(right)) {
+    const a = BigInt(left);
+    const b = BigInt(right);
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+function byNewestMention(left, right) {
+  if (left.date !== right.date) return right.date - left.date;
+  const chat = compareChatIds(left.chatId, right.chatId);
+  if (chat !== 0) return -chat;
+  return right.id - left.id;
 }
 function oldestDate(list2) {
   let oldest;
@@ -80036,8 +80063,8 @@ function oldestDate(list2) {
 }
 function createAdapter(connections, options = {}) {
   const now = options.now ?? Date.now;
-  const refilledAt = /* @__PURE__ */ new Map();
-  const refills = /* @__PURE__ */ new Map();
+  const refilledAt = /* @__PURE__ */ new WeakMap();
+  const refills = /* @__PURE__ */ new WeakMap();
   const savedCursors = /* @__PURE__ */ new Map();
   let cursorCounter = 0;
   const saveCursor = (state) => {
@@ -80071,22 +80098,53 @@ function createAdapter(connections, options = {}) {
   const stopped = (signal) => {
     if (signal?.aborted === true) throw failureOf2(void 0, { signal });
   };
-  const refillPeers = (alias, client) => {
-    const existing = refills.get(alias);
+  const waitForRefill = (refill, signal) => {
+    if (signal === void 0) return refill;
+    if (signal.aborted) return Promise.reject(failureOf2(void 0, { signal }));
+    return new Promise((resolve3, reject) => {
+      let done = false;
+      const cleanup = () => {
+        signal.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        if (done) return;
+        done = true;
+        cleanup();
+        reject(failureOf2(void 0, { signal }));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      refill.then(
+        () => {
+          if (done) return;
+          done = true;
+          cleanup();
+          resolve3();
+        },
+        (error2) => {
+          if (done) return;
+          done = true;
+          cleanup();
+          reject(error2);
+        }
+      );
+    });
+  };
+  const refillPeers = (client) => {
+    const existing = refills.get(client);
     if (existing !== void 0) return existing;
     const task = (async () => {
       for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
       }
-      refilledAt.set(alias, now());
+      refilledAt.set(client, now());
     })();
-    refills.set(alias, task);
+    refills.set(client, task);
     const clear = () => {
-      if (refills.get(alias) === task) refills.delete(alias);
+      if (refills.get(client) === task) refills.delete(client);
     };
     void task.then(clear, clear);
     return task;
   };
-  const resolveWithRefill = async (alias, client, peer, signal) => {
+  const resolveWithRefill = async (client, peer, signal) => {
     stopped(signal);
     try {
       await client.resolvePeer(peer);
@@ -80094,9 +80152,10 @@ function createAdapter(connections, options = {}) {
     } catch (error2) {
       if (!isPeerNotFound(error2)) throw error2;
     }
-    const last = refilledAt.get(alias);
-    if (refills.get(alias) === void 0 && last !== void 0 && now() - last < REFILL_INTERVAL_MS) return false;
-    await refillPeers(alias, client);
+    stopped(signal);
+    const last = refilledAt.get(client);
+    if (refills.get(client) === void 0 && last !== void 0 && now() - last < REFILL_INTERVAL_MS) return false;
+    await waitForRefill(refillPeers(client), signal);
     stopped(signal);
     try {
       await client.resolvePeer(peer);
@@ -80106,14 +80165,14 @@ function createAdapter(connections, options = {}) {
       throw error2;
     }
   };
-  const peerOf = async (alias, client, chat, signal) => {
+  const peerOf = async (_alias, client, chat, signal) => {
     const peer = chatNumber(chat);
-    if (!await resolveWithRefill(alias, client, peer, signal)) throw noChat(chat);
+    if (!await resolveWithRefill(client, peer, signal)) throw noChat(chat);
     return peer;
   };
-  const userPeerOf = async (alias, client, user, signal) => {
+  const userPeerOf = async (_alias, client, user, signal) => {
     const peer = userNumber(user);
-    if (!await resolveWithRefill(alias, client, peer, signal)) throw noChat(user);
+    if (!await resolveWithRefill(client, peer, signal)) throw noUser(user);
     return peer;
   };
   const collectChatSearch = async (client, peer, params, needed, accept, signal, startOffset) => {
@@ -80252,7 +80311,7 @@ function createAdapter(connections, options = {}) {
         for (let pages = 0; pages < MAX_PAGES; pages += 1) {
           stopped(signal);
           const page = await client.getHistory(peer, {
-            limit,
+            limit: PAGE_SIZE,
             ...offset === void 0 ? {} : { offset },
             ...input.beforeId === void 0 ? {} : { maxId: input.beforeId },
             ...input.afterId === void 0 ? {} : { minId: input.afterId }
@@ -80274,6 +80333,7 @@ function createAdapter(connections, options = {}) {
           if (kept.length >= limit || sincePassed) break;
           const oldest = oldestDate(list2);
           if (input.since !== void 0 && oldest !== void 0 && oldest < input.since) break;
+          if (list2.length < PAGE_SIZE) break;
           const next = page.next;
           if (next === void 0) break;
           if (offset !== void 0 && next.id === offset.id && next.date === offset.date) break;
@@ -80384,7 +80444,7 @@ function createAdapter(connections, options = {}) {
             const fromNumber2 = input.fromId === void 0 ? void 0 : markedIdOf(input.fromId);
             if (input.fromId !== void 0 && fromNumber2 === void 0) return { messages: [] };
             if (fromNumber2 !== void 0) {
-              if (!await resolveWithRefill(alias, client, fromNumber2, signal)) throw noChat(input.fromId ?? "");
+              if (!await resolveWithRefill(client, fromNumber2, signal)) throw noUser(input.fromId ?? "");
             }
             const collected2 = await collectChatSearch(
               client,
@@ -80472,66 +80532,101 @@ function createAdapter(connections, options = {}) {
         const state = readCursor(alias, "mentions", "mentions", input.offset);
         const limit = Math.max(0, input.limit);
         const needed = state.skip + limit + 1;
-        const perChat = Math.min(100, Math.max(1, needed));
-        const startDialog = state.offset?.dialog ?? 0;
         const candidates = [];
-        let scanned = 0;
-        let nextDialog;
-        let moreChats = false;
-        stopped(signal);
-        for await (const dialog of client.iterDialogs({ archived: "keep" })) {
-          stopped(signal);
-          const index = scanned;
-          scanned += 1;
-          if (index < startDialog) continue;
-          const last = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
-          if (last === void 0 || last < input.since) break;
-          if (chatIdOf(dialog.peer.id) === SERVICE_CHAT_ID) continue;
+        const seen = /* @__PURE__ */ new Set();
+        const addCandidate = (dialog, last) => {
+          if (last < input.since) return;
+          if (chatIdOf(dialog.peer.id) === SERVICE_CHAT_ID) return;
           const kind = peerKind(dialog.peer);
-          if (kind !== "group" && kind !== "supergroup") continue;
-          if (candidates.length >= MENTION_CHATS) {
-            moreChats = true;
-            nextDialog = index;
-            break;
-          }
-          candidates.push(dialog.peer.id);
+          if (kind !== "group" && kind !== "supergroup") return;
+          const id = dialog.peer.id;
+          if (seen.has(id)) return;
+          if (candidates.length >= MENTION_CHATS) throw mentionsTooWide();
+          seen.add(id);
+          candidates.push(id);
+        };
+        stopped(signal);
+        for await (const dialog of client.iterDialogs({ archived: "keep", pinned: "exclude" })) {
+          stopped(signal);
+          const last = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
+          if (last === void 0) continue;
+          if (last < input.since) break;
+          addCandidate(dialog, last);
         }
-        const messages = [];
+        stopped(signal);
+        for await (const dialog of client.iterDialogs({ archived: "keep", pinned: "only" })) {
+          stopped(signal);
+          const last = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
+          if (last === void 0) continue;
+          addCandidate(dialog, last);
+        }
+        const found = /* @__PURE__ */ new Map();
         for (const peer of candidates) {
           stopped(signal);
-          const page = await client.searchMessages({
-            query: "",
-            chatId: peer,
-            filter: SearchFilters.MyMention,
-            minDate: input.since * 1e3,
-            limit: perChat
-          });
-          for (const message3 of page) {
-            const held = messageOf(message3);
-            if (!held.mentioned || held.date < input.since) continue;
-            if (held.chatId === SERVICE_CHAT_ID || held.from?.id === SERVICE_CHAT_ID) continue;
-            messages.push(message3);
+          let skipped = false;
+          let tooWide2 = false;
+          let offset;
+          const held = [];
+          for (let pages = 0; pages < MAX_PAGES && held.length < needed; pages += 1) {
+            stopped(signal);
+            let page;
+            try {
+              page = await client.searchMessages({
+                query: "",
+                chatId: peer,
+                filter: SearchFilters.MyMention,
+                minDate: input.since * 1e3,
+                limit: PAGE_SIZE,
+                ...offset === void 0 ? {} : { offset }
+              });
+            } catch (error2) {
+              const name = rpcNameOf(error2);
+              if (name !== void 0 && UNREADABLE_CHAT_NAMES.has(name)) {
+                skipped = true;
+                break;
+              }
+              throw error2;
+            }
+            const list2 = [...page];
+            if (list2.length === 0) break;
+            for (const message3 of list2) {
+              const one = messageOf(message3);
+              if (!one.mentioned || one.date < input.since) continue;
+              if (one.chatId === SERVICE_CHAT_ID || one.from?.id === SERVICE_CHAT_ID) continue;
+              held.push(one);
+              if (held.length >= needed) break;
+            }
+            if (held.length >= needed) break;
+            const total = typeof page.total === "number" && page.total > list2.length ? page.total : void 0;
+            if (total !== void 0 && held.length >= total) break;
+            const next2 = page.next;
+            if (list2.length < PAGE_SIZE || next2 === void 0 || next2 === offset) break;
+            if (pages === MAX_PAGES - 1) {
+              tooWide2 = true;
+              break;
+            }
+            offset = next2;
           }
+          if (skipped) continue;
+          if (tooWide2) throw mentionsTooWide();
+          for (const message3 of held) found.set(`${message3.chatId}:${message3.id}`, message3);
         }
-        const visible = messages.map(messageOf).sort(byNewest);
-        const slice = visible.slice(state.skip, state.skip + limit);
-        const leftover = visible.length > state.skip + slice.length;
+        const merged = [...found.values()].sort(byNewestMention);
+        const anchor2 = state.offset;
+        const eligible = anchor2 === void 0 ? merged : merged.filter((message3) => byNewestMention(message3, anchor2) > 0);
+        const start2 = anchor2 === void 0 ? state.skip : 0;
+        const slice = eligible.slice(start2, start2 + limit);
+        const leftover = eligible.length > start2 + slice.length;
         let next;
         if (leftover) {
+          const last = slice[slice.length - 1];
+          const nextAnchor = last === void 0 ? anchor2 : { date: last.date, chatId: last.chatId, id: last.id };
           next = saveCursor({
             alias,
             op: "mentions",
             kind: "mentions",
             skip: state.skip + slice.length,
-            offset: { dialog: startDialog }
-          });
-        } else if (moreChats && nextDialog !== void 0) {
-          next = saveCursor({
-            alias,
-            op: "mentions",
-            kind: "mentions",
-            skip: 0,
-            offset: { dialog: nextDialog }
+            ...nextAnchor === void 0 ? {} : { offset: nextAnchor }
           });
         }
         return { messages: slice, ...next === void 0 ? {} : { next } };
@@ -90773,6 +90868,7 @@ function createConnections(options) {
     }
   };
   const dropAlias = async (alias) => {
+    loopFailed.delete(alias);
     const entry = entries.get(alias);
     if (entry === void 0) return;
     entries.delete(alias);
@@ -90944,6 +91040,7 @@ function createConnections(options) {
   const closeSession = async (session) => {
     const held = [...entries.values()].filter((entry) => entry.session === session);
     for (const entry of held) {
+      loopFailed.delete(entry.alias);
       entries.delete(entry.alias);
       detachAll(entry.alias, entry.client);
       await stopLoop(entry.alias, entry.client);
@@ -90953,6 +91050,7 @@ function createConnections(options) {
       try {
         const entry = await opening.promise;
         if (entry.session === session && entries.get(entry.alias) === entry) {
+          loopFailed.delete(entry.alias);
           entries.delete(entry.alias);
           detachAll(entry.alias, entry.client);
           await stopLoop(entry.alias, entry.client);
@@ -90968,6 +91066,7 @@ function createConnections(options) {
     disposal = (async () => {
       const openEntries = [...entries.values()];
       entries.clear();
+      loopFailed.clear();
       for (const entry of openEntries) {
         detachAll(entry.alias, entry.client);
         await stopLoop(entry.alias, entry.client);
@@ -91618,15 +91717,18 @@ function createRealSignIn(options = {}) {
         } else {
           let cancelTimer;
           let destroyAtDeadline;
+          let timedOut = false;
           const logout = (async () => {
             try {
               await client.logOut();
             } catch (error2) {
-              if (!isSessionGone(error2)) failure4 = fail2(error2, signal, kind);
+              if (!timedOut && !isSessionGone(error2)) failure4 = fail2(error2, signal, kind);
             }
           })();
           const deadline = new Promise((resolve3) => {
             cancelTimer = later(() => {
+              timedOut = true;
+              failure4 = connectionFailure();
               destroyAtDeadline = destroyNow(client);
               resolve3();
             }, CANCEL_GRACE_MS);
@@ -91700,6 +91802,13 @@ function noChat(chat) {
     next: "Run chats_list and pass a chat id from it."
   });
 }
+function noUser(user) {
+  return refusal2({
+    code: "INPUT_INVALID",
+    what: `no person has the id ${cutText(user, 60)}`,
+    next: "Run chat_read and pass a sender id from a message."
+  });
+}
 function badOffset() {
   return refusal2({
     code: "CURSOR_INVALID",
@@ -91707,12 +91816,16 @@ function badOffset() {
     next: "Read again without a cursor."
   });
 }
+function tooWide(read, chat) {
+  const what = read === "history" && chat !== void 0 ? `the history read for the chat ${cutText(chat, 60)} was too wide to finish` : `the ${read} read was too wide to finish`;
+  const next = read === "mentions" ? "Use a later since, then read again." : "Narrow the time window or the sender filter, then read again.";
+  return refusal2({ code: "TOO_LARGE", what, next });
+}
 function historyTooWide(chat) {
-  return refusal2({
-    code: "TOO_LARGE",
-    what: `the history read for the chat ${cutText(chat, 60)} was too wide to finish`,
-    next: "Narrow the time window or the sender filter, then read again."
-  });
+  return tooWide("history", chat);
+}
+function mentionsTooWide() {
+  return tooWide("mentions");
 }
 function cannotWrite(chat) {
   return refusal2({
@@ -92138,7 +92251,10 @@ function sessionGoneFailure(context) {
   return failure3("NEEDS_SIGN_IN", "the Telegram session has ended", "Sign in again from OpenCode's sign-in screen.");
 }
 function noChatFailure(context, user = false) {
-  if (user && context.user !== void 0) return noChat(context.user);
+  if (user) {
+    if (context.user !== void 0) return noUser(context.user);
+    return failure3("INPUT_INVALID", "the person cannot be read", "Run chat_read and pass a sender id from a message.");
+  }
   if (context.chat !== void 0) return noChat(context.chat);
   return failure3("INPUT_INVALID", "the chat cannot be read", "Run chats_list and pass a chat id from it.");
 }

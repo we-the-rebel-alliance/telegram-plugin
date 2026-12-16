@@ -81,8 +81,9 @@ Effective dates drive the hold-back, the merge and the cursor; events keep their
 chats that were active since the cursor and refuses more with `TOO_LARGE`. A folder scope holds back messages whose
 effective date is in the current second, with every later message of that chat, for a later call, and a drained cursor
 keeps a 60 second floor behind the clock so a message that becomes visible late is still answered. `direct_list` and
-`mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats in the window, or more than 500
-mentions since the cursor, is too large. Feed cursors belong to one account and scope; a cursor from another account,
+`mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats in the window, more than 20
+candidate groups for a mentions read, or more than 500 mentions since the cursor, is too large. A mentions read that
+is too wide has a next step to use a later `since`. Feed cursors belong to one account and scope; a cursor from another account,
 source or scope is refused with `CURSOR_INVALID`.
 
 `direct_list`, `mentions_list` and `file_read` are off until a rule allows them. An allowing rule added to an agent

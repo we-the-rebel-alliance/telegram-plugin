@@ -2364,6 +2364,43 @@ test("revoke joins the in-flight signOut set and rejects at DISPOSE_WAIT_MS with
   }
 })
 
+test("revoke consumes a signOut rejection that arrives after DISPOSE_WAIT_MS without an unhandled rejection", async () => {
+  let rejectSignOut: (error: unknown) => void = () => undefined
+  let signedOut = 0
+  const h = await harness({
+    shared: SHARED,
+    port: (service) => ({
+      begin: (input, signal) => service.begin(input, signal),
+      signOut: () => {
+        signedOut += 1
+        return new Promise<void>((_resolve, reject) => {
+          rejectSignOut = reject
+        })
+      },
+    }),
+  })
+  const unhandled: unknown[] = []
+  const onUnhandled = (reason: unknown): void => {
+    unhandled.push(reason)
+  }
+  process.on("unhandledRejection", onUnhandled)
+  try {
+    const method = h.integrations.methodOf("telegram-work")
+    assert.ok(method?.revoke !== undefined)
+    const revoking = method.revoke(credentialOf({ session: "fake-session-1", user: WORK_USER }))
+    for (let turn = 0; turn < 20 && signedOut === 0; turn += 1) await Promise.resolve()
+    assert.equal(signedOut, 1)
+    h.timing.tick(DISPOSE_WAIT_MS)
+    assertRefusal(await refusalFor(() => revoking), connectionFailure())
+    rejectSignOut(new SourceError({ code: "UNAVAILABLE", what: "late failure", next: "Try again." }))
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    assert.deepEqual(unhandled, [])
+  } finally {
+    process.off("unhandledRejection", onUnhandled)
+    await h.registration.dispose()
+  }
+})
+
 test("a session Telegram ended makes its alias needs_sign_in and leaves the other alias unchanged", async () => {
   const h = await harness({ shared: SHARED, accounts: OPTIONS.accounts })
   try {

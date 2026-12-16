@@ -31,7 +31,9 @@ scheduled message, create a poll and invite actions.
   `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within that bound, `revoke` rejects
   with the fixed could-not-be-reached refusal and OpenCode logs its warning, then removes the stored credential either
   way, and the removal looks the same to the person. Nothing on screen says the sign-out was not confirmed. The
-  background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms). After a
+  background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms), and the
+  sign-in port's `signOut` rejects with the fixed could-not-be-reached refusal at that deadline, so a caller knows the
+  session may still be signed in at Telegram; `revoke` consumes that late rejection. After a
   disconnect, check the device list in Telegram's own settings and end the session there if it is still listed. An
   ended session reports `needs_sign_in` again with a next step to sign in.
 - **The Telegram port, the real adapter and the login-code guard:** `src/provider/port.ts` is a plain-data port with the
@@ -39,12 +41,18 @@ scheduled message, create a poll and invite actions.
   `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`, and no member that votes, creates a
   chat, joins a chat or leaves a chat. `createTelegram` wires per-alias connections, the real adapter and the real
   sign-in behind the port; a missing or ended session refuses with `NEEDS_SIGN_IN` and a next step that names the
-  alias's integration. History starts at `until` and refuses with `TOO_LARGE` rather than answer short; history and
-  search cap at five library pages per port call; mentions reads the chat list by recency and searches at most 10 group
-  or supergroup chats per call with `SearchFilters.MyMention` because global search does not support that filter; each
-  file upload and each download is bounded by `FILE_DEADLINE_MS` (120000 ms) while the send call after uploads is not
-  deadline-bounded; one shared chat-list refill per alias is stamped only after success and resolves `fromId` and
-  invite users too; and a session ends only on the explicit session-gone Telegram answers. The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has
+  alias's integration. History fetches a fixed page of 100, starts at `until`, stops at a short or exhausted page, and
+  refuses with `TOO_LARGE` rather than answer short only when its five-page cap stops it with more to read; history and
+  search cap at five library pages per port call; mentions reads pinned chats separately and the chat list by recency,
+  searches at most 20 group or supergroup candidate chats in pages of 100 with `SearchFilters.MyMention` because global
+  search does not support that filter, skips a chat Telegram refuses as unreadable, and merges every chat's messages
+  newest first with a skip cursor anchored to the last answered message; each file upload and each download is bounded
+  by `FILE_DEADLINE_MS` (120000 ms) while the send call after uploads is not deadline-bounded and a caller abort during
+  it can answer stopped; one shared chat-list refill per client is stamped only after success, a new client starts with
+  none, a caller's abort ends its wait on a shared refill at once, and it resolves `fromId` and invite users too, with a
+  missing user refused as a person; failed updates loop state is cleared when an alias is dropped, closed or disposed;
+  and a session ends only on the explicit session-gone Telegram answers. The real adapter is built on one bundled
+  client library, kept inside `src/provider/`, and it has
   never talked to Telegram: every test uses fakes and stub clients and no test opens a connection. The bundled packages
   and their licences are in `NOTICE`, and there are no runtime dependencies. `withLoginCodeGuard` drops the service
   chat from every answer, poll and schedule queue and refuses every write, download, file send, poll creation, schedule
@@ -99,7 +107,8 @@ scheduled message, create a poll and invite actions.
   level and emit `changed` with their own reason. Plans last 15 minutes and commit once. A Read-only account refuses
   every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per action. On `RATE_LIMITED`, the
   refusal carries the wait; ordinary calls never retry, each file upload and each download is bounded by
-  `FILE_DEADLINE_MS` (120000 ms), and the send call after uploads is not deadline-bounded.
+  `FILE_DEADLINE_MS` (120000 ms), and the send call after uploads is not deadline-bounded, so a caller abort during
+  that send can answer stopped.
 - **Scheduled messages, polls and invites:** `telegram.schedule` schedules one text message at a time with seconds and a
   time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead, and its commit refuses a
   planned time under 30 seconds away; a

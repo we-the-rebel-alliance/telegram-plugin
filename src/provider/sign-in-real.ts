@@ -6,13 +6,14 @@
  * failure and every cancel closes it. A cancel rejects a pending finish at once with the attempt-expired refusal. If no
  * server call is in flight it starts closing the client at once; otherwise it waits for that call, signs a won session
  * out once on the still-open client, then closes it. CANCEL_GRACE_MS bounds both that sign-out and the standalone
- * sign-out used by a credential revoke, destroying the client when logOut settles or at the deadline. No session is
- * exported or returned after a cancel.
+ * sign-out used by a credential revoke, destroying the client when logOut settles or at the deadline; the standalone
+ * sign-out also rejects at that deadline with the could-not-be-reached refusal, because the session may still be signed
+ * in at Telegram. No session is exported or returned after a cancel.
  */
 import type { SentCode, User } from "@mtcute/core"
 import { RefusalError } from "../errors.ts"
 import { openClient, type ClientOpener, type LibraryClient } from "./client.ts"
-import { failureOf, isSessionGone, rpcNameOf } from "./failures.ts"
+import { connectionFailure, failureOf, isSessionGone, rpcNameOf } from "./failures.ts"
 import {
   phoneOf,
   registrationOf,
@@ -525,15 +526,18 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         } else {
           let cancelTimer: (() => void) | undefined
           let destroyAtDeadline: Promise<void> | undefined
+          let timedOut = false
           const logout = (async () => {
             try {
               await client.logOut()
             } catch (error) {
-              if (!isSessionGone(error)) failure = fail(error, signal, kind)
+              if (!timedOut && !isSessionGone(error)) failure = fail(error, signal, kind)
             }
           })()
           const deadline = new Promise<void>((resolve) => {
             cancelTimer = later(() => {
+              timedOut = true
+              failure = connectionFailure()
               destroyAtDeadline = destroyNow(client)
               resolve()
             }, CANCEL_GRACE_MS)

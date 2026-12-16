@@ -142,6 +142,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
   }
 
   const dropAlias = async (alias: string): Promise<void> => {
+    loopFailed.delete(alias)
     const entry = entries.get(alias)
     if (entry === undefined) return
     entries.delete(alias)
@@ -333,6 +334,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
   const closeSession: Connections["closeSession"] = async (session) => {
     const held = [...entries.values()].filter((entry) => entry.session === session)
     for (const entry of held) {
+      loopFailed.delete(entry.alias)
       entries.delete(entry.alias)
       detachAll(entry.alias, entry.client)
       await stopLoop(entry.alias, entry.client)
@@ -342,6 +344,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
       try {
         const entry = await opening.promise
         if (entry.session === session && entries.get(entry.alias) === entry) {
+          loopFailed.delete(entry.alias)
           entries.delete(entry.alias)
           detachAll(entry.alias, entry.client)
           await stopLoop(entry.alias, entry.client)
@@ -359,6 +362,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
     disposal = (async () => {
       const openEntries = [...entries.values()]
       entries.clear()
+      loopFailed.clear()
       for (const entry of openEntries) {
         detachAll(entry.alias, entry.client)
         await stopLoop(entry.alias, entry.client)

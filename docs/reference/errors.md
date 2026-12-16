@@ -72,8 +72,9 @@ Sign-in uses the same contract codes, with these next steps:
   tell the person if it repeats."
 - `SCHEMA_VIOLATION` when this plugin sent Telegram something it would not take. Next step: "Try again, then tell the
   person if it repeats."
-- `UNAVAILABLE` when Telegram could not be reached. Next step: "Check this device's network connection, then try
-  again."
+- `UNAVAILABLE` when Telegram could not be reached, including a sign-out whose `logOut` did not settle by
+  `CANCEL_GRACE_MS` and left the session perhaps still signed in at Telegram. Next step: "Check this device's network
+  connection, then try again."
 - `UNAVAILABLE` when the call was stopped. Next step: "Try again if you still need it."
 - `UNAVAILABLE` when Telegram refused the call; the answer names the checked RPC name when there is one. Next step:
   "Try again, then tell the person if it repeats."
@@ -93,7 +94,9 @@ Sign-in uses the same contract codes, with these next steps:
 
 The port helpers answer these refusals for reads and writes:
 - `INPUT_INVALID` from `noChat(chat)` has what `no chat has the id <id>` and next step "Run chats_list and pass a chat
-  id from it."; the no-argument fallback has what `the chat cannot be read` and the same next step. `noMessage(chat,
+  id from it."; the no-argument fallback has what `the chat cannot be read` and the same next step. `noUser(user)` has
+  what `no person has the id <id>` and next step "Run chat_read and pass a sender id from a message."; the fallback
+  with no user named has what `the person cannot be read` and the same next step. `noMessage(chat,
   id)` has what `the chat <chat> has no message <id>` and next step "Read the chat with chat_read and pass a message id
   from it."; the fallback has what `the chat has no such message` and next step "Run chat_read and pass a message id
   from it.". `noFile(chat, id, index)` has what `the message <id> in the chat <chat> has no file <index>` and next step
@@ -109,7 +112,9 @@ The port helpers answer these refusals for reads and writes:
   without a cursor.".
 - `TOO_LARGE` from `fileTooLarge(limit)` has what `the file is larger than <limit> bytes` and next step "Tell the
   person; they can open it in Telegram themselves."; `historyTooWide(chat)` has what `the history read for the chat
-  <chat> was too wide to finish` and next step "Narrow the time window or the sender filter, then read again.".
+  <chat> was too wide to finish` and next step "Narrow the time window or the sender filter, then read again.";
+  `mentionsTooWide()` has what `the mentions read was too wide to finish` and next step "Use a later since, then read
+  again.".
 - `PERMISSION_DENIED` from `cannotWrite(chat)` has next step "Ask the person where to send it instead."; the
   no-chat write fallback has what `Telegram does not let this account write there` and the same next step;
   `cannotSendFiles(chat)` "Send the text alone, or tell the person."; `cannotChange(chat, id)` "Tell the person; they
@@ -155,9 +160,11 @@ chat that forbids it, and refuses an invite the
 account cannot send or the user's privacy settings refuse. `TOO_LARGE` covers a
 folder scope with more than 100 chats active since the cursor, more than 50 private chats or five chat pages for
 `direct_list`, more than 500 mentions for `mentions_list`, a thread over 500 replies or 65,536 bytes, a file over
-20 MB for `file_read` or `plan_send`, and a history read for a chat whose five library pages stopped before its limit
+20 MB for `file_read` or `plan_send`, a history read for a chat whose five library pages stopped before its limit
 while the chat or `since` was not exhausted, whose next step is `Narrow the time window or the sender filter, then read
-again.`
+again.`, and a mentions read with more than 20 candidate chats or one chat whose five library pages stopped before its
+window, whose next step is `Use a later since, then read again.` A history page shorter than 100 means the chat is
+exhausted and is answered short rather than refused.
 `SOURCE_UNKNOWN` covers an unknown `source` on a feed method or `probe`.
 
 ## Writes and waits

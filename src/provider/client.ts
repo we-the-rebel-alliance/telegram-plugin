@@ -6,8 +6,8 @@
  * and no flood sleep, so every wait reaches the caller. The library's file upload and download calls override that per
  * call with unlimited retries and flood sleeps; the adapter bounds each file upload and each download with a separate
  * FILE_DEADLINE_MS abort signal. The send call that follows uploads is not bounded by that deadline and only follows the
- * caller's own signal, so a write is never reported unreached after it has been sent. Ordinary calls have no deadline
- * beyond the caller's signal.
+ * caller's own signal, so a deadline never reports a write unreached after it has been sent; a caller abort during the
+ * send can still answer stopped. Ordinary calls have no deadline beyond the caller's signal.
  */
 import { TelegramClient } from "@mtcute/core/client.js"
 import {

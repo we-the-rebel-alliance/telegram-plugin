@@ -137,8 +137,10 @@ Every method, source, action and bus event the manifest declares.
   oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
   are ordered by date, numeric chat id and message id. The cursor keeps that position rather than a list of ids, and a
   mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions
-  through a port that searches at most 10 group or supergroup chats per call, newest first, continuing by cursor, so
-  more than 500 mentions in the window is `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
+  through a port that reads the chat list by recency with pinned chats separate, searches at most 20 group or
+  supergroup candidate chats in pages of 100, refuses with `TOO_LARGE` above 20 candidate chats or above five pages
+  for one chat, skips a chat Telegram refuses as unreadable, and merges every chat's messages newest first with a skip
+  cursor. More than 500 mentions in the window is `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
 - **Scheduled messages, polls and invites are previewed and committed.** `plan_schedule` needs an `at` with seconds
   and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead; the commit refuses a
   planned time under 30 seconds away, and a
@@ -184,7 +186,7 @@ Every method, source, action and bus event the manifest declares.
   can pass over a chat whose last message carries an old date behind newer ones from imported history. A message that
   becomes visible late is caught for up to 60 seconds only after a read that drained, not in the middle of paging.
   `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats in the
-  window, or more than 500 mentions since the cursor. The message watch is best effort, so a consumer still reads on
+  window, more than 20 candidate groups for `mentions_list`, or more than 500 mentions since the cursor. The message watch is best effort, so a consumer still reads on
   its cadence. `status` and `accounts_list` read every account and so start every account's watch; a watch stays with
   the alias and moves to the replacement client after a session changes. `scope.suggest` lists chats, and folder ids
   come from `folders_list`.
@@ -262,16 +264,18 @@ Every method, source, action and bus event the manifest declares.
   `invite`, `folderChats` and `watch`. `download` fetches one file's bytes up to `maxBytes` within the file deadline;
   ordinary calls never retry and never sleep through a flood wait, while each file upload and each download is bounded
   by `FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads is not deadline-bounded and follows only the
-  caller's signal. `sendFiles`
+  caller's signal, so a caller abort during the send can answer stopped. `sendFiles`
   sends 1 to 10 files as documents in one send and answers their ids in order. It has no
   member that votes, creates a chat, joins a chat or leaves a chat.
   `createTelegram` in `src/provider/telegram.ts` returns the port, the sign-in port and one dispose, and wires the real
   adapter and sign-in inside `src/provider/`; a missing or ended session refuses with `NEEDS_SIGN_IN` and names the
-  alias's integration. The adapter caps history and search at five library pages per port call, refuses a history read
-  with `TOO_LARGE` rather than answer short, reads the chat list for mentions and searches at most 10 group or
-  supergroup chats per call with `SearchFilters.MyMention` because global search does not support that filter, shares
-  one in-flight chat-list refill per alias and stamps its 60 second throttle only after success, resolves `fromId` and
-  invite users the same way, and ends a session only on the explicit session-gone Telegram answers. The real adapter is
-  built on one bundled client library, kept inside `src/provider/`, and it has never talked to Telegram: every test
-  uses fakes and stub clients and no test opens a connection. The conformance fixture uses the fake port with two
-  synthetic accounts; see [architecture](architecture.md).
+  alias's integration. The adapter caps history and search at five library pages per port call, fetches history in
+  fixed pages of 100 and refuses a history read with `TOO_LARGE` only when capped with more to read, reads pinned
+  chats separately for mentions and searches at most 20 group or supergroup candidate chats per call in pages of 100
+  with `SearchFilters.MyMention` because global search does not support that filter, skips a chat Telegram refuses as
+  unreadable, shares one in-flight chat-list refill per client and stamps its 60 second throttle only after success,
+  ends a caller's wait on a shared refill at once when its signal aborts, resolves `fromId` and invite users the same
+  way, refuses a missing user with `noUser`, and ends a session only on the explicit session-gone Telegram answers.
+  The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to
+  Telegram: every test uses fakes and stub clients and no test opens a connection. The conformance fixture uses the
+  fake port with two synthetic accounts; see [architecture](architecture.md).

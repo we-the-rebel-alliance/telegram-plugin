@@ -8,13 +8,13 @@
  * | `user` | `getMe` | unverified |
  * | `chats` | `iterDialogs` | unverified |
  * | `chat` | `findDialogs` | unverified |
- * | `history` | `getHistory`, starting at `until`, capped at `MAX_PAGES`, stopping once a page is older than `since`; refuses with `historyTooWide` when capped before its limit | unverified |
+ * | `history` | `getHistory` with a fixed page of 100, starting at `until`, capped at `MAX_PAGES`, stopping once a page is older than `since` or shorter than 100; refuses with `historyTooWide` only when capped with more to read | unverified |
  * | `newer` | `getHistory` with `reverse: true`; page ordering is unverified | unverified |
  * | `message` | `getMessages` | unverified |
  * | `download` | `getMessages`, then `downloadAsBuffer` | unverified |
  * | `search` | `resolvePeer` for `fromId`, then `searchMessages` inside one chat, `searchGlobal` across chats | unverified |
  * | `thread` | `getDiscussionMessage`, then `searchMessages` with `threadId` | unverified |
- * | `mentions` | `iterDialogs` by recency, then `searchMessages` per group with `SearchFilters.MyMention`; global search does not support the my-mentions filter | unverified |
+ * | `mentions` | `iterDialogs` with pinned chats excluded by recency and a separate pinned-only pass, then `searchMessages` per group with `SearchFilters.MyMention` in pages of 100; global search does not support the my-mentions filter | unverified |
  * | `folders` | `getFolders` | unverified |
  * | `folderChats` | `getFolders`, then `iterDialogs` with the folder | unverified |
  * | `watch` | `onNewMessage` and the updates loop through the connection manager; live delivery is unverified | unverified |
@@ -39,8 +39,10 @@
  * each file's bytes as a buffer with `fileName` set to the port's name. Each file upload and each download is bounded
  * by `FILE_DEADLINE_MS` with an abort signal because the library overrides the no-retry middlewares for uploads and
  * downloads; the send call that follows uploads is not bounded by that deadline and only follows the caller's signal.
- * Stored `next` values live in this process's memory, at most 256 of them, are bound to their alias and operation, and
- * a restart makes them `CURSOR_INVALID`.
+ * Mentions at most 20 candidate chats per call, searches each in pages of 100 for at most `MAX_PAGES` pages, skips a
+ * chat Telegram refuses as unreadable, and merges all chats into one newest-first order with a skip cursor anchored to
+ * the last answered message. Stored `next` values live in this process's memory, at most 256 of them, are bound to
+ * their alias and operation, and a restart makes them `CURSOR_INVALID`.
  */
 import {
   InputMedia,
@@ -85,7 +87,17 @@ import type {
   TelegramUser,
 } from "./port.ts"
 import { SERVICE_CHAT_ID } from "./guard.ts"
-import { badOffset, cannotBeInvited, fileTooLarge, historyTooWide, noChat, noFile, noMessage } from "./telegram.ts"
+import {
+  badOffset,
+  cannotBeInvited,
+  fileTooLarge,
+  historyTooWide,
+  mentionsTooWide,
+  noChat,
+  noFile,
+  noMessage,
+  noUser,
+} from "./telegram.ts"
 
 type FileMedia = Photo | Document | Audio | Voice | Sticker | Video
 type SearchGlobalParams = NonNullable<Parameters<LibraryClient["searchGlobal"]>[0]>
@@ -96,11 +108,28 @@ type GetHistoryOffset = NonNullable<GetHistoryParams["offset"]>
 /** The longest one file upload or download may run before its abort signal stops it, in milliseconds. */
 export const FILE_DEADLINE_MS = 120_000
 
-/** The most library pages one port call may read for history and search. */
+/** The most library pages one port call may read for history, search and each mentions chat. */
 const MAX_PAGES = 5
 
+/** The fixed library page size for history and mentions. */
+const PAGE_SIZE = 100
+
 /** The most chats one mentions call may search. */
-const MENTION_CHATS = 10
+const MENTION_CHATS = 20
+
+/** The errors a mentions search skips instead of failing the whole call. */
+const UNREADABLE_CHAT_NAMES = new Set([
+  "CHANNEL_BANNED",
+  "CHANNEL_FORBIDDEN",
+  "CHANNEL_INVALID",
+  "CHANNEL_PRIVATE",
+  "CHAT_FORBIDDEN",
+  "CHAT_ID_INVALID",
+  "CHAT_INVALID",
+  "PEER_ID_INVALID",
+  "USER_BANNED_IN_CHANNEL",
+  "USER_NOT_PARTICIPANT",
+])
 
 /** How many dialogs one chat-list refill reads, and how long until the same alias may refill again. */
 const REFILL_LIMIT = 300
@@ -483,14 +512,36 @@ function chatNumber(chat: string): number {
 }
 
 function userNumber(user: string): number {
-  if (!/^[1-9][0-9]{0,19}$/.test(user)) throw noChat(user)
+  if (!/^[1-9][0-9]{0,19}$/.test(user)) throw noUser(user)
   const value = Number(user)
-  if (!Number.isSafeInteger(value)) throw noChat(user)
+  if (!Number.isSafeInteger(value)) throw noUser(user)
   return value
 }
 
 function byNewest(left: TelegramMessage, right: TelegramMessage): number {
   return right.date - left.date || right.id - left.id || left.chatId.localeCompare(right.chatId)
+}
+
+function compareChatIds(left: string, right: string): number {
+  if (/^-?\d+$/.test(left) && /^-?\d+$/.test(right)) {
+    const a = BigInt(left)
+    const b = BigInt(right)
+    return a < b ? -1 : a > b ? 1 : 0
+  }
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+interface MentionPosition {
+  readonly date: number
+  readonly chatId: string
+  readonly id: number
+}
+
+function byNewestMention(left: MentionPosition, right: MentionPosition): number {
+  if (left.date !== right.date) return right.date - left.date
+  const chat = compareChatIds(left.chatId, right.chatId)
+  if (chat !== 0) return -chat
+  return right.id - left.id
 }
 
 interface Collected<Offset> {
@@ -508,10 +559,6 @@ interface CursorState<Offset> {
   readonly offset?: Offset
 }
 
-interface MentionsCursorOffset {
-  readonly dialog: number
-}
-
 function oldestDate(list: readonly Message[]): number | undefined {
   let oldest: number | undefined
   for (const message of list) {
@@ -525,8 +572,8 @@ function oldestDate(list: readonly Message[]): number | undefined {
 /** Build the real Telegram port over the per-alias connection manager. */
 export function createAdapter(connections: Connections, options: AdapterOptions = {}): TelegramPort {
   const now = options.now ?? Date.now
-  const refilledAt = new Map<string, number>()
-  const refills = new Map<string, Promise<void>>()
+  const refilledAt = new WeakMap<LibraryClient, number>()
+  const refills = new WeakMap<LibraryClient, Promise<void>>()
   const savedCursors = new Map<string, CursorState<unknown>>()
   let cursorCounter = 0
 
@@ -579,25 +626,56 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     if (signal?.aborted === true) throw failureOf(undefined, { signal })
   }
 
-  const refillPeers = (alias: string, client: LibraryClient): Promise<void> => {
-    const existing = refills.get(alias)
+  const waitForRefill = (refill: Promise<void>, signal: AbortSignal | undefined): Promise<void> => {
+    if (signal === undefined) return refill
+    if (signal.aborted) return Promise.reject(failureOf(undefined, { signal }))
+    return new Promise<void>((resolve, reject) => {
+      let done = false
+      const cleanup = (): void => {
+        signal.removeEventListener("abort", onAbort)
+      }
+      const onAbort = (): void => {
+        if (done) return
+        done = true
+        cleanup()
+        reject(failureOf(undefined, { signal }))
+      }
+      signal.addEventListener("abort", onAbort, { once: true })
+      refill.then(
+        () => {
+          if (done) return
+          done = true
+          cleanup()
+          resolve()
+        },
+        (error: unknown) => {
+          if (done) return
+          done = true
+          cleanup()
+          reject(error)
+        },
+      )
+    })
+  }
+
+  const refillPeers = (client: LibraryClient): Promise<void> => {
+    const existing = refills.get(client)
     if (existing !== undefined) return existing
     const task = (async () => {
       for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
         // Reading the list fills the library's peer cache; nothing is kept from the dialogs.
       }
-      refilledAt.set(alias, now())
+      refilledAt.set(client, now())
     })()
-    refills.set(alias, task)
+    refills.set(client, task)
     const clear = (): void => {
-      if (refills.get(alias) === task) refills.delete(alias)
+      if (refills.get(client) === task) refills.delete(client)
     }
     void task.then(clear, clear)
     return task
   }
 
   const resolveWithRefill = async (
-    alias: string,
     client: LibraryClient,
     peer: number,
     signal: AbortSignal | undefined,
@@ -609,9 +687,10 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     } catch (error) {
       if (!isPeerNotFound(error)) throw error
     }
-    const last = refilledAt.get(alias)
-    if (refills.get(alias) === undefined && last !== undefined && now() - last < REFILL_INTERVAL_MS) return false
-    await refillPeers(alias, client)
+    stopped(signal)
+    const last = refilledAt.get(client)
+    if (refills.get(client) === undefined && last !== undefined && now() - last < REFILL_INTERVAL_MS) return false
+    await waitForRefill(refillPeers(client), signal)
     stopped(signal)
     try {
       await client.resolvePeer(peer)
@@ -622,20 +701,20 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     }
   }
 
-  const peerOf = async (alias: string, client: LibraryClient, chat: string, signal: AbortSignal | undefined): Promise<number> => {
+  const peerOf = async (_alias: string, client: LibraryClient, chat: string, signal: AbortSignal | undefined): Promise<number> => {
     const peer = chatNumber(chat)
-    if (!(await resolveWithRefill(alias, client, peer, signal))) throw noChat(chat)
+    if (!(await resolveWithRefill(client, peer, signal))) throw noChat(chat)
     return peer
   }
 
   const userPeerOf = async (
-    alias: string,
+    _alias: string,
     client: LibraryClient,
     user: string,
     signal: AbortSignal | undefined,
   ): Promise<number> => {
     const peer = userNumber(user)
-    if (!(await resolveWithRefill(alias, client, peer, signal))) throw noChat(user)
+    if (!(await resolveWithRefill(client, peer, signal))) throw noUser(user)
     return peer
   }
 
@@ -815,7 +894,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
         for (let pages = 0; pages < MAX_PAGES; pages += 1) {
           stopped(signal)
           const page = await client.getHistory(peer, {
-            limit,
+            limit: PAGE_SIZE,
             ...(offset === undefined ? {} : { offset }),
             ...(input.beforeId === undefined ? {} : { maxId: input.beforeId }),
             ...(input.afterId === undefined ? {} : { minId: input.afterId }),
@@ -837,6 +916,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
           if (kept.length >= limit || sincePassed) break
           const oldest = oldestDate(list)
           if (input.since !== undefined && oldest !== undefined && oldest < input.since) break
+          if (list.length < PAGE_SIZE) break
           const next = page.next
           if (next === undefined) break
           if (offset !== undefined && next.id === offset.id && next.date === offset.date) break
@@ -957,7 +1037,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
             const fromNumber = input.fromId === undefined ? undefined : markedIdOf(input.fromId)
             if (input.fromId !== undefined && fromNumber === undefined) return { messages: [] }
             if (fromNumber !== undefined) {
-              if (!(await resolveWithRefill(alias, client, fromNumber, signal))) throw noChat(input.fromId ?? "")
+              if (!(await resolveWithRefill(client, fromNumber, signal))) throw noUser(input.fromId ?? "")
             }
             const collected = await collectChatSearch(
               client,
@@ -1044,69 +1124,104 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
 
     async mentions(alias, input, signal) {
       return run(alias, signal, operation("mentions"), async (client) => {
-        const state = readCursor<MentionsCursorOffset>(alias, "mentions", "mentions", input.offset)
+        const state = readCursor<MentionPosition>(alias, "mentions", "mentions", input.offset)
         const limit = Math.max(0, input.limit)
         const needed = state.skip + limit + 1
-        const perChat = Math.min(100, Math.max(1, needed))
-        const startDialog = state.offset?.dialog ?? 0
         const candidates: number[] = []
-        let scanned = 0
-        let nextDialog: number | undefined
-        let moreChats = false
-        stopped(signal)
-        for await (const dialog of client.iterDialogs({ archived: "keep" })) {
-          stopped(signal)
-          const index = scanned
-          scanned += 1
-          if (index < startDialog) continue
-          const last = dialog.lastMessage == null ? undefined : unixOf(dialog.lastMessage.date)
-          if (last === undefined || last < input.since) break
-          if (chatIdOf(dialog.peer.id) === SERVICE_CHAT_ID) continue
+        const seen = new Set<number>()
+        const addCandidate = (dialog: Dialog, last: number): void => {
+          if (last < input.since) return
+          if (chatIdOf(dialog.peer.id) === SERVICE_CHAT_ID) return
           const kind = peerKind(dialog.peer)
-          if (kind !== "group" && kind !== "supergroup") continue
-          if (candidates.length >= MENTION_CHATS) {
-            moreChats = true
-            nextDialog = index
-            break
-          }
-          candidates.push(dialog.peer.id)
+          if (kind !== "group" && kind !== "supergroup") return
+          const id = dialog.peer.id
+          if (seen.has(id)) return
+          if (candidates.length >= MENTION_CHATS) throw mentionsTooWide()
+          seen.add(id)
+          candidates.push(id)
         }
-        const messages: Message[] = []
+        stopped(signal)
+        for await (const dialog of client.iterDialogs({ archived: "keep", pinned: "exclude" })) {
+          stopped(signal)
+          const last = dialog.lastMessage == null ? undefined : unixOf(dialog.lastMessage.date)
+          if (last === undefined) continue
+          if (last < input.since) break
+          addCandidate(dialog, last)
+        }
+        stopped(signal)
+        for await (const dialog of client.iterDialogs({ archived: "keep", pinned: "only" })) {
+          stopped(signal)
+          const last = dialog.lastMessage == null ? undefined : unixOf(dialog.lastMessage.date)
+          if (last === undefined) continue
+          addCandidate(dialog, last)
+        }
+        const found = new Map<string, TelegramMessage>()
         for (const peer of candidates) {
           stopped(signal)
-          const page = await client.searchMessages({
-            query: "",
-            chatId: peer,
-            filter: SearchFilters.MyMention,
-            minDate: input.since * 1000,
-            limit: perChat,
-          })
-          for (const message of page) {
-            const held = messageOf(message)
-            if (!held.mentioned || held.date < input.since) continue
-            if (held.chatId === SERVICE_CHAT_ID || held.from?.id === SERVICE_CHAT_ID) continue
-            messages.push(message)
+          let skipped = false
+          let tooWide = false
+          let offset: number | undefined
+          const held: TelegramMessage[] = []
+          for (let pages = 0; pages < MAX_PAGES && held.length < needed; pages += 1) {
+            stopped(signal)
+            let page: Awaited<ReturnType<LibraryClient["searchMessages"]>>
+            try {
+              page = await client.searchMessages({
+                query: "",
+                chatId: peer,
+                filter: SearchFilters.MyMention,
+                minDate: input.since * 1000,
+                limit: PAGE_SIZE,
+                ...(offset === undefined ? {} : { offset }),
+              })
+            } catch (error) {
+              const name = rpcNameOf(error)
+              if (name !== undefined && UNREADABLE_CHAT_NAMES.has(name)) {
+                skipped = true
+                break
+              }
+              throw error
+            }
+            const list = [...page]
+            if (list.length === 0) break
+            for (const message of list) {
+              const one = messageOf(message)
+              if (!one.mentioned || one.date < input.since) continue
+              if (one.chatId === SERVICE_CHAT_ID || one.from?.id === SERVICE_CHAT_ID) continue
+              held.push(one)
+              if (held.length >= needed) break
+            }
+            if (held.length >= needed) break
+            const total = typeof page.total === "number" && page.total > list.length ? page.total : undefined
+            if (total !== undefined && held.length >= total) break
+            const next = page.next
+            if (list.length < PAGE_SIZE || next === undefined || next === offset) break
+            if (pages === MAX_PAGES - 1) {
+              tooWide = true
+              break
+            }
+            offset = next
           }
+          if (skipped) continue
+          if (tooWide) throw mentionsTooWide()
+          for (const message of held) found.set(`${message.chatId}:${message.id}`, message)
         }
-        const visible = messages.map(messageOf).sort(byNewest)
-        const slice = visible.slice(state.skip, state.skip + limit)
-        const leftover = visible.length > state.skip + slice.length
+        const merged = [...found.values()].sort(byNewestMention)
+        const anchor = state.offset
+        const eligible = anchor === undefined ? merged : merged.filter((message) => byNewestMention(message, anchor) > 0)
+        const start = anchor === undefined ? state.skip : 0
+        const slice = eligible.slice(start, start + limit)
+        const leftover = eligible.length > start + slice.length
         let next: string | undefined
         if (leftover) {
+          const last = slice[slice.length - 1]
+          const nextAnchor = last === undefined ? anchor : { date: last.date, chatId: last.chatId, id: last.id }
           next = saveCursor({
             alias,
             op: "mentions",
             kind: "mentions",
             skip: state.skip + slice.length,
-            offset: { dialog: startDialog },
-          })
-        } else if (moreChats && nextDialog !== undefined) {
-          next = saveCursor({
-            alias,
-            op: "mentions",
-            kind: "mentions",
-            skip: 0,
-            offset: { dialog: nextDialog },
+            ...(nextAnchor === undefined ? {} : { offset: nextAnchor }),
           })
         }
         return { messages: slice, ...(next === undefined ? {} : { next }) }

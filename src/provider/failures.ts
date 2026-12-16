@@ -42,6 +42,7 @@ import {
   noMessage,
   noScheduled,
   noTelegramAccount,
+  noUser,
   passwordNeeded,
   phoneRefused,
   scheduleFull,
@@ -282,7 +283,10 @@ function sessionGoneFailure(context: FailureContext): SourceError {
 }
 
 function noChatFailure(context: FailureContext, user = false): SourceError {
-  if (user && context.user !== undefined) return noChat(context.user)
+  if (user) {
+    if (context.user !== undefined) return noUser(context.user)
+    return failure("INPUT_INVALID", "the person cannot be read", "Run chat_read and pass a sender id from a message.")
+  }
   if (context.chat !== undefined) return noChat(context.chat)
   return failure("INPUT_INVALID", "the chat cannot be read", "Run chats_list and pass a chat id from it.")
 }

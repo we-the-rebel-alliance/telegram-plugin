@@ -553,6 +553,54 @@ test("dispose closes every client, clears listeners, is idempotent and refuses l
   assert.equal(shuttingDown().next, "Try again after OpenCode restarts the plugin.")
 })
 
+test("dropAlias and closeSession clear the failed updates loop for the alias", async () => {
+  for (const mode of ["drop", "close"] as const) {
+    const stored: Record<string, StoredSession> = {
+      work: { session: "fake-session-1", registration: REGISTRATION },
+    }
+    const clients: Stub[] = []
+    let failStarts = false
+    const connections = createConnections({
+      sessions: async (alias) => stored[alias],
+      open: () => {
+        if (clients.length === 2) return (clients[1] as Stub).client
+        const next = stubClient({
+          startUpdatesLoop: () => {
+            if (failStarts) throw new Error("updates loop failed")
+          },
+        })
+        clients.push(next)
+        return next.client
+      },
+    })
+    try {
+      await connections.watch("work", () => undefined)
+      failStarts = true
+      stored["work"] = { session: "fake-session-2", registration: REGISTRATION }
+      await connections.use("work", undefined, async () => undefined)
+      for (let turn = 0; turn < 30 && clients[1]?.updatesStarted() !== 1; turn += 1) await Promise.resolve()
+      for (let turn = 0; turn < 30; turn += 1) await Promise.resolve()
+      assert.equal(clients[1]?.updatesStarted(), 1, mode)
+      assert.equal(clients[1]?.updatesRunning(), false, mode)
+      if (mode === "drop") {
+        delete stored["work"]
+        await rejectsWith(() => connections.use("work", undefined, async () => undefined), needsSignIn("work"))
+        stored["work"] = { session: "fake-session-3", registration: REGISTRATION }
+      } else {
+        await connections.closeSession("fake-session-2")
+        stored["work"] = { session: "fake-session-3", registration: REGISTRATION }
+      }
+      await connections.use("work", undefined, async () => {
+        for (let turn = 0; turn < 30; turn += 1) await Promise.resolve()
+      })
+      for (let turn = 0; turn < 30; turn += 1) await Promise.resolve()
+      assert.equal(clients[1]?.updatesStarted(), 2, mode)
+    } finally {
+      await connections.dispose()
+    }
+  }
+})
+
 test("closeSession closes only the cached client using that session", async () => {
   const sessions = new Map<string, StoredSession>([
     ["work", { session: "fake-session-1", registration: REGISTRATION }],

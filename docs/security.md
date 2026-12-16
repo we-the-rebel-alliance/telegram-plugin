@@ -92,8 +92,10 @@ removes the stored credential. `revoke` only signs out; OpenCode removes the cre
 bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within that bound, `revoke`
 rejects with the fixed could-not-be-reached refusal and OpenCode logs its warning, then removes the stored credential
 either way, and the removal looks the same to the person. Nothing on screen says the sign-out was not confirmed. The
-background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms). After a
-disconnect, check the device list in Telegram's own settings and end the session there if it is still listed.
+background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms), and the
+sign-in port's `signOut` rejects with the fixed could-not-be-reached refusal at that deadline, so a caller knows the
+session may still be signed in at Telegram; `revoke` consumes that late rejection. After a disconnect, check the
+device list in Telegram's own settings and end the session there if it is still listed.
 
 ## Scopes
 
@@ -175,7 +177,7 @@ forbidden target refuses the commit. Mark read covers only the messages up to th
 refuses every plan and commit with `SCOPE_MISSING`. On `RATE_LIMITED`, the refusal carries Telegram's wait in
 `retryAfterSec`; ordinary calls never retry, and each file upload and each download is bounded by
 `FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads is not deadline-bounded and follows only the
-caller's signal. The login-code guard refuses every write in the service chat before the
+caller's signal, so a caller abort during the send can answer stopped. The login-code guard refuses every write in the service chat before the
 inner port. `direct_list`, `mentions_list` and `file_read` carry `effect: "deny"` until a rule allows them. The grant verifier in
 `src/grants.ts` and its wiring are in place for host-signed action grants, and local actions accept a grant with or
 without confirmation.

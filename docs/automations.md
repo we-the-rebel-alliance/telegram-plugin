@@ -31,8 +31,8 @@ Known limits: a folder scope reads each chat in ascending message id order and m
 maximum of the dates so far in that chat's read. It reads at most 100 chats that were active since the cursor and
 refuses with `TOO_LARGE` beyond that; it holds back messages whose effective date is in the current second, with every
 later message of that chat, and a drained cursor keeps a 60 second floor behind the clock. `direct_list` and
-`mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats in the window or more than 500
-mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
+`mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats in the window, more than 20
+candidate groups for `mentions_list` or more than 500 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
 stays with the alias and moves to the replacement client after a session changes.
 
 The plugin declares thirty-eight methods: fourteen reads, the twelve plans `plan_send`, `plan_reply`, `plan_edit`,

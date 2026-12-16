@@ -47,7 +47,9 @@ out; OpenCode removes the credential. The sign-out attempt is bounded at `DISPOS
 be reached or does not answer within that bound, `revoke` rejects with the fixed could-not-be-reached refusal and
 OpenCode logs its warning, then removes the stored credential either way, and the removal looks the same to the person.
 Nothing on screen says the sign-out was not confirmed. The background sign-out destroys its client when `logOut`
-settles or after `CANCEL_GRACE_MS` (30000 ms). When the credential is unreadable or its registration is no longer
+settles or after `CANCEL_GRACE_MS` (30000 ms), and the sign-in port's `signOut` rejects with the fixed
+could-not-be-reached refusal at that deadline, so a caller knows the session may still be signed in at Telegram;
+`revoke` consumes that late rejection. When the credential is unreadable or its registration is no longer
 available, `revoke` makes no call. After a disconnect, check the device list in Telegram's own settings and end the
 session there if it is still listed. An ended session is signed out without an error because there is nothing left to
 end.

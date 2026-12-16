@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { LibraryClient } from "../../src/provider/client.ts"
-import { failureOf } from "../../src/provider/failures.ts"
+import { connectionFailure, failureOf } from "../../src/provider/failures.ts"
 import { CANCEL_GRACE_MS, createRealSignIn, type RealSignInOptions } from "../../src/provider/sign-in-real.ts"
 import type { TelegramUser } from "../../src/provider/port.ts"
 import type { CodeDelivery, TelegramRegistration } from "../../src/provider/sign-in.ts"
@@ -815,31 +815,18 @@ test("real signOut validates, drops the live session, opens the stored one, logs
   }
 })
 
-test("signOut destroys the client at CANCEL_GRACE_MS when logOut never settles", async () => {
+test("signOut rejects with the could-not-be-reached refusal and destroys the client at CANCEL_GRACE_MS when logOut never settles", async () => {
   const timing = manualLater()
   const stub = stubClient({ logOut: () => new Promise(() => undefined) })
   const real = createRealSignIn({ open: () => stub.client, later: timing.later })
   try {
-    let settled = false
-    const signingOut = real.signIn
-      .signOut({ session: SESSION, registration: FAKE_REGISTRATION_ONE })
-      .then(
-        () => {
-          settled = true
-        },
-        () => {
-          settled = true
-        },
-      )
+    const signingOut = real.signIn.signOut({ session: SESSION, registration: FAKE_REGISTRATION_ONE })
     await waitFor(() => stub.callsOf("logOut").length === 1)
-    assert.equal(settled, false)
     assert.equal(stub.callsOf("destroy").length, 0)
     assert.equal(timing.pending(CANCEL_GRACE_MS), 1)
     timing.run(CANCEL_GRACE_MS)
-    for (let turn = 0; turn < 50 && !settled; turn += 1) await Promise.resolve()
-    assert.equal(settled, true)
+    assertRefusal(await refusalOf(() => signingOut), connectionFailure())
     assert.equal(stub.callsOf("destroy").length, 1)
-    await signingOut
   } finally {
     await real.dispose()
   }

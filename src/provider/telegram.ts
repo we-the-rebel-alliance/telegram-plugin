@@ -65,6 +65,15 @@ export function noChat(chat: string): RefusalError {
   })
 }
 
+/** The refusal for a user id the account cannot see, in the contract's one form. */
+export function noUser(user: string): RefusalError {
+  return refusal({
+    code: "INPUT_INVALID",
+    what: `no person has the id ${cutText(user, 60)}`,
+    next: "Run chat_read and pass a sender id from a message.",
+  })
+}
+
 /** The refusal for a page offset the port did not issue, in the contract's one form. */
 export function badOffset(): RefusalError {
   return refusal({
@@ -74,13 +83,27 @@ export function badOffset(): RefusalError {
   })
 }
 
+/** The refusal for a read whose page cap ran out before its window ended. */
+export function tooWide(read: "history" | "mentions", chat?: string): RefusalError {
+  const what =
+    read === "history" && chat !== undefined
+      ? `the history read for the chat ${cutText(chat, 60)} was too wide to finish`
+      : `the ${read} read was too wide to finish`
+  const next =
+    read === "mentions"
+      ? "Use a later since, then read again."
+      : "Narrow the time window or the sender filter, then read again."
+  return refusal({ code: "TOO_LARGE", what, next })
+}
+
 /** The refusal for a history read whose page cap ran out before its limit was met. */
 export function historyTooWide(chat: string): RefusalError {
-  return refusal({
-    code: "TOO_LARGE",
-    what: `the history read for the chat ${cutText(chat, 60)} was too wide to finish`,
-    next: "Narrow the time window or the sender filter, then read again.",
-  })
+  return tooWide("history", chat)
+}
+
+/** The refusal for a mentions read whose chat or page cap ran out before its window ended. */
+export function mentionsTooWide(): RefusalError {
+  return tooWide("mentions")
 }
 
 /** The refusal for a chat Telegram does not let the signed-in user write in, in the contract's one form. */

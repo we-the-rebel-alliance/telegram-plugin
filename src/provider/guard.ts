@@ -11,7 +11,7 @@
  * dropped as well. This module is the only place the service chat id appears in the handlers' path.
  */
 import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPoll, TelegramPort, TelegramScheduled, TelegramUser } from "./port.ts"
-import { noChat, noMessage } from "./telegram.ts"
+import { noChat, noMessage, noUser } from "./telegram.ts"
 
 /** The Telegram service chat's user id as a signed decimal string. Login codes arrive from it. */
 export const SERVICE_CHAT_ID = "777000"
@@ -282,7 +282,7 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
       signal?: AbortSignal,
     ): Promise<void> {
       if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
-      if (input.user === SERVICE_CHAT_ID || !CANONICAL_USER_ID.test(input.user)) throw noChat(input.user)
+      if (input.user === SERVICE_CHAT_ID || !CANONICAL_USER_ID.test(input.user)) throw noUser(input.user)
       return port.invite(alias, input, signal)
     },
   }

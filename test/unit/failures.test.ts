@@ -28,6 +28,7 @@ import {
   noMessage,
   noScheduled,
   noTelegramAccount,
+  noUser,
   passwordNeeded,
   phoneRefused,
   scheduleFull,
@@ -150,7 +151,7 @@ test("failureOf maps port answers with their operation context", () => {
   assertSame(failureOf(rpc("POLL_QUESTION_INVALID"), { op: "createPoll", chat: "-100" }), badPoll("-100"))
   assertSame(failureOf(rpc("CHAT_SEND_POLL_FORBIDDEN"), { op: "createPoll", chat: "-100" }), cannotPoll("-100"))
   assertSame(failureOf(rpc("PEER_ID_INVALID"), { op: "invite", chat: "-100", user: "2" }), noChat("-100"))
-  assertSame(failureOf(rpc("USER_ID_INVALID"), { op: "invite", chat: "-100", user: "2" }), noChat("2"))
+  assertSame(failureOf(rpc("USER_ID_INVALID"), { op: "invite", chat: "-100", user: "2" }), noUser("2"))
   assertSame(failureOf(rpc("USER_PRIVACY_RESTRICTED"), { op: "invite", chat: "-100", user: "2" }), cannotBeInvited("2", "-100"))
   assertSame(failureOf(rpc("USER_ALREADY_PARTICIPANT"), { op: "invite", chat: "-100", user: "2" }), alreadyMember("2", "-100"))
   assertSame(failureOf(rpc("CHAT_ADMIN_REQUIRED"), { op: "invite", chat: "-100", user: "2" }), cannotInvite("-100"))
@@ -203,7 +204,11 @@ test("failureOf turns network and unknown errors into the reached refusal withou
   assertSame(peerNotFound, failure("INPUT_INVALID", "the chat cannot be read", "Run chats_list and pass a chat id from it."))
   assert.equal(peerNotFound.message.includes(marker), false)
   assertSame(failureOf(new MtPeerNotFoundError(marker), { op: "history", chat: "-100" }), noChat("-100"))
-  assertSame(failureOf(new MtPeerNotFoundError(marker), { op: "invite", user: "2" }), noChat("2"))
+  assertSame(failureOf(new MtPeerNotFoundError(marker), { op: "invite", user: "2" }), noUser("2"))
+  assertSame(
+    failureOf(rpc("USER_ID_INVALID"), { op: "invite" }),
+    failure("INPUT_INVALID", "the person cannot be read", "Run chat_read and pass a sender id from a message."),
+  )
   assert.equal(isPeerNotFound(new MtPeerNotFoundError("x")), true)
   assert.equal(isMessageNotFound(new MtMessageNotFoundError(1, 2)), true)
   assert.equal(isPeerNotFound(Object.assign(new Error("x"), { name: "MtPeerNotFoundError" })), false)
