@@ -92,8 +92,10 @@ Each feed event carries a `url` when an `https` Telegram link can be built. The 
 `https://t.me/<username>/<message id>` for a message in a public supergroup or channel,
 `https://t.me/c/<channel>/<message id>` for a message in a private supergroup or channel, and
 `https://t.me/<username>` for a private chat with a username, which opens the chat and not the message. A person with
-no username has the documented `tg://user?id=<user id>` form, which an event's https-only `url` leaves out. A basic
-group and Saved Messages have no link. A `direct` event carries `self` or `self-reply` for an own message and `direct`
+no username has the documented `tg://user?id=<user id>` form, which an event's https-only `url` leaves out.
+`mentions_list` holds no chat, so its events carry `https://t.me/c/<channel>/<message id>` only for a supergroup or
+channel, with or without a username, and `url: null` for everything else. A private chat with no username, a basic
+group and Saved Messages have `url: null`. A `direct` event carries `self` or `self-reply` for an own message and `direct`
 for any other message, then `dm` and `channel:<chat id>`. A `mentions` event carries `mention`, then `direct` and `dm`
 for a positive chat id or `group` for a negative one, then `channel:<chat id>`. Events of the `chats` source and
 `thread_read` events carry no new label. A feed event's `external_id`, `<chat id>:<message id>`, can be passed as it is
@@ -221,8 +223,8 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   each message once.
 - `tools.telegram.direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest
   first, as a page; an own message's first actor carries `self: true` (`actors[0].self`). A `direct_list` event carries
-  a Telegram link only when the other person or bot has a username; a private chat with no username, a basic group and
-  Saved Messages have `url: null`. The labels are `self` or `self-reply` for an own message, `direct` for another, `dm` and
+  `https://t.me/<username>` when the other person or bot has a username, and `url: null` when not. The labels are
+  `self` or `self-reply` for an own message, `direct` for another, `dm` and
   `channel:<chat id>`. It takes no scope. Page with `limit` and `cursor`; without a cursor it starts at `since`, or
   24 hours before now. `source` is `direct`. It declares `effect: "deny"`, so the register refuses it with
   `PERMISSION_DENIED` until a rule allows it.

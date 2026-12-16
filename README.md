@@ -85,10 +85,14 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   comes first. `events_list` lists the messages of confirmed chats or folders after a cursor, with folder membership
   resolved at each call; confirming a channel does not confirm its linked discussion group. `direct_list` lists the
   private chats both ways with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in
-  user. Feed and thread events carry a Telegram `url` when one can be built: a `direct_list` event carries one only
-  when the other person or bot has a username, and a `mentions_list` event only for a supergroup or channel in the
-  `https://t.me/c/<channel>/<message id>` form; a private chat with no username, a basic group and Saved Messages have
-  `url: null`. The `direct` and `mentions` sources add the Decisions labels `self`, `self-reply`, `direct`, `dm`,
+  user. Feed and thread events carry a Telegram `url` when one can be built: `events_list`, `direct_list` and
+  `thread_read` events carry `https://t.me/<username>/<message id>` for a supergroup or channel with a username,
+  `https://t.me/c/<channel>/<message id>` for a supergroup or channel with no username, and `https://t.me/<username>` for
+  a private chat whose other person or bot has a username, which opens the chat and not the message; a private chat
+  with no username, a basic group and Saved Messages have `url: null`. A `mentions_list` event carries
+  `https://t.me/c/<channel>/<message id>` only for a supergroup or channel, with or without a username, and every
+  mention outside a supergroup or channel has `url: null`. The `direct` and `mentions` sources add the Decisions labels
+  `self`, `self-reply`, `direct`, `dm`,
   `group` and `channel:<chat id>` as they apply, files stay `file:<kind>`
   labels only, secrets are screened into `refused`, and cursors bind to the plugin, source, account and scope. A folder
   scope reads each chat in ascending message id order and merges by

@@ -91,7 +91,8 @@ function withoutKey(record: Answer, key: string): Answer {
 // This helper mirrors `grounded_value` in the Decisions engine: it fills `externalid` from the event's external id
 // and `text` from the draft, by property name only. It is not a run against Decisions. It still simplifies the engine:
 // Decisions grounds its own stored source id and occurred time, keeps only `http` and `https` links, and then checks
-// the whole input against the schema.
+// the whole input against the schema. It also does not mirror how Decisions treats an empty thread, `reply_to`, actor
+// id, actor name, source or account, none of which this plugin writes.
 function groundedValue(
   event: Readonly<Record<string, unknown>>,
   name: string,

@@ -131,9 +131,9 @@ Every method, source, action and bus event the manifest declares.
   `folders_list`.
 - **`direct_list`** takes an optional account and lists the messages of the private chats of kind `user` and `bot`,
   both ways, oldest first, as a page. It takes no scope and accepts `source: "direct"`. Own messages carry
-  `actors[0].self: true`; Saved Messages, groups and channels are left out. A `direct_list` event carries a Telegram
-  link only when the other person or bot has a username; a private chat with no username, a basic group and Saved
-  Messages have `url: null`. The labels are `self` or `self-reply` for an own message, `direct` for another, `dm` and
+  `actors[0].self: true`; Saved Messages, groups and channels are left out. A `direct_list` event carries
+  `https://t.me/<username>` when the other person or bot has a username, and `url: null` when not. The labels are
+  `self` or `self-reply` for an own message, `direct` for another, `dm` and
   `channel:<chat id>`. More than 50 candidate chats, or five chat pages that do not reach the window start, is
   `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
 - **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
@@ -198,11 +198,12 @@ Every method, source, action and bus event the manifest declares.
   its cadence. `status` and `accounts_list` read every account and so start every account's watch; a watch stays with
   the alias and moves to the replacement client after a session changes. `scope.suggest` lists chats, and folder ids
   come from `folders_list`.
-- **Feed events carry links, and files as labels only.** `messageEvent` builds one contract event per message: the
-  external id is `<chat id>:<message id>`, the thread is the thread key when the message has one, `url` is the
-  message's Telegram link when one can be built (see "Events in a Decisions queue" in [Automations](automations.md)),
-  and labels name the chat, thread position, mention, one `file:<kind>` per distinct file kind, and the Decisions
-  labels for the `direct` and `mentions` sources. No event carries a file name, size, path or file URL.
+- **Feed events carry Telegram links when one can be built, and files as labels only.** `messageEvent` builds one
+  contract event per message: the external id is `<chat id>:<message id>`, the thread is the thread key when the
+  message has one, `url` is a Telegram link when one can be built (see "Events in a Decisions queue" in
+  [Automations](automations.md)), and labels name the chat, thread position, mention, one `file:<kind>` per distinct
+  file kind, and the Decisions labels for the `direct` and `mentions` sources. No event carries a file name, size, path
+  or file URL.
 - **Paged reads use bound cursors.** `chats_list`, `chat_read` and `search` bind their cursor to the plugin, method and
   account, and keep a digest of the resolved chat, query, sender and time window. `events_list`, `direct_list` and
   `mentions_list` bind their page cursors to the plugin, source, account and, when given, scope. `thread_read` binds

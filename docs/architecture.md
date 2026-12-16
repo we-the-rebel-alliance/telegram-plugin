@@ -161,8 +161,8 @@ the filesystem root and the home folder, and checks that every file path stays i
 
 The four feed reads answer contract pages with `messageEvent` and `eventsListResult` from the contract's events module.
 Every page names the plugin, the account, the owner, `asOf` from the clock and the scope when the call named one. Each
-event carries the message's Telegram link when one can be built, and the `direct` and `mentions` sources add the labels
-Decisions keys on. A
+event carries a Telegram `https` link when the read can build one, and the `direct` and `mentions` sources add the
+labels Decisions keys on. A
 message holding a secret is screened out into `refused` and the cursor moves past it. `events_list` with chats only
 reads the chats in `scope.chats`, asking each chat for `limit + 1` messages after its own bound, gives each message
 the same effective date the folder path uses, and orders by effective date, scope order and message id. `events_list`

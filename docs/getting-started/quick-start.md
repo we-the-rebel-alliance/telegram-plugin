@@ -96,7 +96,9 @@ and carries no content; the watch opens after the first successful port call for
 login-code service chat is never listed, read, searched, mentioned, fed or watched, and every write in it is refused.
 Reads never mark anything read. Message reads and feeds carry files as metadata only, as `file:<kind>` labels in feed
 and thread events. A feed or thread event carries an `https://t.me` link for a supergroup or channel message and for a
-private chat whose other person or bot has a username, and `url: null` otherwise. The `direct` and `mentions` sources
+private chat whose other person or bot has a username, and `url: null` otherwise. `mentions_list` is the exception: it
+links only a supergroup or channel, in the `https://t.me/c/<channel>/<message id>` form, and has `url: null` for every
+other mention. The `direct` and `mentions` sources
 add the Decisions labels `self`, `self-reply`, `direct`, `dm`, `group` and `channel:<chat id>` as they apply.
 `file_read` alone fetches one file's bytes into `telegram-files` inside the working folder, is off
 until a rule allows it, and answers a path inside the working folder.
