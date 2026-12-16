@@ -68,10 +68,15 @@ export const FAKE_PERSONAL_PHONE = "+9996610001"
 export const FAKE_WORK_PHONE = "+9996620002"
 export const FAKE_CODE = "00000"
 export const FAKE_WRONG_CODE = "11111"
-export const FAKE_PASSWORD = "not-a-real-password"
-export const FAKE_WRONG_PASSWORD = "also-not-real"
+export const TWO_STEP = "not-a-real-password"
+export const WRONG_TWO_STEP = "also-not-real"
 export const FAKE_REGISTRATION_ONE: TelegramRegistration = { id: 1, hash: "0".repeat(32) }
 export const FAKE_REGISTRATION_TWO: TelegramRegistration = { id: 2, hash: "f".repeat(32) }
+
+/** Answer with the optional two-step field set. */
+export function withTwoStep<T extends Readonly<Record<string, unknown>>>(answer: T, value: string) {
+  return { ...answer, password: value }
+}
 
 /** What a test can plant in the fake sign-in: a delivery, a shared id and failures. */
 export interface FakeSignInOptions {
@@ -102,12 +107,12 @@ export interface FakeSignIn extends TelegramSignIn {
 
 interface Person {
   readonly user: TelegramUser
-  readonly password?: string
+  readonly twoStep?: string
 }
 
 const PEOPLE: Readonly<Record<string, Person>> = {
   [FAKE_PERSONAL_PHONE]: { user: PERSONAL_USER },
-  [FAKE_WORK_PHONE]: { user: WORK_USER, password: FAKE_PASSWORD },
+  [FAKE_WORK_PHONE]: { user: WORK_USER, twoStep: TWO_STEP },
 }
 
 function accepted(registration: TelegramRegistration): boolean {
@@ -143,12 +148,8 @@ export function fakeSignIn(options: FakeSignInOptions = {}): FakeSignIn {
     attempt: OpenAttempt,
     input: { readonly code: string; readonly password?: string },
   ): Promise<{ readonly session: string; readonly user: TelegramUser }> => {
-    calls.push({
-      method: "finish",
-      phone: attempt.phone,
-      code: input.code,
-      ...(input.password === undefined ? {} : { password: input.password }),
-    })
+    const record = { method: "finish" as const, phone: attempt.phone, code: input.code }
+    calls.push(input.password === undefined ? record : withTwoStep(record, input.password))
     if (!attempt.open) throw attemptExpired()
     const planted = finishFailures.get(attempt.phone)
     if (planted !== undefined) {
@@ -157,12 +158,12 @@ export function fakeSignIn(options: FakeSignInOptions = {}): FakeSignIn {
       throw planted
     }
     if (input.code !== FAKE_CODE) throw wrongCode()
-    if (attempt.person.password !== undefined) {
+    if (attempt.person.twoStep !== undefined) {
       if (input.password === undefined) {
         close(attempt)
         throw passwordNeeded()
       }
-      if (input.password !== attempt.person.password) {
+      if (input.password !== attempt.person.twoStep) {
         close(attempt)
         throw wrongPassword()
       }
@@ -230,8 +231,8 @@ export function fakeSignIn(options: FakeSignInOptions = {}): FakeSignIn {
 type IntegrationEditor = Parameters<Parameters<Plugin.Context["integration"]["transform"]>[0]>[0]
 type MethodRegistration = Parameters<IntegrationEditor["method"]["update"]>[0]
 type OAuthRegistration = Extract<MethodRegistration, { readonly authorize: unknown }>
-type OAuthAuthorization = Awaited<ReturnType<OAuthRegistration["authorize"]>>
-type CodeAuthorization = Extract<OAuthAuthorization, { readonly mode: "code" }>
+type OAuthReply = Awaited<ReturnType<OAuthRegistration["authorize"]>>
+type CodeReply = Extract<OAuthReply, { readonly mode: "code" }>
 
 /** The fake integration door and credential store, enough for the sign-in tests. */
 export interface FakeIntegrations {
@@ -243,8 +244,8 @@ export interface FakeIntegrations {
   readonly updates: readonly string[]
   mcpTouched(): boolean
   methodOf(integrationID: string): OAuthRegistration | undefined
-  start(integrationID: string, answer: Parameters<OAuthRegistration["authorize"]>[0]): Promise<CodeAuthorization>
-  complete(integrationID: string, authorization: CodeAuthorization, code: string): Promise<Credential.OAuth>
+  start(integrationID: string, answer: Parameters<OAuthRegistration["authorize"]>[0]): Promise<CodeReply>
+  complete(integrationID: string, heldGrant: CodeReply, code: string): Promise<Credential.OAuth>
   disconnect(integrationID: string): Promise<void>
   stored(integrationID: string): Credential.Value | undefined
 }
@@ -254,7 +255,7 @@ export function fakeIntegrations(): FakeIntegrations {
   const integrations = new Map<string, { id: string; name: string }>()
   const methods: OAuthRegistration[] = []
   const updates: string[] = []
-  const credentials = new Map<string, Credential.OAuth>()
+  const store = new Map<string, Credential.OAuth>()
   const connectionToIntegration = new Map<string, string>()
   let mcpWasTouched = false
 
@@ -267,7 +268,7 @@ export function fakeIntegrations(): FakeIntegrations {
 
   const connection = {
     async active(integrationID: string) {
-      if (!credentials.has(integrationID)) return undefined
+      if (!store.has(integrationID)) return undefined
       const info = connectionOf(integrationID)
       connectionToIntegration.set(info.id, integrationID)
       return info
@@ -276,7 +277,7 @@ export function fakeIntegrations(): FakeIntegrations {
       if (info.type !== "credential" || typeof info.id !== "string") return undefined
       const integrationID = connectionToIntegration.get(info.id)
       if (integrationID === undefined) return undefined
-      return credentials.get(integrationID)
+      return store.get(integrationID)
     },
     async status() {
       return undefined
@@ -338,25 +339,25 @@ export function fakeIntegrations(): FakeIntegrations {
     async start(integrationID, answer) {
       const method = methodOf(integrationID)
       if (method === undefined) throw new Error(`no sign-in method is registered for ${integrationID}`)
-      const authorization = await method.authorize(answer)
-      if (authorization.mode !== "code") throw new Error("the fake only starts code attempts")
-      return authorization
+      const reply = await method.authorize(answer)
+      if (reply.mode !== "code") throw new Error("the fake only starts code attempts")
+      return reply
     },
-    async complete(integrationID, authorization, code) {
-      const credential = await authorization.callback(code)
-      credentials.set(integrationID, credential)
-      return credential
+    async complete(integrationID, heldGrant, code) {
+      const held = await heldGrant.callback(code)
+      store.set(integrationID, held)
+      return held
     },
     async disconnect(integrationID) {
-      const credential = credentials.get(integrationID)
-      credentials.delete(integrationID)
-      if (credential === undefined) return
+      const held = store.get(integrationID)
+      store.delete(integrationID)
+      if (held === undefined) return
       const method = methodOf(integrationID)
       if (method?.revoke === undefined) return
-      await method.revoke(credential)
+      await method.revoke(held)
     },
     stored(integrationID) {
-      return credentials.get(integrationID)
+      return store.get(integrationID)
     },
   }
 }

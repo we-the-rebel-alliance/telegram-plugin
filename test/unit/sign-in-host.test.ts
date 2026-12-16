@@ -14,7 +14,7 @@ import {
   SIGN_IN_LABEL,
   SIGN_IN_METHOD_ID,
 } from "../../src/provider/sign-in.ts"
-import { FAKE_CODE, FAKE_PERSONAL_PHONE, FAKE_REGISTRATION_ONE, FAKE_WRONG_CODE, fakeIntegrations, fakeSignIn } from "../support/sign-in.ts"
+import { FAKE_CODE, FAKE_PERSONAL_PHONE, FAKE_REGISTRATION_ONE, FAKE_WRONG_CODE, fakeIntegrations, fakeSignIn, withTwoStep } from "../support/sign-in.ts"
 
 function must<T>(result: SignInResult<T>): T {
   if (!result.ok) throw new Error(result.message)
@@ -76,12 +76,14 @@ test("the form and the code attempt pass through the contract's client, includin
     const method = ways[0]
     assert.ok(method !== undefined)
 
-    const answer = {
-      phone: FAKE_PERSONAL_PHONE,
-      password: "",
-      api_id: String(FAKE_REGISTRATION_ONE.id),
-      api_hash: FAKE_REGISTRATION_ONE.hash,
-    }
+    const answer = withTwoStep(
+      {
+        phone: FAKE_PERSONAL_PHONE,
+        api_id: String(FAKE_REGISTRATION_ONE.id),
+        api_hash: FAKE_REGISTRATION_ONE.hash,
+      },
+      "",
+    )
     const attempt = pendingAttempt(await client.start({ integration: "telegram-work", method, answer }))
     const startCall = fake.calls.find(
       (call) => call.method === "POST" && call.path === "/api/integration/telegram-work/connect/oauth",

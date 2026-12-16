@@ -8,15 +8,15 @@ import { badPhone } from "../../src/provider/telegram.ts"
 
 const REGISTRATION: TelegramRegistration = { id: 1, hash: "0".repeat(32) }
 
-/** Register the port tests that need no network under the given name. */
-export function portSuite(
-  name: string,
-  make: () => {
-    readonly port: TelegramPort
-    readonly signIn: TelegramSignIn
-    readonly dispose?: () => Promise<void>
-  },
-): void {
+/** What one port suite run needs from the port and sign-in under test. */
+export interface PortSuiteResources {
+  readonly port: TelegramPort
+  readonly signIn: TelegramSignIn
+  readonly dispose?: () => Promise<void>
+}
+
+/** Register the signed-out port refusal tests that need no network under the given name. */
+export function portRefusalSuite(name: string, make: () => PortSuiteResources): void {
   test(`${name}: every port member refuses with NEEDS_SIGN_IN without a session`, async () => {
     const made = make()
     try {
@@ -65,7 +65,10 @@ export function portSuite(
       await made.dispose?.()
     }
   })
+}
 
+/** Register the sign-in input validation tests that need no network under the given name. */
+export function signInInputSuite(name: string, make: () => PortSuiteResources): void {
   test(`${name}: begin refuses a phone that is not a phone number without echoing it`, async () => {
     const made = make()
     try {
@@ -129,4 +132,10 @@ export function portSuite(
       await made.dispose?.()
     }
   })
+}
+
+/** Register the port tests that need no network under the given name. */
+export function portSuite(name: string, make: () => PortSuiteResources): void {
+  portRefusalSuite(name, make)
+  signInInputSuite(name, make)
 }

@@ -11,6 +11,7 @@
 import type { Plugin } from "@opencode/plugin"
 import { registerAccounts, type AccountsRegistration } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { failure } from "./errors.ts"
 import {
   ATTEMPT_MS,
   SIGN_IN_HELP_URL,
@@ -58,8 +59,10 @@ interface AttemptState {
   readonly endsAt: number
   readonly own: boolean
   readonly registration: TelegramRegistration
+  readonly generation: number
   password: string | undefined
   timer: (() => void) | undefined
+  finishing: boolean
   closed: boolean
 }
 
@@ -102,6 +105,9 @@ export async function registerTelegramAccounts(
   const now = signIn.now ?? Date.now
   const later = signIn.later ?? defaultLater
   const attempts = new Map<string, AttemptState>()
+  const generations = new Map<string, number>()
+  let nextGeneration = 0
+  let disposed = false
 
   const forget = (alias: string, state: AttemptState): void => {
     state.closed = true
@@ -112,6 +118,22 @@ export async function registerTelegramAccounts(
     if (attempts.get(alias) === state) attempts.delete(alias)
   }
 
+  const cancelAttempt = async (attempt: SignInAttempt): Promise<void> => {
+    try {
+      await attempt.cancel()
+    } catch {
+      // The attempt is already ended; cancelling it is best effort.
+    }
+  }
+
+  const signOutFresh = async (registration: TelegramRegistration, session: string): Promise<void> => {
+    try {
+      await signIn.port.signOut({ session, registration })
+    } catch {
+      // The fresh session could not be signed out; the refusal still stands.
+    }
+  }
+
   const endAttempt = async (alias: string, state: AttemptState): Promise<void> => {
     if (state.closed) return
     state.closed = true
@@ -120,15 +142,15 @@ export async function registerTelegramAccounts(
     if (cancelTimer !== undefined) cancelTimer()
     state.password = undefined
     if (attempts.get(alias) === state) attempts.delete(alias)
-    try {
-      await state.attempt.cancel()
-    } catch {
-      // The attempt is already ended; cancelling it is best effort.
-    }
+    await cancelAttempt(state.attempt)
   }
 
   const authorizeFor = (alias: string) => {
     return async (answer: unknown): Promise<CodeAuthorization> => {
+      if (disposed) throw attemptExpired()
+      const generation = nextGeneration + 1
+      nextGeneration = generation
+      generations.set(alias, generation)
       const input = isRecord(answer) ? answer : {}
       const phone = phoneOf(input.phone)
       const rawPassword = input.password
@@ -157,15 +179,29 @@ export async function registerTelegramAccounts(
 
       const previous = attempts.get(alias)
       if (previous !== undefined) await endAttempt(alias, previous)
+      if (disposed || generations.get(alias) !== generation) throw attemptExpired()
 
       const attempt = await signIn.port.begin({ phone, registration })
+      if (disposed || generations.get(alias) !== generation) {
+        await cancelAttempt(attempt)
+        throw attemptExpired()
+      }
+      const existing = attempts.get(alias)
+      if (existing !== undefined) await endAttempt(alias, existing)
+      if (disposed || generations.get(alias) !== generation) {
+        await cancelAttempt(attempt)
+        throw attemptExpired()
+      }
+
       const state: AttemptState = {
         attempt,
         endsAt: now() + ATTEMPT_MS,
         own,
         registration,
+        generation,
         password,
         timer: undefined,
+        finishing: false,
         closed: false,
       }
       attempts.set(alias, state)
@@ -174,36 +210,54 @@ export async function registerTelegramAccounts(
       }, ATTEMPT_MS)
 
       const callback = async (rawCode: string): Promise<ReturnType<typeof credentialOf>> => {
-        if (state.closed || attempts.get(alias) !== state) throw attemptExpired()
+        if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
+          throw attemptExpired()
+        }
         if (now() >= state.endsAt) {
           await endAttempt(alias, state)
           throw attemptExpired()
         }
-        if (typeof rawCode !== "string" || hasControl(rawCode)) throw wrongCode()
-        const code = rawCode.trim()
+        if (state.finishing) {
+          throw failure("INPUT_INVALID", "a login code is already being checked for this sign-in", "Wait for it to finish.")
+        }
+        const code = typeof rawCode === "string" ? rawCode.trim() : ""
         if (code.length < 1 || code.length > 64 || hasControl(code)) throw wrongCode()
 
-        let result: { readonly session: string; readonly user: Parameters<typeof credentialOf>[0]["user"] }
+        state.finishing = true
+        let result: Awaited<ReturnType<SignInAttempt["finish"]>>
         try {
           result = await state.attempt.finish({
             code,
             ...(state.password === undefined ? {} : { password: state.password }),
           })
         } catch (error) {
+          state.finishing = false
           if (isWrongCode(error)) throw error
           await endAttempt(alias, state)
           throw error
         }
+        state.finishing = false
 
-        const ownRegistration = state.own ? state.registration : undefined
-        const session = result.session
-        const user = result.user
+        if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
+          await endAttempt(alias, state)
+          await signOutFresh(state.registration, result.session)
+          throw attemptExpired()
+        }
+
+        let reply: ReturnType<typeof credentialOf>
+        try {
+          reply = credentialOf({
+            session: result.session,
+            user: result.user,
+            ...(state.own ? { registration: state.registration } : {}),
+          })
+        } catch (error) {
+          await endAttempt(alias, state)
+          await signOutFresh(state.registration, result.session)
+          throw error
+        }
         forget(alias, state)
-        return credentialOf({
-          session,
-          ...(user === undefined ? {} : { user }),
-          ...(ownRegistration === undefined ? {} : { registration: ownRegistration }),
-        })
+        return reply
       }
 
       return {
@@ -242,6 +296,7 @@ export async function registerTelegramAccounts(
   return {
     ...registration,
     async dispose(): Promise<void> {
+      disposed = true
       const open = [...attempts.entries()]
       await Promise.all(open.map(([alias, state]) => endAttempt(alias, state)))
     },

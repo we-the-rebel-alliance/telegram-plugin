@@ -22541,6 +22541,20 @@ function assertHost(context, manifest2) {
   );
 }
 
+// src/errors.ts
+var RefusalError = class extends SourceError {
+  account;
+  shortfall;
+  constructor(code, what, next, details = {}) {
+    super({ code, what, next, ...details.retryAfterSec === void 0 ? {} : { retryAfterSec: details.retryAfterSec } });
+    if (details.account !== void 0) this.account = details.account;
+    if (details.shortfall !== void 0) this.shortfall = details.shortfall;
+  }
+};
+function failure3(code, what, next, extra = {}) {
+  return new RefusalError(code, what, next, extra);
+}
+
 // src/cut.ts
 function cutText(value, max) {
   if (value.length <= max) return value;
@@ -22566,20 +22580,6 @@ function oneLine2(value, max) {
     }
   }
   return cutText(out, max);
-}
-
-// src/errors.ts
-var RefusalError = class extends SourceError {
-  account;
-  shortfall;
-  constructor(code, what, next, details = {}) {
-    super({ code, what, next, ...details.retryAfterSec === void 0 ? {} : { retryAfterSec: details.retryAfterSec } });
-    if (details.account !== void 0) this.account = details.account;
-    if (details.shortfall !== void 0) this.shortfall = details.shortfall;
-  }
-};
-function failure3(code, what, next, extra = {}) {
-  return new RefusalError(code, what, next, extra);
 }
 
 // src/provider/telegram.ts
@@ -22830,17 +22830,33 @@ function registrationFrom(value) {
   if (typeof hash2 !== "string" || !/^[0-9a-fA-F]{32}$/.test(hash2)) return void 0;
   return { id, hash: hash2.toLowerCase() };
 }
+function validSession(session) {
+  return typeof session === "string" && session.length > 0 && session.trim() !== "" && session.length <= 16384;
+}
+function safeName(name) {
+  let cleaned = name.replace(/[\s().-]/g, "");
+  if (cleaned.startsWith("+")) cleaned = cleaned.slice(1);
+  return /^[0-9]{7,15}$/.test(cleaned) ? "" : name;
+}
 function credentialOf(stored) {
+  const session = stored.session;
+  if (!validSession(session)) {
+    throw failure3(
+      "SCHEMA_VIOLATION",
+      "Telegram answered a session this plugin cannot store",
+      "Try the sign-in again, and tell the person if it repeats."
+    );
+  }
   const access = JSON.stringify({
     v: 1,
-    session: stored.session,
+    session,
     ...stored.registration === void 0 ? {} : { registration: { id: stored.registration.id, hash: stored.registration.hash } }
   });
   const metadata = {
     registration: stored.registration === void 0 ? "shared" : "own",
     ...stored.user === void 0 ? {} : {
       userId: stored.user.id,
-      name: stored.user.name,
+      name: safeName(stored.user.name),
       ...stored.user.username === void 0 ? {} : { username: stored.user.username }
     }
   };
@@ -22856,11 +22872,7 @@ function credentialOf(stored) {
 function storedOf(credential) {
   try {
     if (!isRecord(credential)) return void 0;
-    if (Object.keys(credential).some((key) => !["type", "methodID", "access", "refresh", "expires", "metadata"].includes(key))) {
-      return void 0;
-    }
     if (credential["type"] !== "oauth" || credential["methodID"] !== SIGN_IN_METHOD_ID) return void 0;
-    if (credential["refresh"] !== "" || credential["expires"] !== 0) return void 0;
     const access = credential["access"];
     if (typeof access !== "string") return void 0;
     const payload = JSON.parse(access);
@@ -22868,32 +22880,25 @@ function storedOf(credential) {
     if (Object.keys(payload).some((key) => key !== "v" && key !== "session" && key !== "registration")) return void 0;
     if (!Object.hasOwn(payload, "v") || !Object.hasOwn(payload, "session") || payload["v"] !== 1) return void 0;
     const session = payload["session"];
-    if (typeof session !== "string" || session.length === 0 || session.trim() === "" || session.length > 16384) {
-      return void 0;
-    }
+    if (!validSession(session)) return void 0;
     let registration;
     if (Object.hasOwn(payload, "registration")) {
       registration = registrationFrom(payload["registration"]);
       if (registration === void 0) return void 0;
     }
     const metadata = credential["metadata"];
-    if (!isRecord(metadata)) return void 0;
-    if (Object.keys(metadata).some((key) => !["registration", "userId", "name", "username"].includes(key))) {
-      return void 0;
-    }
-    const kind = metadata["registration"];
-    if (kind !== "shared" && kind !== "own") return void 0;
-    if (kind === "own" !== (registration !== void 0)) return void 0;
-    const userId = metadata["userId"];
-    const name = metadata["name"];
-    const username = metadata["username"];
-    if (username !== void 0 && typeof username !== "string") return void 0;
     let user;
-    if (userId !== void 0 || name !== void 0) {
-      if (typeof userId !== "string" || userId.trim() === "" || typeof name !== "string") return void 0;
-      user = { id: userId, name, ...username === void 0 ? {} : { username } };
-    } else if (username !== void 0) {
-      return void 0;
+    if (isRecord(metadata)) {
+      const userId = metadata["userId"];
+      const name = metadata["name"];
+      const username = metadata["username"];
+      if (typeof userId === "string" && userId.trim() !== "" && typeof name === "string") {
+        user = {
+          id: userId,
+          name,
+          ...typeof username === "string" ? { username } : {}
+        };
+      }
     }
     return {
       session,
@@ -22907,7 +22912,8 @@ function storedOf(credential) {
 function labelOf(credential) {
   const user = storedOf(credential)?.user;
   if (user === void 0) return void 0;
-  const candidate = user.username !== void 0 && user.username !== "" ? `@${user.username}` : user.name;
+  const name = safeName(user.name);
+  const candidate = user.username !== void 0 && user.username !== "" ? `@${user.username}` : name;
   if (candidate === "") return void 0;
   const text3 = oneLine2(candidate, 80);
   return text3 === "" ? void 0 : text3;
@@ -22945,6 +22951,9 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
   const now = signIn.now ?? Date.now;
   const later = signIn.later ?? defaultLater;
   const attempts = /* @__PURE__ */ new Map();
+  const generations = /* @__PURE__ */ new Map();
+  let nextGeneration = 0;
+  let disposed = false;
   const forget = (alias, state) => {
     state.closed = true;
     const cancelTimer = state.timer;
@@ -22952,6 +22961,18 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
     if (cancelTimer !== void 0) cancelTimer();
     state.password = void 0;
     if (attempts.get(alias) === state) attempts.delete(alias);
+  };
+  const cancelAttempt = async (attempt) => {
+    try {
+      await attempt.cancel();
+    } catch {
+    }
+  };
+  const signOutFresh = async (registration2, session) => {
+    try {
+      await signIn.port.signOut({ session, registration: registration2 });
+    } catch {
+    }
   };
   const endAttempt = async (alias, state) => {
     if (state.closed) return;
@@ -22961,13 +22982,14 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
     if (cancelTimer !== void 0) cancelTimer();
     state.password = void 0;
     if (attempts.get(alias) === state) attempts.delete(alias);
-    try {
-      await state.attempt.cancel();
-    } catch {
-    }
+    await cancelAttempt(state.attempt);
   };
   const authorizeFor = (alias) => {
     return async (answer) => {
+      if (disposed) throw attemptExpired();
+      const generation = nextGeneration + 1;
+      nextGeneration = generation;
+      generations.set(alias, generation);
       const input = isRecord2(answer) ? answer : {};
       const phone = phoneOf(input.phone);
       const rawPassword = input.password;
@@ -22988,14 +23010,27 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
       }
       const previous = attempts.get(alias);
       if (previous !== void 0) await endAttempt(alias, previous);
+      if (disposed || generations.get(alias) !== generation) throw attemptExpired();
       const attempt = await signIn.port.begin({ phone, registration: registration2 });
+      if (disposed || generations.get(alias) !== generation) {
+        await cancelAttempt(attempt);
+        throw attemptExpired();
+      }
+      const existing = attempts.get(alias);
+      if (existing !== void 0) await endAttempt(alias, existing);
+      if (disposed || generations.get(alias) !== generation) {
+        await cancelAttempt(attempt);
+        throw attemptExpired();
+      }
       const state = {
         attempt,
         endsAt: now() + ATTEMPT_MS,
         own: own2,
         registration: registration2,
+        generation,
         password,
         timer: void 0,
+        finishing: false,
         closed: false
       };
       attempts.set(alias, state);
@@ -23003,14 +23038,19 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
         void endAttempt(alias, state);
       }, ATTEMPT_MS);
       const callback = async (rawCode) => {
-        if (state.closed || attempts.get(alias) !== state) throw attemptExpired();
+        if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
+          throw attemptExpired();
+        }
         if (now() >= state.endsAt) {
           await endAttempt(alias, state);
           throw attemptExpired();
         }
-        if (typeof rawCode !== "string" || hasControl2(rawCode)) throw wrongCode();
-        const code = rawCode.trim();
+        if (state.finishing) {
+          throw failure3("INPUT_INVALID", "a login code is already being checked for this sign-in", "Wait for it to finish.");
+        }
+        const code = typeof rawCode === "string" ? rawCode.trim() : "";
         if (code.length < 1 || code.length > 64 || hasControl2(code)) throw wrongCode();
+        state.finishing = true;
         let result;
         try {
           result = await state.attempt.finish({
@@ -23018,19 +23058,31 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
             ...state.password === void 0 ? {} : { password: state.password }
           });
         } catch (error2) {
+          state.finishing = false;
           if (isWrongCode(error2)) throw error2;
           await endAttempt(alias, state);
           throw error2;
         }
-        const ownRegistration = state.own ? state.registration : void 0;
-        const session = result.session;
-        const user = result.user;
+        state.finishing = false;
+        if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
+          await endAttempt(alias, state);
+          await signOutFresh(state.registration, result.session);
+          throw attemptExpired();
+        }
+        let reply;
+        try {
+          reply = credentialOf({
+            session: result.session,
+            user: result.user,
+            ...state.own ? { registration: state.registration } : {}
+          });
+        } catch (error2) {
+          await endAttempt(alias, state);
+          await signOutFresh(state.registration, result.session);
+          throw error2;
+        }
         forget(alias, state);
-        return credentialOf({
-          session,
-          ...user === void 0 ? {} : { user },
-          ...ownRegistration === void 0 ? {} : { registration: ownRegistration }
-        });
+        return reply;
       };
       return {
         url: SIGN_IN_HELP_URL,
@@ -23065,6 +23117,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
   return {
     ...registration,
     async dispose() {
+      disposed = true;
       const open4 = [...attempts.entries()];
       await Promise.all(open4.map(([alias, state]) => endAttempt(alias, state)));
     }

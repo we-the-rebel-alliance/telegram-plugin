@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
-import { createTelegram } from "../../src/provider/telegram.ts"
+import { createSignIn, createTelegram } from "../../src/provider/telegram.ts"
+import { portRefusalSuite } from "../support/port-suite.ts"
 
 const telegram = createTelegram()
 
@@ -40,3 +41,5 @@ test("the next step names the alias's own integration and gives one true instruc
   const work = await refusalFor("work")
   assert.doesNotMatch(work.next, /telegram-personal/)
 })
+
+portRefusalSuite("the shipped port", () => ({ port: createTelegram(), signIn: createSignIn() }))

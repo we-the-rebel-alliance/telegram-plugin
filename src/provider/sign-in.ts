@@ -8,6 +8,7 @@
 import type { Credential } from "@opencode/plugin"
 import type { Form } from "@opencode/schema/form"
 import { oneLine } from "../cut.ts"
+import { failure } from "../errors.ts"
 import { badPhone, badRegistration } from "./telegram.ts"
 import type { TelegramUser } from "./port.ts"
 
@@ -126,11 +127,29 @@ export interface StoredSession {
   readonly user?: TelegramUser
 }
 
+function validSession(session: unknown): session is string {
+  return typeof session === "string" && session.length > 0 && session.trim() !== "" && session.length <= 16384
+}
+
+function safeName(name: string): string {
+  let cleaned = name.replace(/[\s().-]/g, "")
+  if (cleaned.startsWith("+")) cleaned = cleaned.slice(1)
+  return /^[0-9]{7,15}$/.test(cleaned) ? "" : name
+}
+
 /** The host's OAuth credential for one stored session. */
 export function credentialOf(stored: StoredSession): Credential.OAuth {
+  const session = stored.session
+  if (!validSession(session)) {
+    throw failure(
+      "SCHEMA_VIOLATION",
+      "Telegram answered a session this plugin cannot store",
+      "Try the sign-in again, and tell the person if it repeats.",
+    )
+  }
   const access = JSON.stringify({
     v: 1,
-    session: stored.session,
+    session,
     ...(stored.registration === undefined
       ? {}
       : { registration: { id: stored.registration.id, hash: stored.registration.hash } }),
@@ -141,7 +160,7 @@ export function credentialOf(stored: StoredSession): Credential.OAuth {
       ? {}
       : {
           userId: stored.user.id,
-          name: stored.user.name,
+          name: safeName(stored.user.name),
           ...(stored.user.username === undefined ? {} : { username: stored.user.username }),
         }),
   }
@@ -155,15 +174,11 @@ export function credentialOf(stored: StoredSession): Credential.OAuth {
   }
 }
 
-/** The stored session in a host OAuth credential, or undefined when the value is not exactly this plugin's credential. */
+/** The stored session in a host OAuth credential, or undefined when the value is not this plugin's credential. */
 export function storedOf(credential: unknown): StoredSession | undefined {
   try {
     if (!isRecord(credential)) return undefined
-    if (Object.keys(credential).some((key) => !["type", "methodID", "access", "refresh", "expires", "metadata"].includes(key))) {
-      return undefined
-    }
     if (credential["type"] !== "oauth" || credential["methodID"] !== SIGN_IN_METHOD_ID) return undefined
-    if (credential["refresh"] !== "" || credential["expires"] !== 0) return undefined
     const access = credential["access"]
     if (typeof access !== "string") return undefined
     const payload = JSON.parse(access) as unknown
@@ -171,32 +186,25 @@ export function storedOf(credential: unknown): StoredSession | undefined {
     if (Object.keys(payload).some((key) => key !== "v" && key !== "session" && key !== "registration")) return undefined
     if (!Object.hasOwn(payload, "v") || !Object.hasOwn(payload, "session") || payload["v"] !== 1) return undefined
     const session = payload["session"]
-    if (typeof session !== "string" || session.length === 0 || session.trim() === "" || session.length > 16384) {
-      return undefined
-    }
+    if (!validSession(session)) return undefined
     let registration: TelegramRegistration | undefined
     if (Object.hasOwn(payload, "registration")) {
       registration = registrationFrom(payload["registration"])
       if (registration === undefined) return undefined
     }
     const metadata = credential["metadata"]
-    if (!isRecord(metadata)) return undefined
-    if (Object.keys(metadata).some((key) => !["registration", "userId", "name", "username"].includes(key))) {
-      return undefined
-    }
-    const kind = metadata["registration"]
-    if (kind !== "shared" && kind !== "own") return undefined
-    if ((kind === "own") !== (registration !== undefined)) return undefined
-    const userId = metadata["userId"]
-    const name = metadata["name"]
-    const username = metadata["username"]
-    if (username !== undefined && typeof username !== "string") return undefined
     let user: TelegramUser | undefined
-    if (userId !== undefined || name !== undefined) {
-      if (typeof userId !== "string" || userId.trim() === "" || typeof name !== "string") return undefined
-      user = { id: userId, name, ...(username === undefined ? {} : { username }) }
-    } else if (username !== undefined) {
-      return undefined
+    if (isRecord(metadata)) {
+      const userId = metadata["userId"]
+      const name = metadata["name"]
+      const username = metadata["username"]
+      if (typeof userId === "string" && userId.trim() !== "" && typeof name === "string") {
+        user = {
+          id: userId,
+          name,
+          ...(typeof username === "string" ? { username } : {}),
+        }
+      }
     }
     return {
       session,
@@ -212,7 +220,8 @@ export function storedOf(credential: unknown): StoredSession | undefined {
 export function labelOf(credential: unknown): string | undefined {
   const user = storedOf(credential)?.user
   if (user === undefined) return undefined
-  const candidate = user.username !== undefined && user.username !== "" ? `@${user.username}` : user.name
+  const name = safeName(user.name)
+  const candidate = user.username !== undefined && user.username !== "" ? `@${user.username}` : name
   if (candidate === "") return undefined
   const text = oneLine(candidate, 80)
   return text === "" ? undefined : text
