@@ -14,6 +14,8 @@ group with a preview and a commit. Each account is signed in through its own Ope
 integration, named `telegram` for `default` and `telegram-<alias>` for others. The plugin is not for talking to an agent
 from Telegram, and it has no bot accounts.
 
+This is the main skill. The `telegram-search` skill is the workflow for finding and reading Telegram content.
+
 The plugin has thirty-eight methods: `status`, `accounts_list`, `probe`, eleven more reads (`chats_list`, `folders_list`,
 `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`),
 and the twelve action pairs
@@ -107,7 +109,8 @@ Always plan first with the action's `plan_<x>` tool, show the person the preview
 preview answered and `{ planId }` alone. A preview writes nothing. Every commit asks at every access level, even when
 the plugin's access is `all`, and even for the local actions mark read, draft, note, react and cancel a scheduled
 message. A chat is named by a
-chat id or `@username` from `chats_list`, never a title. A plan lasts 15 minutes and commits once. An unknown or
+chat id or `@username` from `chats_list`, never a title. A send reaches one recipient, and the preview names who it
+reaches. A plan lasts 15 minutes and commits once. An unknown or
 expired `planId` or another method's plan is `PLAN_INVALID`; a message changed after an edit or delete was planned, a
 scheduled message changed after its cancellation was planned, or a group changed after an invite was planned also
 refuses its commit with `PLAN_INVALID`. A `planId` whose commit completed answers the first result again and writes

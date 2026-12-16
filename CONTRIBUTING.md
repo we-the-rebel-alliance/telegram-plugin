@@ -24,7 +24,7 @@ npm run check
 | `npm run typecheck` | the sources and tests typecheck under strict settings |
 | `npm run bundle` | `dist/index.js` is bundled from `src/index.ts` with esbuild |
 | `npm test` | the unit tests, the recorded fixture and the host gate |
-| `npm run pack` | the tarball holds `package.json`, `dist/index.js`, the skill, the assets, `README.md`, `LICENSE` and `NOTICE` |
+| `npm run pack` | the tarball holds `package.json`, `dist/index.js`, the two skills, the assets, `README.md`, `LICENSE` and `NOTICE` |
 | `plugin-kit docs --check` | every generated doc section matches the manifest |
 | `npx --no-install plugin-kit check` | conformance, the doc file set, the forbidden patterns and no bundled kit |
 

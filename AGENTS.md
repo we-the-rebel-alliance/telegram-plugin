@@ -64,7 +64,7 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
   `messages.ts` (the shared message shape, `MESSAGE_SCHEMA`, `messageOf`, `fileMetadataOf`, `threadKey` and `threadOf`), `events.ts` (feed
   events, page extras, bound cursors and total-order positions), `inputs.ts` (input checks, time windows and bound
   cursors) and `shared.ts` (the owner mapping and refuse helpers).
-- `skills/telegram/SKILL.md`: agent guide; `docs/` and `mkdocs.yml`: Material site; `fixtures/conformance.json`:
+- `skills/telegram/SKILL.md` (the main skill) and `skills/telegram-search/SKILL.md` (the find and read workflow): agent guides; `docs/` and `mkdocs.yml`: Material site; `fixtures/conformance.json`:
   recorded answers; `test/support/`: the fake Telegram port, handler runtime, manual timing seams and fake host context
   for the register, plus `sign-in.ts` and `port-suite.ts`.
 - `scripts/`: `brand-allowlist.json`, `brand-guard.mjs`, `build.mjs`, `bundle-options.d.mts`, `bundle-options.mjs`, `check-pack.mjs`, `record-fixture.mjs`.

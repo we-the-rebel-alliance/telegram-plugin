@@ -59,7 +59,7 @@ the pack check, the docs check and the conformance check.
 | `test/unit/notice.test.ts` | every package inlined into the bundle has its licence in `NOTICE` |
 | `test/unit/lockfile.test.ts` | no installed `cross-spawn` below the advisory's floor, and the override that keeps it there |
 | `test/unit/telemetry.test.ts` | one sign-in event for a ready account, and none when the state repeats |
-| `test/unit/skills.test.ts` | every skill file parses, its frontmatter is folded or literal as YAML says, a malformed file is refused, and `registerSkills` adds each one, with the description the skill tests pin |
+| `test/unit/skills.test.ts` | both skills, `telegram` (the main skill) and `telegram-search` (the find and read workflow), parse with their frontmatter names, descriptions and bodies; YAML block scalars fold or stay literal as YAML says; a malformed file is refused; both describe plan then commit, the recipient rules and the denied feeds; every method a skill names in backticks is declared in the manifest and the main skill names every method; neither skill holds a contraction or an em or en dash; and `registerSkills` adds both |
 | `test/unit/grants.test.ts` | the grant verifier's published key, its older-name fallback, and the single-use ledger |
 | `test/unit/docs-drift.test.ts` | every page names the tested OpenCode release, the contract release and commit, and the version the release marks, links resolve, and each suite is on this page |
 | `test/unit/names.test.ts` | `AGENTS.md` has the Names table with the three fixed terms, and no tracked text file uses the forbidden product word for Telegram |
@@ -70,7 +70,7 @@ the pack check, the docs check and the conformance check.
 | `test/host/entry.test.ts` | `setup` from `src/index.ts` registers the integration accounts, answers through the real `register`, refuses missing and unknown aliases for `probe`, each read that resolves an account, all twelve plans, registers all twelve commits, asserts the register denies `direct_list`, `mentions_list` and `file_read` before resolving an account, emits `changed` through the shared wiring and disposes the watch and registration |
 | `test/host/sources.test.ts` | the sources through the real `register`: `direct_list` and `mentions_list` stay denied for tools before a rule and for RPC before and after a rule at every access level, a later allow rule runs the tool call alone, `file_read` is denied for tools and RPC before a rule, fetches one file through the tool after a later allow rule with account resolution, and stays denied for RPC with no download, `status.unguardedAgents` names the agent while `state` stays `ready`, a fake arrival emits `changed` through the RPC registration, and `events_list` needs its scope and reads chats and folders |
 | `test/host/host.test.ts` | the host gate: a tested host starts, an untested one is refused, `allowUntestedHost` starts it |
-| `test/host/skills.test.ts` | every skill loads in a real OpenCode 2.5.1 host, with the description it wrote |
+| `test/host/skills.test.ts` | both skills, `telegram` (the main skill) and `telegram-search` (the find and read workflow), load in a real OpenCode 2.5.1 host, with the description each wrote |
 
 `test/support/` holds the fake Telegram port, the runtime and call a handler test drives, and the fake host context for
 the `register` tests, so a test builds one call and not a whole plugin.
