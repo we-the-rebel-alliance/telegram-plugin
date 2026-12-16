@@ -27,7 +27,7 @@ import {
   type TelegramRegistration,
   type TelegramSignIn,
 } from "./provider/sign-in.ts"
-import { attemptExpired, badRegistration, isWrongCode, wrongCode } from "./provider/telegram.ts"
+import { attemptExpired, badRegistration, isWrongCode, wrongCode, wrongPassword } from "./provider/telegram.ts"
 
 /** The context part registration needs: the two transforms a plugin's setup context has. */
 export type AccountsContext = Pick<Plugin.Context, "integration" | "mcp">
@@ -62,6 +62,7 @@ interface AttemptState {
   readonly generation: number
   password: string | undefined
   timer: (() => void) | undefined
+  inflight: Promise<unknown> | undefined
   finishing: boolean
   closed: boolean
 }
@@ -72,7 +73,7 @@ const API_HASH_PATTERN = /^[0-9a-fA-F]{32}$/
 function hasControl(value: string): boolean {
   for (const char of value) {
     const code = char.codePointAt(0) ?? 0
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) return true
   }
   return false
 }
@@ -85,10 +86,20 @@ const INSTRUCTIONS: Readonly<Record<CodeDelivery, string>> = {
   other: "Telegram sent a login code. Enter it here.",
 }
 
-function defaultLater(fn: () => void, ms: number): () => void {
+/** The cancel function `defaultLater` returns, with its timer handle for tests. */
+export interface LaterTimerCancel {
+  (): void
+  readonly handle: ReturnType<typeof setTimeout>
+}
+
+/** The default timer: one unref'd timer, with a cancel function that clears it. */
+export function defaultLater(fn: () => void, ms: number): LaterTimerCancel {
   const timer = setTimeout(fn, ms)
   timer.unref()
-  return () => clearTimeout(timer)
+  const cancel = (): void => {
+    clearTimeout(timer)
+  }
+  return Object.assign(cancel, { handle: timer })
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -103,7 +114,7 @@ export async function registerTelegramAccounts(
   signIn: SignInWiring,
 ): Promise<TelegramAccountsRegistration> {
   const now = signIn.now ?? Date.now
-  const later = signIn.later ?? defaultLater
+  const later: (fn: () => void, ms: number) => () => void = signIn.later ?? defaultLater
   const attempts = new Map<string, AttemptState>()
   const generations = new Map<string, number>()
   let nextGeneration = 0
@@ -148,13 +159,11 @@ export async function registerTelegramAccounts(
   const authorizeFor = (alias: string) => {
     return async (answer: unknown): Promise<CodeAuthorization> => {
       if (disposed) throw attemptExpired()
-      const generation = nextGeneration + 1
-      nextGeneration = generation
-      generations.set(alias, generation)
       const input = isRecord(answer) ? answer : {}
       const phone = phoneOf(input.phone)
       const rawPassword = input.password
       const password = typeof rawPassword === "string" && rawPassword !== "" ? rawPassword : undefined
+      if (password !== undefined && hasControl(password)) throw wrongPassword()
 
       let registration: TelegramRegistration
       let own: boolean
@@ -177,6 +186,9 @@ export async function registerTelegramAccounts(
         own = false
       }
 
+      const generation = nextGeneration + 1
+      nextGeneration = generation
+      generations.set(alias, generation)
       const previous = attempts.get(alias)
       if (previous !== undefined) await endAttempt(alias, previous)
       if (disposed || generations.get(alias) !== generation) throw attemptExpired()
@@ -201,6 +213,7 @@ export async function registerTelegramAccounts(
         generation,
         password,
         timer: undefined,
+        inflight: undefined,
         finishing: false,
         closed: false,
       }
@@ -209,8 +222,9 @@ export async function registerTelegramAccounts(
         void endAttempt(alias, state)
       }, ATTEMPT_MS)
 
-      const callback = async (rawCode: string): Promise<ReturnType<typeof credentialOf>> => {
+      const runCallback = async (rawCode: string): Promise<ReturnType<typeof credentialOf>> => {
         if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
+          await endAttempt(alias, state)
           throw attemptExpired()
         }
         if (now() >= state.endsAt) {
@@ -259,6 +273,17 @@ export async function registerTelegramAccounts(
         forget(alias, state)
         return reply
       }
+      const callback = (rawCode: string): Promise<ReturnType<typeof credentialOf>> => {
+        const running = runCallback(rawCode)
+        if (state.inflight === undefined) {
+          state.inflight = running
+          const clear = (): void => {
+            if (state.inflight === running) state.inflight = undefined
+          }
+          running.then(clear, clear)
+        }
+        return running
+      }
 
       return {
         url: SIGN_IN_HELP_URL,
@@ -298,7 +323,9 @@ export async function registerTelegramAccounts(
     async dispose(): Promise<void> {
       disposed = true
       const open = [...attempts.entries()]
+      const pending = open.flatMap(([, state]) => (state.inflight === undefined ? [] : [state.inflight]))
       await Promise.all(open.map(([alias, state]) => endAttempt(alias, state)))
+      await Promise.all(pending.map((promise) => promise.catch(() => undefined)))
     },
   }
 }

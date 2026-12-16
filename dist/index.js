@@ -22658,6 +22658,13 @@ function attemptExpired() {
     next: "Start the sign-in again."
   });
 }
+function wrongPassword() {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "Telegram did not accept the two-step password",
+    next: "Start the sign-in again and enter it carefully. Do not guess: Telegram limits wrong tries."
+  });
+}
 function badPhone() {
   return new SourceError({
     code: "INPUT_INVALID",
@@ -22814,8 +22821,15 @@ var API_HASH_FIELD = {
 function signInForm(shared) {
   return shared ? [PHONE_FIELD, PASSWORD_FIELD] : [PHONE_FIELD, PASSWORD_FIELD, API_ID_FIELD, API_HASH_FIELD];
 }
+function hasControl2(value) {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 31 || code >= 127 && code <= 159 || code === 8232 || code === 8233) return true;
+  }
+  return false;
+}
 function phoneOf(value) {
-  if (typeof value !== "string") throw badPhone();
+  if (typeof value !== "string" || hasControl2(value)) throw badPhone();
   const cleaned = value.trim().replace(/[ ().-]/g, "");
   const digits = cleaned.startsWith("+") ? cleaned.slice(1) : cleaned;
   if (!/^[0-9]{7,15}$/.test(digits)) throw badPhone();
@@ -22834,9 +22848,8 @@ function validSession(session) {
   return typeof session === "string" && session.length > 0 && session.trim() !== "" && session.length <= 16384;
 }
 function safeName(name) {
-  let cleaned = name.replace(/[\s().-]/g, "");
-  if (cleaned.startsWith("+")) cleaned = cleaned.slice(1);
-  return /^[0-9]{7,15}$/.test(cleaned) ? "" : name;
+  const stripped = name.replace(new RegExp("[\\s().-]|\\p{Cf}", "gu"), "");
+  return /[0-9]{7,}/.test(stripped) ? "" : name;
 }
 function credentialOf(stored) {
   const session = stored.session;
@@ -22847,17 +22860,31 @@ function credentialOf(stored) {
       "Try the sign-in again, and tell the person if it repeats."
     );
   }
+  let registration;
+  if (stored.registration !== void 0) {
+    registration = registrationFrom(stored.registration);
+    if (registration === void 0) {
+      throw failure3(
+        "SCHEMA_VIOLATION",
+        "Telegram answered a session this plugin cannot store",
+        "Try the sign-in again, and tell the person if it repeats."
+      );
+    }
+  }
   const access = JSON.stringify({
     v: 1,
     session,
-    ...stored.registration === void 0 ? {} : { registration: { id: stored.registration.id, hash: stored.registration.hash } }
+    ...registration === void 0 ? {} : { registration: { id: registration.id, hash: registration.hash } }
   });
+  const user = stored.user;
+  const held = user !== void 0 && typeof user.id === "string" && user.id.trim() !== "" ? user : void 0;
+  const username = held !== void 0 && held.username !== void 0 && safeName(held.username) !== "" ? held.username : void 0;
   const metadata = {
-    registration: stored.registration === void 0 ? "shared" : "own",
-    ...stored.user === void 0 ? {} : {
-      userId: stored.user.id,
-      name: safeName(stored.user.name),
-      ...stored.user.username === void 0 ? {} : { username: stored.user.username }
+    registration: registration === void 0 ? "shared" : "own",
+    ...held === void 0 ? {} : {
+      userId: held.id,
+      name: safeName(held.name),
+      ...username === void 0 ? {} : { username }
     }
   };
   return {
@@ -22912,8 +22939,9 @@ function storedOf(credential) {
 function labelOf(credential) {
   const user = storedOf(credential)?.user;
   if (user === void 0) return void 0;
+  const username = user.username !== void 0 && safeName(user.username) !== "" ? `@${user.username}` : void 0;
   const name = safeName(user.name);
-  const candidate = user.username !== void 0 && user.username !== "" ? `@${user.username}` : name;
+  const candidate = username ?? name;
   if (candidate === "") return void 0;
   const text3 = oneLine2(candidate, 80);
   return text3 === "" ? void 0 : text3;
@@ -22925,10 +22953,10 @@ function isRecord(value) {
 // src/accounts.ts
 var API_ID_PATTERN2 = /^[0-9]{1,12}$/;
 var API_HASH_PATTERN2 = /^[0-9a-fA-F]{32}$/;
-function hasControl2(value) {
+function hasControl3(value) {
   for (const char of value) {
     const code = char.codePointAt(0) ?? 0;
-    if (code <= 31 || code >= 127 && code <= 159) return true;
+    if (code <= 31 || code >= 127 && code <= 159 || code === 8232 || code === 8233) return true;
   }
   return false;
 }
@@ -22942,7 +22970,10 @@ var INSTRUCTIONS = {
 function defaultLater(fn, ms) {
   const timer = setTimeout(fn, ms);
   timer.unref();
-  return () => clearTimeout(timer);
+  const cancel = () => {
+    clearTimeout(timer);
+  };
+  return Object.assign(cancel, { handle: timer });
 }
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -22987,13 +23018,11 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
   const authorizeFor = (alias) => {
     return async (answer) => {
       if (disposed) throw attemptExpired();
-      const generation = nextGeneration + 1;
-      nextGeneration = generation;
-      generations.set(alias, generation);
       const input = isRecord2(answer) ? answer : {};
       const phone = phoneOf(input.phone);
       const rawPassword = input.password;
       const password = typeof rawPassword === "string" && rawPassword !== "" ? rawPassword : void 0;
+      if (password !== void 0 && hasControl3(password)) throw wrongPassword();
       let registration2;
       let own2;
       if (signIn.shared === void 0) {
@@ -23008,6 +23037,9 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
         registration2 = signIn.shared;
         own2 = false;
       }
+      const generation = nextGeneration + 1;
+      nextGeneration = generation;
+      generations.set(alias, generation);
       const previous = attempts.get(alias);
       if (previous !== void 0) await endAttempt(alias, previous);
       if (disposed || generations.get(alias) !== generation) throw attemptExpired();
@@ -23030,6 +23062,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
         generation,
         password,
         timer: void 0,
+        inflight: void 0,
         finishing: false,
         closed: false
       };
@@ -23037,8 +23070,9 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
       state.timer = later(() => {
         void endAttempt(alias, state);
       }, ATTEMPT_MS);
-      const callback = async (rawCode) => {
+      const runCallback = async (rawCode) => {
         if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
+          await endAttempt(alias, state);
           throw attemptExpired();
         }
         if (now() >= state.endsAt) {
@@ -23049,7 +23083,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
           throw failure3("INPUT_INVALID", "a login code is already being checked for this sign-in", "Wait for it to finish.");
         }
         const code = typeof rawCode === "string" ? rawCode.trim() : "";
-        if (code.length < 1 || code.length > 64 || hasControl2(code)) throw wrongCode();
+        if (code.length < 1 || code.length > 64 || hasControl3(code)) throw wrongCode();
         state.finishing = true;
         let result;
         try {
@@ -23083,6 +23117,17 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
         }
         forget(alias, state);
         return reply;
+      };
+      const callback = (rawCode) => {
+        const running = runCallback(rawCode);
+        if (state.inflight === void 0) {
+          state.inflight = running;
+          const clear = () => {
+            if (state.inflight === running) state.inflight = void 0;
+          };
+          running.then(clear, clear);
+        }
+        return running;
       };
       return {
         url: SIGN_IN_HELP_URL,
@@ -23119,7 +23164,9 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
     async dispose() {
       disposed = true;
       const open4 = [...attempts.entries()];
+      const pending = open4.flatMap(([, state]) => state.inflight === void 0 ? [] : [state.inflight]);
       await Promise.all(open4.map(([alias, state]) => endAttempt(alias, state)));
+      await Promise.all(pending.map((promise2) => promise2.catch(() => void 0)));
     }
   };
 }

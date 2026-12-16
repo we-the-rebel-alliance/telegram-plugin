@@ -111,8 +111,14 @@ test("the form and the code attempt pass through the contract's client, includin
     const cancelled = await client.wait(cancelledAttempt, { signal: aborted.signal })
     assert.equal(cancelled.ok, false)
     if (!cancelled.ok) assert.equal(cancelled.reason, "cancelled")
-    assert.equal(fake.attempts().some((entry) => entry.attemptID === cancelledAttempt.attemptID), false)
-    assert.equal(fake.attempts().some((entry) => entry.status === "pending"), false)
+    assert.deepEqual(
+      fake.attempts().map((entry) => entry.attemptID),
+      [attempt.attemptID, expiredAttempt.attemptID],
+    )
+    assert.deepEqual(
+      fake.attempts().map((entry) => entry.status),
+      ["complete", "expired"],
+    )
   } finally {
     await registration.dispose()
   }

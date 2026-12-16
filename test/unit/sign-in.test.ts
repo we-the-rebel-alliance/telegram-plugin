@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { Credential } from "@opencode/plugin"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
-import { registerTelegramAccounts, type TelegramAccountsRegistration } from "../../src/accounts.ts"
+import { defaultLater, registerTelegramAccounts, type TelegramAccountsRegistration } from "../../src/accounts.ts"
 import { failure } from "../../src/errors.ts"
 import { manifest } from "../../src/manifest.ts"
 import {
@@ -230,15 +230,25 @@ async function finishRace(trigger: "dispose" | "timer" | "replace"): Promise<voi
   const held = gate
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
-    const completion = h.integrations.complete("telegram-personal", authorization, FAKE_CODE)
+    const completion = h.integrations.complete("telegram-personal", authorization, FAKE_CODE).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
     await held.arrived
     assert.equal(h.service.live("fake-session-1"), true)
-    if (trigger === "dispose") await h.registration.dispose()
-    else if (trigger === "timer") h.timing.tick(ATTEMPT_MS)
-    else await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
-    held.release()
-    const error = await refusalFor(() => completion)
-    assertRefusal(error, attemptExpired())
+    let disposing: Promise<void> | undefined
+    if (trigger === "dispose") {
+      disposing = h.registration.dispose()
+      held.release()
+      await disposing
+    } else {
+      if (trigger === "timer") h.timing.tick(ATTEMPT_MS)
+      else await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+      held.release()
+    }
+    const outcome = await completion
+    assert.equal(outcome.ok, false)
+    if (!outcome.ok) assertRefusal(outcome.error, attemptExpired())
     assert.deepEqual(callsOf(h, "signOut"), [
       { method: "signOut", session: "fake-session-1", registrationId: SHARED.id },
     ])
@@ -668,6 +678,154 @@ test("dispose while begin is in flight cancels the returned attempt and an autho
   }
 })
 
+test("a refused bad-phone authorize leaves the open attempt working", async () => {
+  const h = await harness({ shared: SHARED })
+  try {
+    const authorization = await start(h, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, TWO_STEP))
+    await expectRefusal(() => start(h, "telegram-work", { phone: "hello" }), badPhone())
+    const stored = await h.integrations.complete("telegram-work", authorization, FAKE_CODE)
+    assert.deepEqual(storedOf(stored), { session: "fake-session-1", user: WORK_USER })
+    assert.equal(callsOf(h, "finish").length, 1)
+    assert.equal(h.service.openAttempts(), 0)
+    assert.equal(h.timing.pending(), 0)
+  } finally {
+    await h.registration.dispose()
+  }
+})
+
+test("a refused own registration authorize leaves the open attempt working", async () => {
+  const h = await harness()
+  try {
+    const authorization = await start(
+      h,
+      "telegram-work",
+      withTwoStep(
+        {
+          phone: FAKE_WORK_PHONE,
+          api_id: String(FAKE_REGISTRATION_ONE.id),
+          api_hash: FAKE_REGISTRATION_ONE.hash,
+        },
+        TWO_STEP,
+      ),
+    )
+    await expectRefusal(
+      () =>
+        start(h, "telegram-work", {
+          phone: FAKE_WORK_PHONE,
+          api_id: "abc",
+          api_hash: FAKE_REGISTRATION_ONE.hash,
+        }),
+      badRegistration("own"),
+    )
+    const stored = await h.integrations.complete("telegram-work", authorization, FAKE_CODE)
+    assert.deepEqual(storedOf(stored), {
+      session: "fake-session-1",
+      registration: FAKE_REGISTRATION_ONE,
+      user: WORK_USER,
+    })
+    assert.equal(callsOf(h, "finish").length, 1)
+    assert.equal(h.service.openAttempts(), 0)
+    assert.equal(h.timing.pending(), 0)
+  } finally {
+    await h.registration.dispose()
+  }
+})
+
+test("a refused bad-phone authorize leaves a begin in flight working", async () => {
+  let gate: ReturnType<typeof gatedBegin> | undefined
+  const h = await harness({
+    shared: SHARED,
+    port: (service) => {
+      gate = gatedBegin(service, 1)
+      return gate.port
+    },
+  })
+  assert.ok(gate !== undefined)
+  const held = gate
+  try {
+    const pending = start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    await held.arrived
+    await expectRefusal(
+      () => start(h, "telegram-personal", { phone: "hello" }),
+      badPhone(),
+    )
+    assert.equal(callsOf(h, "begin").length, 1)
+    held.release(0)
+    const authorization = await pending
+    const stored = await h.integrations.complete("telegram-personal", authorization, FAKE_CODE)
+    assert.deepEqual(storedOf(stored), { session: "fake-session-1", user: PERSONAL_USER })
+    assert.equal(callsOf(h, "finish").length, 1)
+    assert.equal(h.service.openAttempts(), 0)
+    assert.equal(h.timing.pending(), 0)
+  } finally {
+    await h.registration.dispose()
+  }
+})
+
+test("the default later unrefs its timer and its cancel function clears it", () => {
+  let fired = false
+  const cancel = defaultLater(() => {
+    fired = true
+  }, 60_000)
+  try {
+    const handle = cancel.handle
+    assert.equal(handle.hasRef(), false)
+    cancel()
+    assert.equal((handle as unknown as { _destroyed?: boolean })._destroyed, true)
+    assert.equal(fired, false)
+  } finally {
+    cancel()
+  }
+})
+
+test("an attempt with the default clock and timer finishes and disposes with no timer left", async () => {
+  const originalSetTimeout = globalThis.setTimeout
+  const originalClearTimeout = globalThis.clearTimeout
+  const handles: Array<ReturnType<typeof setTimeout>> = []
+  const cleared: unknown[] = []
+  globalThis.setTimeout = ((callback: () => void, delay?: number, ...args: unknown[]) => {
+    const handle = (originalSetTimeout as unknown as (...params: unknown[]) => ReturnType<typeof setTimeout>)(
+      callback,
+      delay,
+      ...args,
+    )
+    if (delay === ATTEMPT_MS) handles.push(handle)
+    return handle
+  }) as typeof setTimeout
+  globalThis.clearTimeout = ((handle: unknown) => {
+    cleared.push(handle)
+    ;(originalClearTimeout as unknown as (value: unknown) => void)(handle)
+  }) as typeof clearTimeout
+  const integrations = fakeIntegrations()
+  const service = fakeSignIn()
+  let registration: TelegramAccountsRegistration | undefined
+  try {
+    registration = await registerTelegramAccounts(
+      integrations.context,
+      manifest,
+      { accounts: { personal: {} } },
+      { port: service, shared: SHARED },
+    )
+    const authorization = await integrations.start("telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    const stored = await integrations.complete("telegram-personal", authorization, FAKE_CODE)
+    assert.deepEqual(storedOf(stored), { session: "fake-session-1", user: PERSONAL_USER })
+    assert.equal(handles.length, 1)
+    assert.equal(handles[0]?.hasRef(), false)
+    assert.equal(cleared.includes(handles[0]), true)
+    const second = await integrations.start("telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    assert.ok(second.callback !== undefined)
+    assert.equal(handles.length, 2)
+    await registration.dispose()
+    assert.equal(handles[1]?.hasRef(), false)
+    assert.equal(cleared.includes(handles[1]), true)
+    assert.equal(service.openAttempts(), 0)
+  } finally {
+    globalThis.setTimeout = originalSetTimeout
+    globalThis.clearTimeout = originalClearTimeout
+    await registration?.dispose()
+  }
+})
+
 test("a finish that resolves after dispose signs the fresh session out and rejects", () => finishRace("dispose"))
 
 test("a finish that resolves after the expiry timer signs the fresh session out and rejects", () => finishRace("timer"))
@@ -689,14 +847,61 @@ test("a signOut rejection while discarding a fresh session is swallowed", async 
   const held = gate
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
-    const completion = h.integrations.complete("telegram-personal", authorization, FAKE_CODE)
+    const completion = h.integrations.complete("telegram-personal", authorization, FAKE_CODE).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
     await held.arrived
-    await h.registration.dispose()
+    const disposing = h.registration.dispose()
     held.release()
-    const error = await refusalFor(() => completion)
-    assertRefusal(error, attemptExpired())
+    await disposing
+    const outcome = await completion
+    assert.equal(outcome.ok, false)
+    if (!outcome.ok) assertRefusal(outcome.error, attemptExpired())
     assert.equal(callsOf(h, "signOut").length, 1)
     assert.equal(h.integrations.stored("telegram-personal"), undefined)
+  } finally {
+    held.release()
+    await h.registration.dispose()
+  }
+})
+
+test("dispose waits for a finish in flight and signs the fresh session out before it resolves", async () => {
+  let gate: ReturnType<typeof heldFinish> | undefined
+  const h = await harness({
+    shared: SHARED,
+    accounts: OPTIONS.accounts,
+    port: (service) => {
+      gate = heldFinish(service)
+      return gate.port
+    },
+  })
+  assert.ok(gate !== undefined)
+  const held = gate
+  try {
+    const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    const completion = h.integrations.complete("telegram-personal", authorization, FAKE_CODE).then(
+      (value) => ({ ok: true as const, value }),
+      (error: unknown) => ({ ok: false as const, error }),
+    )
+    await held.arrived
+    let resolved = false
+    const disposing = h.registration.dispose().then(() => {
+      resolved = true
+    })
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    assert.equal(resolved, false)
+    assert.equal(callsOf(h, "signOut").length, 0)
+    held.release()
+    await disposing
+    assert.equal(resolved, true)
+    assert.deepEqual(callsOf(h, "signOut"), [
+      { method: "signOut", session: "fake-session-1", registrationId: SHARED.id },
+    ])
+    assert.equal(h.service.live("fake-session-1"), false)
+    const outcome = await completion
+    assert.equal(outcome.ok, false)
+    if (!outcome.ok) assertRefusal(outcome.error, attemptExpired())
   } finally {
     held.release()
     await h.registration.dispose()
@@ -997,6 +1202,25 @@ test("a code is trimmed before its length and control checks", async () => {
   }
 })
 
+test("a code or two-step value with a line or paragraph separator is refused", async () => {
+  for (const separator of ["\u2028", "\u2029", "\u0085"]) {
+    const h = await harness({ shared: SHARED })
+    try {
+      const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+      await expectRefusal(() => authorization.callback(`000${separator}00`), wrongCode())
+      assert.equal(callsOf(h, "finish").length, 0)
+      const begins = callsOf(h, "begin").length
+      await expectRefusal(
+        () => start(h, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, `bad${separator}value`)),
+        wrongPassword(),
+      )
+      assert.equal(callsOf(h, "begin").length, begins)
+    } finally {
+      await h.registration.dispose()
+    }
+  }
+})
+
 test("label is @username when there is one, else the name, else undefined", async () => {
   const h = await harness({ shared: SHARED })
   try {
@@ -1105,6 +1329,62 @@ test("credentialOf refuses a session it cannot store without echoing it", () => 
   assert.deepEqual(storedOf(credentialOf(longest)), longest)
 })
 
+test("credentialOf writes only sessions and registrations that storedOf reads back", () => {
+  const expectedError = failure(
+    "SCHEMA_VIOLATION",
+    "Telegram answered a session this plugin cannot store",
+    "Try the sign-in again, and tell the person if it repeats.",
+  )
+  const cases: ReadonlyArray<{ readonly input: StoredSession; readonly expected: StoredSession }> = [
+    { input: { session: "fake-session-1" }, expected: { session: "fake-session-1" } },
+    {
+      input: { session: "fake-session-1", registration: FAKE_REGISTRATION_ONE },
+      expected: { session: "fake-session-1", registration: FAKE_REGISTRATION_ONE },
+    },
+    {
+      input: { session: "fake-session-1", user: PERSONAL_USER },
+      expected: { session: "fake-session-1", user: PERSONAL_USER },
+    },
+    {
+      input: { session: "fake-session-1", registration: FAKE_REGISTRATION_TWO, user: WORK_USER },
+      expected: { session: "fake-session-1", registration: FAKE_REGISTRATION_TWO, user: WORK_USER },
+    },
+    {
+      input: {
+        session: "fake-session-1",
+        user: { id: "   ", name: "Ana Example", username: "anaexample" },
+      },
+      expected: { session: "fake-session-1" },
+    },
+    {
+      input: { session: "fake-session-1", user: { id: "1000009", name: "Ana +9996610001" } },
+      expected: { session: "fake-session-1", user: { id: "1000009", name: "" } },
+    },
+    {
+      input: { session: "fake-session-1", user: { id: "1000009", name: "Ana", username: "9996610001" } },
+      expected: { session: "fake-session-1", user: { id: "1000009", name: "Ana" } },
+    },
+  ]
+  for (const entry of cases) {
+    const held = credentialOf(entry.input)
+    assert.deepEqual(storedOf(held), entry.expected)
+  }
+  const refused: readonly StoredSession[] = [
+    { session: "fake-session-1", registration: { id: 0, hash: "zz" } as never },
+    { session: "fake-session-1", registration: { id: 1, hash: "0".repeat(31) } },
+    { session: "fake-session-1", registration: { id: 1, hash: "g".repeat(32) } },
+  ]
+  for (const input of refused) {
+    let caught: unknown
+    try {
+      credentialOf(input)
+    } catch (error) {
+      caught = error
+    }
+    assertRefusal(caught, expectedError)
+  }
+})
+
 test("a finish that returns an unstorable session signs it out and rejects", async () => {
   const longSession = "s".repeat(16385)
   const h = await harness({
@@ -1150,17 +1430,46 @@ test("a finish that returns an unstorable session signs it out and rejects", asy
 })
 
 test("a name that looks like a phone number is kept out of metadata and the label", () => {
-  const names = [FAKE_PERSONAL_PHONE, "(99966) 10001", "999.66.10001", "99966-10001", "9996610001"]
+  const names = [
+    FAKE_PERSONAL_PHONE,
+    "(99966) 10001",
+    "999.66.10001",
+    "99966-10001",
+    "9996610001",
+    "Ana +9996610001",
+    "\u200B+9996610001",
+    "Ana\u200B9996610001",
+  ]
   for (const name of names) {
-    const credential = credentialOf({ session: "fake-session-1", user: { id: "1000009", name } })
-    assert.equal(credential.metadata?.name, "")
-    assert.equal(labelOf(credential), undefined)
+    const held = credentialOf({ session: "fake-session-1", user: { id: "1000009", name } })
+    assert.equal(held.metadata?.name, "")
+    assert.equal("username" in (held.metadata ?? {}), false)
+    assert.equal(labelOf(held), undefined)
     const withUsername = credentialOf({
       session: "fake-session-1",
       user: { id: "1000009", name, username: "anaexample" },
     })
     assert.equal(withUsername.metadata?.name, "")
     assert.equal(labelOf(withUsername), "@anaexample")
+  }
+  const digitUsername = credentialOf({
+    session: "fake-session-1",
+    user: { id: "1000009", name: "", username: "9996610001" },
+  })
+  assert.equal(digitUsername.metadata?.name, "")
+  assert.equal("username" in (digitUsername.metadata ?? {}), false)
+  assert.equal(labelOf(digitUsername), undefined)
+  const digitUsernameNamed = credentialOf({
+    session: "fake-session-1",
+    user: { id: "1000009", name: "Ana", username: "9996610001" },
+  })
+  assert.equal(digitUsernameNamed.metadata?.name, "Ana")
+  assert.equal("username" in (digitUsernameNamed.metadata ?? {}), false)
+  assert.equal(labelOf(digitUsernameNamed), "Ana")
+  for (const name of ["Ana 2", "Room 101"]) {
+    const held = credentialOf({ session: "fake-session-1", user: { id: "1000009", name } })
+    assert.equal(held.metadata?.name, name)
+    assert.equal(labelOf(held), name)
   }
   const ordinary = credentialOf({ session: "fake-session-1", user: { id: "1000009", name: "Ana Example" } })
   assert.equal(ordinary.metadata?.name, "Ana Example")
@@ -1175,6 +1484,11 @@ test("a name that looks like a phone number is kept out of metadata and the labe
     metadata: { userId: "1000009", name: "+9996610001" },
   }
   assert.equal(labelOf(manualWithoutUsername), undefined)
+  const manualDigitUsername = {
+    ...manual,
+    metadata: { userId: "1000009", name: "Ana", username: "9996610001" },
+  }
+  assert.equal(labelOf(manualDigitUsername), "Ana")
 })
 
 test("two accounts end to end: status, accounts_list and each alias's own chats", async () => {

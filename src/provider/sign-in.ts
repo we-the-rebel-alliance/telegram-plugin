@@ -94,9 +94,17 @@ export function signInForm(shared: boolean): Form.Fields {
   return shared ? [PHONE_FIELD, PASSWORD_FIELD] : [PHONE_FIELD, PASSWORD_FIELD, API_ID_FIELD, API_HASH_FIELD]
 }
 
+function hasControl(value: string): boolean {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) return true
+  }
+  return false
+}
+
 /** A Telegram phone number in international form, or the bad-phone refusal. The refusal never echoes the value. */
 export function phoneOf(value: unknown): string {
-  if (typeof value !== "string") throw badPhone()
+  if (typeof value !== "string" || hasControl(value)) throw badPhone()
   const cleaned = value.trim().replace(/[ ().-]/g, "")
   const digits = cleaned.startsWith("+") ? cleaned.slice(1) : cleaned
   if (!/^[0-9]{7,15}$/.test(digits)) throw badPhone()
@@ -132,9 +140,8 @@ function validSession(session: unknown): session is string {
 }
 
 function safeName(name: string): string {
-  let cleaned = name.replace(/[\s().-]/g, "")
-  if (cleaned.startsWith("+")) cleaned = cleaned.slice(1)
-  return /^[0-9]{7,15}$/.test(cleaned) ? "" : name
+  const stripped = name.replace(/[\s().-]|\p{Cf}/gu, "")
+  return /[0-9]{7,}/.test(stripped) ? "" : name
 }
 
 /** The host's OAuth credential for one stored session. */
@@ -147,21 +154,34 @@ export function credentialOf(stored: StoredSession): Credential.OAuth {
       "Try the sign-in again, and tell the person if it repeats.",
     )
   }
+  let registration: TelegramRegistration | undefined
+  if (stored.registration !== undefined) {
+    registration = registrationFrom(stored.registration)
+    if (registration === undefined) {
+      throw failure(
+        "SCHEMA_VIOLATION",
+        "Telegram answered a session this plugin cannot store",
+        "Try the sign-in again, and tell the person if it repeats.",
+      )
+    }
+  }
   const access = JSON.stringify({
     v: 1,
     session,
-    ...(stored.registration === undefined
-      ? {}
-      : { registration: { id: stored.registration.id, hash: stored.registration.hash } }),
+    ...(registration === undefined ? {} : { registration: { id: registration.id, hash: registration.hash } }),
   })
+  const user = stored.user
+  const held = user !== undefined && typeof user.id === "string" && user.id.trim() !== "" ? user : undefined
+  const username =
+    held !== undefined && held.username !== undefined && safeName(held.username) !== "" ? held.username : undefined
   const metadata: Record<string, unknown> = {
-    registration: stored.registration === undefined ? "shared" : "own",
-    ...(stored.user === undefined
+    registration: registration === undefined ? "shared" : "own",
+    ...(held === undefined
       ? {}
       : {
-          userId: stored.user.id,
-          name: safeName(stored.user.name),
-          ...(stored.user.username === undefined ? {} : { username: stored.user.username }),
+          userId: held.id,
+          name: safeName(held.name),
+          ...(username === undefined ? {} : { username }),
         }),
   }
   return {
@@ -220,8 +240,10 @@ export function storedOf(credential: unknown): StoredSession | undefined {
 export function labelOf(credential: unknown): string | undefined {
   const user = storedOf(credential)?.user
   if (user === undefined) return undefined
+  const username =
+    user.username !== undefined && safeName(user.username) !== "" ? `@${user.username}` : undefined
   const name = safeName(user.name)
-  const candidate = user.username !== undefined && user.username !== "" ? `@${user.username}` : name
+  const candidate = username ?? name
   if (candidate === "") return undefined
   const text = oneLine(candidate, 80)
   return text === "" ? undefined : text
