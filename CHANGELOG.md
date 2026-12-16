@@ -2,31 +2,73 @@
 
 ## 0.0.0 (unreleased)
 
-The repository becomes the Telegram plugin skeleton with reads, file download and send with files, and confirmed send,
-reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite
-actions.
+The repository becomes the Telegram plugin with sign-in and disconnect through OpenCode integrations, reads, file
+download and send with files, and confirmed send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a
+scheduled message, create a poll and invite actions.
 
 - **Integration accounts:** `accounts.via` is `integration`, with one OpenCode integration per alias named `telegram`
-  for `default` and `telegram-<alias>` for others. The profile declares `access` (`read` or `write`, default `write`)
-  and `attribution` (default `true`). Both take effect for writes: a `read` account is Read-only, and
-  `attribution: false` removes the agent line. Sign-in arrives with a later change; until then each integration
-  registers with no auth method and every alias reports `needs_sign_in`.
-- **The Telegram port and the login-code guard:** `src/provider/port.ts` is a plain-data port with the reads,
-  `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`,
+  for `default` and `telegram-<alias>` for others. Each integration holds one sign-in method, `Phone number and login
+  code`. The profile declares `access` (`read` or `write`, default `write`) and `attribution` (default `true`). Both
+  take effect for writes once the account is signed in: a `read` account is Read-only, and `attribution: false`
+  removes the agent line.
+- **Sign-in and disconnect:** accounts sign in from OpenCode's sign-in screen with the method `Phone number and login
+  code`, and there is no QR sign-in. A shared Telegram registration comes from `TELEGRAM_API_ID` and
+  `TELEGRAM_API_HASH`, read once at start; when both are set the form has no registration fields, when neither is set
+  the form asks for the person's own `api_id` and `api_hash` from my.telegram.org, and when only one is set or a value
+  is malformed `status` reports the fixed problem sentence from `src/registration.ts`. OpenCode's credential store
+  holds the session and any own registration; the plugin keeps no credential file. The plugin never stores or logs the
+  phone number, login code or two-step password in a file or credential store, and never puts them in an answer. The
+  plugin holds the two-step password in memory only for its own sign-in attempt, and never stores or logs it. It clears
+  the password at once when the sign-in succeeds, when that attempt ends on any refusal other than a wrong code, when
+  the ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so
+  after a wrong code or when the person never enters a code the password can stay in memory for up to ten minutes. An
+  attempt lasts ten minutes. The host form has no masked
+  field; a wrong code is refused, OpenCode ends its attempt, and the person starts the sign-in again, which makes
+  Telegram send a new code. The plugin keeps its own attempt after a wrong code, but OpenCode does not offer another
+  try. A wrong two-step password is refused, OpenCode ends the
+  attempt, and the plugin closes its own attempt too; the person starts the sign-in again, which makes Telegram send a
+  new code. Switching from shared to own registration is not offered while a shared one is set. When the sign-in is
+  removed, OpenCode calls the integration's `revoke`, which the plugin implements; it signs the session out at
+  Telegram, and OpenCode then removes the stored credential. `revoke` only signs out and is bounded at
+  `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within that bound, `revoke` rejects
+  with the fixed could-not-be-reached refusal and OpenCode logs its warning, then removes the stored credential either
+  way, and the removal looks the same to the person. Nothing on screen says the sign-out was not confirmed. The
+  background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms), and the
+  sign-in port's `signOut` rejects with the fixed could-not-be-reached refusal at that deadline, so a caller knows the
+  session may still be signed in at Telegram; `revoke` consumes that late rejection. After a
+  disconnect, check the device list in Telegram's own settings and end the session there if it is still listed. An
+  ended session reports `needs_sign_in` again with a next step to sign in.
+- **The Telegram port, the real adapter and the login-code guard:** `src/provider/port.ts` is a plain-data port with the
+  reads, `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`,
   `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`, and no member that votes, creates a
-  chat, joins a chat or leaves a chat.
-  `createTelegram` refuses every
-  method with `NEEDS_SIGN_IN` and a next step that names the alias's integration. `withLoginCodeGuard` drops the
-  service chat from every answer, poll and schedule queue and refuses every write, download, file send, poll creation,
-  schedule queue call and invite in it or with a non-canonical chat id, and an invite of the service user. The fake in
+  chat, joins a chat or leaves a chat. `createTelegram` wires per-alias connections, the real adapter and the real
+  sign-in behind the port; a missing or ended session refuses with `NEEDS_SIGN_IN` and a next step that names the
+  alias's integration. History fetches a fixed page of 100, starts at `until`, stops at a short or exhausted page, and
+  refuses with `TOO_LARGE` rather than answer short only when its five-page cap stops it with more to read; history and
+  search cap at five library pages per port call; mentions reads pinned chats from both the main and archive lists and
+  the chat list by recency, searches at most 20 group or supergroup candidate chats in pages of 100 with
+  `SearchFilters.MyMention` because global search does not support that filter, skips a chat Telegram refuses as
+  unreadable, and merges every chat's messages newest first with an anchor cursor holding the last answered message;
+  each file upload and each download is bounded
+  by `FILE_DEADLINE_MS` (120000 ms) while the send call after uploads is not deadline-bounded and a caller abort during
+  it can answer stopped; one shared chat-list refill per client is stamped only after success, a new client starts with
+  none, a caller's abort ends its wait on a shared refill at once, and it resolves `fromId` and invite users too, with a
+  missing user refused as a person; failed updates loop state is cleared when an alias is dropped, closed or disposed;
+  and a session ends only on the explicit session-gone Telegram answers. The real adapter is built on one bundled
+  client library, kept inside `src/provider/`, and it has
+  never talked to Telegram: every test uses fakes and stub clients and no test opens a connection. The bundled packages
+  and their licences are in `NOTICE`, and there are no runtime dependencies. `withLoginCodeGuard` drops the service
+  chat from every answer, poll and schedule queue and refuses every write, download, file send, poll creation, schedule
+  queue call and invite in it or with a non-canonical chat id, and an invite of the service user. The fake in
   `test/support/fake.ts` holds two synthetic accounts, `personal` and `work`, records every call, changes per-instance
   copies for writes, holds seeded and sent file bytes, and refuses missing targets, reactions outside its list,
-  disallowed polls, files it cannot send, existing members and privacy-refused invites. The plugin names no Telegram
-  library and no Telegram address.
+  disallowed polls, files it cannot send, existing members and privacy-refused invites. The plugin source outside
+  `src/provider/` names no Telegram library and no Telegram address.
 - **Reads:** `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`,
   `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`. Reads never mark a chat
   read, list files as metadata only, screen secrets in feeds, bind cursors to their account and scope, and keep the
-  login-code service chat out. `scheduled_list` reads one chat's whole schedule queue soonest first with scheduled ids
+  login-code service chat out; the adapter binds its stored cursors to alias and operation in process memory, bounded
+  to 256 tokens, and a restart makes them `CURSOR_INVALID`. `scheduled_list` reads one chat's whole schedule queue soonest first with scheduled ids
   that are not message ids, and `poll_read` answers one poll's results, leaving voters and totals out when Telegram
   hides them and never voting. `file_read` fetches one file of one message into `telegram-files/` inside the working
   folder, is off until a rule allows it, fetches at most 20 MB, never voice, video, round video, animation or a
@@ -41,7 +83,10 @@ actions.
   messages whose effective date is in the current second with every later message of that chat, and keeps a 60 second
   floor behind the clock on a drained cursor; `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a
   long idle. After the first successful port call for an alias one guarded watch feeds content-free `changed`
-  nudges, coalesced by a two second window, and `scope.suggest` lists chats while folder ids come from `folders_list`.
+  nudges, coalesced by a two second window; the first watcher starts the client's updates loop and the last watcher or
+  dispose stops it, while sign-in clients do not run the loop. A failed loop start is retried on the next successful
+  port call while watchers exist, and a start that settles after replacement or dispose stops the loop on the old
+  client. `scope.suggest` lists chats, and folder ids come from `folders_list`.
   `probe` accepts a declared source name and refuses any other with `SOURCE_UNKNOWN`.
 - **Send, reply, edit and delete actions:** `telegram.send`, `telegram.reply`, `telegram.edit` and `telegram.delete`
   each pair a read-only plan with a commit. A preview resolves a recipient by chat id or `@username` from `chats_list`,
@@ -64,7 +109,9 @@ actions.
   earlier one, or removes it. A draft and a note carry no agent line. These local actions still ask at every access
   level and emit `changed` with their own reason. Plans last 15 minutes and commit once. A Read-only account refuses
   every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per action. On `RATE_LIMITED`, the
-  refusal carries the wait and the plugin never retries.
+  refusal carries the wait; ordinary calls never retry, each file upload and each download is bounded by
+  `FILE_DEADLINE_MS` (120000 ms), and the send call after uploads is not deadline-bounded, so a caller abort during
+  that send can answer stopped.
 - **Scheduled messages, polls and invites:** `telegram.schedule` schedules one text message at a time with seconds and a
   time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead, and its commit refuses a
   planned time under 30 seconds away; a
@@ -81,8 +128,11 @@ actions.
 - **Fixed terms and a decision:** `AGENTS.md` has the Names table with personal account, Telegram registration (shared or
   own) and account. The decision record in `docs/decisions/0001-personal-accounts-only.md` says the plugin serves
   personal accounts only and that bots belong to another product.
-- **Tests, fixture and docs:** the unit, conformance and host suites cover the reads, the three sources, the watch and
-  all twelve action pairs through the fake with two accounts, the provider boundary, the fixed terms, the pinned port
-  members and fixture safety. The fixture records status, probe, the three sources' pages, probes, detail and suggest
-  answers, scheduled list, poll read and file read answers, account cursor refusals, every action's preview and commit,
-  the non-local grant cases and the `changed` event. The docs, skill and README describe only what the plugin does now.
+- **Tests, fixture and docs:** the unit, conformance and host suites cover sign-in and disconnect, the real adapter
+  over stub clients, the reads, the three sources, the watch and all twelve action pairs through the fake with two
+  accounts, the provider boundary, the fixed terms, the pinned port members and fixture safety. The fixture is recorded
+  from the fake port with `npm run fixtures` and records status, probe, the three sources' pages, probes, detail and
+  suggest answers, scheduled list, poll read and file read answers, account cursor refusals, every action's preview and
+  commit, the non-local grant cases and the `changed` event. Recording from a real account needs a signed-in account
+  with `npx plugin-kit record --account <alias>`; nobody has run it. The docs, skill and README describe only what the
+  plugin does now.

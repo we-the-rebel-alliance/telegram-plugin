@@ -222,6 +222,7 @@ import {
   noFile,
   noMessage,
   noScheduled,
+  noUser,
 } from "../../src/provider/telegram.ts"
 
 /** The synthetic user behind the `personal` account. */
@@ -1227,7 +1228,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
           (entry) => entry.id === input.user && (entry.kind === "user" || entry.kind === "bot" || entry.kind === "self"),
         )
       ) {
-        throw noChat(input.user)
+        throw noUser(input.user)
       }
       const members = data.memberIds[input.chat] ?? []
       if (members.includes(input.user)) throw alreadyMember(input.user, input.chat)

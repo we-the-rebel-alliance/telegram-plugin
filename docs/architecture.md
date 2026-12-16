@@ -10,7 +10,7 @@
 | Skills | `src/skills.ts` | reads every `skills/<name>/SKILL.md`, parses its YAML frontmatter (including `>` and `|` block scalars), checks it and registers it with `ctx.skill.transform` |
 | Handlers | `src/handlers/` | one handler per method: the input, the answer schema, the description and the work; `schedule.ts`, `schedule-cancel.ts` and `scheduled-list.ts` hold the scheduled message handlers, `poll.ts`, `poll-read.ts` and `invite.ts` hold the poll and invite handlers, `file-read.ts` holds the file read and `folder.ts` the working folder rules for reading and sending files; `chats.ts` holds the documented matching rules, `messages.ts` builds the shared message shape, file metadata and thread keys, `events.ts` builds feed events, page cursors and total-order positions, `scope.ts` parses and resolves the shared `chats` and `folders` scope keys, `folder-feed.ts` reads folder scopes, `inputs.ts` holds input and cursor checks, `access.ts` enforces the Read-only rule and builds shortfalls, `attribution.ts` adds the agent line, `recipients.ts` resolves write recipients and labels parties, `own.ts` checks own messages and scheduled messages and emits changed nudges, and `capabilities.ts` names the changed capabilities |
 | Nudges | `src/nudges.ts` | turns guarded message watch notes into coalesced `changed` nudges on the late-bound bus |
-| Provider | `src/provider/port.ts`, `src/provider/telegram.ts`, `src/provider/guard.ts` | the plain-data Telegram port, including `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`; `createTelegram`, which refuses every method with `NEEDS_SIGN_IN` until sign-in arrives, and its `noChat`, `noMessage`, `noFile`, `fileTooLarge`, `cannotWrite`, `cannotSendFiles`, `badFiles`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember` and `mustWait` refusals; and `withLoginCodeGuard`, which drops the login-code service chat from every answer, folder membership, poll, schedule queue and watch note, refuses a download of a message the guard hides, and refuses every write, download, file send, poll creation, schedule queue call and invite to it or with a non-canonical chat id, and an invite of the service user, with no option to turn it off |
+| Provider | `src/provider/port.ts`, `src/provider/sign-in.ts`, `src/provider/telegram.ts`, `src/provider/adapter.ts`, `src/provider/client.ts`, `src/provider/connections.ts`, `src/provider/crypto.ts`, `src/provider/failures.ts`, `src/provider/sign-in-real.ts`, `src/provider/guard.ts` | the plain-data Telegram port, including `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`; `createTelegram`, which wires the per-alias connections, the real adapter and the real sign-in and returns the port, the sign-in port and one dispose, with its `noChat`, `noUser`, `noMessage`, `noFile`, `fileTooLarge`, `tooWide`, `historyTooWide`, `mentionsTooWide`, `cannotWrite`, `cannotSendFiles`, `badFiles`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember`, `mustWait` and sign-in refusals; and `withLoginCodeGuard`, which drops the login-code service chat from every answer, folder membership, poll, schedule queue and watch note, refuses a download of a message the guard hides, and refuses every write, download, file send, poll creation, schedule queue call and invite to it or with a non-canonical chat id, and an invite of the service user, with no option to turn it off |
 
 The entry is deliberately thin. `assertHost` refuses a host outside the manifest's range before anything registers.
 `register` from the contract wires doors 1 to 3: one agent tool per method in the `telegram` namespace, the same tools
@@ -22,7 +22,9 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
 1. OpenCode loads `dist/index.js` through the package's `./server` export and calls `setup(ctx)`.
 2. `assertHost` refuses an OpenCode release outside `>=2.4.5 <2.6.0`, unless `allowUntestedHost` is set.
 3. The account wiring in `src/accounts.ts` adds one integration per alias through `ctx.integration.transform`, named
-   `telegram` or `telegram-<alias>`, with no auth method until sign-in arrives.
+   `telegram` or `telegram-<alias>`, with one auth method, `Phone number and login code`, whose form asks for the phone
+   number, the two-step password when the account has one and the person's own Telegram registration when the
+   deployment sets no shared one.
 4. `wireTelegram` builds the handler table with the guarded port observed by the message watch, calls `register`, then
    binds the returned bus to the watch. `register` checks the handler table against `capabilities.methods`, resolves the
    accounts from the options, generates the access rules into every agent, and registers the tools and the single RPC
@@ -31,7 +33,8 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
    discover a plugin's `skills/` directory on its own.
 6. A call resolves the account, validates the input against the handler's schema, asserts the method's operations,
    runs the handler against the Telegram port, checks the answer and maps a failure to the contract's error table.
-7. Disposing the plugin stops the skills, disposes the message watch before the registration, and clears its timers.
+7. Disposing the plugin stops the skills, disposes the message watch before the registration, closes the accounts'
+   sign-in attempts, cancels its timers and disposes the provider last.
 
 ## The provider
 
@@ -54,20 +57,49 @@ queue and answers its scheduled id and send time; `scheduled` answers one chat's
 a chat. A note carries only chat id, sender id when present and whether
 the message mentions the signed-in user; it has no text, title or name by type. `download` is the only member that
 answers a file's bytes; a message still carries only metadata. `src/provider/telegram.ts` exports `createTelegram`, the
-port the plugin runs with, `noChat` for a chat id the account cannot see, `noMessage` for a message a chat does not
-have, `noFile` for a file position a message does not have, `fileTooLarge` for a file over the fetch limit, `badOffset`
-for a page offset the port did not issue, `cannotWrite` for a chat the user may not write in, `cannotSendFiles` for a
-chat the user may not send a file in, `badFiles` for files Telegram does not accept, `cannotChange` for a
-message the user may not change, `badReaction` for a reaction Telegram does not accept in a chat, `noScheduled` for a
-scheduled id a queue does not have, `badScheduleTime` for a time Telegram does not accept, `scheduleFull` for a full
-schedule queue, `cannotCancel` for a scheduled message the user may not cancel, `cannotPoll` for a chat that refuses a
-poll, `badPoll` for a question or options Telegram does not accept, `cannotInvite` for a chat the user may not add
-members to, `cannotBeInvited` for a user whose privacy settings refuse the add, `alreadyMember` for a user already in
-the group, and `mustWait` for a wait Telegram asked for. It has no sign-in yet, so every
-method, including `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`,
-`scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`, refuses every alias with
-`NEEDS_SIGN_IN` and a next step that names the alias's integration.
-The sign-in change adds the real adapter and the one Telegram client library at this boundary.
+provider the plugin runs with, which returns the port, the sign-in port and one dispose. It also exports `noChat` for
+a chat id the account cannot see, `noUser` for a person id the account cannot see, `noMessage` for a message a chat
+does not have, `noFile` for a file position a message does not have, `fileTooLarge` for a file over the fetch limit,
+`tooWide`, `historyTooWide` and `mentionsTooWide` for a read whose page cap ran out before its window, `badOffset` for
+a page offset the port did not issue, `cannotWrite` for a chat the user may not write in, `cannotSendFiles` for a chat
+the user may not send a file
+in, `badFiles` for files Telegram does not accept, `cannotChange` for a message the user may not change, `badReaction`
+for a reaction Telegram does not accept in a chat, `noScheduled` for a scheduled id a queue does not have,
+`badScheduleTime` for a time Telegram does not accept, `scheduleFull` for a full schedule queue, `cannotCancel` for a
+scheduled message the user may not cancel, `cannotPoll` for a chat that refuses a poll, `badPoll` for a question or
+options Telegram does not accept, `cannotInvite` for a chat the user may not add members to, `cannotBeInvited` for a
+user whose privacy settings refuse the add, `alreadyMember` for a user already in the group, `mustWait` for a wait
+Telegram asked for, and the sign-in refusals in the same file. A missing session, an ended session or a missing shared
+Telegram registration refuses with `NEEDS_SIGN_IN` and a next step that names the alias's integration. The real adapter
+in `src/provider/adapter.ts` answers every port method through the client assembled in `src/provider/client.ts`, with
+per-alias connections in `src/provider/connections.ts`, the Node crypto provider in `src/provider/crypto.ts`, library
+error mapping in `src/provider/failures.ts` and the real phone and login-code sign-in in `src/provider/sign-in-real.ts`.
+A chat-addressed call resolves its chat through the client first; `search` with `fromId` and `invite` with a user
+resolve that peer the same way. On the library's peer-not-found answer one shared refill per client reads the chat list
+once with `iterDialogs` (up to 300 entries, keeping nothing from it), stamps the 60 second throttle only after the read
+succeeds, and retries the resolve once; a new client starts with no refill and no stamp, a caller's abort ends only its
+own wait on a shared refill, a failed read goes through `failureOf`, the library's peer-not-found error maps to
+`INPUT_INVALID` (a chat id to `noChat`, a user id to `noUser`), and a write is never retried. History and search make at
+most five library pages per port call; history fetches a fixed page of 100, starts at `until`, stops when a page's oldest
+message is older than `since`, a page is empty, a page is shorter than 100 or the limit is met, and refuses with
+`historyTooWide` (`TOO_LARGE`) only when capped with more to read; search answers a cursor for the rest. Mentions reads
+the chat list by recency with pinned chats excluded and reads pinned chats from both the main and archive lists, stops
+at the first unpinned chat older than `since`, skips a chat with no last message, searches at most 20 group or
+supergroup candidate chats once each with `searchMessages` and `SearchFilters.MyMention` in pages of 100 because
+global search does not support that filter, skips a chat Telegram refuses as unreadable, refuses with `mentionsTooWide`
+(`TOO_LARGE`) when more than 20 candidate chats or a chat's page cap runs out, follows short pages while their total
+says more remain, and merges every chat's messages into one newest-first order with an anchor cursor holding the last
+answered message. On continuation it bounds each chat's search by the anchor's date and reads only messages older than
+the anchor. A message is never answered twice; a newer arrival is left to the next read, and no older mention is
+skipped. Each file is uploaded with `uploadFile` before the send call, and a
+download uses a library-valid limit; each file upload and each download is bounded by `FILE_DEADLINE_MS` (120000 ms)
+with an abort signal, while the send call that follows uploads is not deadline-bounded and follows only the caller's
+signal, so a caller abort during the send can still answer stopped. Ordinary calls are not retried and never sleep
+through a flood wait. Only the explicit session-gone
+Telegram answers end a session, any other 401 or 406 answer goes through the ordinary table, and a late session-gone
+answer from an old client leaves the replacement client alone.
+The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to
+Telegram: every test uses fakes and stub clients and no test opens a connection.
 
 `src/provider/guard.ts` exports `withLoginCodeGuard`, which wraps any port and drops Telegram's service chat from every
 list, read, search, mention, folder, poll and schedule queue path and from folder membership, drops watch notes whose
@@ -158,7 +190,10 @@ both ways, marks own messages with `self: true`, orders messages by the shared p
 messages above the lowest last fetched id of any chat that answered `limit + 1` messages; more than 50 private chats or
 five chat pages that do not reach the window start is `TOO_LARGE`. `mentions_list` reads up to five mention pages, drops
 own messages and those at or after the current second, and orders by date, numeric chat id and message id; its cursor is
-a position in that order, and more than 500 mentions in the window is `TOO_LARGE`. `thread_read` reads the top message,
+a position in that order, and more than 500 mentions in the window is `TOO_LARGE`. The mentions port refuses more than
+20 candidate chats or a chat over its five-page cap with `TOO_LARGE` and a next step to use a later `since`, skips a
+chat Telegram refuses as unreadable, searches only groups and supergroups, and merges every chat's messages newest
+first with an anchor cursor. `thread_read` reads the top message,
 up to five reply pages, or a reply chain of at most 20 steps in a private chat. It refuses a thread whole when it is over
 65,536 bytes or over 500 replies, whichever comes first, and a scope of chats, folders or both must hold every chat of
 the messages the page would answer. Feed cursors are bound to the plugin, source, account and scope; the thread cursor
@@ -172,7 +207,7 @@ a group.
 `handlersFor` wraps the guarded port with the watch observer. After the first port call for an alias resolves
 successfully, the observer calls `watch` once for that alias through the guarded port without awaiting it, so the call
 that triggered it is neither delayed nor failed. A rejected watch counts the alias as not watched and the next
-successful call tries again; an alias never used, or signed out, is never watched. `src/nudges.ts` receives each
+successful call tries again; an alias with no successful call is not watched. `src/nudges.ts` receives each
 guarded note, selects `telegram.chats`, adds `telegram.direct` when the chat id does not start with `-` and adds
 `telegram.mentions` when `mentioned` is true, and coalesces per alias and capability. The first note arms a 2000
 millisecond timer; a note arriving less than 1000 milliseconds before it fires marks the key again, so the timer emits
@@ -181,8 +216,12 @@ throws or rejects is ignored, and a listener never throws into the port. `wireTe
 returns, so a nudge
 whose timer fires before binding is dropped. `WiredTelegram.dispose` stops the nudges first and then the registration,
 and the entry calls it in a `finally` around the skills dispose; disposing stops every watch once, clears every timer
-and emits nothing afterwards. A watch is not restarted after a session ends, which belongs with sign-in, and `status`
-and `accounts_list` read every account and so start every account's watch. A `changed` event carries only capability,
+and emits nothing afterwards. A watch stays with the alias and moves to the replacement client after a session changes,
+and `status` and `accounts_list` read every account and so start every account's watch. The connections manager starts
+the client's updates loop with the first watcher and stops it when the last watcher leaves or on dispose; a sign-in
+client opened without a stored session disables updates. A failed loop start is retried on the next successful port
+call for that alias while watchers exist, and a start that settles after replacement or dispose stops the loop on the
+old client. A `changed` event carries only capability,
 account and reason `"message"`, never message content; notes are best effort and a consumer still reads on its source's
 cadence.
 
@@ -237,7 +276,7 @@ values. `commit_edit` and `commit_delete` read the message again and refuse a ch
 for each planned entry, which reopens the joined path once without following a link, refuses a hidden path or a plain
 file whose bytes do not match the planned size and SHA-256, and calls `port.sendFiles` once with the one buffer it read
 and never calls `port.send`. A rejection from the port passes through
-unchanged and is never retried. After the write each commit emits `changed` with reason `send`, `reply`, `edit`,
+unchanged, and the plugin never retries the commit. After the write each commit emits `changed` with reason `send`, `reply`, `edit`,
 `delete`, `mark_read`, `draft`, `note`, `react`, `schedule`, `schedule_cancel`, `poll` or `invite` for `telegram.chats`
 and also for `telegram.direct` when the chat id is private and is not the user's own Saved Messages. Each commit answers
 the planned output plus what only it knows: `message_id` and `sent_at`, `message_ids` for a send with files,
@@ -258,8 +297,11 @@ declared action for a Read-only account, in manifest order.
 
 ## State and caching
 
-The plugin keeps no content cache and no credential. Every read asks the port at the call, and every cursor belongs to
-the caller; folder membership is resolved at each call and never stored. `register` keeps each live plan for 15 minutes
+The plugin keeps no content cache and no credential of its own. OpenCode's credential store holds each session and an
+own Telegram registration; the plugin keeps no credential file and its clients use memory storage. Every read asks the
+port at the call, and every caller cursor is bound to its plugin, source or method; the real adapter keeps its stored
+cursors in process memory, at most 256 tokens bound to their alias and operation, so a restart makes them
+`CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps each live plan for 15 minutes
 in its per-instance plan store; a completed plan keeps its first answer for replay. `status` reads each alias from the
 Telegram port on demand and never reads content. Reads never mark anything read, message reads and feeds carry files as
 metadata only, and `file_read` alone fetches one file's bytes into the working folder and answers a relative path inside
@@ -270,10 +312,27 @@ shared wiring in a `finally` around the skills dispose; `status` takes the agent
 ## Build
 
 `npm run bundle` runs `scripts/build.mjs`, which bundles `src/index.ts` into `dist/index.js` with esbuild. `@opencode/*`
-stays external, because OpenCode provides it; the contract modules are bundled, so an install needs no build.
+stays external, because OpenCode provides it; the contract modules and the bundled client library packages are inlined,
+so an install needs no build.
 
 `dist/` is committed, because a tag must install with no build. npm prepares a git dependency that declares a `build`,
 `prepare`, `prepack`, `preinstall`, `install` or `postinstall` script by running `npm install` inside the repository, and
 OpenCode's bundled npm fails at that with `git dep preparation failed`. The plugin declares none of those scripts and
 ships the bundle. CI runs `npm run bundle && git diff --exit-code dist/`, so the committed file is exactly what the
 sources produce; never edit it by hand.
+
+There are no runtime dependencies. `dist/index.js` inlines these packages, and `NOTICE` carries each licence text:
+
+| Package | Version | Licence |
+|---|---|---|
+| `@we-the-rebel-alliance/plugin-contract` | 0.6.0 | MIT |
+| `yaml` | 2.9.1 | ISC |
+| `zod` | 4.6.7 | MIT |
+| `@fuman/io` | 0.0.24 | MIT |
+| `@fuman/net` | 0.0.24 | MIT |
+| `@fuman/node` | 0.0.24 | MIT |
+| `@fuman/utils` | 0.0.24 | MIT |
+| `@mtcute/core` | 0.32.9 | MIT |
+| `@mtcute/file-id` | 0.32.9 | MIT |
+| `@mtcute/tl-runtime` | 0.32.9 | MIT |
+| `long` | 5.3.2 | Apache-2.0 |

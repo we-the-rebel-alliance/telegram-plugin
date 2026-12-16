@@ -1,7 +1,7 @@
 # Installation
 
-Telegram is an OpenCode plugin with no runtime dependency: the committed `dist/index.js` carries the contract, so an
-install builds nothing and needs no package from npm.
+Telegram is an OpenCode plugin with no runtime dependency: the committed `dist/index.js` carries the contract and the
+bundled client library packages, so an install builds nothing and needs no package from npm.
 
 ## Install
 

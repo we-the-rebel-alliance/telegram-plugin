@@ -3,7 +3,7 @@ import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { SERVICE_CHAT_ID, withLoginCodeGuard } from "../../src/provider/guard.ts"
 import type { TelegramMessage, TelegramPort, TelegramScheduled } from "../../src/provider/port.ts"
-import { noChat, noMessage } from "../../src/provider/telegram.ts"
+import { noChat, noMessage, noUser } from "../../src/provider/telegram.ts"
 import { fakeTelegram, PERSONAL, PERSONAL_USER, SERVICE_TEXT, SHARED_WORD } from "../support/fake.ts"
 import { run, runtimeFor } from "../support/handlers.ts"
 
@@ -318,7 +318,7 @@ test("the guard refuses the service user and a non-canonical user id on invite w
     const inner = fakeTelegram()
     const guarded = withLoginCodeGuard(inner)
     const error = await refusalOf(() => guarded.invite(ALIAS, { chat: "-4000303", user }))
-    const expected = noChat(user)
+    const expected = noUser(user)
     assert.equal(error.code, "INPUT_INVALID", JSON.stringify(user))
     assert.equal(error.what, expected.what, JSON.stringify(user))
     assert.equal(error.next, expected.next, JSON.stringify(user))

@@ -78,10 +78,12 @@ Every method, source, action and bus event the manifest declares.
 
 ## Notes
 
-- **`status`** reads no account. It reports the plugin's version, the OpenCode host, one entry per alias with its
-  `integrationID`, state and owner, the agents whose rules miss the generated ones and any next step. It carries no
-  content, no credential and no state kept after `register`. One failing alias never hides another alias's state.
-- **`accounts_list`** reads no account. It lists every signed-in alias in the options' order as
+- **`status`** takes no account argument. It reports the plugin's version, the OpenCode host, one entry per alias with
+  its `integrationID`, state and owner, the agents whose rules miss the generated ones and any next step. After sign-in
+  a signed-in alias is `ready` with its owner; an alias without a session is `needs_sign_in` with a next step to sign
+  in. It carries no content, no credential and no state kept after `register`. One failing alias never hides another
+  alias's state.
+- **`accounts_list`** takes no account argument. It lists every signed-in alias in the options' order as
   `{ accounts: [{ account, userId, user?, username? }], trust: "untrusted" }`. An alias without a session, or whose
   read fails for another reason, is left out; `status` reports its state.
 - **`probe`** takes an optional account and an optional `source`. It reads one alias's owner from the Telegram port as
@@ -134,8 +136,12 @@ Every method, source, action and bus event the manifest declares.
 - **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
   oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
   are ordered by date, numeric chat id and message id. The cursor keeps that position rather than a list of ids, and a
-  mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions, so
-  more than 500 mentions in the window is `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
+  mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions
+  through a port that reads the chat list by recency with pinned chats from both the main and archive lists separate,
+  searches at most 20 group or supergroup candidate chats in pages of 100, refuses with `TOO_LARGE` above 20 candidate
+  chats or above five pages for one chat, skips a chat Telegram refuses as unreadable, searches no other chat type,
+  and merges every chat's messages newest first with an anchor cursor. More than 500 mentions in the window is
+  `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
 - **Scheduled messages, polls and invites are previewed and committed.** `plan_schedule` needs an `at` with seconds
   and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead; the commit refuses a
   planned time under 30 seconds away, and a
@@ -181,10 +187,10 @@ Every method, source, action and bus event the manifest declares.
   can pass over a chat whose last message carries an old date behind newer ones from imported history. A message that
   becomes visible late is caught for up to 60 seconds only after a read that drained, not in the middle of paging.
   `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats in the
-  window, or more than 500 mentions since the cursor. The message watch is best effort, so a consumer still reads on
-  its cadence. `status` and `accounts_list` read every account and so start every account's watch; a watch is not
-  restarted after a session ends, which belongs with sign-in. `scope.suggest` lists chats, and folder ids come from
-  `folders_list`.
+  window, more than 20 candidate groups for `mentions_list`, or more than 500 mentions since the cursor. The message watch is best effort, so a consumer still reads on
+  its cadence. `status` and `accounts_list` read every account and so start every account's watch; a watch stays with
+  the alias and moves to the replacement client after a session changes. `scope.suggest` lists chats, and folder ids
+  come from `folders_list`.
 - **Feed events carry files as labels only.** `messageEvent` builds one contract event per message: the external id is
   `<chat id>:<message id>`, the thread is the thread key when the message has one, labels name the chat, thread
   position, mention and one `file:<kind>` per distinct file kind. No event carries a file name, size, path or URL, and
@@ -197,12 +203,16 @@ Every method, source, action and bus event the manifest declares.
   actions, send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll
   and invite a person to a group, and the `changed` event.
 - **Changes are nudges.** After the first successful port call for an alias the plugin opens one watch per account
-  through the guarded port. A note carries the chat id, sender id when present and whether it mentions the signed-in
-  user, never text, a title or a name. A new message emits `changed` with reason `message` for `telegram.chats`, also
-  for `telegram.direct` on a private chat and `telegram.mentions` when mentioned. Per alias and capability a two second
-  window coalesces notes, a note in its last second arms one more 1000 millisecond window, emits are at most once a
-  second, timers do not keep the process alive, failures are ignored, and dispose stops every watch and clears every
-  timer. The event carries only capability, account and reason, and is bound to the bus after `register` returns.
+  through the guarded port. The first watcher starts the client's updates loop, and the last watcher or dispose stops
+  it; sign-in clients do not run the loop. A failed loop start is retried on the next successful port call while
+  watchers exist, and a start that settles after replacement or dispose stops the loop on the old client. A note
+  carries the chat id, sender id when present and whether it mentions
+  the signed-in user, never text, a title or a name. A new message emits `changed` with reason `message` for
+  `telegram.chats`, also for `telegram.direct` on a private chat and `telegram.mentions` when mentioned. Per alias and
+  capability a two second window coalesces notes, a note in its last second arms one more 1000 millisecond window,
+  emits are at most once a second, timers do not keep the process alive, failures are ignored, and dispose stops every
+  watch and clears every timer. The event carries only capability, account and reason, and is bound to the bus after
+  `register` returns.
 - **Writes are previewed, then committed.** All twelve action pairs take an optional account. A plan writes nothing and
   answers a `planId`, the output, changes, cost and trust. The local actions, mark read, draft, note, react and cancel a
   scheduled message, carry no `reaches`. The text of a send, reply or edit ends with `Sent by an agent on my behalf.` unless the account's profile
@@ -235,11 +245,12 @@ Every method, source, action and bus event the manifest declares.
   `PLAN_INVALID` or a typed refusal when it changed after the plan. `commit_send` checks each planned file's size and
   SHA-256 again and answers `message_id`, `message_ids` and `sent_at` for a send with files. `commit_note` requires the plan's `chat_id` to match
   the signed-in user. A rejection from Telegram passes
-  through unchanged and nothing retries. Each commit emits `changed` for `telegram.chats` and, on a private chat other
+  through unchanged, and the plugin never retries the commit. Each commit emits `changed` for `telegram.chats` and, on a private chat other
   than Saved Messages, also for `telegram.direct`, with reason `send`, `reply`, `edit`, `delete`, `mark_read`, `draft`,
   `note`, `react`, `schedule`, `schedule_cancel`, `poll` or `invite`. Plans last 15 minutes and commit once; a completed plan replays its first answer, an unknown or
   expired plan is `PLAN_INVALID`, and a plan that failed after starting is `PLAN_USED`. On `RATE_LIMITED`, the refusal
-  carries `retryAfterSec` and the plugin never retries. A Read-only account refuses every plan and commit with
+  carries `retryAfterSec`; ordinary calls never retry, and file uploads and downloads are bounded by `FILE_DEADLINE_MS`
+  (120000 ms). A Read-only account refuses every plan and commit with
   `SCOPE_MISSING`, carrying the account and the action's shortfall, and `status` lists one shortfall per action, in
   manifest order.
 - **The login-code guard wraps the port.** `withLoginCodeGuard` in `src/provider/guard.ts` drops Telegram's service
@@ -251,9 +262,22 @@ Every method, source, action and bus event the manifest declares.
   still means no more. The handler table wraps the provider before it builds any handler.
 - **The provider is a plain-data port.** `src/provider/port.ts` carries the reads, `download`, `send`, `sendFiles`,
   `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`,
-  `invite`, `folderChats` and `watch`. `download` fetches one file's bytes up to a limit and never retries. `sendFiles`
+  `invite`, `folderChats` and `watch`. `download` fetches one file's bytes up to `maxBytes` within the file deadline;
+  ordinary calls never retry and never sleep through a flood wait, while each file upload and each download is bounded
+  by `FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads is not deadline-bounded and follows only the
+  caller's signal, so a caller abort during the send can answer stopped. `sendFiles`
   sends 1 to 10 files as documents in one send and answers their ids in order. It has no
   member that votes, creates a chat, joins a chat or leaves a chat.
-  `createTelegram` in `src/provider/telegram.ts` has no
-  sign-in yet, so every method refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration. The tests
-  and the conformance fixture use the fake port with two synthetic accounts; see [architecture](architecture.md).
+  `createTelegram` in `src/provider/telegram.ts` returns the port, the sign-in port and one dispose, and wires the real
+  adapter and sign-in inside `src/provider/`; a missing or ended session refuses with `NEEDS_SIGN_IN` and names the
+  alias's integration. The adapter caps history and search at five library pages per port call, fetches history in
+  fixed pages of 100 and refuses a history read with `TOO_LARGE` only when capped with more to read, reads pinned
+  chats from both the main and archive lists for mentions and searches at most 20 group or supergroup candidate chats
+  per call in pages of 100
+  with `SearchFilters.MyMention` because global search does not support that filter, skips a chat Telegram refuses as
+  unreadable, shares one in-flight chat-list refill per client and stamps its 60 second throttle only after success,
+  ends a caller's wait on a shared refill at once when its signal aborts, resolves `fromId` and invite users the same
+  way, refuses a missing user with `noUser`, and ends a session only on the explicit session-gone Telegram answers.
+  The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to
+  Telegram: every test uses fakes and stub clients and no test opens a connection. The conformance fixture uses the
+  fake port with two synthetic accounts; see [architecture](architecture.md).

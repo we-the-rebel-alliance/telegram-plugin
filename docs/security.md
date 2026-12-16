@@ -2,21 +2,19 @@
 
 ## What leaves the machine
 
-Nothing yet. The plugin's Telegram port is plain data: `createTelegram` answers no session and makes no network call,
-so every method, including `download`, `send`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`,
-`cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`, refuses with `NEEDS_SIGN_IN`, and the
-tests and fixture use a deterministic fake port. Sign-in and the real adapter
-arrive with a later change. The message watch sends notes
-that carry only a chat id, a sender id when present and a mention flag, never text, a title or a name, and they are
-best effort: a missed note costs a consumer one later read. A message's files are metadata only: kind, name, MIME type
-and size in message reads, and `file:<kind>` labels only in feed and thread events. `file_read` alone fetches a
-file's bytes, is off until a rule allows it, and answers a path inside the session's working folder; at most 20 MB, and
-only `photo`, `document`, `audio` and `sticker` kinds are fetched. Any other kind and any `video/` MIME type are refused.
-No other answer carries file bytes, a path,
-a URL or a file id. Feed and thread
-events never carry a file name, size or URL, and every event's `url` is `null`. The port fetches a file through
-`download`, sends files through `sendFiles`, and has no member that votes in a poll, creates a chat, joins a chat or
-leaves a chat.
+Sign-in sends the person's phone number, the login code and the Telegram registration values to Telegram and checks the
+two-step password through the bundled client library. After sign-in, reads and writes go through the real adapter and
+that client library. The message watch sends notes that carry only a chat id, a sender id when present and a mention
+flag, never text, a title or a name, and they are best effort: a missed note costs a consumer one later read. A
+message's files are metadata only: kind, name, MIME type and size in message reads, and `file:<kind>` labels only in
+feed and thread events.
+`file_read` alone fetches a file's bytes, is off until a rule allows it, and answers a path inside the session's working
+folder; at most 20 MB, and only `photo`, `document`, `audio` and `sticker` kinds are fetched. Any other kind and any
+`video/` MIME type are refused. No other answer carries file bytes, a path, a URL or a file id. Feed and thread events
+never carry a file name, size or URL, and every event's `url` is `null`. The port fetches a file through `download`,
+sends files through `sendFiles`, and has no member that votes in a poll, creates a chat, joins a chat or leaves a chat.
+The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to
+Telegram: every test uses fakes and stub clients and no test opens a connection.
 
 ## Login-code guard
 
@@ -72,13 +70,35 @@ confirmation is the check on what leaves.
 Known limits: a hard link inside the working folder to a file outside it cannot be told apart from an ordinary file.
 Between the path check and the open, a local process that can write in the working folder could swap a parent folder
 for a link; only the last part of the path is opened without following a link, and the commit's size and SHA-256 check
-still holds for what is sent. Nothing here has run against real Telegram yet.
+still holds for what is sent. The host form has no masked field, so the two-step password shows in clear as it is
+typed. A sign-in attempt lasts ten minutes. A wrong code is refused, OpenCode ends its attempt, and the person starts
+the sign-in again, which makes Telegram send a new code; the plugin keeps its own attempt after a wrong code, although
+OpenCode has already ended its attempt. A wrong two-step password is refused, OpenCode ends the attempt,
+and the plugin closes its own attempt too; the person starts the sign-in again, which makes Telegram send a new code.
+Switching an account from a shared Telegram registration to an own one is not offered while a shared registration is
+set.
 
 ## Credentials
 
-OpenCode holds each account's credential in its integration. The plugin registers one integration per alias with no
-auth method until sign-in arrives. It stores no session, phone number, login code or Telegram registration value, and
-its status, answers and fixtures never carry one.
+The plugin registers one integration per alias, and OpenCode holds each account's credential in it. Each alias has one
+auth method, `Phone number and login code`. The credential store holds the session and, for an own Telegram
+registration, the two values the person typed. The plugin keeps no credential file. The plugin never stores or logs the
+phone number, login code or two-step password in a file or credential store, and never puts them in an answer. The
+plugin holds the two-step password in memory only for its own sign-in attempt, and never stores or logs it. It clears
+the password at once when the sign-in succeeds, when that attempt ends on any refusal other than a wrong code, when the
+ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so after a
+wrong code or when the person never enters a code the password can stay in memory for up to ten minutes. The status,
+answers and fixtures never carry a session, phone
+number, login code, two-step password or Telegram registration value. When the sign-in is removed in OpenCode, OpenCode
+calls the integration's `revoke`, which the plugin implements; it signs the session out at Telegram, and OpenCode then
+removes the stored credential. `revoke` only signs out; OpenCode removes the credential. The sign-out attempt is
+bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within that bound, `revoke`
+rejects with the fixed could-not-be-reached refusal and OpenCode logs its warning, then removes the stored credential
+either way, and the removal looks the same to the person. Nothing on screen says the sign-out was not confirmed. The
+background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms), and the
+sign-in port's `signOut` rejects with the fixed could-not-be-reached refusal at that deadline, so a caller knows the
+session may still be signed in at Telegram; `revoke` consumes that late rejection. After a disconnect, check the
+device list in Telegram's own settings and end the session there if it is still listed.
 
 ## Scopes
 
@@ -120,7 +140,8 @@ never reaches `events`. A `changed` event is a content-free nudge: it carries on
 never message text, a title or a sender name. A folder scope confirms the chats in the folder at each call, never a
 stored membership, and confirming a channel does not confirm its linked discussion group. Paged cursors are bound to
 the plugin, method or source, account and scope, and message reads also bind a digest of the other inputs, so one
-account's cursor cannot page another account's data.
+account's cursor cannot page another account's data. The real adapter keeps its stored cursors in process memory, at
+most 256 tokens bound to their alias and operation, and a restart makes them `CURSOR_INVALID`.
 
 ## Redaction
 
@@ -157,7 +178,9 @@ or files changed after the plan refuses the commit with `PLAN_INVALID`, and a me
 own is `PERMISSION_DENIED`. The scheduled cancellation and invite commits read their targets again, and a changed or
 forbidden target refuses the commit. Mark read covers only the messages up to the newest id at the preview. A Read-only account
 refuses every plan and commit with `SCOPE_MISSING`. On `RATE_LIMITED`, the refusal carries Telegram's wait in
-`retryAfterSec` and the plugin never retries. The login-code guard refuses every write in the service chat before the
+`retryAfterSec`; ordinary calls never retry, and each file upload and each download is bounded by
+`FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads is not deadline-bounded and follows only the
+caller's signal, so a caller abort during the send can answer stopped. The login-code guard refuses every write in the service chat before the
 inner port. `direct_list`, `mentions_list` and `file_read` carry `effect: "deny"` until a rule allows them. The grant verifier in
 `src/grants.ts` and its wiring are in place for host-signed action grants, and local actions accept a grant with or
 without confirmation.

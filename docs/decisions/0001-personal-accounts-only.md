@@ -24,6 +24,6 @@ plugin is not for talking to an agent from Telegram, and it carries no bot token
 
 - Every account is a person's own account. A signed-in session is the whole account, so every change is previewed and
   confirmed before it runs.
-- There is no bot token anywhere in the plugin: no sign-in method asks for one, no configuration holds one and no
+- There is no bot token anywhere in the plugin: the sign-in method asks for no bot token, no configuration holds one and no
   fixture or answer carries one.
 - A person who wants a chat channel to their agent uses the product that owns chat channels, not this plugin.

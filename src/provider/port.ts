@@ -172,7 +172,7 @@ export interface TelegramPort {
   /**
    * Fetches the bytes of one file of one message as a copy. `index` is the file's position in the message's `files`. It
    * never answers more than `maxBytes` bytes and never a part of a larger file: a file with more bytes is refused with
-   * TOO_LARGE as soon as the port knows. It never retries. Refuses with NEEDS_SIGN_IN when the alias has no session,
+   * TOO_LARGE as soon as the port knows. The plugin never retries it. Refuses with NEEDS_SIGN_IN when the alias has no session,
    * INPUT_INVALID for a chat it cannot see, a message the chat does not have and a message with no file at that index,
    * TOO_LARGE for a file over `maxBytes`, and RATE_LIMITED with `retryAfterSec`.
    */
@@ -212,7 +212,7 @@ export interface TelegramPort {
   /**
    * Sends 1 to 10 files to one chat as the signed-in user in one send, each as a document with its bytes unchanged and
    * its name, in the order given, with the caption on the first file. It answers the new messages' ids in the same order
-   * and the time in Unix seconds. It sends each file once and never retries. Refuses with NEEDS_SIGN_IN when the alias
+   * and the time in Unix seconds. It sends each file once and the plugin never retries the call. Refuses with NEEDS_SIGN_IN when the alias
    * has no session, INPUT_INVALID for a chat it cannot see and for files Telegram does not accept, PERMISSION_DENIED
    * when Telegram does not let the user write or send a file there, and RATE_LIMITED with `retryAfterSec`.
    */

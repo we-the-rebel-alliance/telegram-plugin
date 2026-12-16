@@ -19,9 +19,11 @@ twelve actions, `telegram.send`, `telegram.reply`, `telegram.edit`, `telegram.de
 and `telegram.invite`, and the content-free `changed` nudge. It never votes in a poll and never creates, joins or
 leaves a group.
 
-The provider is a plain-data port in `src/provider/`. The tests and the recorded conformance fixture use a deterministic
-fake port with two synthetic accounts, so they make no network call and carry no phone number. Sign-in arrives with a
-later change; until then the real port refuses every alias with `NEEDS_SIGN_IN` and names the alias's integration.
+The provider is a plain-data port in `src/provider/` with a real adapter built on one bundled client library. Each
+account signs in from OpenCode's sign-in screen with the method `Phone number and login code`; there is no QR sign-in.
+The real adapter has never talked to Telegram: every test uses fakes and stub clients and no test opens a connection.
+The tests and the recorded conformance fixture use a deterministic fake port with two synthetic accounts, so they make
+no network call and carry no phone number.
 
 The plugin serves personal accounts only. It has no bot accounts, and it is not for talking to an agent from Telegram.
 The [decision record](decisions/0001-personal-accounts-only.md) records that rule.

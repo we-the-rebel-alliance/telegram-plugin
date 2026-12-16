@@ -13,13 +13,55 @@ Accounts are held by the **integration** mechanism: the plugin holds the credent
 
 ## Sign in
 
-The mechanism is `integration`: the plugin holds each account's credential in OpenCode. OpenCode registers one
-integration per alias, named `telegram` for `default` and `telegram-work` / `telegram-personal` for the other aliases.
-Each integration holds its own session, so two aliases are two independent sign-ins.
+The mechanism is `integration`: the plugin registers one OpenCode integration per alias, named `telegram` for
+`default` and `telegram-work` / `telegram-personal` for the other aliases, and OpenCode holds each account's credential
+in that integration. Each integration holds its own session, so two aliases are two independent sign-ins.
 
-Sign-in arrives with a later change. Until then each integration registers with no auth method and every alias reports
-`needs_sign_in` in `status`. The plugin's real port refuses every read with `NEEDS_SIGN_IN` and names the alias's
-integration.
+Sign in from OpenCode's sign-in screen for the alias's integration with the method `Phone number and login code`.
+There is no QR sign-in. The form asks for the person's phone number in international format, the two-step password when
+the account has one, and the Telegram registration values when the deployment sets no shared registration. OpenCode
+then asks for the login code Telegram sends; the attempt's instructions say where the code went.
+
+A Telegram registration is **shared** when the deployment sets both `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, read
+once when the plugin starts. The shared form has no registration fields. When neither variable is set, the registration
+is **own**: the form asks for `api_id` and `api_hash` from my.telegram.org. When only one variable is set, or a value
+is malformed, `status` reports the fixed problem sentence from `src/registration.ts` that names the variables and not
+their values, and the form asks for an own registration.
+
+What is stored: OpenCode's credential store holds the session and, for an own registration, those two values. The
+credential's metadata holds whether the registration is shared or own, plus the account's Telegram user id and name
+and its username when it has one; the phone number is not among them. The plugin keeps no credential file. The plugin
+never stores the phone number, login code or two-step password in a file or credential store, and never logs them or
+puts them in an answer. The plugin holds the two-step password in memory only for its own sign-in attempt, and never
+stores or logs it. It clears the password at once when the sign-in succeeds, when that attempt ends on any refusal
+other than a wrong code, when the ten minute limit passes, when the next sign-in for the same account starts and when
+the plugin is disposed, so after a wrong code or when the person never enters a code the password can stay in memory
+for up to ten minutes.
+
+Known limits: the host form has no masked field, so the two-step password shows in clear as it is typed. A sign-in
+attempt lasts ten minutes. A wrong code is refused, OpenCode ends the attempt, and the person starts the sign-in again,
+which makes Telegram send a new code. The plugin keeps its own attempt after a wrong code, but OpenCode does not offer
+another try. A wrong two-step password is refused, OpenCode ends the attempt, and the plugin closes its own attempt too; the person
+starts the sign-in again, which makes Telegram send a new code. Switching an account from a shared registration to an
+own one is not offered while a shared registration is set.
+
+When the sign-in for an alias is removed in OpenCode, OpenCode calls the integration's `revoke`, which the plugin
+implements; it signs the session out at Telegram, and OpenCode then removes the stored credential. `revoke` only signs
+out; OpenCode removes the credential. The sign-out attempt is bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot
+be reached or does not answer within that bound, `revoke` rejects with the fixed could-not-be-reached refusal and
+OpenCode logs its warning, then removes the stored credential either way, and the removal looks the same to the person.
+Nothing on screen says the sign-out was not confirmed. The background sign-out destroys its client when `logOut`
+settles or after `CANCEL_GRACE_MS` (30000 ms), and the sign-in port's `signOut` rejects with the fixed
+could-not-be-reached refusal at that deadline, so a caller knows the session may still be signed in at Telegram;
+`revoke` consumes that late rejection. When the credential is unreadable or its registration is no longer
+available, `revoke` makes no call. After a disconnect, check the device list in Telegram's own settings and end the
+session there if it is still listed. An ended session is signed out without an error because there is nothing left to
+end.
+
+After sign-in, `status` reports the alias as ready with its owner and `accounts_list` lists the alias, its Telegram user
+id, name and username. Reads and writes go through the real adapter. When Telegram ends a session, `status` reports the
+alias as `needs_sign_in` again with a next step to sign in, and other calls refuse with `NEEDS_SIGN_IN` and the next
+step to sign in to that integration from OpenCode's sign-in screen.
 
 ## Picking an account
 
@@ -60,5 +102,5 @@ message ends with
 `Sent by an agent on my behalf.` unless the account sets `attribution: false`, when the words go alone. An edit does
 not double the line when the words already end with it. A poll adds the line to its question after one space unless the
 account sets `attribution: false`, and the question plus the line must fit 255 characters. Line breaks and repeated
-spaces in a question or an option become one space. A draft and a note never carry it. Sign-in still arrives with a later
-change.
+spaces in a question or an option become one space. A draft and a note never carry it. The profile does not change how
+an alias signs in: each integration uses `Phone number and login code`.

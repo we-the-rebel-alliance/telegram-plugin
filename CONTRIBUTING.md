@@ -81,9 +81,10 @@ tests, then `npx plugin-kit docs`, then `npx plugin-kit check`. Every capability
 ## Fixtures
 
 `fixtures/conformance.json` is the plugin's evidence to the conformance kit. The fixture is recorded from the fake
-Telegram port with `npm run fixtures` today, and `test/conformance/fixture.test.ts` replays every recorded answer
-through the handlers so the fixture cannot drift. Recording from real accounts with `npx plugin-kit record --account
-<alias>` comes with a later change that adds sign-in; it is not possible yet.
+Telegram port with `npm run fixtures`, and `test/conformance/fixture.test.ts` replays every recorded answer through the
+handlers so the fixture cannot drift. Recording from a real account with `npx plugin-kit record --account <alias>`
+needs a signed-in account; nobody has run it, so the committed fixture stays the one made from the fake with
+`npm run fixtures`.
 
 ## Releases
 
