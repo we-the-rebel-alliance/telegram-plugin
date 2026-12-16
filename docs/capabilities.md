@@ -139,8 +139,8 @@ Every method, source, action and bus event the manifest declares.
 - **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
   oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
   are ordered by date, numeric chat id and message id. A `mentions_list` event carries a link only for a supergroup or
-  channel, in the `https://t.me/c/<channel>/<message id>` form because the read holds no chat; a private chat with no
-  username, a basic group and Saved Messages have `url: null`. The labels are `mention`, `direct` and `dm` for a positive chat id
+  channel, in the `https://t.me/c/<channel>/<message id>` form; the read holds no chat, so every mention outside a
+  supergroup or channel has `url: null`, with or without a username. The labels are `mention`, `direct` and `dm` for a positive chat id
   or `group` for a negative one, then `channel:<chat id>`.
   The cursor keeps that position rather than a list of ids, and a
   mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions

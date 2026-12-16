@@ -95,7 +95,8 @@ and invite a person to a group, and the `changed` bus event. A `changed` event i
 and carries no content; the watch opens after the first successful port call for an alias and notes are best effort. The
 login-code service chat is never listed, read, searched, mentioned, fed or watched, and every write in it is refused.
 Reads never mark anything read. Message reads and feeds carry files as metadata only, as `file:<kind>` labels in feed
-and thread events. Feed events carry a Telegram `url` when one can be built, and the `direct` and `mentions` sources
+and thread events. A feed or thread event carries an `https://t.me` link for a supergroup or channel message and for a
+private chat whose other person or bot has a username, and `url: null` otherwise. The `direct` and `mentions` sources
 add the Decisions labels `self`, `self-reply`, `direct`, `dm`, `group` and `channel:<chat id>` as they apply.
 `file_read` alone fetches one file's bytes into `telegram-files` inside the working folder, is off
 until a rule allows it, and answers a path inside the working folder.

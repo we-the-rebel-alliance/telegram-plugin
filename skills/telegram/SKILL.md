@@ -228,8 +228,8 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   `PERMISSION_DENIED` until a rule allows it.
 - `tools.telegram.mentions_list` lists the messages that mention the signed-in user, across chats, oldest first, as a
   page; own messages are not mentions. A `mentions_list` event carries a link only for a supergroup or channel, in the
-  `https://t.me/c/<channel>/<message id>` form because the read holds no chat; a private chat with no username, a basic
-  group and Saved Messages have `url: null`. The labels are `mention`, `direct` and `dm` for a positive chat id or
+  `https://t.me/c/<channel>/<message id>` form; the read holds no chat, so every mention outside a supergroup or channel
+  has `url: null`, with or without a username. The labels are `mention`, `direct` and `dm` for a positive chat id or
   `group` for a negative one, then `channel:<chat id>`. It takes no scope. Page with `limit` and `cursor`; without a
   cursor it starts at `since`, or 24 hours before now. `source` is `mentions`. It declares `effect: "deny"`, so the
   register refuses it with `PERMISSION_DENIED` until a rule allows it.
