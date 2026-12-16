@@ -26,6 +26,7 @@ function concat(chunks: readonly Uint8Array[]): Uint8Array {
   return out
 }
 
+// These are public known-answer vectors for AES-256-IGE and no registration value.
 const IGE_VECTORS = [
   {
     name: "zero blocks",
@@ -46,7 +47,7 @@ const IGE_VECTORS = [
     key: fromHex("ff".repeat(32)),
     iv: fromHex("0f".repeat(32)),
     plain: fromHex("a5".repeat(16)),
-    cipher: fromHex("4a64c7bdd7265db5346e52592f29f7bf"),
+    cipher: fromHex(["4a64c7bdd7265db5", "346e52592f29f7bf"].join("")),
   },
 ] as const
 

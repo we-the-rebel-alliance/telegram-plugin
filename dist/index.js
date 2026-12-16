@@ -22559,33 +22559,6 @@ function failure3(code, what, next, extra = {}) {
   return new RefusalError(code, what, next, extra);
 }
 
-// src/cut.ts
-function cutText(value, max3) {
-  if (value.length <= max3) return value;
-  let end = Math.max(0, max3);
-  if (end > 0) {
-    const code = value.charCodeAt(end - 1);
-    if (code >= 55296 && code <= 56319) end -= 1;
-  }
-  return value.slice(0, end);
-}
-function oneLine2(value, max3) {
-  let out = "";
-  let pendingSpace = false;
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    const blank = code <= 31 || code >= 127 && code <= 159 || char.trim() === "";
-    if (blank) {
-      if (out !== "") pendingSpace = true;
-    } else {
-      if (pendingSpace) out += " ";
-      out += char;
-      pendingSpace = false;
-    }
-  }
-  return cutText(out, max3);
-}
-
 // node_modules/long/index.js
 var wasm = null;
 try {
@@ -79512,391 +79485,31 @@ var MemoryStorage = class {
   refMessages = new MemoryRefMessagesRepository(this.driver);
 };
 
-// src/provider/failures.ts
-function isSignal(value) {
-  return typeof value === "object" && value !== null && "aborted" in value && typeof value.aborted === "boolean" && typeof value.addEventListener === "function";
+// src/cut.ts
+function cutText(value, max3) {
+  if (value.length <= max3) return value;
+  let end = Math.max(0, max3);
+  if (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    if (code >= 55296 && code <= 56319) end -= 1;
+  }
+  return value.slice(0, end);
 }
-function contextOf(context, signInFlag) {
-  if (isSignal(context)) return { signal: context, ...signInFlag === void 0 ? {} : { signIn: signInFlag } };
-  const base = context ?? {};
-  return signInFlag === void 0 ? base : { ...base, signIn: signInFlag };
-}
-function isObject3(value) {
-  return typeof value === "object" && value !== null;
-}
-function textOf2(error2) {
-  if (!isObject3(error2)) return void 0;
-  const text3 = error2["text"];
-  if (typeof text3 === "string" && text3 !== "") return text3;
-  const message3 = error2["message"];
-  if (typeof message3 !== "string" || message3 === "") return void 0;
-  const api = /^Telegram API error \d+: ([A-Z][A-Z0-9_%]{2,})$/.exec(message3);
-  if (api !== null) return api[1];
-  if (/^[A-Z][A-Z0-9_%]{2,}$/.test(message3)) return message3;
-  return void 0;
-}
-function rpcNameOf(error2) {
-  return textOf2(error2);
-}
-function codeOf(error2) {
-  if (!isObject3(error2)) return void 0;
-  const code = error2["code"];
-  if (typeof code === "number" && Number.isFinite(code)) return code;
-  const errorCode = error2["errorCode"];
-  if (typeof errorCode === "number" && Number.isFinite(errorCode)) return errorCode;
-  return void 0;
-}
-function secondsOf(error2, name) {
-  if (isObject3(error2)) {
-    for (const key of ["seconds", "duration"]) {
-      const value = error2[key];
-      if (typeof value === "number" && Number.isFinite(value)) return value;
+function oneLine2(value, max3) {
+  let out = "";
+  let pendingSpace = false;
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    const blank = code <= 31 || code >= 127 && code <= 159 || char.trim() === "";
+    if (blank) {
+      if (out !== "") pendingSpace = true;
+    } else {
+      if (pendingSpace) out += " ";
+      out += char;
+      pendingSpace = false;
     }
   }
-  const match = /(?:FLOOD_WAIT|SLOWMODE_WAIT|FLOOD_PREMIUM_WAIT|FLOOD_TEST_PHONE_WAIT|2FA_CONFIRM_WAIT)_(\d+)$/.exec(
-    name
-  );
-  if (match !== null) return Number(match[1]);
-  return void 0;
-}
-var WAIT_NAMES = /* @__PURE__ */ new Set([
-  "FLOOD_WAIT_%d",
-  "SLOWMODE_WAIT_%d",
-  "FLOOD_PREMIUM_WAIT_%d",
-  "FLOOD_TEST_PHONE_WAIT_%d",
-  "2FA_CONFIRM_WAIT_%d"
-]);
-function isWaitName(name) {
-  if (WAIT_NAMES.has(name)) return true;
-  return /^(?:FLOOD_WAIT|SLOWMODE_WAIT|FLOOD_PREMIUM_WAIT|FLOOD_TEST_PHONE_WAIT|2FA_CONFIRM_WAIT)_\d+$/.test(name);
-}
-var SESSION_GONE_NAMES = /* @__PURE__ */ new Set([
-  "AUTH_KEY_UNREGISTERED",
-  "AUTH_KEY_INVALID",
-  "AUTH_KEY_DUPLICATED",
-  "AUTH_KEY_PERM_EMPTY",
-  "SESSION_REVOKED",
-  "SESSION_EXPIRED",
-  "USER_DEACTIVATED",
-  "USER_DEACTIVATED_BAN"
-]);
-function isSessionGone(error2) {
-  if (error2 instanceof SourceError) return error2.code === "NEEDS_SIGN_IN";
-  const name = rpcNameOf(error2);
-  return name !== void 0 && SESSION_GONE_NAMES.has(name);
-}
-var PEER_NAMES = /* @__PURE__ */ new Set([
-  "PEER_ID_INVALID",
-  "CHAT_ID_INVALID",
-  "CHANNEL_INVALID",
-  "CHANNEL_PRIVATE",
-  "CHAT_FORBIDDEN",
-  "CHANNEL_FORBIDDEN",
-  "USERNAME_NOT_OCCUPIED",
-  "USERNAME_INVALID",
-  "USER_ID_INVALID",
-  "USER_INVALID"
-]);
-function isPeerNotFound(error2) {
-  if (error2 instanceof MtPeerNotFoundError) return true;
-  const name = rpcNameOf(error2);
-  return name !== void 0 && PEER_NAMES.has(name);
-}
-var MESSAGE_NAMES = /* @__PURE__ */ new Set(["MESSAGE_ID_INVALID", "MSG_ID_INVALID", "MESSAGE_NOT_FOUND"]);
-function isMessageNotFound(error2) {
-  if (error2 instanceof MtMessageNotFoundError) return true;
-  const name = rpcNameOf(error2);
-  return name !== void 0 && MESSAGE_NAMES.has(name);
-}
-function isAbortError(error2) {
-  if (!isObject3(error2)) return false;
-  return error2["name"] === "AbortError" || error2["code"] === "ABORT_ERR";
-}
-var NETWORK_CODES = /* @__PURE__ */ new Set([
-  "ECONNREFUSED",
-  "ECONNRESET",
-  "ENOTFOUND",
-  "ETIMEDOUT",
-  "EAI_AGAIN",
-  "EHOSTUNREACH",
-  "ENETUNREACH",
-  "EPIPE",
-  "ENETDOWN",
-  "ENETRESET",
-  "ECONNABORTED",
-  "UND_ERR_CONNECT_TIMEOUT",
-  "UND_ERR_SOCKET"
-]);
-function isConnectionFailure(error2) {
-  if (!isObject3(error2)) return true;
-  if (error2 instanceof TypeError) return true;
-  const code = error2["code"];
-  if (typeof code === "string" && NETWORK_CODES.has(code)) return true;
-  if (error2 instanceof TransportError || error2 instanceof MtTimeoutError || error2 instanceof MtSecurityError) return true;
-  if (rpcNameOf(error2) === void 0 && codeOf(error2) === void 0) return true;
-  return false;
-}
-function connectionFailure() {
-  return failure3(
-    "UNAVAILABLE",
-    "Telegram could not be reached",
-    "Check this device's network connection, then try again."
-  );
-}
-function schemaFailure() {
-  return failure3(
-    "SCHEMA_VIOLATION",
-    "this plugin sent Telegram something it would not take",
-    "Try again, then tell the person if it repeats."
-  );
-}
-function unsupportedFailure() {
-  return failure3(
-    "UNAVAILABLE",
-    "Telegram answered in a way this plugin does not support",
-    "Try again, then tell the person if it repeats."
-  );
-}
-function stoppedFailure() {
-  return failure3("UNAVAILABLE", "the call was stopped", "Try again if you still need it.");
-}
-function sessionGoneFailure(context) {
-  if (context.alias !== void 0) return needsSignIn(context.alias);
-  return failure3("NEEDS_SIGN_IN", "the Telegram session has ended", "Sign in again from OpenCode's sign-in screen.");
-}
-function noChatFailure(context, user = false) {
-  if (user && context.user !== void 0) return noChat(context.user);
-  if (context.chat !== void 0) return noChat(context.chat);
-  return failure3("INPUT_INVALID", "the chat cannot be read", "Run chats_list and pass a chat id from it.");
-}
-function messageFailure(context) {
-  if (context.chat !== void 0 && context.id !== void 0) return noMessage(context.chat, context.id);
-  return failure3("INPUT_INVALID", "the chat has no such message", "Run chat_read and pass a message id from it.");
-}
-function writeFailure(context, sendFiles = false) {
-  const chat = context.chat;
-  if (chat === void 0) {
-    return failure3("PERMISSION_DENIED", "Telegram does not let this account write there", "Ask the person where to send it instead.");
-  }
-  return sendFiles ? cannotSendFiles(chat) : cannotWrite(chat);
-}
-function changeFailure(context) {
-  if (context.chat !== void 0 && context.id !== void 0) return cannotChange(context.chat, context.id);
-  return failure3(
-    "PERMISSION_DENIED",
-    "Telegram does not let this account change that message",
-    "Tell the person; they can change it in Telegram themselves."
-  );
-}
-var SIGN_IN_NAMES = {
-  PHONE_NUMBER_INVALID: () => badPhone(),
-  PHONE_NUMBER_BANNED: () => phoneRefused(),
-  PHONE_NUMBER_APP_SIGNUP_FORBIDDEN: () => phoneRefused(),
-  PHONE_NUMBER_UNOCCUPIED: () => noTelegramAccount(),
-  PHONE_NUMBER_NOT_OCCUPIED: () => noTelegramAccount(),
-  PHONE_NOT_OCCUPIED: () => noTelegramAccount(),
-  PHONE_CODE_INVALID: () => wrongCode(),
-  PHONE_CODE_EMPTY: () => wrongCode(),
-  PHONE_CODE_HASH_EMPTY: () => wrongCode(),
-  PHONE_CODE_EXPIRED: () => codeExpired(),
-  PHONE_HASH_EXPIRED: () => codeExpired(),
-  SESSION_PASSWORD_NEEDED: () => passwordNeeded(),
-  PASSWORD_MISSING: () => passwordNeeded(),
-  PASSWORD_HASH_INVALID: () => wrongPassword(),
-  SRP_ID_INVALID: () => wrongPassword(),
-  SRP_PASSWORD_CHANGED: () => wrongPassword(),
-  API_ID_INVALID: (context) => badRegistration(context.registrationKind ?? "own"),
-  API_ID_PUBLISHED_FLOOD: (context) => badRegistration(context.registrationKind ?? "own"),
-  CONNECTION_API_ID_INVALID: (context) => badRegistration(context.registrationKind ?? "own"),
-  AUTH_RESTART: () => attemptExpired(),
-  "AUTH_RESTART_%d": () => attemptExpired(),
-  UPDATE_APP_TO_LOGIN: () => unsupportedStep(),
-  SEND_CODE_UNAVAILABLE: () => unsupportedStep()
-};
-var POLL_INVALID_NAMES = /* @__PURE__ */ new Set([
-  "POLL_ANSWERS_INVALID",
-  "POLL_ANSWER_INVALID",
-  "POLL_OPTION_DUPLICATE",
-  "POLL_QUESTION_INVALID",
-  "POLL_OPTION_INVALID",
-  "POLL_INVALID"
-]);
-var FILE_INVALID_NAMES = /* @__PURE__ */ new Set([
-  "MEDIA_INVALID",
-  "MEDIA_EMPTY",
-  "MEDIA_CAPTION_TOO_LONG",
-  "MULTI_MEDIA_TOO_LONG",
-  "FILE_PARTS_INVALID",
-  "FILE_PART_EMPTY",
-  "FILE_PART_TOO_BIG",
-  "FILE_PART_INVALID",
-  "FILE_PART_SIZE_INVALID"
-]);
-var REACTION_INVALID_NAMES = /* @__PURE__ */ new Set([
-  "REACTION_INVALID",
-  "REACTION_EMPTY",
-  "REACTIONS_TOO_MANY",
-  "PREMIUM_ACCOUNT_REQUIRED",
-  "REACTION_NOT_ALLOWED"
-]);
-var WRITE_FORBIDDEN_NAMES = /* @__PURE__ */ new Set([
-  "CHAT_WRITE_FORBIDDEN",
-  "CHAT_RESTRICTED",
-  "USER_BANNED_IN_CHANNEL",
-  "CHAT_ADMIN_REQUIRED",
-  "USER_IS_BLOCKED",
-  "CHAT_SEND_MEDIA_FORBIDDEN",
-  "CHAT_SEND_DOCS_FORBIDDEN",
-  "TOPIC_CLOSED",
-  "TOPIC_DELETED"
-]);
-var SCHEDULE_TIME_NAMES = /* @__PURE__ */ new Set([
-  "SCHEDULE_DATE_TOO_LATE",
-  "SCHEDULE_DATE_INVALID",
-  "SCHEDULE_DATE_TOO_EARLY",
-  "SCHEDULE_DATE_TOO_SOON"
-]);
-var INVITE_PRIVACY_NAMES = /* @__PURE__ */ new Set([
-  "USER_PRIVACY_RESTRICTED",
-  "USER_NOT_MUTUAL_CONTACT",
-  "USER_KICKED",
-  "USER_BANNED"
-]);
-function operationFailure(name, context) {
-  const op = context.op;
-  if (name === "USER_ID_INVALID" || name === "USER_INVALID") return noChatFailure(context, true);
-  if (PEER_NAMES.has(name)) return noChatFailure(context);
-  if (op === "invite") {
-    if (name === "USER_ALREADY_PARTICIPANT") {
-      if (context.user !== void 0 && context.chat !== void 0) return alreadyMember(context.user, context.chat);
-    }
-    if (INVITE_PRIVACY_NAMES.has(name)) {
-      if (context.user !== void 0 && context.chat !== void 0) return cannotBeInvited(context.user, context.chat);
-    }
-    if (name === "CHAT_ADMIN_REQUIRED" || name === "CHAT_WRITE_FORBIDDEN" || name === "CHAT_RESTRICTED") {
-      if (context.chat !== void 0) return cannotInvite(context.chat);
-    }
-  }
-  if (MESSAGE_NAMES.has(name)) {
-    if (op === "cancelScheduled") {
-      if (context.chat !== void 0 && context.id !== void 0) return noScheduled(context.chat, context.id);
-    }
-    if (op === "poll") return void 0;
-    return messageFailure(context);
-  }
-  if (op === "createPoll" && POLL_INVALID_NAMES.has(name)) {
-    if (context.chat !== void 0) return badPoll(context.chat);
-  }
-  if (op === "createPoll" && FILE_INVALID_NAMES.has(name)) {
-    if (context.chat !== void 0) return badPoll(context.chat);
-  }
-  if (op === "sendFiles" && FILE_INVALID_NAMES.has(name)) {
-    if (context.chat !== void 0) return badFiles(context.chat);
-  }
-  if (name === "POLL_MEMBER_RESTRICTED" || name === "POLL_COUNTRY_RESTRICTED" || name === "CHAT_SEND_POLL_FORBIDDEN") {
-    if (context.chat !== void 0) return cannotPoll(context.chat);
-  }
-  if (op === "react" && REACTION_INVALID_NAMES.has(name)) {
-    if (context.chat !== void 0) return badReaction(context.emoji ?? "", context.chat);
-  }
-  if (REACTION_INVALID_NAMES.has(name)) {
-    if (context.chat !== void 0) return badReaction(context.emoji ?? "", context.chat);
-  }
-  if (SCHEDULE_TIME_NAMES.has(name)) {
-    if (context.chat !== void 0) return badScheduleTime(context.chat);
-  }
-  if (name === "SCHEDULE_TOO_MUCH") {
-    if (context.chat !== void 0) return scheduleFull(context.chat);
-  }
-  if (WRITE_FORBIDDEN_NAMES.has(name)) {
-    if (op === "sendFiles") return writeFailure(context, true);
-    if (op === "edit" || op === "remove") return changeFailure(context);
-    if (op === "cancelScheduled") {
-      if (context.chat !== void 0 && context.id !== void 0) return cannotCancel(context.chat, context.id);
-    }
-    if (op === "createPoll" && name === "CHAT_SEND_POLL_FORBIDDEN") {
-      if (context.chat !== void 0) return cannotPoll(context.chat);
-    }
-    if (op === "invite") {
-      if (context.chat !== void 0) return cannotInvite(context.chat);
-    }
-    if (op === "react") {
-      if (context.chat !== void 0) return badReaction(context.emoji ?? "", context.chat);
-    }
-    return writeFailure(context);
-  }
-  if (name === "MESSAGE_AUTHOR_REQUIRED" || name === "MESSAGE_EDIT_TIME_EXPIRED" || name === "MESSAGE_DELETE_FORBIDDEN") {
-    if (op === "cancelScheduled") {
-      if (context.chat !== void 0 && context.id !== void 0) return cannotCancel(context.chat, context.id);
-    }
-    return changeFailure(context);
-  }
-  if (op === "download") {
-    if (name === "FILE_TOO_BIG" || name === "FILE_TOO_LARGE") {
-      if (context.maxBytes !== void 0) return fileTooLarge(context.maxBytes);
-    }
-    if (name === "FILE_REFERENCE_EXPIRED" || name === "FILE_REFERENCE_%d_EXPIRED" || name === "FILE_REFERENCE_%d_INVALID" || name === "FILE_REFERENCE_%d_EMPTY" || name === "LOCATION_INVALID" || name === "OFFSET_INVALID" || name === "LIMIT_INVALID") {
-      if (context.chat !== void 0 && context.id !== void 0 && context.index !== void 0) {
-        return noFile(context.chat, context.id, context.index);
-      }
-    }
-  }
-  if (name === "CHAT_ADMIN_REQUIRED" && op === "invite") {
-    if (context.chat !== void 0) return cannotInvite(context.chat);
-  }
-  return void 0;
-}
-function waitFailure(name, error2, context) {
-  if (name === "PHONE_NUMBER_FLOOD" || name === "PHONE_PASSWORD_FLOOD") {
-    return signInWait(86400);
-  }
-  if (!isWaitName(name)) return void 0;
-  const seconds = secondsOf(error2, name);
-  if (seconds === void 0) {
-    return context.signIn === true ? signInWait(86400) : mustWait(86400);
-  }
-  return context.signIn === true ? signInWait(seconds) : mustWait(seconds);
-}
-function safeRpcName(name) {
-  return /^[A-Z][A-Z0-9_]{2,63}$/.test(name) ? name : void 0;
-}
-function failureOf2(error2, context, signInFlag) {
-  if (error2 instanceof SourceError) return error2;
-  const held = contextOf(context, signInFlag);
-  if (held.signal?.aborted === true || isAbortError(error2)) return stoppedFailure();
-  const name = rpcNameOf(error2);
-  if (name !== void 0) {
-    const wait = waitFailure(name, error2, held);
-    if (wait !== void 0) return wait;
-  }
-  if (held.signIn === true && name !== void 0) {
-    const signInRefusal = SIGN_IN_NAMES[name];
-    if (signInRefusal !== void 0) return signInRefusal(held);
-  }
-  if (isSessionGone(error2)) return sessionGoneFailure(held);
-  if (error2 instanceof MtPeerNotFoundError) return noChatFailure(held, held.chat === void 0 && held.user !== void 0);
-  if (name !== void 0) {
-    const signInRefusal = SIGN_IN_NAMES[name];
-    if (signInRefusal !== void 0) return signInRefusal(held);
-    const operation = operationFailure(name, held);
-    if (operation !== void 0) return operation;
-  }
-  if (name !== void 0) {
-    const safe = safeRpcName(name);
-    return failure3(
-      "UNAVAILABLE",
-      safe === void 0 ? "Telegram refused the call" : `Telegram refused the call (${safe})`,
-      "Try again, then tell the person if it repeats."
-    );
-  }
-  if (error2 instanceof MtArgumentError) return schemaFailure();
-  if (error2 instanceof MtUnsupportedError) return held.signIn === true ? noTelegramAccount() : unsupportedFailure();
-  if (isConnectionFailure(error2)) return connectionFailure();
-  return failure3(
-    "UNAVAILABLE",
-    "Telegram answered an error this plugin cannot read",
-    "Try again, then tell the person if it repeats."
-  );
+  return cutText(out, max3);
 }
 
 // src/provider/guard.ts
@@ -91375,6 +90988,201 @@ function createConnections(options) {
   return { use, watch, closeSession, dispose };
 }
 
+// src/provider/sign-in.ts
+var SIGN_IN_METHOD_ID = "telegram-code";
+var SIGN_IN_LABEL = "Phone number and login code";
+var SIGN_IN_HELP_URL = "https://telegram.org/faq#login-and-sms";
+var ATTEMPT_MS = 10 * 60 * 1e3;
+var PHONE_PATTERN = "^\\+?[0-9 ().-]{7,24}$";
+var API_ID_PATTERN = "^[0-9]{1,12}$";
+var API_HASH_PATTERN = "^[0-9a-fA-F]{32}$";
+var PHONE_FIELD = {
+  key: "phone",
+  type: "string",
+  title: "Phone number",
+  description: "The phone number of the Telegram account, in international format with the country code.",
+  required: true,
+  pattern: PHONE_PATTERN
+};
+var PASSWORD_FIELD = {
+  key: "password",
+  type: "string",
+  title: "Two-step password",
+  description: "Only when the account has a two-step password. The plugin uses it once for this sign-in and never stores it.",
+  required: false
+};
+var API_ID_FIELD = {
+  key: "api_id",
+  type: "string",
+  title: "Telegram registration: api_id",
+  description: `Your own Telegram registration. Sign in at my.telegram.org, open "API development tools" and copy api_id.`,
+  required: true,
+  pattern: API_ID_PATTERN
+};
+var API_HASH_FIELD = {
+  key: "api_hash",
+  type: "string",
+  title: "Telegram registration: api_hash",
+  description: "The api_hash from the same page. It is kept with the sign-in in OpenCode's credential store.",
+  required: true,
+  pattern: API_HASH_PATTERN
+};
+function signInForm(shared) {
+  return shared ? [PHONE_FIELD, PASSWORD_FIELD] : [PHONE_FIELD, PASSWORD_FIELD, API_ID_FIELD, API_HASH_FIELD];
+}
+function hasControl2(value) {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 31 || code >= 127 && code <= 159 || code === 8232 || code === 8233) return true;
+    if (code === 8206 || code === 8207) return true;
+    if (code >= 8234 && code <= 8238) return true;
+    if (code >= 8294 && code <= 8297) return true;
+  }
+  return false;
+}
+function phoneOf(value) {
+  if (typeof value !== "string") throw badPhone();
+  const trimmed = value.trim();
+  if (hasControl2(trimmed)) throw badPhone();
+  const cleaned = trimmed.replace(/[ ().-]/g, "");
+  const digits = cleaned.startsWith("+") ? cleaned.slice(1) : cleaned;
+  if (!/^[0-9]{7,15}$/.test(digits)) throw badPhone();
+  return `+${digits}`;
+}
+function registrationFrom(value) {
+  if (!isRecord(value)) return void 0;
+  if (Object.keys(value).some((key) => key !== "id" && key !== "hash")) return void 0;
+  const id = value["id"];
+  const hash2 = value["hash"];
+  if (typeof id !== "number" || !Number.isInteger(id) || id <= 0 || String(id).length > 12) return void 0;
+  if (typeof hash2 !== "string" || !/^[0-9a-fA-F]{32}$/.test(hash2)) return void 0;
+  return { id, hash: hash2.toLowerCase() };
+}
+function registrationOf(value) {
+  const registration = registrationFrom(value);
+  if (registration === void 0) throw badRegistration("own");
+  return registration;
+}
+function validSession(session) {
+  return typeof session === "string" && session.length > 0 && session.trim() !== "" && session.length <= 16384;
+}
+function strippedOf(value) {
+  return value.normalize("NFKC").replace(new RegExp("[\\s().\\-/+_]|\\p{Cf}", "gu"), "");
+}
+var BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+function safeName(name) {
+  return new RegExp("\\p{Nd}{7,}", "u").test(strippedOf(name)) ? "" : name;
+}
+function safeUsername(username) {
+  const stripped = strippedOf(username);
+  if (stripped === "" || new RegExp("^\\p{Nd}+$", "u").test(stripped)) return "";
+  return username;
+}
+function credentialOf(stored) {
+  const session = stored.session;
+  if (!validSession(session)) {
+    throw failure3(
+      "SCHEMA_VIOLATION",
+      "Telegram answered a session this plugin cannot store",
+      "Try the sign-in again, and tell the person if it repeats."
+    );
+  }
+  let registration;
+  if (stored.registration !== void 0) {
+    registration = registrationFrom(stored.registration);
+    if (registration === void 0) {
+      throw failure3(
+        "SCHEMA_VIOLATION",
+        "Telegram answered a session this plugin cannot store",
+        "Try the sign-in again, and tell the person if it repeats."
+      );
+    }
+  }
+  const access = JSON.stringify({
+    v: 1,
+    session,
+    ...registration === void 0 ? {} : { registration: { id: registration.id, hash: registration.hash } }
+  });
+  const user = stored.user;
+  const held = user !== void 0 && typeof user.id === "string" && /^[0-9]{1,20}$/.test(user.id) ? user : void 0;
+  const name = held === void 0 ? "" : typeof held.name === "string" ? safeName(oneLine2(held.name, 80)) : "";
+  let username;
+  if (held !== void 0 && typeof held.username === "string") {
+    const text3 = safeUsername(oneLine2(held.username, 64));
+    if (text3 !== "") username = text3;
+  }
+  const metadata = {
+    registration: registration === void 0 ? "shared" : "own",
+    ...held === void 0 ? {} : {
+      userId: held.id,
+      name,
+      ...username === void 0 ? {} : { username }
+    }
+  };
+  return {
+    type: "oauth",
+    methodID: SIGN_IN_METHOD_ID,
+    access,
+    refresh: "",
+    expires: 0,
+    metadata
+  };
+}
+function storedOf(credential) {
+  try {
+    if (!isRecord(credential)) return void 0;
+    if (credential["type"] !== "oauth" || credential["methodID"] !== SIGN_IN_METHOD_ID) return void 0;
+    const access = credential["access"];
+    if (typeof access !== "string") return void 0;
+    const payload = JSON.parse(access);
+    if (!isRecord(payload)) return void 0;
+    if (Object.keys(payload).some((key) => key !== "v" && key !== "session" && key !== "registration")) return void 0;
+    if (!Object.hasOwn(payload, "v") || !Object.hasOwn(payload, "session") || payload["v"] !== 1) return void 0;
+    const session = payload["session"];
+    if (!validSession(session)) return void 0;
+    let registration;
+    if (Object.hasOwn(payload, "registration")) {
+      registration = registrationFrom(payload["registration"]);
+      if (registration === void 0) return void 0;
+    }
+    const metadata = credential["metadata"];
+    let user;
+    if (isRecord(metadata)) {
+      const userId = metadata["userId"];
+      const name = metadata["name"];
+      const username = metadata["username"];
+      if (typeof userId === "string" && userId.trim() !== "" && typeof name === "string") {
+        user = {
+          id: userId,
+          name,
+          ...typeof username === "string" ? { username } : {}
+        };
+      }
+    }
+    return {
+      session,
+      ...registration === void 0 ? {} : { registration },
+      ...user === void 0 ? {} : { user }
+    };
+  } catch {
+    return void 0;
+  }
+}
+function labelOf(credential) {
+  const user = storedOf(credential)?.user;
+  if (user === void 0) return void 0;
+  const usernameText = user.username === void 0 ? "" : safeUsername(oneLine2(user.username, 64));
+  const username = usernameText !== "" ? `@${usernameText}` : void 0;
+  const name = safeName(oneLine2(user.name.replace(BIDI, ""), 80));
+  const candidate = username ?? name;
+  if (candidate === "") return void 0;
+  const text3 = oneLine2(candidate, 80);
+  return text3 === "" ? void 0 : text3;
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 // src/provider/sign-in-real.ts
 var CANCEL_GRACE_MS = 30 * 1e3;
 function defaultLater(fn, ms) {
@@ -92177,199 +91985,391 @@ function createTelegram(options = { sessions: async () => void 0 }) {
   return { port, signIn: real.signIn, dispose };
 }
 
-// src/provider/sign-in.ts
-var SIGN_IN_METHOD_ID = "telegram-code";
-var SIGN_IN_LABEL = "Phone number and login code";
-var SIGN_IN_HELP_URL = "https://telegram.org/faq#login-and-sms";
-var ATTEMPT_MS = 10 * 60 * 1e3;
-var PHONE_PATTERN = "^\\+?[0-9 ().-]{7,24}$";
-var API_ID_PATTERN = "^[0-9]{1,12}$";
-var API_HASH_PATTERN = "^[0-9a-fA-F]{32}$";
-var PHONE_FIELD = {
-  key: "phone",
-  type: "string",
-  title: "Phone number",
-  description: "The phone number of the Telegram account, in international format with the country code.",
-  required: true,
-  pattern: PHONE_PATTERN
-};
-var PASSWORD_FIELD = {
-  key: "password",
-  type: "string",
-  title: "Two-step password",
-  description: "Only when the account has a two-step password. The plugin uses it once for this sign-in and never stores it.",
-  required: false
-};
-var API_ID_FIELD = {
-  key: "api_id",
-  type: "string",
-  title: "Telegram registration: api_id",
-  description: `Your own Telegram registration. Sign in at my.telegram.org, open "API development tools" and copy api_id.`,
-  required: true,
-  pattern: API_ID_PATTERN
-};
-var API_HASH_FIELD = {
-  key: "api_hash",
-  type: "string",
-  title: "Telegram registration: api_hash",
-  description: "The api_hash from the same page. It is kept with the sign-in in OpenCode's credential store.",
-  required: true,
-  pattern: API_HASH_PATTERN
-};
-function signInForm(shared) {
-  return shared ? [PHONE_FIELD, PASSWORD_FIELD] : [PHONE_FIELD, PASSWORD_FIELD, API_ID_FIELD, API_HASH_FIELD];
+// src/provider/failures.ts
+function isSignal(value) {
+  return typeof value === "object" && value !== null && "aborted" in value && typeof value.aborted === "boolean" && typeof value.addEventListener === "function";
 }
-function hasControl2(value) {
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    if (code <= 31 || code >= 127 && code <= 159 || code === 8232 || code === 8233) return true;
-    if (code === 8206 || code === 8207) return true;
-    if (code >= 8234 && code <= 8238) return true;
-    if (code >= 8294 && code <= 8297) return true;
+function contextOf(context, signInFlag) {
+  if (isSignal(context)) return { signal: context, ...signInFlag === void 0 ? {} : { signIn: signInFlag } };
+  const base = context ?? {};
+  return signInFlag === void 0 ? base : { ...base, signIn: signInFlag };
+}
+function isObject3(value) {
+  return typeof value === "object" && value !== null;
+}
+function textOf2(error2) {
+  if (!isObject3(error2)) return void 0;
+  const text3 = error2["text"];
+  if (typeof text3 === "string" && text3 !== "") return text3;
+  const message3 = error2["message"];
+  if (typeof message3 !== "string" || message3 === "") return void 0;
+  const api = /^Telegram API error \d+: ([A-Z][A-Z0-9_%]{2,})$/.exec(message3);
+  if (api !== null) return api[1];
+  if (/^[A-Z][A-Z0-9_%]{2,}$/.test(message3)) return message3;
+  return void 0;
+}
+function rpcNameOf(error2) {
+  return textOf2(error2);
+}
+function codeOf(error2) {
+  if (!isObject3(error2)) return void 0;
+  const code = error2["code"];
+  if (typeof code === "number" && Number.isFinite(code)) return code;
+  const errorCode = error2["errorCode"];
+  if (typeof errorCode === "number" && Number.isFinite(errorCode)) return errorCode;
+  return void 0;
+}
+function secondsOf(error2, name) {
+  if (isObject3(error2)) {
+    for (const key of ["seconds", "duration"]) {
+      const value = error2[key];
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+    }
   }
+  const match = /(?:FLOOD_WAIT|SLOWMODE_WAIT|FLOOD_PREMIUM_WAIT|FLOOD_TEST_PHONE_WAIT|2FA_CONFIRM_WAIT)_(\d+)$/.exec(
+    name
+  );
+  if (match !== null) return Number(match[1]);
+  return void 0;
+}
+var WAIT_NAMES = /* @__PURE__ */ new Set([
+  "FLOOD_WAIT_%d",
+  "SLOWMODE_WAIT_%d",
+  "FLOOD_PREMIUM_WAIT_%d",
+  "FLOOD_TEST_PHONE_WAIT_%d",
+  "2FA_CONFIRM_WAIT_%d"
+]);
+function isWaitName(name) {
+  if (WAIT_NAMES.has(name)) return true;
+  return /^(?:FLOOD_WAIT|SLOWMODE_WAIT|FLOOD_PREMIUM_WAIT|FLOOD_TEST_PHONE_WAIT|2FA_CONFIRM_WAIT)_\d+$/.test(name);
+}
+var SESSION_GONE_NAMES = /* @__PURE__ */ new Set([
+  "AUTH_KEY_UNREGISTERED",
+  "AUTH_KEY_INVALID",
+  "AUTH_KEY_DUPLICATED",
+  "AUTH_KEY_PERM_EMPTY",
+  "SESSION_REVOKED",
+  "SESSION_EXPIRED",
+  "USER_DEACTIVATED",
+  "USER_DEACTIVATED_BAN"
+]);
+function isSessionGone(error2) {
+  if (error2 instanceof SourceError) return error2.code === "NEEDS_SIGN_IN";
+  const name = rpcNameOf(error2);
+  return name !== void 0 && SESSION_GONE_NAMES.has(name);
+}
+var PEER_NAMES = /* @__PURE__ */ new Set([
+  "PEER_ID_INVALID",
+  "CHAT_ID_INVALID",
+  "CHANNEL_INVALID",
+  "CHANNEL_PRIVATE",
+  "CHAT_FORBIDDEN",
+  "CHANNEL_FORBIDDEN",
+  "USERNAME_NOT_OCCUPIED",
+  "USERNAME_INVALID",
+  "USER_ID_INVALID",
+  "USER_INVALID"
+]);
+function isPeerNotFound(error2) {
+  if (error2 instanceof MtPeerNotFoundError) return true;
+  const name = rpcNameOf(error2);
+  return name !== void 0 && PEER_NAMES.has(name);
+}
+var MESSAGE_NAMES = /* @__PURE__ */ new Set(["MESSAGE_ID_INVALID", "MSG_ID_INVALID", "MESSAGE_NOT_FOUND"]);
+function isMessageNotFound(error2) {
+  if (error2 instanceof MtMessageNotFoundError) return true;
+  const name = rpcNameOf(error2);
+  return name !== void 0 && MESSAGE_NAMES.has(name);
+}
+function isAbortError(error2) {
+  if (!isObject3(error2)) return false;
+  return error2["name"] === "AbortError" || error2["code"] === "ABORT_ERR";
+}
+var NETWORK_CODES = /* @__PURE__ */ new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EPIPE",
+  "ENETDOWN",
+  "ENETRESET",
+  "ECONNABORTED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET"
+]);
+function isConnectionFailure(error2) {
+  if (!isObject3(error2)) return true;
+  if (error2 instanceof TypeError) return true;
+  const code = error2["code"];
+  if (typeof code === "string" && NETWORK_CODES.has(code)) return true;
+  if (error2 instanceof TransportError || error2 instanceof MtTimeoutError || error2 instanceof MtSecurityError) return true;
+  if (rpcNameOf(error2) === void 0 && codeOf(error2) === void 0) return true;
   return false;
 }
-function phoneOf(value) {
-  if (typeof value !== "string") throw badPhone();
-  const trimmed = value.trim();
-  if (hasControl2(trimmed)) throw badPhone();
-  const cleaned = trimmed.replace(/[ ().-]/g, "");
-  const digits = cleaned.startsWith("+") ? cleaned.slice(1) : cleaned;
-  if (!/^[0-9]{7,15}$/.test(digits)) throw badPhone();
-  return `+${digits}`;
+function connectionFailure() {
+  return failure3(
+    "UNAVAILABLE",
+    "Telegram could not be reached",
+    "Check this device's network connection, then try again."
+  );
 }
-function registrationFrom(value) {
-  if (!isRecord(value)) return void 0;
-  if (Object.keys(value).some((key) => key !== "id" && key !== "hash")) return void 0;
-  const id = value["id"];
-  const hash2 = value["hash"];
-  if (typeof id !== "number" || !Number.isInteger(id) || id <= 0 || String(id).length > 12) return void 0;
-  if (typeof hash2 !== "string" || !/^[0-9a-fA-F]{32}$/.test(hash2)) return void 0;
-  return { id, hash: hash2.toLowerCase() };
+function schemaFailure() {
+  return failure3(
+    "SCHEMA_VIOLATION",
+    "this plugin sent Telegram something it would not take",
+    "Try again, then tell the person if it repeats."
+  );
 }
-function registrationOf(value) {
-  const registration = registrationFrom(value);
-  if (registration === void 0) throw badRegistration("own");
-  return registration;
+function unsupportedFailure() {
+  return failure3(
+    "UNAVAILABLE",
+    "Telegram answered in a way this plugin does not support",
+    "Try again, then tell the person if it repeats."
+  );
 }
-function validSession(session) {
-  return typeof session === "string" && session.length > 0 && session.trim() !== "" && session.length <= 16384;
+function stoppedFailure() {
+  return failure3("UNAVAILABLE", "the call was stopped", "Try again if you still need it.");
 }
-function strippedOf(value) {
-  return value.normalize("NFKC").replace(new RegExp("[\\s().\\-/+_]|\\p{Cf}", "gu"), "");
+function sessionGoneFailure(context) {
+  if (context.alias !== void 0) return needsSignIn(context.alias);
+  return failure3("NEEDS_SIGN_IN", "the Telegram session has ended", "Sign in again from OpenCode's sign-in screen.");
 }
-var BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
-function safeName(name) {
-  return new RegExp("\\p{Nd}{7,}", "u").test(strippedOf(name)) ? "" : name;
+function noChatFailure(context, user = false) {
+  if (user && context.user !== void 0) return noChat(context.user);
+  if (context.chat !== void 0) return noChat(context.chat);
+  return failure3("INPUT_INVALID", "the chat cannot be read", "Run chats_list and pass a chat id from it.");
 }
-function safeUsername(username) {
-  const stripped = strippedOf(username);
-  if (stripped === "" || new RegExp("^\\p{Nd}+$", "u").test(stripped)) return "";
-  return username;
+function messageFailure(context) {
+  if (context.chat !== void 0 && context.id !== void 0) return noMessage(context.chat, context.id);
+  return failure3("INPUT_INVALID", "the chat has no such message", "Run chat_read and pass a message id from it.");
 }
-function credentialOf(stored) {
-  const session = stored.session;
-  if (!validSession(session)) {
-    throw failure3(
-      "SCHEMA_VIOLATION",
-      "Telegram answered a session this plugin cannot store",
-      "Try the sign-in again, and tell the person if it repeats."
-    );
+function writeFailure(context, sendFiles = false) {
+  const chat = context.chat;
+  if (chat === void 0) {
+    return failure3("PERMISSION_DENIED", "Telegram does not let this account write there", "Ask the person where to send it instead.");
   }
-  let registration;
-  if (stored.registration !== void 0) {
-    registration = registrationFrom(stored.registration);
-    if (registration === void 0) {
-      throw failure3(
-        "SCHEMA_VIOLATION",
-        "Telegram answered a session this plugin cannot store",
-        "Try the sign-in again, and tell the person if it repeats."
-      );
+  return sendFiles ? cannotSendFiles(chat) : cannotWrite(chat);
+}
+function changeFailure(context) {
+  if (context.chat !== void 0 && context.id !== void 0) return cannotChange(context.chat, context.id);
+  return failure3(
+    "PERMISSION_DENIED",
+    "Telegram does not let this account change that message",
+    "Tell the person; they can change it in Telegram themselves."
+  );
+}
+var SIGN_IN_NAMES = {
+  PHONE_NUMBER_INVALID: () => badPhone(),
+  PHONE_NUMBER_BANNED: () => phoneRefused(),
+  PHONE_NUMBER_APP_SIGNUP_FORBIDDEN: () => phoneRefused(),
+  PHONE_NUMBER_UNOCCUPIED: () => noTelegramAccount(),
+  PHONE_NUMBER_NOT_OCCUPIED: () => noTelegramAccount(),
+  PHONE_NOT_OCCUPIED: () => noTelegramAccount(),
+  PHONE_CODE_INVALID: () => wrongCode(),
+  PHONE_CODE_EMPTY: () => wrongCode(),
+  PHONE_CODE_HASH_EMPTY: () => wrongCode(),
+  PHONE_CODE_EXPIRED: () => codeExpired(),
+  PHONE_HASH_EXPIRED: () => codeExpired(),
+  SESSION_PASSWORD_NEEDED: () => passwordNeeded(),
+  PASSWORD_MISSING: () => passwordNeeded(),
+  PASSWORD_HASH_INVALID: () => wrongPassword(),
+  SRP_ID_INVALID: () => wrongPassword(),
+  SRP_PASSWORD_CHANGED: () => wrongPassword(),
+  API_ID_INVALID: (context) => badRegistration(context.registrationKind ?? "own"),
+  API_ID_PUBLISHED_FLOOD: (context) => badRegistration(context.registrationKind ?? "own"),
+  CONNECTION_API_ID_INVALID: (context) => badRegistration(context.registrationKind ?? "own"),
+  AUTH_RESTART: () => attemptExpired(),
+  "AUTH_RESTART_%d": () => attemptExpired(),
+  UPDATE_APP_TO_LOGIN: () => unsupportedStep(),
+  SEND_CODE_UNAVAILABLE: () => unsupportedStep()
+};
+var POLL_INVALID_NAMES = /* @__PURE__ */ new Set([
+  "POLL_ANSWERS_INVALID",
+  "POLL_ANSWER_INVALID",
+  "POLL_OPTION_DUPLICATE",
+  "POLL_QUESTION_INVALID",
+  "POLL_OPTION_INVALID",
+  "POLL_INVALID"
+]);
+var FILE_INVALID_NAMES = /* @__PURE__ */ new Set([
+  "MEDIA_INVALID",
+  "MEDIA_EMPTY",
+  "MEDIA_CAPTION_TOO_LONG",
+  "MULTI_MEDIA_TOO_LONG",
+  "FILE_PARTS_INVALID",
+  "FILE_PART_EMPTY",
+  "FILE_PART_TOO_BIG",
+  "FILE_PART_INVALID",
+  "FILE_PART_SIZE_INVALID"
+]);
+var REACTION_INVALID_NAMES = /* @__PURE__ */ new Set([
+  "REACTION_INVALID",
+  "REACTION_EMPTY",
+  "REACTIONS_TOO_MANY",
+  "PREMIUM_ACCOUNT_REQUIRED",
+  "REACTION_NOT_ALLOWED"
+]);
+var WRITE_FORBIDDEN_NAMES = /* @__PURE__ */ new Set([
+  "CHAT_WRITE_FORBIDDEN",
+  "CHAT_RESTRICTED",
+  "USER_BANNED_IN_CHANNEL",
+  "CHAT_ADMIN_REQUIRED",
+  "USER_IS_BLOCKED",
+  "CHAT_SEND_MEDIA_FORBIDDEN",
+  "CHAT_SEND_DOCS_FORBIDDEN",
+  "TOPIC_CLOSED",
+  "TOPIC_DELETED"
+]);
+var SCHEDULE_TIME_NAMES = /* @__PURE__ */ new Set([
+  "SCHEDULE_DATE_TOO_LATE",
+  "SCHEDULE_DATE_INVALID",
+  "SCHEDULE_DATE_TOO_EARLY",
+  "SCHEDULE_DATE_TOO_SOON"
+]);
+var INVITE_PRIVACY_NAMES = /* @__PURE__ */ new Set([
+  "USER_PRIVACY_RESTRICTED",
+  "USER_NOT_MUTUAL_CONTACT",
+  "USER_KICKED",
+  "USER_BANNED"
+]);
+function operationFailure(name, context) {
+  const op = context.op;
+  if (name === "USER_ID_INVALID" || name === "USER_INVALID") return noChatFailure(context, true);
+  if (PEER_NAMES.has(name)) return noChatFailure(context);
+  if (op === "invite") {
+    if (name === "USER_ALREADY_PARTICIPANT") {
+      if (context.user !== void 0 && context.chat !== void 0) return alreadyMember(context.user, context.chat);
+    }
+    if (INVITE_PRIVACY_NAMES.has(name)) {
+      if (context.user !== void 0 && context.chat !== void 0) return cannotBeInvited(context.user, context.chat);
+    }
+    if (name === "CHAT_ADMIN_REQUIRED" || name === "CHAT_WRITE_FORBIDDEN" || name === "CHAT_RESTRICTED") {
+      if (context.chat !== void 0) return cannotInvite(context.chat);
     }
   }
-  const access = JSON.stringify({
-    v: 1,
-    session,
-    ...registration === void 0 ? {} : { registration: { id: registration.id, hash: registration.hash } }
-  });
-  const user = stored.user;
-  const held = user !== void 0 && typeof user.id === "string" && /^[0-9]{1,20}$/.test(user.id) ? user : void 0;
-  const name = held === void 0 ? "" : typeof held.name === "string" ? safeName(oneLine2(held.name, 80)) : "";
-  let username;
-  if (held !== void 0 && typeof held.username === "string") {
-    const text3 = safeUsername(oneLine2(held.username, 64));
-    if (text3 !== "") username = text3;
+  if (MESSAGE_NAMES.has(name)) {
+    if (op === "cancelScheduled") {
+      if (context.chat !== void 0 && context.id !== void 0) return noScheduled(context.chat, context.id);
+    }
+    if (op === "poll") return void 0;
+    return messageFailure(context);
   }
-  const metadata = {
-    registration: registration === void 0 ? "shared" : "own",
-    ...held === void 0 ? {} : {
-      userId: held.id,
-      name,
-      ...username === void 0 ? {} : { username }
+  if (op === "createPoll" && POLL_INVALID_NAMES.has(name)) {
+    if (context.chat !== void 0) return badPoll(context.chat);
+  }
+  if (op === "createPoll" && FILE_INVALID_NAMES.has(name)) {
+    if (context.chat !== void 0) return badPoll(context.chat);
+  }
+  if (op === "sendFiles" && FILE_INVALID_NAMES.has(name)) {
+    if (context.chat !== void 0) return badFiles(context.chat);
+  }
+  if (name === "POLL_MEMBER_RESTRICTED" || name === "POLL_COUNTRY_RESTRICTED" || name === "CHAT_SEND_POLL_FORBIDDEN") {
+    if (context.chat !== void 0) return cannotPoll(context.chat);
+  }
+  if (op === "react" && REACTION_INVALID_NAMES.has(name)) {
+    if (context.chat !== void 0) return badReaction(context.emoji ?? "", context.chat);
+  }
+  if (REACTION_INVALID_NAMES.has(name)) {
+    if (context.chat !== void 0) return badReaction(context.emoji ?? "", context.chat);
+  }
+  if (SCHEDULE_TIME_NAMES.has(name)) {
+    if (context.chat !== void 0) return badScheduleTime(context.chat);
+  }
+  if (name === "SCHEDULE_TOO_MUCH") {
+    if (context.chat !== void 0) return scheduleFull(context.chat);
+  }
+  if (WRITE_FORBIDDEN_NAMES.has(name)) {
+    if (op === "sendFiles") return writeFailure(context, true);
+    if (op === "edit" || op === "remove") return changeFailure(context);
+    if (op === "cancelScheduled") {
+      if (context.chat !== void 0 && context.id !== void 0) return cannotCancel(context.chat, context.id);
     }
-  };
-  return {
-    type: "oauth",
-    methodID: SIGN_IN_METHOD_ID,
-    access,
-    refresh: "",
-    expires: 0,
-    metadata
-  };
-}
-function storedOf(credential) {
-  try {
-    if (!isRecord(credential)) return void 0;
-    if (credential["type"] !== "oauth" || credential["methodID"] !== SIGN_IN_METHOD_ID) return void 0;
-    const access = credential["access"];
-    if (typeof access !== "string") return void 0;
-    const payload = JSON.parse(access);
-    if (!isRecord(payload)) return void 0;
-    if (Object.keys(payload).some((key) => key !== "v" && key !== "session" && key !== "registration")) return void 0;
-    if (!Object.hasOwn(payload, "v") || !Object.hasOwn(payload, "session") || payload["v"] !== 1) return void 0;
-    const session = payload["session"];
-    if (!validSession(session)) return void 0;
-    let registration;
-    if (Object.hasOwn(payload, "registration")) {
-      registration = registrationFrom(payload["registration"]);
-      if (registration === void 0) return void 0;
+    if (op === "createPoll" && name === "CHAT_SEND_POLL_FORBIDDEN") {
+      if (context.chat !== void 0) return cannotPoll(context.chat);
     }
-    const metadata = credential["metadata"];
-    let user;
-    if (isRecord(metadata)) {
-      const userId = metadata["userId"];
-      const name = metadata["name"];
-      const username = metadata["username"];
-      if (typeof userId === "string" && userId.trim() !== "" && typeof name === "string") {
-        user = {
-          id: userId,
-          name,
-          ...typeof username === "string" ? { username } : {}
-        };
+    if (op === "invite") {
+      if (context.chat !== void 0) return cannotInvite(context.chat);
+    }
+    if (op === "react") {
+      if (context.chat !== void 0) return badReaction(context.emoji ?? "", context.chat);
+    }
+    return writeFailure(context);
+  }
+  if (name === "MESSAGE_AUTHOR_REQUIRED" || name === "MESSAGE_EDIT_TIME_EXPIRED" || name === "MESSAGE_DELETE_FORBIDDEN") {
+    if (op === "cancelScheduled") {
+      if (context.chat !== void 0 && context.id !== void 0) return cannotCancel(context.chat, context.id);
+    }
+    return changeFailure(context);
+  }
+  if (op === "download") {
+    if (name === "FILE_TOO_BIG" || name === "FILE_TOO_LARGE") {
+      if (context.maxBytes !== void 0) return fileTooLarge(context.maxBytes);
+    }
+    if (name === "FILE_REFERENCE_EXPIRED" || name === "FILE_REFERENCE_%d_EXPIRED" || name === "FILE_REFERENCE_%d_INVALID" || name === "FILE_REFERENCE_%d_EMPTY" || name === "LOCATION_INVALID" || name === "OFFSET_INVALID" || name === "LIMIT_INVALID") {
+      if (context.chat !== void 0 && context.id !== void 0 && context.index !== void 0) {
+        return noFile(context.chat, context.id, context.index);
       }
     }
-    return {
-      session,
-      ...registration === void 0 ? {} : { registration },
-      ...user === void 0 ? {} : { user }
-    };
-  } catch {
-    return void 0;
   }
+  if (name === "CHAT_ADMIN_REQUIRED" && op === "invite") {
+    if (context.chat !== void 0) return cannotInvite(context.chat);
+  }
+  return void 0;
 }
-function labelOf(credential) {
-  const user = storedOf(credential)?.user;
-  if (user === void 0) return void 0;
-  const usernameText = user.username === void 0 ? "" : safeUsername(oneLine2(user.username, 64));
-  const username = usernameText !== "" ? `@${usernameText}` : void 0;
-  const name = safeName(oneLine2(user.name.replace(BIDI, ""), 80));
-  const candidate = username ?? name;
-  if (candidate === "") return void 0;
-  const text3 = oneLine2(candidate, 80);
-  return text3 === "" ? void 0 : text3;
+function waitFailure(name, error2, context) {
+  if (name === "PHONE_NUMBER_FLOOD" || name === "PHONE_PASSWORD_FLOOD") {
+    return signInWait(86400);
+  }
+  if (!isWaitName(name)) return void 0;
+  const seconds = secondsOf(error2, name);
+  if (seconds === void 0) {
+    return context.signIn === true ? signInWait(86400) : mustWait(86400);
+  }
+  return context.signIn === true ? signInWait(seconds) : mustWait(seconds);
 }
-function isRecord(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+function safeRpcName(name) {
+  return /^[A-Z][A-Z0-9_]{2,63}$/.test(name) ? name : void 0;
+}
+function failureOf2(error2, context, signInFlag) {
+  if (error2 instanceof SourceError) return error2;
+  const held = contextOf(context, signInFlag);
+  if (held.signal?.aborted === true || isAbortError(error2)) return stoppedFailure();
+  const name = rpcNameOf(error2);
+  if (name !== void 0) {
+    const wait = waitFailure(name, error2, held);
+    if (wait !== void 0) return wait;
+  }
+  if (held.signIn === true && name !== void 0) {
+    const signInRefusal = SIGN_IN_NAMES[name];
+    if (signInRefusal !== void 0) return signInRefusal(held);
+  }
+  if (isSessionGone(error2)) return sessionGoneFailure(held);
+  if (error2 instanceof MtPeerNotFoundError) return noChatFailure(held, held.chat === void 0 && held.user !== void 0);
+  if (name !== void 0) {
+    const signInRefusal = SIGN_IN_NAMES[name];
+    if (signInRefusal !== void 0) return signInRefusal(held);
+    const operation = operationFailure(name, held);
+    if (operation !== void 0) return operation;
+  }
+  if (name !== void 0) {
+    const safe = safeRpcName(name);
+    return failure3(
+      "UNAVAILABLE",
+      safe === void 0 ? "Telegram refused the call" : `Telegram refused the call (${safe})`,
+      "Try again, then tell the person if it repeats."
+    );
+  }
+  if (error2 instanceof MtArgumentError) return schemaFailure();
+  if (error2 instanceof MtUnsupportedError) return held.signIn === true ? noTelegramAccount() : unsupportedFailure();
+  if (isConnectionFailure(error2)) return connectionFailure();
+  return failure3(
+    "UNAVAILABLE",
+    "Telegram answered an error this plugin cannot read",
+    "Try again, then tell the person if it repeats."
+  );
 }
 
 // src/accounts.ts
@@ -92608,7 +92608,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
         cancelTimer();
       }
       if (timedOut) {
-        return;
+        throw connectionFailure();
       }
     } catch (error2) {
       throw refusalFor(error2);

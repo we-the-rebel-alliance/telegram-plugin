@@ -5,6 +5,7 @@ import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { DISPOSE_WAIT_MS, defaultLater, registerTelegramAccounts, type TelegramAccountsRegistration } from "../../src/accounts.ts"
 import { RefusalError, failure } from "../../src/errors.ts"
 import { manifest } from "../../src/manifest.ts"
+import { connectionFailure } from "../../src/provider/failures.ts"
 import {
   ATTEMPT_MS,
   SIGN_IN_HELP_URL,
@@ -2314,7 +2315,7 @@ test("revoke of an unreadable credential resolves and calls nothing", async () =
   }
 })
 
-test("revoke joins the in-flight signOut set and answers within DISPOSE_WAIT_MS when signOut never settles", async () => {
+test("revoke joins the in-flight signOut set and rejects at DISPOSE_WAIT_MS with the could-not-be-reached refusal when signOut never settles", async () => {
   let signedOut = 0
   const h = await harness({
     shared: SHARED,
@@ -2329,18 +2330,26 @@ test("revoke joins the in-flight signOut set and answers within DISPOSE_WAIT_MS 
   try {
     const method = h.integrations.methodOf("telegram-work")
     assert.ok(method?.revoke !== undefined)
-    let answered = false
-    const revoking = method
-      .revoke(credentialOf({ session: "fake-session-1", user: WORK_USER }))
-      .then(() => {
-        answered = true
-      })
+    let settled = false
+    let refusal: SourceError | undefined
+    const revoking = method.revoke(credentialOf({ session: "fake-session-1", user: WORK_USER })).then(
+      () => {
+        settled = true
+      },
+      (error: unknown) => {
+        settled = true
+        assert.ok(error instanceof SourceError, `expected a SourceError, got ${String(error)}`)
+        refusal = error
+      },
+    )
     for (let turn = 0; turn < 20 && signedOut === 0; turn += 1) await Promise.resolve()
     assert.equal(signedOut, 1)
-    assert.equal(answered, false)
+    assert.equal(settled, false)
     h.timing.tick(DISPOSE_WAIT_MS)
     await revoking
-    assert.equal(answered, true)
+    assert.equal(settled, true)
+    assert.ok(refusal !== undefined)
+    assertRefusal(refusal, connectionFailure())
     let disposed = false
     const disposing = h.registration.dispose().then(() => {
       disposed = true

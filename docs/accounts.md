@@ -30,23 +30,27 @@ their values, and the form asks for an own registration.
 
 What is stored: OpenCode's credential store holds the session and, for an own registration, those two values. The
 plugin keeps no credential file. The plugin never stores the phone number, login code or two-step password in a file or
-credential store, never logs them and never puts them in an answer. The plugin keeps the two-step password in memory
-only until the attempt ends, and the attempt lasts at most ten minutes.
+credential store, and never logs them or puts them in an answer. The plugin keeps the two-step password in memory until
+its own ten minute limit or until the next sign-in starts, whichever is first. After a wrong code, OpenCode has already
+ended its attempt while the plugin still holds its own attempt until then.
 
 Known limits: the host form has no masked field, so the two-step password shows in clear as it is typed. A sign-in
-attempt lasts ten minutes. A wrong code or a wrong two-step password is refused, OpenCode ends the attempt, and the
-person starts the sign-in again, which makes Telegram send a new code. The plugin keeps its own attempt, but OpenCode
-does not offer another try. Switching an account from a shared registration to an own one is not offered while a
-shared registration is set.
+attempt lasts ten minutes. A wrong code is refused, OpenCode ends the attempt, and the person starts the sign-in again,
+which makes Telegram send a new code. The plugin keeps its own attempt after a wrong code, but OpenCode does not offer
+another try. A wrong two-step password is refused, OpenCode ends the attempt, and the plugin closes its own attempt too; the person
+starts the sign-in again, which makes Telegram send a new code. Switching an account from a shared registration to an
+own one is not offered while a shared registration is set.
 
-When the sign-in for an alias is removed in OpenCode, the plugin calls the integration's `revoke` to sign the session
-out at Telegram, and OpenCode then removes the stored credential. `revoke` only signs out; OpenCode removes the
-credential. The sign-out attempt is bounded at `DISPOSE_WAIT_MS` (5000 ms). `revoke` answers at that bound and the
-background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms). When the
-credential is unreadable or its registration is no longer available, `revoke` makes no call. If Telegram cannot be
-reached or does not answer within the bound, OpenCode still removes the stored credential, the session may still be
-signed in at Telegram, and the person must end it from the device list in Telegram's own settings. An ended session is
-signed out without an error because there is nothing left to end.
+When the sign-in for an alias is removed in OpenCode, OpenCode calls the integration's `revoke`, which the plugin
+implements; it signs the session out at Telegram, and OpenCode then removes the stored credential. `revoke` only signs
+out; OpenCode removes the credential. The sign-out attempt is bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot
+be reached or does not answer within that bound, `revoke` rejects with the fixed could-not-be-reached refusal and
+OpenCode logs its warning, then removes the stored credential either way, and the removal looks the same to the person.
+Nothing on screen says the sign-out was not confirmed. The background sign-out destroys its client when `logOut`
+settles or after `CANCEL_GRACE_MS` (30000 ms). When the credential is unreadable or its registration is no longer
+available, `revoke` makes no call. After a disconnect, check the device list in Telegram's own settings and end the
+session there if it is still listed. An ended session is signed out without an error because there is nothing left to
+end.
 
 After sign-in, `status` reports the alias as ready with its owner and `accounts_list` lists the alias, its Telegram user
 id, name and username. Reads and writes go through the real adapter. When Telegram ends a session, `status` reports the

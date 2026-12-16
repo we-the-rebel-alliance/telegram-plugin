@@ -12,6 +12,7 @@ import type { Plugin } from "@opencode/plugin"
 import { registerAccounts, type AccountsRegistration } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { RefusalError, failure } from "./errors.ts"
+import { connectionFailure } from "./provider/failures.ts"
 import {
   ATTEMPT_MS,
   SIGN_IN_HELP_URL,
@@ -354,8 +355,8 @@ export async function registerTelegramAccounts(
         cancelTimer()
       }
       if (timedOut) {
-        // The host still removes the credential; the session may stay listed at Telegram until it is removed there.
-        return
+        // The host logs this refusal and still removes the credential; the background sign-out goes on.
+        throw connectionFailure()
       }
     } catch (error) {
       throw refusalFor(error)

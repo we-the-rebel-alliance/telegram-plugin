@@ -175,11 +175,13 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   Telegram registration in `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, or the person enters their own `api_id` and
   `api_hash` from my.telegram.org. The credential store holds the session and any own registration; the plugin never
   stores or logs the phone number, login code or two-step password, and never puts them in an answer. When the sign-in
-  is removed, the plugin signs the session out at Telegram through `revoke`, and OpenCode then removes the stored
-  credential. `revoke` only signs out and is bounded at `DISPOSE_WAIT_MS` (5000 ms); the background sign-out destroys
-  its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms). If Telegram cannot be reached or does not
-  answer within the bound, OpenCode still removes the credential, the session may still be signed in at Telegram, and
-  the person must end it from the device list in Telegram's own settings.
+  is removed, OpenCode calls the integration's `revoke`, which the plugin implements; it signs the session out at
+  Telegram, and OpenCode then removes the stored credential. `revoke` only signs out and is bounded at
+  `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within that bound, `revoke` rejects
+  with the fixed could-not-be-reached refusal and OpenCode logs its warning, then removes the stored credential either
+  way, and the removal looks the same to the person. Nothing on screen says the sign-out was not confirmed. The
+  background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms). After a
+  disconnect, check the device list in Telegram's own settings and end the session there if it is still listed.
 - **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Thirteen reads and the
   twelve plans are class `read`, `file_read` is class `export`, `commit_send`, `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are sends,
   `commit_delete` is a delete, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`,
