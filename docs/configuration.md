@@ -55,4 +55,6 @@ reports "the shared Telegram registration in the environment is incomplete: set 
 TELEGRAM_API_HASH, or neither". When a value is malformed, `status` reports "the shared Telegram registration in the
 environment is not valid: TELEGRAM_API_ID must be a number and TELEGRAM_API_HASH 32 hexadecimal characters". Neither
 sentence echoes a value. In both cases no shared registration is used and the form asks for an own registration. The
-values are trimmed, the id must be positive, and an upper-case hash is stored in lower case.
+values are trimmed, the id must be positive, and the hash is used in lower case. A shared registration is never stored;
+it is used only. An own registration is stored with the session in OpenCode's credential store, and an upper-case hash
+is stored in lower case.

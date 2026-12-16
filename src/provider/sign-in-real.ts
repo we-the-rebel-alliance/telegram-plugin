@@ -2,9 +2,10 @@
  * The real phone and login-code sign-in over the bundled Telegram client, with the optional two-step password.
  *
  * Sign-in begins by sending one code, then finishes with one sign-in call and, only when Telegram asks, one two-step
- * check. A wrong code keeps the open client for another try; every other failure and every cancel closes it. A cancel
- * rejects a pending finish at once with the attempt-expired refusal. If no server call is in flight it starts closing
- * the client at once; otherwise it waits for that call, signs a won session out once on the still-open client, then
+ * check. A wrong code keeps the plugin's open client for another try, though OpenCode ends its attempt; every other
+ * failure and every cancel closes it. A cancel rejects a pending finish at once with the attempt-expired refusal. If no
+ * server call is in flight it starts closing the client at once; otherwise it waits for that call, signs a won session
+ * out once on the still-open client, then
  * closes it, with a CANCEL_GRACE_MS deadline closing the client anyway when the call never settles. No session is
  * exported or returned after a cancel.
  */

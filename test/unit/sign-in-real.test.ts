@@ -349,7 +349,7 @@ test("real finish signs in once, exports the session, maps the user, stops updat
   }
 })
 
-test("real finish keeps the client for a wrong code and succeeds on a later try", async () => {
+test("real finish keeps the client for a wrong code, a later try the host does not offer", async () => {
   let tries = 0
   const stub = stubClient({
     signIn: () => {

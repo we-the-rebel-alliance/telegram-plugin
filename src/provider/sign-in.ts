@@ -71,7 +71,7 @@ const PASSWORD_FIELD: Form.StringField = {
   key: "password",
   type: "string",
   title: "Two-step password",
-  description: "Only when the account has a two-step password. It is used once for this sign-in and never stored.",
+  description: "Only when the account has a two-step password. The plugin uses it once for this sign-in and never stores it.",
   required: false,
 }
 

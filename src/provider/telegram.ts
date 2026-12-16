@@ -262,7 +262,7 @@ export function wrongCode(): RefusalError {
   return refusal({
     code: "INPUT_INVALID",
     what: WRONG_CODE_WHAT,
-    next: "Enter the newest code Telegram sent. Do not guess: Telegram limits wrong tries.",
+    next: "Start the sign-in again and enter the new code Telegram sends. Do not guess: Telegram limits wrong tries.",
   })
 }
 
@@ -312,7 +312,7 @@ export function wrongPassword(): RefusalError {
   return refusal({
     code: "INPUT_INVALID",
     what: "Telegram did not accept the two-step password",
-    next: "Start the sign-in again and enter it carefully. Do not guess: Telegram limits wrong tries.",
+    next: "Start the sign-in again and enter the two-step password carefully, then the new code Telegram sends. Do not guess: Telegram limits wrong tries.",
   })
 }
 

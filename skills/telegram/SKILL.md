@@ -46,8 +46,9 @@ from OpenCode's sign-in screen for the integration `telegram` for `default` or `
 with the method `Phone number and login code`. There is no QR sign-in. The agent never asks for a phone number, login
 code or two-step password in chat, and refuses to take one if the person offers it. The form asks for the phone number,
 the two-step password when the account has one and the person's own Telegram registration values when the deployment
-sets no shared one; OpenCode then asks for the login code Telegram sends. An attempt lasts ten minutes. A wrong code is
-refused and the attempt stays open for another try until it ends.
+sets no shared one; OpenCode then asks for the login code Telegram sends. An attempt lasts ten minutes. A wrong code
+or a wrong two-step password is refused, OpenCode ends the attempt, and the person starts the sign-in again, which
+makes Telegram send a new code.
 
 ## Pick an account
 

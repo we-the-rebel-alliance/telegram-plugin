@@ -97,7 +97,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   private chat and `telegram.mentions` when mentioned. Events carry only capability, account and reason, never message
   text, and a two second window coalesces a burst to at most one emit a second. Notes are best effort, so read on the
   source's cadence as well. `status` and `accounts_list` read every account and so start every account's watch. A
-  watch stays with the alias and moves to the replacement client after a session changes.
+  watch stays with the alias and moves to the replacement client after a session changes. The first watcher starts the
+  client's updates loop, and the last watcher or dispose stops it; sign-in clients do not run the loop.
 - **Sends, replies, edits and deletes with a preview and a commit.** `plan_send`, `plan_reply`, `plan_edit` and
   `plan_delete` write nothing and answer a `planId`, the output, changes, cost and trust; send, reply and edit also name
   who the message reaches. A chat is a chat id or `@username` from `chats_list`, never a title, and one send or reply
@@ -111,7 +112,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   A reply carries a forum topic only when one applies and never copies the replied message's text into the plan. The
   commits take only `{ planId }`, ask at every access level, write once, and emit `changed` with reason `send`, `reply`,
   `edit` or `delete`. A plan lasts 15 minutes and commits once. A Read-only account refuses every plan and commit, and
-  `status` lists one shortfall per action. On `RATE_LIMITED`, the plugin reports the wait and never retries.
+  `status` lists one shortfall per action. On `RATE_LIMITED`, ordinary calls report the wait and never retry; file
+  uploads and downloads are bounded by `FILE_DEADLINE_MS` (120000 ms).
 - **Schedules a message, lists a chat's queue and cancels one.** `plan_schedule` and `commit_schedule` schedule one text
   message for a future time. Its `at` needs seconds and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute
   and at most 365 days ahead, and the commit refuses a planned time under 30 seconds away. A scheduled message carries the agent line as a sent message does. Each
@@ -167,12 +169,15 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   `yaml` 2.9.1, `zod` 4.6.7, `@fuman/io` 0.0.24, `@fuman/net` 0.0.24, `@fuman/node` 0.0.24, `@fuman/utils` 0.0.24,
   `@mtcute/core` 0.32.9, `@mtcute/file-id` 0.32.9, `@mtcute/tl-runtime` 0.32.9 and `long` 5.3.2 under MIT, ISC and
   Apache-2.0 licences; `NOTICE` carries each licence text. An install builds nothing.
-- **Sign-in through integrations.** OpenCode holds each account's credential and registers one integration per alias.
-  The sign-in method is `Phone number and login code`; there is no QR sign-in. A deployment can set a shared Telegram
-  registration in `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, or the person enters their own `api_id` and `api_hash`
-  from my.telegram.org. The credential store holds the session and any own registration; the phone number, login code
-  and two-step password are never stored in it. Removing the sign-in signs the session out at Telegram and removes the
-  credential.
+- **Sign-in through integrations.** The plugin registers one integration per alias, and OpenCode holds each account's
+  credential. The sign-in method is `Phone number and login code`; there is no QR sign-in. A deployment can set a shared
+  Telegram registration in `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, or the person enters their own `api_id` and
+  `api_hash` from my.telegram.org. The credential store holds the session and any own registration; the plugin never
+  stores or logs the phone number, login code or two-step password, and never puts them in an answer. When the sign-in
+  is removed, the plugin signs the session out at Telegram through `revoke`, and OpenCode then removes the stored
+  credential. `revoke` only signs out and is bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached
+  or does not answer within the bound, OpenCode still removes the credential, the session may still be signed in at
+  Telegram, and the person must end it from the device list in Telegram's own settings.
 - **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Thirteen reads and the
   twelve plans are class `read`, `file_read` is class `export`, `commit_send`, `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are sends,
   `commit_delete` is a delete, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`,

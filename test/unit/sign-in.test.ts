@@ -295,7 +295,7 @@ test("with no shared registration the form is exactly phone, password, api_id an
         key: "password",
         type: "string",
         title: "Two-step password",
-        description: "Only when the account has a two-step password. It is used once for this sign-in and never stored.",
+        description: "Only when the account has a two-step password. The plugin uses it once for this sign-in and never stores it.",
         required: false,
       },
       {
@@ -339,7 +339,7 @@ test("with a shared registration the form is exactly phone and password, with no
         key: "password",
         type: "string",
         title: "Two-step password",
-        description: "Only when the account has a two-step password. It is used once for this sign-in and never stored.",
+        description: "Only when the account has a two-step password. The plugin uses it once for this sign-in and never stores it.",
         required: false,
       },
     ]
@@ -416,7 +416,7 @@ test("the instructions name where the code went for every delivery", async () =>
   }
 })
 
-test("sign-in with a two-step password sends it to finish and never stores it", async () => {
+test("sign-in with a two-step password sends it to finish and the plugin never stores it", async () => {
   const h = await harness({ shared: SHARED })
   try {
     const authorization = await start(h, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, TWO_STEP))
@@ -521,7 +521,7 @@ test("a plain SourceError wrong-code refusal is wrapped and ends the attempt", a
   const plain = new SourceError({
     code: "INPUT_INVALID",
     what: "Telegram did not accept that login code",
-    next: "Enter the newest code Telegram sent. Do not guess: Telegram limits wrong tries.",
+    next: "Start the sign-in again and enter the new code Telegram sends. Do not guess: Telegram limits wrong tries.",
   })
   assert.equal(isWrongCode(plain), false)
   const expected = failure(
@@ -563,7 +563,7 @@ test("a plain SourceError wrong-code refusal is wrapped and ends the attempt", a
   }
 })
 
-test("a wrong code keeps the attempt and the right code on the same attempt signs in", async () => {
+test("the plugin keeps a wrong-code attempt for a second try the host does not offer", async () => {
   const h = await harness({ shared: SHARED })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })

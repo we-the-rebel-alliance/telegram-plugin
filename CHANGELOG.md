@@ -16,19 +16,25 @@ scheduled message, create a poll and invite actions.
   `TELEGRAM_API_HASH`, read once at start; when both are set the form has no registration fields, when neither is set
   the form asks for the person's own `api_id` and `api_hash` from my.telegram.org, and when only one is set or a value
   is malformed `status` reports the fixed problem sentence from `src/registration.ts`. OpenCode's credential store
-  holds the session and any own registration; the plugin keeps no credential file, and the phone number, login code and
-  two-step password are never stored, logged or put in an answer. The two-step password stays in memory only until the
-  attempt ends, and an attempt lasts ten minutes. The host form has no masked field; a wrong code keeps the attempt
-  open for another try until it ends; switching from shared to own registration is not offered while a shared one is
-  set. Removing the sign-in signs the session out at Telegram and removes the stored credential; if Telegram cannot be
-  reached, the disconnect reports `UNAVAILABLE` and OpenCode still removes the credential. An ended session reports
+  holds the session and any own registration; the plugin keeps no credential file. The plugin never stores or logs the
+  phone number, login code or two-step password in a file or credential store, and never puts them in an answer. The
+  plugin keeps the two-step password in memory only until the attempt ends, and an attempt lasts ten minutes. The host
+  form has no masked field; a wrong code or a wrong two-step password is refused, OpenCode ends the attempt, and the
+  person starts the sign-in again, which makes Telegram send a new code. The plugin keeps its own attempt, but OpenCode
+  does not offer another try. Switching from shared to own registration is not offered while a shared one is set. When
+  the sign-in is removed, the plugin signs the session out at Telegram through `revoke`, and OpenCode then removes the
+  stored credential. `revoke` only signs out and is bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be
+  reached or does not answer within the bound, OpenCode still removes the credential, the session may still be signed in
+  at Telegram, and the person must end it from the device list in Telegram's own settings. An ended session reports
   `needs_sign_in` again with a next step to sign in.
 - **The Telegram port, the real adapter and the login-code guard:** `src/provider/port.ts` is a plain-data port with the
   reads, `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`,
   `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`, and no member that votes, creates a
   chat, joins a chat or leaves a chat. `createTelegram` wires per-alias connections, the real adapter and the real
   sign-in behind the port; a missing or ended session refuses with `NEEDS_SIGN_IN` and a next step that names the
-  alias's integration. The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has
+  alias's integration. The adapter caps history, search and mentions at five library pages per port call, refills a
+  missing chat from the chat list at most once per alias per 60 seconds, and ends a session only on the explicit
+  session-gone Telegram answers. The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has
   never talked to Telegram: every test uses fakes and stub clients and no test opens a connection. The bundled packages
   and their licences are in `NOTICE`, and there are no runtime dependencies. `withLoginCodeGuard` drops the service
   chat from every answer, poll and schedule queue and refuses every write, download, file send, poll creation, schedule
@@ -55,7 +61,8 @@ scheduled message, create a poll and invite actions.
   messages whose effective date is in the current second with every later message of that chat, and keeps a 60 second
   floor behind the clock on a drained cursor; `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a
   long idle. After the first successful port call for an alias one guarded watch feeds content-free `changed`
-  nudges, coalesced by a two second window, and `scope.suggest` lists chats while folder ids come from `folders_list`.
+  nudges, coalesced by a two second window; the first watcher starts the client's updates loop and the last watcher or
+  dispose stops it, while sign-in clients do not run the loop. `scope.suggest` lists chats, and folder ids come from `folders_list`.
   `probe` accepts a declared source name and refuses any other with `SOURCE_UNKNOWN`.
 - **Send, reply, edit and delete actions:** `telegram.send`, `telegram.reply`, `telegram.edit` and `telegram.delete`
   each pair a read-only plan with a commit. A preview resolves a recipient by chat id or `@username` from `chats_list`,
@@ -78,7 +85,8 @@ scheduled message, create a poll and invite actions.
   earlier one, or removes it. A draft and a note carry no agent line. These local actions still ask at every access
   level and emit `changed` with their own reason. Plans last 15 minutes and commit once. A Read-only account refuses
   every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per action. On `RATE_LIMITED`, the
-  refusal carries the wait and the plugin never retries.
+  refusal carries the wait; ordinary calls never retry, and file uploads and downloads are bounded by `FILE_DEADLINE_MS`
+  (120000 ms).
 - **Scheduled messages, polls and invites:** `telegram.schedule` schedules one text message at a time with seconds and a
   time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead, and its commit refuses a
   planned time under 30 seconds away; a

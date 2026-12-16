@@ -2,11 +2,12 @@
 
 ## What leaves the machine
 
-Sign-in sends the person's phone number and the login code to Telegram and checks the two-step password through the
-bundled client library. After sign-in, reads and writes go through the real adapter and that client library. The
-message watch sends notes that carry only a chat id, a sender id when present and a mention flag, never text, a title
-or a name, and they are best effort: a missed note costs a consumer one later read. A message's files are metadata
-only: kind, name, MIME type and size in message reads, and `file:<kind>` labels only in feed and thread events.
+Sign-in sends the person's phone number, the login code and the Telegram registration values to Telegram and checks the
+two-step password through the bundled client library. After sign-in, reads and writes go through the real adapter and
+that client library. The message watch sends notes that carry only a chat id, a sender id when present and a mention
+flag, never text, a title or a name, and they are best effort: a missed note costs a consumer one later read. A
+message's files are metadata only: kind, name, MIME type and size in message reads, and `file:<kind>` labels only in
+feed and thread events.
 `file_read` alone fetches a file's bytes, is off until a rule allows it, and answers a path inside the session's working
 folder; at most 20 MB, and only `photo`, `document`, `audio` and `sticker` kinds are fetched. Any other kind and any
 `video/` MIME type are refused. No other answer carries file bytes, a path, a URL or a file id. Feed and thread events
@@ -70,20 +71,23 @@ Known limits: a hard link inside the working folder to a file outside it cannot 
 Between the path check and the open, a local process that can write in the working folder could swap a parent folder
 for a link; only the last part of the path is opened without following a link, and the commit's size and SHA-256 check
 still holds for what is sent. The host form has no masked field, so the two-step password shows in clear as it is
-typed. A sign-in attempt lasts ten minutes. A wrong code is refused and the attempt stays open for another try until
-the attempt ends. Switching an account from a shared Telegram registration to an own one is not offered while a shared
-registration is set.
+typed. A sign-in attempt lasts ten minutes. A wrong code or a wrong two-step password is refused, OpenCode ends the
+attempt, and the person starts the sign-in again, which makes Telegram send a new code. Switching an account from a
+shared Telegram registration to an own one is not offered while a shared registration is set.
 
 ## Credentials
 
-OpenCode holds each account's credential in its integration. Each alias has one auth method, `Phone number and login
-code`. The credential store holds the session and, for an own Telegram registration, the two values the person typed.
-The plugin keeps no credential file. The phone number, login code and two-step password are never written to the
-credential store or a file, logged or put in an answer; the two-step password is kept in memory only until the attempt
-ends. The status, answers and fixtures never carry a session, phone number, login code, two-step password or Telegram
-registration value. Removing the sign-in in OpenCode calls `revoke`, which signs the session out at Telegram and removes
-the stored credential; if Telegram cannot be reached, the revoke answers `UNAVAILABLE` with the next step to check the
-network and try again, and OpenCode still removes the credential.
+The plugin registers one integration per alias, and OpenCode holds each account's credential in it. Each alias has one
+auth method, `Phone number and login code`. The credential store holds the session and, for an own Telegram
+registration, the two values the person typed. The plugin keeps no credential file. The plugin never stores or logs the
+phone number, login code or two-step password in a file or credential store, and never puts them in an answer; it keeps
+the two-step password in memory only until the attempt ends. The status, answers and fixtures never carry a session,
+phone number, login code, two-step password or Telegram registration value. When the sign-in is removed in OpenCode,
+the plugin calls the integration's `revoke` to sign the session out at Telegram, and OpenCode then removes the stored
+credential. `revoke` only signs out; OpenCode removes the credential. The sign-out attempt is bounded at
+`DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within the bound, OpenCode still
+removes the credential, the session may still be signed in at Telegram, and the person must end it from the device
+list in Telegram's own settings.
 
 ## Scopes
 
@@ -162,7 +166,8 @@ or files changed after the plan refuses the commit with `PLAN_INVALID`, and a me
 own is `PERMISSION_DENIED`. The scheduled cancellation and invite commits read their targets again, and a changed or
 forbidden target refuses the commit. Mark read covers only the messages up to the newest id at the preview. A Read-only account
 refuses every plan and commit with `SCOPE_MISSING`. On `RATE_LIMITED`, the refusal carries Telegram's wait in
-`retryAfterSec` and the plugin never retries. The login-code guard refuses every write in the service chat before the
+`retryAfterSec`; ordinary calls never retry, and file uploads and downloads are bounded by `FILE_DEADLINE_MS`
+(120000 ms). The login-code guard refuses every write in the service chat before the
 inner port. `direct_list`, `mentions_list` and `file_read` carry `effect: "deny"` until a rule allows them. The grant verifier in
 `src/grants.ts` and its wiring are in place for host-signed action grants, and local actions accept a grant with or
 without confirmation.

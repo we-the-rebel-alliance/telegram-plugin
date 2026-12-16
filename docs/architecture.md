@@ -72,6 +72,14 @@ Telegram registration refuses with `NEEDS_SIGN_IN` and a next step that names th
 in `src/provider/adapter.ts` answers every port method through the client assembled in `src/provider/client.ts`, with
 per-alias connections in `src/provider/connections.ts`, the Node crypto provider in `src/provider/crypto.ts`, library
 error mapping in `src/provider/failures.ts` and the real phone and login-code sign-in in `src/provider/sign-in-real.ts`.
+A chat-addressed call resolves its chat through the client first. On the library's peer-not-found answer the adapter
+reads the chat list once with `iterDialogs` (up to 300 entries, keeping nothing from it), tries once more, and throttles that refill to
+once per alias per 60 seconds. History, search and mentions make at most five library calls per port call; history stops
+when a page's oldest message is older than `since`, search and mentions answer a cursor for the rest, and mentions uses
+`SearchFilters.MyMention`. A download uses a library-valid limit, and file uploads and downloads are bounded by
+`FILE_DEADLINE_MS` (120000 ms) with an abort signal; ordinary calls are not retried and never sleep through a flood
+wait. Only the explicit session-gone Telegram answers end a session, any other 401 or 406 answer goes through the
+ordinary table, and a late session-gone answer from an old client leaves the replacement client alone.
 The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to
 Telegram: every test uses fakes and stub clients and no test opens a connection.
 
@@ -188,7 +196,9 @@ returns, so a nudge
 whose timer fires before binding is dropped. `WiredTelegram.dispose` stops the nudges first and then the registration,
 and the entry calls it in a `finally` around the skills dispose; disposing stops every watch once, clears every timer
 and emits nothing afterwards. A watch stays with the alias and moves to the replacement client after a session changes,
-and `status` and `accounts_list` read every account and so start every account's watch. A `changed` event carries only capability,
+and `status` and `accounts_list` read every account and so start every account's watch. The connections manager starts
+the client's updates loop with the first watcher and stops it when the last watcher leaves or on dispose; a sign-in
+client opened without a stored session disables updates. A `changed` event carries only capability,
 account and reason `"message"`, never message content; notes are best effort and a consumer still reads on its source's
 cadence.
 
@@ -243,7 +253,7 @@ values. `commit_edit` and `commit_delete` read the message again and refuse a ch
 for each planned entry, which reopens the joined path once without following a link, refuses a hidden path or a plain
 file whose bytes do not match the planned size and SHA-256, and calls `port.sendFiles` once with the one buffer it read
 and never calls `port.send`. A rejection from the port passes through
-unchanged and is never retried. After the write each commit emits `changed` with reason `send`, `reply`, `edit`,
+unchanged, and the plugin never retries the commit. After the write each commit emits `changed` with reason `send`, `reply`, `edit`,
 `delete`, `mark_read`, `draft`, `note`, `react`, `schedule`, `schedule_cancel`, `poll` or `invite` for `telegram.chats`
 and also for `telegram.direct` when the chat id is private and is not the user's own Saved Messages. Each commit answers
 the planned output plus what only it knows: `message_id` and `sent_at`, `message_ids` for a send with files,

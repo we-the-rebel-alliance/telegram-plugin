@@ -13,9 +13,9 @@ Accounts are held by the **integration** mechanism: the plugin holds the credent
 
 ## Sign in
 
-The mechanism is `integration`: the plugin holds each account's credential in OpenCode. OpenCode registers one
-integration per alias, named `telegram` for `default` and `telegram-work` / `telegram-personal` for the other aliases.
-Each integration holds its own session, so two aliases are two independent sign-ins.
+The mechanism is `integration`: the plugin registers one OpenCode integration per alias, named `telegram` for
+`default` and `telegram-work` / `telegram-personal` for the other aliases, and OpenCode holds each account's credential
+in that integration. Each integration holds its own session, so two aliases are two independent sign-ins.
 
 Sign in from OpenCode's sign-in screen for the alias's integration with the method `Phone number and login code`.
 There is no QR sign-in. The form asks for the person's phone number in international format, the two-step password when
@@ -29,19 +29,22 @@ is malformed, `status` reports the fixed problem sentence from `src/registration
 their values, and the form asks for an own registration.
 
 What is stored: OpenCode's credential store holds the session and, for an own registration, those two values. The
-plugin keeps no credential file. The phone number, login code and two-step password are never written to the credential
-store or a file, logged or put in an answer. The two-step password is kept in memory only until the attempt ends, and
-the attempt lasts at most ten minutes.
+plugin keeps no credential file. The plugin never stores the phone number, login code or two-step password in a file or
+credential store, never logs them and never puts them in an answer. The plugin keeps the two-step password in memory
+only until the attempt ends, and the attempt lasts at most ten minutes.
 
 Known limits: the host form has no masked field, so the two-step password shows in clear as it is typed. A sign-in
-attempt lasts ten minutes. A wrong code is refused and the attempt stays open for another try until the attempt ends;
-the next step names the newest code. Switching an account from a shared registration to an own one is not offered
-while a shared registration is set.
+attempt lasts ten minutes. A wrong code or a wrong two-step password is refused, OpenCode ends the attempt, and the
+person starts the sign-in again, which makes Telegram send a new code. The plugin keeps its own attempt, but OpenCode
+does not offer another try. Switching an account from a shared registration to an own one is not offered while a
+shared registration is set.
 
-Removing the sign-in for an alias in OpenCode removes its stored credential and calls the integration's `revoke`, which
-signs the session out at Telegram. When the credential is unreadable or its registration is no longer available,
-`revoke` makes no call. If Telegram cannot be reached, the disconnect answers `UNAVAILABLE` with the next step to check
-the network and try again, and OpenCode still removes the stored credential. An ended session is signed out without an
+When the sign-in for an alias is removed in OpenCode, the plugin calls the integration's `revoke` to sign the session
+out at Telegram, and OpenCode then removes the stored credential. `revoke` only signs out; OpenCode removes the
+credential. The sign-out attempt is bounded at `DISPOSE_WAIT_MS` (5000 ms). When the credential is unreadable or
+its registration is no longer available, `revoke` makes no call. If Telegram cannot be reached or does not answer
+within the bound, OpenCode still removes the stored credential, the session may still be signed in at Telegram, and
+the person must end it from the device list in Telegram's own settings. An ended session is signed out without an
 error because there is nothing left to end.
 
 After sign-in, `status` reports the alias as ready with its owner and `accounts_list` lists the alias, its Telegram user

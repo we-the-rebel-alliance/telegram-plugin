@@ -37,25 +37,39 @@ None. The plugin declares no code of its own, so every failure it answers is one
 
 Sign-in uses the same contract codes, with these next steps:
 
-- `NEEDS_SIGN_IN` when an alias has no session, Telegram ended its session, or the shared Telegram registration it used
-  is no longer set. The next step names the integration, `telegram` or `telegram-<alias>`, and says to sign in to it
-  from OpenCode's sign-in screen. An ended session also reports `needs_sign_in` in `status`.
-- `INPUT_INVALID` for a phone number Telegram does not accept (enter it in international format with the country code),
-  a phone number with no Telegram account (create the account in Telegram first; the plugin never creates one), a wrong
-  login code (the attempt stays open for another try until it ends; enter the newest code Telegram sent, and do not
-  guess because Telegram limits wrong tries), an expired code or ended attempt (start the sign-in again), a missing
-  two-step password (start again and enter it), a two-step password with a character that
-  cannot be sent (type it again on one line), a two-step password Telegram does not accept (start again and enter it
-  carefully), and an own Telegram registration Telegram does not accept (copy both values again from my.telegram.org
-  and start again). A second code while one is already being checked is refused; wait for it to finish.
-- `PERMISSION_DENIED` when Telegram does not let that phone number sign in; tell the person, because only Telegram can
-  lift it.
-- `RATE_LIMITED` with `retryAfterSec` when Telegram asks for a wait at sign-in; wait that long, then start the sign-in
-  again, and do not retry sooner. A phone flood with no wait length reports one day as a conservative wait.
-- `UNAVAILABLE` when Telegram rejects the deployment's shared Telegram registration (tell the operator of the
-  deployment), when Telegram asks for a sign-in step this plugin does not offer (sign in on one of Telegram's own
-  clients first, then try again), when the sign-in could not be completed for another reason (try the sign-in again,
-  and tell the person if it repeats), or when the plugin is shutting down (try again after OpenCode restarts it).
+- `NEEDS_SIGN_IN` when an alias has no session (the next step names the integration, `telegram` or `telegram-<alias>`,
+  and says "Sign in to the integration from OpenCode's sign-in screen."), Telegram ended its session, or the shared
+  Telegram registration it used is no longer set (the next step says "Sign in to the integration again from OpenCode's
+  sign-in screen."). An ended session also reports `needs_sign_in` in `status`. Only explicit session-gone Telegram
+  answers end a session; any other 401 or 406 answer uses the ordinary refusals.
+- `INPUT_INVALID` for a phone number Telegram does not accept (next step: "Enter the number in international format,
+  with the country code."), a phone number with no Telegram account ("Create the account in Telegram first; this plugin
+  never creates one."), a wrong login code ("Start the sign-in again and enter the new code Telegram sends. Do not
+  guess: Telegram limits wrong tries."; OpenCode ends the attempt on this refusal and does not call the callback
+  again), an expired code ("Start the sign-in again to get a new code."), an ended attempt ("Start the sign-in
+  again."), a missing two-step password ("Start the sign-in again and enter the two-step password."), a two-step
+  password with a character that cannot be sent ("Type it again on one line."), a wrong two-step password ("Start the
+  sign-in again and enter the two-step password carefully, then the new code Telegram sends. Do not guess: Telegram
+  limits wrong tries."; OpenCode ends the attempt), an own Telegram registration Telegram does not accept ("Copy both
+  values again from my.telegram.org, then start the sign-in again."), and a second code while one is already being
+  checked ("Wait for it to finish.").
+- `PERMISSION_DENIED` when Telegram does not let that phone number sign in; next step: "Tell the person; only Telegram
+  can lift this."
+- `RATE_LIMITED` with `retryAfterSec` when Telegram asks for a wait at sign-in; next step: "Wait that long, then start
+  the sign-in again. Do not retry sooner." A phone flood with no wait length reports one day as a conservative wait.
+- `SCHEMA_VIOLATION` when Telegram answered a session this plugin cannot store. Next step: "Try the sign-in again, and
+  tell the person if it repeats."
+- `UNAVAILABLE` when Telegram could not be reached. Next step: "Check this device's network connection, then try
+  again."
+- `UNAVAILABLE` when the call was stopped. Next step: "Try again if you still need it."
+- `UNAVAILABLE` when Telegram refused the call; the answer names the checked RPC name when there is one. Next step:
+  "Try again, then tell the person if it repeats."
+- `UNAVAILABLE` when the sign-in could not be completed. Next step: "Try the sign-in again, and tell the person if it
+  repeats."
+- `UNAVAILABLE` when Telegram rejects the deployment's shared Telegram registration (next step: "Tell the operator of
+  this deployment; nothing you enter can fix it."), when Telegram asks for a sign-in step this plugin does not offer
+  ("Sign in on one of Telegram's own clients first, then try again."), or when the plugin is shutting down ("Try again
+  after OpenCode restarts the plugin.").
 
 ## Reads and limits
 
@@ -84,7 +98,8 @@ folder scope with more than 100 chats active since the cursor, more than 50 priv
 ## Writes and waits
 
 A write on a Read-only account is `SCOPE_MISSING` and carries the account alias and the action's shortfall. A wait
-from Telegram is `RATE_LIMITED` and carries `retryAfterSec`; the plugin reports the wait and never retries. A commit
+from Telegram is `RATE_LIMITED` and carries `retryAfterSec`; ordinary calls report the wait and never retry, and
+file uploads and downloads are bounded by `FILE_DEADLINE_MS` (120000 ms). A commit
 takes only `{ planId }` and asks at every access level. An unknown or expired plan is `PLAN_INVALID`; a plan whose
 commit completed answers the first result again and writes nothing more; a plan whose commit started and failed is
 `PLAN_USED`; a changed signed-in user is `ACCOUNT_MISMATCH`. A message changed after an edit or delete was planned, a

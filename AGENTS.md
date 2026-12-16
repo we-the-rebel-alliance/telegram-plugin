@@ -35,7 +35,7 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
 | `npm run check` | lint, typecheck, bundle diff, tests, pack check, docs check and `plugin-kit check` |
 | `npm run bundle` | rebuilds committed `dist/index.js` from `src/index.ts` |
 | `npm run docs` / `npm run fixtures` | regenerates generated README/docs tables and records the conformance fixture from the fake Telegram port |
-| `npx plugin-kit record --account <alias>` | records and redacts a conformance fixture from a real account with a signed-in account; nobody has run it, so today run `npm run fixtures` from the fake |
+| `npx plugin-kit record --account <alias>` | records and redacts a conformance fixture from a real signed-in account; nobody has run it, so today run `npm run fixtures` from the fake |
 
 `dist/index.js` is committed because a tag installs with no build. Run `npm run bundle` after changing `src/` and commit
 `dist/index.js`; CI checks `npm run bundle && git diff --exit-code dist/`.
@@ -51,7 +51,7 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
 - `src/errors.ts`: `RefusalError` and `failure`, carrying a rate limit, account or shortfall beside the code and next
   step.
 - `src/provider/`: `port.ts` (the plain-data Telegram port, including `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`,
-  `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`), `sign-in.ts` (the plain-data sign-in port, form fields, stored-session codec, `phoneOf` and `registrationOf`), `telegram.ts` (`createTelegram(options)` returning the port, real sign-in and one dispose, and `noChat`, `noMessage`, `noFile`, `fileTooLarge`, `cannotWrite`, `cannotSendFiles`, `badFiles`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember`, `wrongCode`, `isWrongCode`, `codeExpired`, `attemptExpired`, `passwordNeeded`, `wrongPassword`, `badPhone`, `phoneRefused`, `noTelegramAccount`, `badRegistration`, `unsupportedStep`, `signInWait`, `noRegistration`, `shuttingDown` and `mustWait`), `adapter.ts` (the real plain-data port over the client), `client.ts` (the library client, Node platform, TCP transport and no-retry middlewares), `connections.ts` (per-alias clients, session freshness, auth-gone handling, watches and dispose), `crypto.ts` (the Node crypto provider), `failures.ts` (library errors to refusals), `sign-in-real.ts` (real phone and login-code sign-in) and
+  `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`), `sign-in.ts` (the plain-data sign-in port, form fields, stored-session codec, `phoneOf` and `registrationOf`), `telegram.ts` (`createTelegram(options)` returning the port, real sign-in and one dispose, and `needsSignIn`, `noChat`, `noMessage`, `noFile`, `fileTooLarge`, `cannotWrite`, `cannotSendFiles`, `badFiles`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember`, `wrongCode`, `isWrongCode`, `codeExpired`, `attemptExpired`, `passwordNeeded`, `wrongPassword`, `badPassword`, `badPhone`, `phoneRefused`, `noTelegramAccount`, `badRegistration`, `unsupportedStep`, `signInWait`, `noRegistration`, `signInUnavailable`, `shuttingDown` and `mustWait`), `adapter.ts` (the real plain-data port over the client, including `badOffset`), `client.ts` (the library client, Node platform, TCP transport and no-retry middlewares), `connections.ts` (per-alias clients, session freshness, auth-gone handling, watches and dispose), `crypto.ts` (the Node crypto provider), `failures.ts` (library errors to refusals), `sign-in-real.ts` (real phone and login-code sign-in) and
   `guard.ts` (the login-code guard, `withLoginCodeGuard` and `SERVICE_CHAT_ID`, which covers folders, watch notes, poll and schedule queues, service users,
   downloads, file sends, filtered `newer` pages and every write).
 - `src/handlers/`: one file per method (`status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`,
@@ -66,7 +66,7 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
   cursors) and `shared.ts` (the owner mapping and refuse helpers).
 - `skills/telegram/SKILL.md`: agent guide; `docs/` and `mkdocs.yml`: Material site; `fixtures/conformance.json`:
   recorded answers; `test/support/`: the fake Telegram port, handler runtime, manual timing seams and fake host context
-  for the register.
+  for the register, plus `sign-in.ts` and `port-suite.ts`.
 - `scripts/`: `build.mjs`, `check-pack.mjs`, `record-fixture.mjs`, `brand-guard.mjs`.
 
 ## Rules

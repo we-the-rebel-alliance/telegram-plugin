@@ -1,12 +1,12 @@
 # Quick start
 
-This page starts once the plugin is installed; [installation](installation.md) has the command. After sign-in the real
-adapter talks to Telegram through the bundled client library. The real adapter has never talked to Telegram: every test
-uses fakes and stub clients and no test opens a connection.
+This page starts once the plugin is installed; [installation](installation.md) has the command. The real adapter is
+built to talk to Telegram through the bundled client library and has never been run against it: every test uses fakes
+and stub clients and no test opens a connection.
 
 ## 1. Add accounts
 
-The plugin options hold one profile per account alias. With no profile the plugin serves `default`, and OpenCode
+The plugin options hold one profile per account alias. With no profile the plugin serves `default`, and the plugin
 registers the integration named `telegram`.
 
 ```json
@@ -22,10 +22,10 @@ A profile has `access` (`read` or `write`, default `write`) and `attribution` (d
 effect once the account is signed in. With two aliases configured, a call that takes an account must name one, or it is
 refused with `ACCOUNT_REQUIRED`.
 
-## 2. Sign in
+## 2. Start OpenCode and sign in
 
-Each account signs in from OpenCode's sign-in screen for its integration: `telegram` for `default`, or `telegram-<alias>`
-for another alias. Choose the method `Phone number and login code`. There is no QR sign-in.
+Start OpenCode. In OpenCode's integrations, sign in each account through the `telegram` integration, or
+`telegram-<alias>` for another alias, with the method `Phone number and login code`. There is no QR sign-in.
 
 The form asks for the account's phone number in international format, the two-step password when the account has one,
 and the Telegram registration values when the deployment sets no shared registration. OpenCode then asks for the login
@@ -35,14 +35,16 @@ my.telegram.org. See [configuration](../configuration.md) and [accounts](../acco
 registration rules and the known limits.
 
 The attempt lasts ten minutes. The host form has no masked field, so the two-step password shows in clear as it is
-typed. A wrong code is refused and the attempt stays open for another try until the attempt ends. Removing the sign-in
-in OpenCode signs the session out at Telegram and removes the stored credential; if Telegram cannot be reached, the
-disconnect answers `UNAVAILABLE` with the next step to check the network and try again, and OpenCode still removes the
-stored credential.
+typed. A wrong code or a wrong two-step password is refused, OpenCode ends the attempt, and the person starts the
+sign-in again, which makes Telegram send a new code. When the sign-in for an alias is removed in OpenCode, the plugin
+calls the integration's `revoke` to sign the session out at Telegram, and OpenCode then removes the stored credential.
+`revoke` only signs out, and the sign-out attempt is bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be
+reached or does not answer within the bound, OpenCode still removes the credential, the session may still be signed in
+at Telegram, and the person must end it from the device list in Telegram's own settings.
 
 ## 3. Ask for status
 
-Start OpenCode and ask the agent for the plugin's `status`. It names the version, the OpenCode host, one entry per alias
+Ask the agent for the plugin's `status`. It names the version, the OpenCode host, one entry per alias
 with its `integrationID`, state and owner, and the one next step. It needs no account and reads no content. An alias
 without a session reports `needs_sign_in` with a next step to sign in. After sign-in it reports `ready` with its owner.
 If Telegram ends a session, `status` reports `needs_sign_in` again with a next step to sign in.

@@ -91726,7 +91726,7 @@ function wrongCode() {
   return refusal2({
     code: "INPUT_INVALID",
     what: WRONG_CODE_WHAT,
-    next: "Enter the newest code Telegram sent. Do not guess: Telegram limits wrong tries."
+    next: "Start the sign-in again and enter the new code Telegram sends. Do not guess: Telegram limits wrong tries."
   });
 }
 function isWrongCode(error2) {
@@ -91764,7 +91764,7 @@ function wrongPassword() {
   return refusal2({
     code: "INPUT_INVALID",
     what: "Telegram did not accept the two-step password",
-    next: "Start the sign-in again and enter it carefully. Do not guess: Telegram limits wrong tries."
+    next: "Start the sign-in again and enter the two-step password carefully, then the new code Telegram sends. Do not guess: Telegram limits wrong tries."
   });
 }
 function badPhone() {
@@ -91871,7 +91871,7 @@ var PASSWORD_FIELD = {
   key: "password",
   type: "string",
   title: "Two-step password",
-  description: "Only when the account has a two-step password. It is used once for this sign-in and never stored.",
+  description: "Only when the account has a two-step password. The plugin uses it once for this sign-in and never stores it.",
   required: false
 };
 var API_ID_FIELD = {

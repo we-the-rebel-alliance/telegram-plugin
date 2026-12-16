@@ -28,22 +28,25 @@ function concat(chunks: readonly Uint8Array[]): Uint8Array {
 
 const IGE_VECTORS = [
   {
-    key: "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-    iv: "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-    plain: "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
-    cipher: "e28112a53e5c89c7b1ea8071c133699fd4e86b26c4bac9fc5af1ab8ce27a44a4",
+    name: "zero blocks",
+    key: fromHex("00".repeat(32)),
+    iv: fromHex("00".repeat(32)),
+    plain: fromHex("00".repeat(32)),
+    cipher: fromHex("dc95c078a2408989ad48a2149284208708c374848c228233c2b34f332bd2e9d3"),
   },
   {
-    key: "0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f",
-    iv: "00000000000000000000000000000000ffffffffffffffffffffffffffffffff",
-    plain: "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
-    cipher: "9e4e85bf6f73e56ab787ed707865f29a3d73775005231116a07866e7657b5f8e6b3bc96d62968cf11bd437a66eab3bd6",
+    name: "counting bytes",
+    key: Uint8Array.from({ length: 32 }, (_, index) => index),
+    iv: Uint8Array.from({ length: 32 }, (_, index) => 0xff - index),
+    plain: Uint8Array.from({ length: 48 }, (_, index) => (index * 7) % 256),
+    cipher: fromHex("5cff1e5895f610e3408cb47a82a158e51fd8ea9f0b0791d1e2a9683ee2c2d03991d41b104fc1f128e84ebbb93b17adab"),
   },
   {
-    key: "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
-    iv: "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
-    plain: "deadbeefcafebabe0123456789abcdef",
-    cipher: "3a6e1e8777f6a5f1a2744ed0a88bcbd4",
+    name: "repeated bytes",
+    key: fromHex("ff".repeat(32)),
+    iv: fromHex("0f".repeat(32)),
+    plain: fromHex("a5".repeat(16)),
+    cipher: fromHex("4a64c7bdd7265db5346e52592f29f7bf"),
   },
 ] as const
 
@@ -77,15 +80,11 @@ test("crypto hashes and PBKDF2 match public known-answer vectors and Node's prim
 test("AES-IGE matches three fixed known-answer vectors in both directions", () => {
   const provider = new NodeCryptoProvider()
   for (const vector of IGE_VECTORS) {
-    const key = fromHex(vector.key)
-    const iv = fromHex(vector.iv)
-    const plain = fromHex(vector.plain)
-    const cipher = fromHex(vector.cipher)
-    assert.deepEqual(aesIge(key, iv, plain, true), cipher, vector.key)
-    assert.deepEqual(aesIge(key, iv, cipher, false), plain, vector.key)
-    const scheme = provider.createAesIge(key, iv)
-    assert.deepEqual(scheme.encrypt(plain), cipher, vector.key)
-    assert.deepEqual(scheme.decrypt(cipher), plain, vector.key)
+    assert.deepEqual(aesIge(vector.key, vector.iv, vector.plain, true), vector.cipher, vector.name)
+    assert.deepEqual(aesIge(vector.key, vector.iv, vector.cipher, false), vector.plain, vector.name)
+    const scheme = provider.createAesIge(vector.key, vector.iv)
+    assert.deepEqual(scheme.encrypt(vector.plain), vector.cipher, vector.name)
+    assert.deepEqual(scheme.decrypt(vector.cipher), vector.plain, vector.name)
   }
 })
 
