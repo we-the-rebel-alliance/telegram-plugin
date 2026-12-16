@@ -76,18 +76,23 @@ export function createConnections(options: ConnectionsOptions): Connections {
   const openings = new Map<string, Opening>()
   const watchers = new Map<string, Set<Watcher>>()
   const loops = new Map<string, LibraryClient>()
+  const loopFailed = new Map<string, LibraryClient>()
   const endedKeys = new Map<string, string>()
   let disposed = false
   let disposal: Promise<void> | undefined
 
-  const stopLoop = async (alias: string, client: LibraryClient): Promise<void> => {
-    if (loops.get(alias) !== client) return
-    loops.delete(alias)
+  const stopClientLoop = async (client: LibraryClient): Promise<void> => {
     try {
       await client.stopUpdatesLoop()
     } catch {
       // Stopping updates on a client that is closing never throws to the caller.
     }
+  }
+
+  const stopLoop = async (alias: string, client: LibraryClient): Promise<void> => {
+    if (loops.get(alias) !== client) return
+    loops.delete(alias)
+    await stopClientLoop(client)
   }
 
   const startLoop = async (alias: string, client: LibraryClient): Promise<void> => {
@@ -99,7 +104,13 @@ export function createConnections(options: ConnectionsOptions): Connections {
       await client.startUpdatesLoop()
     } catch (error) {
       if (loops.get(alias) === client) loops.delete(alias)
+      if (!disposed && entries.get(alias)?.client === client) loopFailed.set(alias, client)
       throw error
+    }
+    if (loopFailed.get(alias) === client) loopFailed.delete(alias)
+    if (disposed || entries.get(alias)?.client !== client || loops.get(alias) !== client) {
+      if (loops.get(alias) === client) loops.delete(alias)
+      await stopClientLoop(client)
     }
   }
 
@@ -237,12 +248,28 @@ export function createConnections(options: ConnectionsOptions): Connections {
     }
     if (ended !== undefined) endedKeys.delete(alias)
     let heldClient: LibraryClient | undefined
+    const failedBefore = loopFailed.get(alias)
     try {
       const entry = await ensureEntry(alias, stored.session, registration, key)
       heldClient = entry.client
       if (disposed) throw shuttingDown()
       if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
-      return await action(entry.client)
+      const retryLoop = failedBefore === entry.client
+      const value = await action(entry.client)
+      const held = watchers.get(alias)
+      if (
+        retryLoop &&
+        !disposed &&
+        entries.get(alias) === entry &&
+        held !== undefined &&
+        held.size > 0 &&
+        loops.get(alias) !== entry.client &&
+        loopFailed.get(alias) === entry.client
+      ) {
+        loopFailed.delete(alias)
+        void startLoop(alias, entry.client).catch(() => undefined)
+      }
+      return value
     } catch (error) {
       if (isSessionGone(error)) {
         if (heldClient !== undefined) await endSession(alias, heldClient, key)

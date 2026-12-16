@@ -59,8 +59,8 @@ the message mentions the signed-in user; it has no text, title or name by type. 
 answers a file's bytes; a message still carries only metadata. `src/provider/telegram.ts` exports `createTelegram`, the
 provider the plugin runs with, which returns the port, the sign-in port and one dispose. It also exports `noChat` for
 a chat id the account cannot see, `noMessage` for a message a chat does not have, `noFile` for a file position a
-message does not have, `fileTooLarge` for a file over the fetch limit, `badOffset` for a page offset the port did not
-issue, `cannotWrite` for a chat the user may not write in, `cannotSendFiles` for a chat the user may not send a file
+message does not have, `fileTooLarge` for a file over the fetch limit, `historyTooWide` for a history read whose page
+cap ran out before its limit, `badOffset` for a page offset the port did not issue, `cannotWrite` for a chat the user may not write in, `cannotSendFiles` for a chat the user may not send a file
 in, `badFiles` for files Telegram does not accept, `cannotChange` for a message the user may not change, `badReaction`
 for a reaction Telegram does not accept in a chat, `noScheduled` for a scheduled id a queue does not have,
 `badScheduleTime` for a time Telegram does not accept, `scheduleFull` for a full schedule queue, `cannotCancel` for a
@@ -72,14 +72,21 @@ Telegram registration refuses with `NEEDS_SIGN_IN` and a next step that names th
 in `src/provider/adapter.ts` answers every port method through the client assembled in `src/provider/client.ts`, with
 per-alias connections in `src/provider/connections.ts`, the Node crypto provider in `src/provider/crypto.ts`, library
 error mapping in `src/provider/failures.ts` and the real phone and login-code sign-in in `src/provider/sign-in-real.ts`.
-A chat-addressed call resolves its chat through the client first. On the library's peer-not-found answer the adapter
-reads the chat list once with `iterDialogs` (up to 300 entries, keeping nothing from it), tries once more, and throttles that refill to
-once per alias per 60 seconds. History, search and mentions make at most five library calls per port call; history stops
-when a page's oldest message is older than `since`, search and mentions answer a cursor for the rest, and mentions uses
-`SearchFilters.MyMention`. A download uses a library-valid limit, and file uploads and downloads are bounded by
-`FILE_DEADLINE_MS` (120000 ms) with an abort signal; ordinary calls are not retried and never sleep through a flood
-wait. Only the explicit session-gone Telegram answers end a session, any other 401 or 406 answer goes through the
-ordinary table, and a late session-gone answer from an old client leaves the replacement client alone.
+A chat-addressed call resolves its chat through the client first; `search` with `fromId` and `invite` with a user
+resolve that peer the same way. On the library's peer-not-found answer one shared refill per alias reads the chat list
+once with `iterDialogs` (up to 300 entries, keeping nothing from it), stamps the 60 second throttle only after the read
+succeeds, and retries the resolve once; a failed read goes through `failureOf`, the library's peer-not-found error maps
+to `INPUT_INVALID`, and a write is never retried. History and search make at most five library calls per port call;
+history starts at `until`, stops when a page's oldest message is older than `since`, a page is empty or the limit is
+met, and refuses with `historyTooWide` (`TOO_LARGE`) rather than answer short when the cap is reached; search answers
+a cursor for the rest. Mentions reads the chat list by recency, stops at the first chat older than `since`, searches up
+to 10 group or supergroup chats once each with `searchMessages` and `SearchFilters.MyMention`, and answers a cursor for
+the rest because global search does not support that filter. Each file is uploaded with `uploadFile` before the send
+call, and a download uses a library-valid limit; each file upload and each download is bounded by `FILE_DEADLINE_MS`
+(120000 ms) with an abort signal, while the send call that follows uploads is not deadline-bounded and follows only the
+caller's signal. Ordinary calls are not retried and never sleep through a flood wait. Only the explicit session-gone
+Telegram answers end a session, any other 401 or 406 answer goes through the ordinary table, and a late session-gone
+answer from an old client leaves the replacement client alone.
 The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to
 Telegram: every test uses fakes and stub clients and no test opens a connection.
 
@@ -198,7 +205,9 @@ and the entry calls it in a `finally` around the skills dispose; disposing stops
 and emits nothing afterwards. A watch stays with the alias and moves to the replacement client after a session changes,
 and `status` and `accounts_list` read every account and so start every account's watch. The connections manager starts
 the client's updates loop with the first watcher and stops it when the last watcher leaves or on dispose; a sign-in
-client opened without a stored session disables updates. A `changed` event carries only capability,
+client opened without a stored session disables updates. A failed loop start is retried on the next successful port
+call for that alias while watchers exist, and a start that settles after replacement or dispose stops the loop on the
+old client. A `changed` event carries only capability,
 account and reason `"message"`, never message content; notes are best effort and a consumer still reads on its source's
 cadence.
 
@@ -276,7 +285,9 @@ declared action for a Read-only account, in manifest order.
 
 The plugin keeps no content cache and no credential of its own. OpenCode's credential store holds each session and an
 own Telegram registration; the plugin keeps no credential file and its clients use memory storage. Every read asks the
-port at the call, and every cursor belongs to the caller; folder membership is resolved at each call and never stored. `register` keeps each live plan for 15 minutes
+port at the call, and every caller cursor is bound to its plugin, source or method; the real adapter keeps its stored
+cursors in process memory, at most 256 tokens bound to their alias and operation, so a restart makes them
+`CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps each live plan for 15 minutes
 in its per-instance plan store; a completed plan keeps its first answer for replay. `status` reads each alias from the
 Telegram port on demand and never reads content. Reads never mark anything read, message reads and feeds carry files as
 metadata only, and `file_read` alone fetches one file's bytes into the working folder and answers a relative path inside

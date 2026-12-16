@@ -74,6 +74,15 @@ export function badOffset(): RefusalError {
   })
 }
 
+/** The refusal for a history read whose page cap ran out before its limit was met. */
+export function historyTooWide(chat: string): RefusalError {
+  return refusal({
+    code: "TOO_LARGE",
+    what: `the history read for the chat ${cutText(chat, 60)} was too wide to finish`,
+    next: "Narrow the time window or the sender filter, then read again.",
+  })
+}
+
 /** The refusal for a chat Telegram does not let the signed-in user write in, in the contract's one form. */
 export function cannotWrite(chat: string): RefusalError {
   return refusal({

@@ -136,7 +136,8 @@ Every method, source, action and bus event the manifest declares.
 - **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
   oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
   are ordered by date, numeric chat id and message id. The cursor keeps that position rather than a list of ids, and a
-  mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions, so
+  mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions
+  through a port that searches at most 10 group or supergroup chats per call, newest first, continuing by cursor, so
   more than 500 mentions in the window is `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
 - **Scheduled messages, polls and invites are previewed and committed.** `plan_schedule` needs an `at` with seconds
   and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead; the commit refuses a
@@ -200,7 +201,9 @@ Every method, source, action and bus event the manifest declares.
   and invite a person to a group, and the `changed` event.
 - **Changes are nudges.** After the first successful port call for an alias the plugin opens one watch per account
   through the guarded port. The first watcher starts the client's updates loop, and the last watcher or dispose stops
-  it; sign-in clients do not run the loop. A note carries the chat id, sender id when present and whether it mentions
+  it; sign-in clients do not run the loop. A failed loop start is retried on the next successful port call while
+  watchers exist, and a start that settles after replacement or dispose stops the loop on the old client. A note
+  carries the chat id, sender id when present and whether it mentions
   the signed-in user, never text, a title or a name. A new message emits `changed` with reason `message` for
   `telegram.chats`, also for `telegram.direct` on a private chat and `telegram.mentions` when mentioned. Per alias and
   capability a two second window coalesces notes, a note in its last second arms one more 1000 millisecond window,
@@ -257,14 +260,18 @@ Every method, source, action and bus event the manifest declares.
 - **The provider is a plain-data port.** `src/provider/port.ts` carries the reads, `download`, `send`, `sendFiles`,
   `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`,
   `invite`, `folderChats` and `watch`. `download` fetches one file's bytes up to `maxBytes` within the file deadline;
-  ordinary calls never retry and never sleep through a flood wait, while file uploads and downloads are bounded by
-  `FILE_DEADLINE_MS` (120000 ms). `sendFiles`
+  ordinary calls never retry and never sleep through a flood wait, while each file upload and each download is bounded
+  by `FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads is not deadline-bounded and follows only the
+  caller's signal. `sendFiles`
   sends 1 to 10 files as documents in one send and answers their ids in order. It has no
   member that votes, creates a chat, joins a chat or leaves a chat.
   `createTelegram` in `src/provider/telegram.ts` returns the port, the sign-in port and one dispose, and wires the real
   adapter and sign-in inside `src/provider/`; a missing or ended session refuses with `NEEDS_SIGN_IN` and names the
-  alias's integration. The adapter caps history, search and mentions at five library pages per port call, refills a
-  missing chat from the chat list at most once per alias per 60 seconds, and ends a session only on the explicit
-  session-gone Telegram answers. The real adapter is built on one bundled client library, kept inside `src/provider/`,
-  and it has never talked to Telegram: every test uses fakes and stub clients and no test opens a connection. The
-  conformance fixture uses the fake port with two synthetic accounts; see [architecture](architecture.md).
+  alias's integration. The adapter caps history and search at five library pages per port call, refuses a history read
+  with `TOO_LARGE` rather than answer short, reads the chat list for mentions and searches at most 10 group or
+  supergroup chats per call with `SearchFilters.MyMention` because global search does not support that filter, shares
+  one in-flight chat-list refill per alias and stamps its 60 second throttle only after success, resolves `fromId` and
+  invite users the same way, and ends a session only on the explicit session-gone Telegram answers. The real adapter is
+  built on one bundled client library, kept inside `src/provider/`, and it has never talked to Telegram: every test
+  uses fakes and stub clients and no test opens a connection. The conformance fixture uses the fake port with two
+  synthetic accounts; see [architecture](architecture.md).

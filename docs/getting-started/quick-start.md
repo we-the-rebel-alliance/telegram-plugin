@@ -38,9 +38,10 @@ The attempt lasts ten minutes. The host form has no masked field, so the two-ste
 typed. A wrong code or a wrong two-step password is refused, OpenCode ends the attempt, and the person starts the
 sign-in again, which makes Telegram send a new code. When the sign-in for an alias is removed in OpenCode, the plugin
 calls the integration's `revoke` to sign the session out at Telegram, and OpenCode then removes the stored credential.
-`revoke` only signs out, and the sign-out attempt is bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be
-reached or does not answer within the bound, OpenCode still removes the credential, the session may still be signed in
-at Telegram, and the person must end it from the device list in Telegram's own settings.
+`revoke` only signs out, and the sign-out attempt is bounded at `DISPOSE_WAIT_MS` (5000 ms). `revoke` answers at that
+bound and the background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms). If
+Telegram cannot be reached or does not answer within the bound, OpenCode still removes the credential, the session may
+still be signed in at Telegram, and the person must end it from the device list in Telegram's own settings.
 
 ## 3. Ask for status
 

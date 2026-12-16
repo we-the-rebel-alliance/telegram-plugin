@@ -8,13 +8,13 @@
  * | `user` | `getMe` | unverified |
  * | `chats` | `iterDialogs` | unverified |
  * | `chat` | `findDialogs` | unverified |
- * | `history` | `getHistory`, capped at `MAX_PAGES`, stopping once a page is older than `since` | unverified |
+ * | `history` | `getHistory`, starting at `until`, capped at `MAX_PAGES`, stopping once a page is older than `since`; refuses with `historyTooWide` when capped before its limit | unverified |
  * | `newer` | `getHistory` with `reverse: true`; page ordering is unverified | unverified |
  * | `message` | `getMessages` | unverified |
  * | `download` | `getMessages`, then `downloadAsBuffer` | unverified |
- * | `search` | `searchMessages` inside one chat, `searchGlobal` across chats | unverified |
+ * | `search` | `resolvePeer` for `fromId`, then `searchMessages` inside one chat, `searchGlobal` across chats | unverified |
  * | `thread` | `getDiscussionMessage`, then `searchMessages` with `threadId` | unverified |
- * | `mentions` | `searchGlobal` with `SearchFilters.MyMention` | unverified |
+ * | `mentions` | `iterDialogs` by recency, then `searchMessages` per group with `SearchFilters.MyMention`; global search does not support the my-mentions filter | unverified |
  * | `folders` | `getFolders` | unverified |
  * | `folderChats` | `getFolders`, then `iterDialogs` with the folder | unverified |
  * | `watch` | `onNewMessage` and the updates loop through the connection manager; live delivery is unverified | unverified |
@@ -30,14 +30,17 @@
  * | `cancelScheduled` | `deleteScheduledMessages` | unverified |
  * | `createPoll` | `sendMedia` with `InputMedia.poll` | unverified |
  * | `poll` | `getMessages`, then `getPollResults` | unverified |
- * | `invite` | `addChatMembers` with `forwardCount: 0` | unverified |
+ * | `invite` | `resolvePeer` for the chat and user, then `addChatMembers` with `forwardCount: 0` | unverified |
  *
  * Every row is unverified because no test opens a connection; in particular, live delivery through `watch` and the
  * ordering of `newer` pages are unverified. Reads never mark anything read. Every caught library error goes through
  * `failureOf`. Signals are checked before every library call and passed to every library call that accepts one. The
- * library reads a bare string given as a file as a Telegram file id rather than a local path, so `sendFiles` gives it
- * each file's bytes as a buffer with `fileName` set to the port's name. File calls are bounded by `FILE_DEADLINE_MS`
- * with an abort signal because the library overrides the no-retry middlewares for uploads and downloads.
+ * library reads a bare string given as a file as a Telegram file id rather than a local path, so `sendFiles` uploads
+ * each file's bytes as a buffer with `fileName` set to the port's name. Each file upload and each download is bounded
+ * by `FILE_DEADLINE_MS` with an abort signal because the library overrides the no-retry middlewares for uploads and
+ * downloads; the send call that follows uploads is not bounded by that deadline and only follows the caller's signal.
+ * Stored `next` values live in this process's memory, at most 256 of them, are bound to their alias and operation, and
+ * a restart makes them `CURSOR_INVALID`.
  */
 import {
   InputMedia,
@@ -81,7 +84,8 @@ import type {
   TelegramSender,
   TelegramUser,
 } from "./port.ts"
-import { badOffset, cannotBeInvited, fileTooLarge, noChat, noFile, noMessage } from "./telegram.ts"
+import { SERVICE_CHAT_ID } from "./guard.ts"
+import { badOffset, cannotBeInvited, fileTooLarge, historyTooWide, noChat, noFile, noMessage } from "./telegram.ts"
 
 type FileMedia = Photo | Document | Audio | Voice | Sticker | Video
 type SearchGlobalParams = NonNullable<Parameters<LibraryClient["searchGlobal"]>[0]>
@@ -89,11 +93,14 @@ type SearchGlobalOffset = NonNullable<SearchGlobalParams["offset"]>
 type GetHistoryParams = NonNullable<Parameters<LibraryClient["getHistory"]>[1]>
 type GetHistoryOffset = NonNullable<GetHistoryParams["offset"]>
 
-/** The longest one file call may run before its abort signal stops it, in milliseconds. */
+/** The longest one file upload or download may run before its abort signal stops it, in milliseconds. */
 export const FILE_DEADLINE_MS = 120_000
 
-/** The most library pages one port call may read. */
+/** The most library pages one port call may read for history and search. */
 const MAX_PAGES = 5
+
+/** The most chats one mentions call may search. */
+const MENTION_CHATS = 10
 
 /** How many dialogs one chat-list refill reads, and how long until the same alias may refill again. */
 const REFILL_LIMIT = 300
@@ -469,19 +476,6 @@ export function pollOf(poll: Poll): TelegramPoll {
   }
 }
 
-function parseOffset(token: string | undefined): number {
-  if (token === undefined) return 0
-  const match = /^v1:([0-9]+)$/.exec(token)
-  if (match === null) throw badOffset()
-  const offset = Number(match[1])
-  if (!Number.isSafeInteger(offset)) throw badOffset()
-  return offset
-}
-
-function offsetToken(offset: number): string {
-  return `v1:${offset}`
-}
-
 function chatNumber(chat: string): number {
   const value = markedIdOf(chat)
   if (value === undefined) throw noChat(chat)
@@ -504,10 +498,18 @@ interface Collected<Offset> {
   readonly nextPage?: Offset
 }
 
-interface SearchCursorState<Offset> {
+type CursorOperation = "chats" | "search" | "mentions"
+
+interface CursorState<Offset> {
+  readonly alias: string
+  readonly op: CursorOperation
   readonly kind: string
   readonly skip: number
   readonly offset?: Offset
+}
+
+interface MentionsCursorOffset {
+  readonly dialog: number
 }
 
 function oldestDate(list: readonly Message[]): number | undefined {
@@ -524,10 +526,11 @@ function oldestDate(list: readonly Message[]): number | undefined {
 export function createAdapter(connections: Connections, options: AdapterOptions = {}): TelegramPort {
   const now = options.now ?? Date.now
   const refilledAt = new Map<string, number>()
-  const savedCursors = new Map<string, SearchCursorState<unknown>>()
+  const refills = new Map<string, Promise<void>>()
+  const savedCursors = new Map<string, CursorState<unknown>>()
   let cursorCounter = 0
 
-  const saveCursor = (state: SearchCursorState<unknown>): string => {
+  const saveCursor = (state: CursorState<unknown>): string => {
     cursorCounter += 1
     const token = `s1:${cursorCounter}`
     savedCursors.set(token, state)
@@ -538,17 +541,16 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     return token
   }
 
-  const readCursor = <Offset>(kind: string, token: string | undefined): SearchCursorState<Offset> => {
-    if (token === undefined) return { kind, skip: 0 }
-    const legacy = /^v1:([0-9]+)$/.exec(token)
-    if (legacy !== null) {
-      const skip = Number(legacy[1])
-      if (!Number.isSafeInteger(skip)) throw badOffset()
-      return { kind, skip }
-    }
+  const readCursor = <Offset>(
+    alias: string,
+    op: CursorOperation,
+    kind: string,
+    token: string | undefined,
+  ): CursorState<Offset> => {
+    if (token === undefined) return { alias, op, kind, skip: 0 }
     const held = savedCursors.get(token)
-    if (held === undefined || held.kind !== kind) throw badOffset()
-    return held as SearchCursorState<Offset>
+    if (held === undefined || held.alias !== alias || held.op !== op || held.kind !== kind) throw badOffset()
+    return held as CursorState<Offset>
   }
 
   const run = async <T>(
@@ -577,31 +579,64 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     if (signal?.aborted === true) throw failureOf(undefined, { signal })
   }
 
-  const peerOf = async (alias: string, client: LibraryClient, chat: string, signal: AbortSignal | undefined): Promise<number> => {
-    const peer = chatNumber(chat)
+  const refillPeers = (alias: string, client: LibraryClient): Promise<void> => {
+    const existing = refills.get(alias)
+    if (existing !== undefined) return existing
+    const task = (async () => {
+      for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
+        // Reading the list fills the library's peer cache; nothing is kept from the dialogs.
+      }
+      refilledAt.set(alias, now())
+    })()
+    refills.set(alias, task)
+    const clear = (): void => {
+      if (refills.get(alias) === task) refills.delete(alias)
+    }
+    void task.then(clear, clear)
+    return task
+  }
+
+  const resolveWithRefill = async (
+    alias: string,
+    client: LibraryClient,
+    peer: number,
+    signal: AbortSignal | undefined,
+  ): Promise<boolean> => {
     stopped(signal)
     try {
       await client.resolvePeer(peer)
-      return peer
+      return true
     } catch (error) {
       if (!isPeerNotFound(error)) throw error
-      const stamp = now()
-      const last = refilledAt.get(alias)
-      if (last !== undefined && stamp - last < REFILL_INTERVAL_MS) throw noChat(chat)
-      refilledAt.set(alias, stamp)
-      stopped(signal)
-      for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
-        stopped(signal)
-      }
-      stopped(signal)
-      try {
-        await client.resolvePeer(peer)
-        return peer
-      } catch (second) {
-        if (isPeerNotFound(second)) throw noChat(chat)
-        throw second
-      }
     }
+    const last = refilledAt.get(alias)
+    if (refills.get(alias) === undefined && last !== undefined && now() - last < REFILL_INTERVAL_MS) return false
+    await refillPeers(alias, client)
+    stopped(signal)
+    try {
+      await client.resolvePeer(peer)
+      return true
+    } catch (error) {
+      if (isPeerNotFound(error)) return false
+      throw error
+    }
+  }
+
+  const peerOf = async (alias: string, client: LibraryClient, chat: string, signal: AbortSignal | undefined): Promise<number> => {
+    const peer = chatNumber(chat)
+    if (!(await resolveWithRefill(alias, client, peer, signal))) throw noChat(chat)
+    return peer
+  }
+
+  const userPeerOf = async (
+    alias: string,
+    client: LibraryClient,
+    user: string,
+    signal: AbortSignal | undefined,
+  ): Promise<number> => {
+    const peer = userNumber(user)
+    if (!(await resolveWithRefill(alias, client, peer, signal))) throw noChat(user)
+    return peer
   }
 
   const collectChatSearch = async (
@@ -704,8 +739,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
   }
 
   const searchPage = <Offset>(
-    kind: string,
-    state: SearchCursorState<Offset>,
+    state: CursorState<Offset>,
     collected: Collected<Offset>,
     messages: TelegramMessage[],
     limit: number,
@@ -714,13 +748,9 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     const leftover = messages.length > state.skip + slice.length
     let next: string | undefined
     if (leftover) {
-      next = saveCursor({
-        kind,
-        skip: state.skip + slice.length,
-        ...(state.offset === undefined ? {} : { offset: state.offset }),
-      })
+      next = saveCursor({ ...state, skip: state.skip + slice.length })
     } else if (collected.nextPage !== undefined) {
-      next = saveCursor({ kind, skip: 0, offset: collected.nextPage })
+      next = saveCursor({ ...state, skip: 0, offset: collected.nextPage })
     }
     return { messages: slice, ...(next === undefined ? {} : { next }) }
   }
@@ -735,7 +765,8 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
 
     async chats(alias, input, signal) {
       return run(alias, signal, operation("chats"), async (client) => {
-        const offset = parseOffset(input.offset)
+        const state = readCursor<undefined>(alias, "chats", "chats", input.offset)
+        const offset = state.skip
         const limit = Math.max(0, input.limit)
         const needed = offset + limit + 1
         const dialogs: Dialog[] = []
@@ -746,9 +777,12 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
         }
         const slice = dialogs.slice(offset, offset + limit)
         const more = dialogs.length > offset + slice.length
+        const next = more
+          ? saveCursor({ alias, op: "chats", kind: "chats", skip: offset + slice.length })
+          : undefined
         return {
           chats: slice.map(chatOfDialog),
-          ...(more ? { next: offsetToken(offset + slice.length) } : {}),
+          ...(next === undefined ? {} : { next }),
         }
       })
     },
@@ -776,7 +810,8 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
         const limit = Math.max(0, input.limit)
         if (limit === 0) return []
         const kept: TelegramMessage[] = []
-        let offset: GetHistoryOffset | undefined
+        let offset: GetHistoryOffset | undefined =
+          input.until === undefined ? undefined : { id: 0, date: input.until + 1 }
         for (let pages = 0; pages < MAX_PAGES; pages += 1) {
           stopped(signal)
           const page = await client.getHistory(peer, {
@@ -805,6 +840,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
           const next = page.next
           if (next === undefined) break
           if (offset !== undefined && next.id === offset.id && next.date === offset.date) break
+          if (pages === MAX_PAGES - 1) throw historyTooWide(input.chat)
           offset = next
         }
         kept.sort(byNewest)
@@ -915,11 +951,14 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
             )
           }
           if (input.chat !== undefined) {
-            const state = readCursor<number>("chat-search", input.offset)
+            const state = readCursor<number>(alias, "search", "chat-search", input.offset)
             const needed = state.skip + limit + 1
             const peer = await peerOf(alias, client, input.chat, signal)
             const fromNumber = input.fromId === undefined ? undefined : markedIdOf(input.fromId)
             if (input.fromId !== undefined && fromNumber === undefined) return { messages: [] }
+            if (fromNumber !== undefined) {
+              if (!(await resolveWithRefill(alias, client, fromNumber, signal))) throw noChat(input.fromId ?? "")
+            }
             const collected = await collectChatSearch(
               client,
               peer,
@@ -940,9 +979,9 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
               state.offset,
             )
             const messages = collected.messages.map(messageOf).sort(byNewest)
-            return searchPage("chat-search", state, collected, messages, limit)
+            return searchPage(state, collected, messages, limit)
           }
-          const state = readCursor<SearchGlobalOffset>("global-search", input.offset)
+          const state = readCursor<SearchGlobalOffset>(alias, "search", "global-search", input.offset)
           const needed = state.skip + limit + 1
           const collected = await collectGlobalSearch(
             client,
@@ -961,7 +1000,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
             state.offset,
           )
           const messages = collected.messages.map(messageOf).sort(byNewest)
-          return searchPage("global-search", state, collected, messages, limit)
+          return searchPage(state, collected, messages, limit)
         },
       )
     },
@@ -1005,22 +1044,72 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
 
     async mentions(alias, input, signal) {
       return run(alias, signal, operation("mentions"), async (client) => {
-        const state = readCursor<SearchGlobalOffset>("mentions", input.offset)
+        const state = readCursor<MentionsCursorOffset>(alias, "mentions", "mentions", input.offset)
         const limit = Math.max(0, input.limit)
         const needed = state.skip + limit + 1
-        const collected = await collectGlobalSearch(
-          client,
-          { query: "", filter: SearchFilters.MyMention, since: input.since },
-          needed,
-          (message) => {
+        const perChat = Math.min(100, Math.max(1, needed))
+        const startDialog = state.offset?.dialog ?? 0
+        const candidates: number[] = []
+        let scanned = 0
+        let nextDialog: number | undefined
+        let moreChats = false
+        stopped(signal)
+        for await (const dialog of client.iterDialogs({ archived: "keep" })) {
+          stopped(signal)
+          const index = scanned
+          scanned += 1
+          if (index < startDialog) continue
+          const last = dialog.lastMessage == null ? undefined : unixOf(dialog.lastMessage.date)
+          if (last === undefined || last < input.since) break
+          if (chatIdOf(dialog.peer.id) === SERVICE_CHAT_ID) continue
+          const kind = peerKind(dialog.peer)
+          if (kind !== "group" && kind !== "supergroup") continue
+          if (candidates.length >= MENTION_CHATS) {
+            moreChats = true
+            nextDialog = index
+            break
+          }
+          candidates.push(dialog.peer.id)
+        }
+        const messages: Message[] = []
+        for (const peer of candidates) {
+          stopped(signal)
+          const page = await client.searchMessages({
+            query: "",
+            chatId: peer,
+            filter: SearchFilters.MyMention,
+            minDate: input.since * 1000,
+            limit: perChat,
+          })
+          for (const message of page) {
             const held = messageOf(message)
-            return held.mentioned && held.date >= input.since
-          },
-          signal,
-          state.offset,
-        )
-        const visible = collected.messages.map(messageOf).sort(byNewest)
-        return searchPage("mentions", state, collected, visible, limit)
+            if (!held.mentioned || held.date < input.since) continue
+            if (held.chatId === SERVICE_CHAT_ID || held.from?.id === SERVICE_CHAT_ID) continue
+            messages.push(message)
+          }
+        }
+        const visible = messages.map(messageOf).sort(byNewest)
+        const slice = visible.slice(state.skip, state.skip + limit)
+        const leftover = visible.length > state.skip + slice.length
+        let next: string | undefined
+        if (leftover) {
+          next = saveCursor({
+            alias,
+            op: "mentions",
+            kind: "mentions",
+            skip: state.skip + slice.length,
+            offset: { dialog: startDialog },
+          })
+        } else if (moreChats && nextDialog !== undefined) {
+          next = saveCursor({
+            alias,
+            op: "mentions",
+            kind: "mentions",
+            skip: 0,
+            offset: { dialog: nextDialog },
+          })
+        }
+        return { messages: slice, ...(next === undefined ? {} : { next }) }
       })
     },
 
@@ -1090,23 +1179,34 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     async sendFiles(alias, input, signal) {
       return run(alias, signal, operation("sendFiles", { chat: input.chat }), async (client) => {
         const peer = await peerOf(alias, client, input.chat, signal)
-        const medias = input.files.map((file, index) =>
-          InputMedia.document(file.bytes, {
-            fileName: file.name,
-            ...(index === 0 ? { caption: input.caption } : {}),
-          }),
-        )
+        const medias: ReturnType<typeof InputMedia.document>[] = []
+        for (const [index, file] of input.files.entries()) {
+          stopped(signal)
+          const uploaded = await withFileDeadline(signal, (deadlineSignal) =>
+            client.uploadFile({
+              file: file.bytes,
+              fileName: file.name,
+              abortSignal: deadlineSignal,
+            }),
+          )
+          medias.push(
+            InputMedia.document(uploaded, {
+              fileName: file.name,
+              ...(index === 0 ? { caption: input.caption } : {}),
+            }),
+          )
+        }
         stopped(signal)
-        const list = await withFileDeadline(signal, async (deadlineSignal) => {
-          const params = { abortSignal: deadlineSignal }
-          if (medias.length === 1) {
-            const first = medias[0]
-            if (first === undefined) return []
-            return [await client.sendMedia(peer, first, params)]
-          }
+        const params = signal === undefined ? {} : { abortSignal: signal }
+        let list: Awaited<ReturnType<LibraryClient["sendMediaGroup"]>> | [Awaited<ReturnType<LibraryClient["sendMedia"]>>]
+        if (medias.length === 1) {
+          const first = medias[0]
+          if (first === undefined) return { ids: [], date: 0 }
+          list = [await client.sendMedia(peer, first, params)]
+        } else {
           const sent = await client.sendMediaGroup(peer, medias, params)
-          return Array.isArray(sent) ? sent : []
-        })
+          list = Array.isArray(sent) ? sent : []
+        }
         return {
           ids: list.map((message) => message.id),
           date: unixOf(list[0]?.date) ?? 0,
@@ -1266,7 +1366,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     async invite(alias, input, signal) {
       return run(alias, signal, operation("invite", { chat: input.chat, user: input.user }), async (client) => {
         const peer = await peerOf(alias, client, input.chat, signal)
-        const user = userNumber(input.user)
+        const user = await userPeerOf(alias, client, input.user, signal)
         stopped(signal)
         const missing = await client.addChatMembers(peer, user, { forwardCount: 0 })
         if (Array.isArray(missing) && missing.length > 0) throw cannotBeInvited(input.user, input.chat)

@@ -41,11 +41,12 @@ shared registration is set.
 
 When the sign-in for an alias is removed in OpenCode, the plugin calls the integration's `revoke` to sign the session
 out at Telegram, and OpenCode then removes the stored credential. `revoke` only signs out; OpenCode removes the
-credential. The sign-out attempt is bounded at `DISPOSE_WAIT_MS` (5000 ms). When the credential is unreadable or
-its registration is no longer available, `revoke` makes no call. If Telegram cannot be reached or does not answer
-within the bound, OpenCode still removes the stored credential, the session may still be signed in at Telegram, and
-the person must end it from the device list in Telegram's own settings. An ended session is signed out without an
-error because there is nothing left to end.
+credential. The sign-out attempt is bounded at `DISPOSE_WAIT_MS` (5000 ms). `revoke` answers at that bound and the
+background sign-out destroys its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms). When the
+credential is unreadable or its registration is no longer available, `revoke` makes no call. If Telegram cannot be
+reached or does not answer within the bound, OpenCode still removes the stored credential, the session may still be
+signed in at Telegram, and the person must end it from the device list in Telegram's own settings. An ended session is
+signed out without an error because there is nothing left to end.
 
 After sign-in, `status` reports the alias as ready with its owner and `accounts_list` lists the alias, its Telegram user
 id, name and username. Reads and writes go through the real adapter. When Telegram ends a session, `status` reports the

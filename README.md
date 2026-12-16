@@ -112,8 +112,9 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   A reply carries a forum topic only when one applies and never copies the replied message's text into the plan. The
   commits take only `{ planId }`, ask at every access level, write once, and emit `changed` with reason `send`, `reply`,
   `edit` or `delete`. A plan lasts 15 minutes and commits once. A Read-only account refuses every plan and commit, and
-  `status` lists one shortfall per action. On `RATE_LIMITED`, ordinary calls report the wait and never retry; file
-  uploads and downloads are bounded by `FILE_DEADLINE_MS` (120000 ms).
+  `status` lists one shortfall per action. On `RATE_LIMITED`, ordinary calls report the wait and never retry; each
+  file upload and each download is bounded by `FILE_DEADLINE_MS` (120000 ms), and the send call that follows uploads
+  is not deadline-bounded.
 - **Schedules a message, lists a chat's queue and cancels one.** `plan_schedule` and `commit_schedule` schedule one text
   message for a future time. Its `at` needs seconds and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute
   and at most 365 days ahead, and the commit refuses a planned time under 30 seconds away. A scheduled message carries the agent line as a sent message does. Each
@@ -175,9 +176,10 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   `api_hash` from my.telegram.org. The credential store holds the session and any own registration; the plugin never
   stores or logs the phone number, login code or two-step password, and never puts them in an answer. When the sign-in
   is removed, the plugin signs the session out at Telegram through `revoke`, and OpenCode then removes the stored
-  credential. `revoke` only signs out and is bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached
-  or does not answer within the bound, OpenCode still removes the credential, the session may still be signed in at
-  Telegram, and the person must end it from the device list in Telegram's own settings.
+  credential. `revoke` only signs out and is bounded at `DISPOSE_WAIT_MS` (5000 ms); the background sign-out destroys
+  its client when `logOut` settles or after `CANCEL_GRACE_MS` (30000 ms). If Telegram cannot be reached or does not
+  answer within the bound, OpenCode still removes the credential, the session may still be signed in at Telegram, and
+  the person must end it from the device list in Telegram's own settings.
 - **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Thirteen reads and the
   twelve plans are class `read`, `file_read` is class `export`, `commit_send`, `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are sends,
   `commit_delete` is a delete, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`,

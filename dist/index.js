@@ -79874,6 +79874,7 @@ function failureOf2(error2, context, signInFlag) {
     if (signInRefusal !== void 0) return signInRefusal(held);
   }
   if (isSessionGone(error2)) return sessionGoneFailure(held);
+  if (error2 instanceof MtPeerNotFoundError) return noChatFailure(held, held.chat === void 0 && held.user !== void 0);
   if (name !== void 0) {
     const signInRefusal = SIGN_IN_NAMES[name];
     if (signInRefusal !== void 0) return signInRefusal(held);
@@ -79898,9 +79899,185 @@ function failureOf2(error2, context, signInFlag) {
   );
 }
 
+// src/provider/guard.ts
+var SERVICE_CHAT_ID = "777000";
+var guarded = /* @__PURE__ */ new WeakSet();
+var CANONICAL_CHAT_ID = /^(?:-?[1-9]\d{0,19})$/;
+var CANONICAL_USER_ID = /^[1-9]\d{0,19}$/;
+function visibleMessage(message3) {
+  return message3.chatId !== SERVICE_CHAT_ID && message3.from?.id !== SERVICE_CHAT_ID;
+}
+function withLoginCodeGuard(port) {
+  if (guarded.has(port)) return port;
+  const wrapped = {
+    async user(alias, signal) {
+      return port.user(alias, signal);
+    },
+    async chats(alias, input, signal) {
+      const page = await port.chats(alias, input, signal);
+      return {
+        chats: page.chats.filter((chat) => chat.id !== SERVICE_CHAT_ID),
+        ...page.next === void 0 ? {} : { next: page.next }
+      };
+    },
+    async chat(alias, ref, signal) {
+      if ("id" in ref && ref.id === SERVICE_CHAT_ID) return void 0;
+      const found = await port.chat(alias, ref, signal);
+      return found === void 0 || found.id === SERVICE_CHAT_ID ? void 0 : found;
+    },
+    async history(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      const messages = await port.history(alias, input, signal);
+      return messages.filter(visibleMessage);
+    },
+    async newer(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      if (input.limit <= 0) return [];
+      const visible = [];
+      let afterId = input.afterId;
+      let remaining = input.limit;
+      const sinceThreshold = input.afterId === void 0 ? input.since : void 0;
+      let started = sinceThreshold === void 0;
+      for (; ; ) {
+        const messages = await port.newer(
+          alias,
+          {
+            chat: input.chat,
+            limit: remaining,
+            ...afterId === void 0 ? input.since === void 0 ? {} : { since: input.since } : { afterId }
+          },
+          signal
+        );
+        for (const message3 of messages) {
+          if (!visibleMessage(message3)) continue;
+          if (!started) {
+            if (sinceThreshold !== void 0 && message3.date < sinceThreshold) continue;
+            started = true;
+          }
+          visible.push(message3);
+          if (visible.length >= input.limit) return visible.slice(0, input.limit);
+        }
+        if (messages.length < remaining) return visible;
+        const last = messages[messages.length - 1];
+        if (last === void 0) return visible;
+        afterId = last.id;
+        remaining = input.limit - visible.length;
+        if (remaining <= 0) return visible.slice(0, input.limit);
+      }
+    },
+    async message(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      const found = await port.message(alias, input, signal);
+      return found === void 0 || !visibleMessage(found) ? void 0 : found;
+    },
+    async download(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      const found = await port.message(alias, { chat: input.chat, id: input.id }, signal);
+      if (found === void 0 || !visibleMessage(found)) throw noMessage(input.chat, input.id);
+      return port.download(alias, input, signal);
+    },
+    async search(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      const page = await port.search(alias, input, signal);
+      return {
+        messages: page.messages.filter(visibleMessage),
+        ...page.next === void 0 ? {} : { next: page.next }
+      };
+    },
+    async thread(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      const messages = await port.thread(alias, input, signal);
+      return messages.filter(visibleMessage);
+    },
+    async mentions(alias, input, signal) {
+      const page = await port.mentions(alias, input, signal);
+      return {
+        messages: page.messages.filter(visibleMessage),
+        ...page.next === void 0 ? {} : { next: page.next }
+      };
+    },
+    async folders(alias, signal) {
+      return port.folders(alias, signal);
+    },
+    async folderChats(alias, input, signal) {
+      const found = await port.folderChats(alias, input, signal);
+      if (found === void 0) return void 0;
+      return found.filter((chat) => chat.id !== SERVICE_CHAT_ID);
+    },
+    async watch(alias, listener, signal) {
+      return port.watch(
+        alias,
+        (note2) => {
+          if (!CANONICAL_CHAT_ID.test(note2.chatId)) return;
+          if (note2.chatId === SERVICE_CHAT_ID || note2.fromId === SERVICE_CHAT_ID) return;
+          listener(note2);
+        },
+        signal
+      );
+    },
+    async send(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.send(alias, input, signal);
+    },
+    async sendFiles(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.sendFiles(alias, input, signal);
+    },
+    async edit(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.edit(alias, input, signal);
+    },
+    async remove(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.remove(alias, input, signal);
+    },
+    async markRead(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.markRead(alias, input, signal);
+    },
+    async saveDraft(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.saveDraft(alias, input, signal);
+    },
+    async react(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.react(alias, input, signal);
+    },
+    async schedule(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.schedule(alias, input, signal);
+    },
+    async scheduled(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      const entries = await port.scheduled(alias, input, signal);
+      return entries.filter((entry) => entry.chatId !== SERVICE_CHAT_ID && entry.from?.id !== SERVICE_CHAT_ID);
+    },
+    async cancelScheduled(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.cancelScheduled(alias, input, signal);
+    },
+    async createPoll(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      return port.createPoll(alias, input, signal);
+    },
+    async poll(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
+      return port.poll(alias, input, signal);
+    },
+    async invite(alias, input, signal) {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
+      if (input.user === SERVICE_CHAT_ID || !CANONICAL_USER_ID.test(input.user)) throw noChat(input.user);
+      return port.invite(alias, input, signal);
+    }
+  };
+  guarded.add(wrapped);
+  return wrapped;
+}
+
 // src/provider/adapter.ts
 var FILE_DEADLINE_MS = 12e4;
 var MAX_PAGES = 5;
+var MENTION_CHATS = 10;
 var REFILL_LIMIT = 300;
 var REFILL_INTERVAL_MS = 6e4;
 var NO_DISCUSSION_NAMES = /* @__PURE__ */ new Set(["CHANNEL_INVALID", "MSG_ID_INVALID"]);
@@ -80221,17 +80398,6 @@ function pollOf(poll2) {
     quiz: quiz2
   };
 }
-function parseOffset(token) {
-  if (token === void 0) return 0;
-  const match = /^v1:([0-9]+)$/.exec(token);
-  if (match === null) throw badOffset();
-  const offset = Number(match[1]);
-  if (!Number.isSafeInteger(offset)) throw badOffset();
-  return offset;
-}
-function offsetToken(offset) {
-  return `v1:${offset}`;
-}
 function chatNumber(chat) {
   const value = markedIdOf(chat);
   if (value === void 0) throw noChat(chat);
@@ -80258,6 +80424,7 @@ function oldestDate(list2) {
 function createAdapter(connections, options = {}) {
   const now = options.now ?? Date.now;
   const refilledAt = /* @__PURE__ */ new Map();
+  const refills = /* @__PURE__ */ new Map();
   const savedCursors = /* @__PURE__ */ new Map();
   let cursorCounter = 0;
   const saveCursor = (state) => {
@@ -80270,16 +80437,10 @@ function createAdapter(connections, options = {}) {
     }
     return token;
   };
-  const readCursor = (kind, token) => {
-    if (token === void 0) return { kind, skip: 0 };
-    const legacy = /^v1:([0-9]+)$/.exec(token);
-    if (legacy !== null) {
-      const skip = Number(legacy[1]);
-      if (!Number.isSafeInteger(skip)) throw badOffset();
-      return { kind, skip };
-    }
+  const readCursor = (alias, op, kind, token) => {
+    if (token === void 0) return { alias, op, kind, skip: 0 };
     const held = savedCursors.get(token);
-    if (held === void 0 || held.kind !== kind) throw badOffset();
+    if (held === void 0 || held.alias !== alias || held.op !== op || held.kind !== kind) throw badOffset();
     return held;
   };
   const run = async (alias, signal, context, action2) => {
@@ -80297,31 +80458,50 @@ function createAdapter(connections, options = {}) {
   const stopped = (signal) => {
     if (signal?.aborted === true) throw failureOf2(void 0, { signal });
   };
-  const peerOf = async (alias, client, chat, signal) => {
-    const peer = chatNumber(chat);
+  const refillPeers = (alias, client) => {
+    const existing = refills.get(alias);
+    if (existing !== void 0) return existing;
+    const task = (async () => {
+      for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
+      }
+      refilledAt.set(alias, now());
+    })();
+    refills.set(alias, task);
+    const clear = () => {
+      if (refills.get(alias) === task) refills.delete(alias);
+    };
+    void task.then(clear, clear);
+    return task;
+  };
+  const resolveWithRefill = async (alias, client, peer, signal) => {
     stopped(signal);
     try {
       await client.resolvePeer(peer);
-      return peer;
+      return true;
     } catch (error2) {
       if (!isPeerNotFound(error2)) throw error2;
-      const stamp = now();
-      const last = refilledAt.get(alias);
-      if (last !== void 0 && stamp - last < REFILL_INTERVAL_MS) throw noChat(chat);
-      refilledAt.set(alias, stamp);
-      stopped(signal);
-      for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
-        stopped(signal);
-      }
-      stopped(signal);
-      try {
-        await client.resolvePeer(peer);
-        return peer;
-      } catch (second) {
-        if (isPeerNotFound(second)) throw noChat(chat);
-        throw second;
-      }
     }
+    const last = refilledAt.get(alias);
+    if (refills.get(alias) === void 0 && last !== void 0 && now() - last < REFILL_INTERVAL_MS) return false;
+    await refillPeers(alias, client);
+    stopped(signal);
+    try {
+      await client.resolvePeer(peer);
+      return true;
+    } catch (error2) {
+      if (isPeerNotFound(error2)) return false;
+      throw error2;
+    }
+  };
+  const peerOf = async (alias, client, chat, signal) => {
+    const peer = chatNumber(chat);
+    if (!await resolveWithRefill(alias, client, peer, signal)) throw noChat(chat);
+    return peer;
+  };
+  const userPeerOf = async (alias, client, user, signal) => {
+    const peer = userNumber(user);
+    if (!await resolveWithRefill(alias, client, peer, signal)) throw noChat(user);
+    return peer;
   };
   const collectChatSearch = async (client, peer, params, needed, accept, signal, startOffset) => {
     const visible = [];
@@ -80395,18 +80575,14 @@ function createAdapter(connections, options = {}) {
     }
     return { messages: visible, ...nextPage === void 0 ? {} : { nextPage } };
   };
-  const searchPage = (kind, state, collected, messages, limit) => {
+  const searchPage = (state, collected, messages, limit) => {
     const slice = messages.slice(state.skip, state.skip + limit);
     const leftover = messages.length > state.skip + slice.length;
     let next;
     if (leftover) {
-      next = saveCursor({
-        kind,
-        skip: state.skip + slice.length,
-        ...state.offset === void 0 ? {} : { offset: state.offset }
-      });
+      next = saveCursor({ ...state, skip: state.skip + slice.length });
     } else if (collected.nextPage !== void 0) {
-      next = saveCursor({ kind, skip: 0, offset: collected.nextPage });
+      next = saveCursor({ ...state, skip: 0, offset: collected.nextPage });
     }
     return { messages: slice, ...next === void 0 ? {} : { next } };
   };
@@ -80419,7 +80595,8 @@ function createAdapter(connections, options = {}) {
     },
     async chats(alias, input, signal) {
       return run(alias, signal, operation("chats"), async (client) => {
-        const offset = parseOffset(input.offset);
+        const state = readCursor(alias, "chats", "chats", input.offset);
+        const offset = state.skip;
         const limit = Math.max(0, input.limit);
         const needed = offset + limit + 1;
         const dialogs = [];
@@ -80430,9 +80607,10 @@ function createAdapter(connections, options = {}) {
         }
         const slice = dialogs.slice(offset, offset + limit);
         const more = dialogs.length > offset + slice.length;
+        const next = more ? saveCursor({ alias, op: "chats", kind: "chats", skip: offset + slice.length }) : void 0;
         return {
           chats: slice.map(chatOfDialog),
-          ...more ? { next: offsetToken(offset + slice.length) } : {}
+          ...next === void 0 ? {} : { next }
         };
       });
     },
@@ -80457,7 +80635,7 @@ function createAdapter(connections, options = {}) {
         const limit = Math.max(0, input.limit);
         if (limit === 0) return [];
         const kept = [];
-        let offset;
+        let offset = input.until === void 0 ? void 0 : { id: 0, date: input.until + 1 };
         for (let pages = 0; pages < MAX_PAGES; pages += 1) {
           stopped(signal);
           const page = await client.getHistory(peer, {
@@ -80486,6 +80664,7 @@ function createAdapter(connections, options = {}) {
           const next = page.next;
           if (next === void 0) break;
           if (offset !== void 0 && next.id === offset.id && next.date === offset.date) break;
+          if (pages === MAX_PAGES - 1) throw historyTooWide(input.chat);
           offset = next;
         }
         kept.sort(byNewest);
@@ -80586,11 +80765,14 @@ function createAdapter(connections, options = {}) {
             );
           }
           if (input.chat !== void 0) {
-            const state2 = readCursor("chat-search", input.offset);
+            const state2 = readCursor(alias, "search", "chat-search", input.offset);
             const needed2 = state2.skip + limit + 1;
             const peer = await peerOf(alias, client, input.chat, signal);
             const fromNumber2 = input.fromId === void 0 ? void 0 : markedIdOf(input.fromId);
             if (input.fromId !== void 0 && fromNumber2 === void 0) return { messages: [] };
+            if (fromNumber2 !== void 0) {
+              if (!await resolveWithRefill(alias, client, fromNumber2, signal)) throw noChat(input.fromId ?? "");
+            }
             const collected2 = await collectChatSearch(
               client,
               peer,
@@ -80611,9 +80793,9 @@ function createAdapter(connections, options = {}) {
               state2.offset
             );
             const messages2 = collected2.messages.map(messageOf).sort(byNewest);
-            return searchPage("chat-search", state2, collected2, messages2, limit);
+            return searchPage(state2, collected2, messages2, limit);
           }
-          const state = readCursor("global-search", input.offset);
+          const state = readCursor(alias, "search", "global-search", input.offset);
           const needed = state.skip + limit + 1;
           const collected = await collectGlobalSearch(
             client,
@@ -80632,7 +80814,7 @@ function createAdapter(connections, options = {}) {
             state.offset
           );
           const messages = collected.messages.map(messageOf).sort(byNewest);
-          return searchPage("global-search", state, collected, messages, limit);
+          return searchPage(state, collected, messages, limit);
         }
       );
     },
@@ -80674,22 +80856,72 @@ function createAdapter(connections, options = {}) {
     },
     async mentions(alias, input, signal) {
       return run(alias, signal, operation("mentions"), async (client) => {
-        const state = readCursor("mentions", input.offset);
+        const state = readCursor(alias, "mentions", "mentions", input.offset);
         const limit = Math.max(0, input.limit);
         const needed = state.skip + limit + 1;
-        const collected = await collectGlobalSearch(
-          client,
-          { query: "", filter: SearchFilters.MyMention, since: input.since },
-          needed,
-          (message3) => {
+        const perChat = Math.min(100, Math.max(1, needed));
+        const startDialog = state.offset?.dialog ?? 0;
+        const candidates = [];
+        let scanned = 0;
+        let nextDialog;
+        let moreChats = false;
+        stopped(signal);
+        for await (const dialog of client.iterDialogs({ archived: "keep" })) {
+          stopped(signal);
+          const index = scanned;
+          scanned += 1;
+          if (index < startDialog) continue;
+          const last = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
+          if (last === void 0 || last < input.since) break;
+          if (chatIdOf(dialog.peer.id) === SERVICE_CHAT_ID) continue;
+          const kind = peerKind(dialog.peer);
+          if (kind !== "group" && kind !== "supergroup") continue;
+          if (candidates.length >= MENTION_CHATS) {
+            moreChats = true;
+            nextDialog = index;
+            break;
+          }
+          candidates.push(dialog.peer.id);
+        }
+        const messages = [];
+        for (const peer of candidates) {
+          stopped(signal);
+          const page = await client.searchMessages({
+            query: "",
+            chatId: peer,
+            filter: SearchFilters.MyMention,
+            minDate: input.since * 1e3,
+            limit: perChat
+          });
+          for (const message3 of page) {
             const held = messageOf(message3);
-            return held.mentioned && held.date >= input.since;
-          },
-          signal,
-          state.offset
-        );
-        const visible = collected.messages.map(messageOf).sort(byNewest);
-        return searchPage("mentions", state, collected, visible, limit);
+            if (!held.mentioned || held.date < input.since) continue;
+            if (held.chatId === SERVICE_CHAT_ID || held.from?.id === SERVICE_CHAT_ID) continue;
+            messages.push(message3);
+          }
+        }
+        const visible = messages.map(messageOf).sort(byNewest);
+        const slice = visible.slice(state.skip, state.skip + limit);
+        const leftover = visible.length > state.skip + slice.length;
+        let next;
+        if (leftover) {
+          next = saveCursor({
+            alias,
+            op: "mentions",
+            kind: "mentions",
+            skip: state.skip + slice.length,
+            offset: { dialog: startDialog }
+          });
+        } else if (moreChats && nextDialog !== void 0) {
+          next = saveCursor({
+            alias,
+            op: "mentions",
+            kind: "mentions",
+            skip: 0,
+            offset: { dialog: nextDialog }
+          });
+        }
+        return { messages: slice, ...next === void 0 ? {} : { next } };
       });
     },
     async folders(alias, signal) {
@@ -80749,23 +80981,35 @@ function createAdapter(connections, options = {}) {
     async sendFiles(alias, input, signal) {
       return run(alias, signal, operation("sendFiles", { chat: input.chat }), async (client) => {
         const peer = await peerOf(alias, client, input.chat, signal);
-        const medias = input.files.map(
-          (file3, index) => factories_exports.document(file3.bytes, {
-            fileName: file3.name,
-            ...index === 0 ? { caption: input.caption } : {}
-          })
-        );
+        const medias = [];
+        for (const [index, file3] of input.files.entries()) {
+          stopped(signal);
+          const uploaded = await withFileDeadline(
+            signal,
+            (deadlineSignal) => client.uploadFile({
+              file: file3.bytes,
+              fileName: file3.name,
+              abortSignal: deadlineSignal
+            })
+          );
+          medias.push(
+            factories_exports.document(uploaded, {
+              fileName: file3.name,
+              ...index === 0 ? { caption: input.caption } : {}
+            })
+          );
+        }
         stopped(signal);
-        const list2 = await withFileDeadline(signal, async (deadlineSignal) => {
-          const params = { abortSignal: deadlineSignal };
-          if (medias.length === 1) {
-            const first = medias[0];
-            if (first === void 0) return [];
-            return [await client.sendMedia(peer, first, params)];
-          }
+        const params = signal === void 0 ? {} : { abortSignal: signal };
+        let list2;
+        if (medias.length === 1) {
+          const first = medias[0];
+          if (first === void 0) return { ids: [], date: 0 };
+          list2 = [await client.sendMedia(peer, first, params)];
+        } else {
           const sent = await client.sendMediaGroup(peer, medias, params);
-          return Array.isArray(sent) ? sent : [];
-        });
+          list2 = Array.isArray(sent) ? sent : [];
+        }
         return {
           ids: list2.map((message3) => message3.id),
           date: unixOf(list2[0]?.date) ?? 0
@@ -80911,7 +81155,7 @@ function createAdapter(connections, options = {}) {
     async invite(alias, input, signal) {
       return run(alias, signal, operation("invite", { chat: input.chat, user: input.user }), async (client) => {
         const peer = await peerOf(alias, client, input.chat, signal);
-        const user = userNumber(input.user);
+        const user = await userPeerOf(alias, client, input.user, signal);
         stopped(signal);
         const missing = await client.addChatMembers(peer, user, { forwardCount: 0 });
         if (Array.isArray(missing) && missing.length > 0) throw cannotBeInvited(input.user, input.chat);
@@ -90857,16 +91101,20 @@ function createConnections(options) {
   const openings = /* @__PURE__ */ new Map();
   const watchers = /* @__PURE__ */ new Map();
   const loops = /* @__PURE__ */ new Map();
+  const loopFailed = /* @__PURE__ */ new Map();
   const endedKeys = /* @__PURE__ */ new Map();
   let disposed = false;
   let disposal;
-  const stopLoop = async (alias, client) => {
-    if (loops.get(alias) !== client) return;
-    loops.delete(alias);
+  const stopClientLoop = async (client) => {
     try {
       await client.stopUpdatesLoop();
     } catch {
     }
+  };
+  const stopLoop = async (alias, client) => {
+    if (loops.get(alias) !== client) return;
+    loops.delete(alias);
+    await stopClientLoop(client);
   };
   const startLoop = async (alias, client) => {
     if (loops.get(alias) === client) return;
@@ -90877,7 +91125,13 @@ function createConnections(options) {
       await client.startUpdatesLoop();
     } catch (error2) {
       if (loops.get(alias) === client) loops.delete(alias);
+      if (!disposed && entries.get(alias)?.client === client) loopFailed.set(alias, client);
       throw error2;
+    }
+    if (loopFailed.get(alias) === client) loopFailed.delete(alias);
+    if (disposed || entries.get(alias)?.client !== client || loops.get(alias) !== client) {
+      if (loops.get(alias) === client) loops.delete(alias);
+      await stopClientLoop(client);
     }
   };
   const attach = (alias, client) => {
@@ -91003,12 +91257,20 @@ function createConnections(options) {
     }
     if (ended !== void 0) endedKeys.delete(alias);
     let heldClient;
+    const failedBefore = loopFailed.get(alias);
     try {
       const entry = await ensureEntry(alias, stored.session, registration, key);
       heldClient = entry.client;
       if (disposed) throw shuttingDown();
       if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
-      return await action2(entry.client);
+      const retryLoop = failedBefore === entry.client;
+      const value = await action2(entry.client);
+      const held = watchers.get(alias);
+      if (retryLoop && !disposed && entries.get(alias) === entry && held !== void 0 && held.size > 0 && loops.get(alias) !== entry.client && loopFailed.get(alias) === entry.client) {
+        loopFailed.delete(alias);
+        void startLoop(alias, entry.client).catch(() => void 0);
+      }
+      return value;
     } catch (error2) {
       if (isSessionGone(error2)) {
         if (heldClient !== void 0) await endSession(alias, heldClient, key);
@@ -91171,8 +91433,17 @@ function createRealSignIn(options = {}) {
   const open4 = options.open ?? openClient;
   const later = options.later ?? defaultLater;
   const attempts = /* @__PURE__ */ new Set();
+  const states = /* @__PURE__ */ new Set();
+  const stopping = /* @__PURE__ */ new Set();
   let disposed = false;
   let disposal;
+  const watchStop = (task) => {
+    stopping.add(task);
+    const clear = () => {
+      stopping.delete(task);
+    };
+    void task.then(clear, clear);
+  };
   const clearGrace = (state) => {
     const cancel = state.graceTimer;
     state.graceTimer = void 0;
@@ -91180,7 +91451,13 @@ function createRealSignIn(options = {}) {
   };
   const startClose = (state) => {
     if (state.closing !== void 0) return;
-    state.closing = destroyNow(state.client);
+    const closing = destroyNow(state.client);
+    state.closing = closing;
+    watchStop(closing);
+    const clear = () => {
+      states.delete(state);
+    };
+    void closing.then(clear, clear);
   };
   const close = async (state) => {
     clearGrace(state);
@@ -91189,14 +91466,27 @@ function createRealSignIn(options = {}) {
     if (state.closing !== void 0) await state.closing;
   };
   const startSignOut = (state) => {
-    if (state.signOutStarted) return;
+    if (state.signOutTask !== void 0) return state.signOutTask;
     state.signOutStarted = true;
+    let cancelTimer;
     const task = (async () => {
-      try {
-        await state.client.logOut();
-      } catch {
-      }
-      startClose(state);
+      const logout = (async () => {
+        try {
+          await state.client.logOut();
+        } catch {
+        }
+      })();
+      let timedOut = false;
+      const deadline = new Promise((resolve3) => {
+        cancelTimer = later(() => {
+          timedOut = true;
+          startClose(state);
+          resolve3();
+        }, CANCEL_GRACE_MS);
+      });
+      await Promise.race([logout, deadline]);
+      cancelTimer?.();
+      if (!timedOut) startClose(state);
       if (state.closing !== void 0) {
         try {
           await state.closing;
@@ -91204,16 +91494,15 @@ function createRealSignIn(options = {}) {
         }
       }
     })();
-    void task.then(
-      () => void 0,
-      () => void 0
-    );
+    state.signOutTask = task;
+    watchStop(task);
+    return task;
   };
   const finishStopped = (state) => {
     if (state.closing !== void 0) return;
     clearGrace(state);
     state.cancelPending = false;
-    if (state.authenticated && !state.signOutStarted) startSignOut(state);
+    if (state.authenticated && !state.signOutStarted) void startSignOut(state);
     else startClose(state);
   };
   const requestStop = (state) => {
@@ -91369,12 +91658,14 @@ function createRealSignIn(options = {}) {
         cancelled: false,
         authenticated: false,
         signOutStarted: false,
+        signOutTask: void 0,
         inFlight: 0,
         cancelPending: false,
         graceTimer: void 0,
         forcedClose: false
       };
       attempts.add(state);
+      states.add(state);
       const attempt = {
         delivery,
         async finish(answer, finishSignal) {
@@ -91511,38 +91802,66 @@ function createRealSignIn(options = {}) {
         await destroyNow(client);
         throw shuttingDown();
       }
-      let failure4;
-      try {
+      const task = (async () => {
+        let failure4;
         if (aborted3(signal)) {
           failure4 = stoppedFailure2(signal);
+          await destroyNow(client);
         } else {
-          await client.logOut();
+          let cancelTimer;
+          let destroyAtDeadline;
+          const logout = (async () => {
+            try {
+              await client.logOut();
+            } catch (error2) {
+              if (!isSessionGone(error2)) failure4 = fail2(error2, signal, kind);
+            }
+          })();
+          const deadline = new Promise((resolve3) => {
+            cancelTimer = later(() => {
+              destroyAtDeadline = destroyNow(client);
+              resolve3();
+            }, CANCEL_GRACE_MS);
+          });
+          await Promise.race([logout, deadline]);
+          cancelTimer?.();
+          await (destroyAtDeadline ?? destroyNow(client));
         }
-      } catch (error2) {
-        if (!isSessionGone(error2)) failure4 = fail2(error2, signal, kind);
-      } finally {
-        await destroyNow(client);
-      }
-      if (failure4 !== void 0) throw failure4;
+        if (failure4 !== void 0) throw failure4;
+      })();
+      watchStop(task);
+      await task;
     }
   };
   const dispose = () => {
     if (disposal !== void 0) return disposal;
     disposed = true;
     disposal = (async () => {
-      const openAttempts = [...attempts];
+      const openStates = [...states];
       attempts.clear();
-      for (const state of openAttempts) {
-        if (state.closed) continue;
+      const waits = [];
+      for (const state of openStates) {
+        for (const waiter of [...state.active]) waiter(attemptExpired());
+        state.active.clear();
+        if (state.signOutTask !== void 0) {
+          waits.push(state.signOutTask);
+          continue;
+        }
+        if (state.closing !== void 0) {
+          waits.push(state.closing);
+          continue;
+        }
         state.closed = true;
         state.cancelled = true;
         clearGrace(state);
         state.cancelPending = false;
-        if (state.authenticated) startSignOut(state);
-        else startClose(state);
-        for (const waiter of [...state.active]) waiter(attemptExpired());
-        state.active.clear();
+        if (state.authenticated) waits.push(startSignOut(state));
+        else {
+          startClose(state);
+          if (state.closing !== void 0) waits.push(state.closing);
+        }
       }
+      await Promise.all([.../* @__PURE__ */ new Set([...waits, ...stopping])].map((task) => task.catch(() => void 0)));
     })();
     return disposal;
   };
@@ -91578,6 +91897,13 @@ function badOffset() {
     code: "CURSOR_INVALID",
     what: "the cursor does not name a page of this read",
     next: "Read again without a cursor."
+  });
+}
+function historyTooWide(chat) {
+  return refusal2({
+    code: "TOO_LARGE",
+    what: `the history read for the chat ${cutText(chat, 60)} was too wide to finish`,
+    next: "Narrow the time window or the sender filter, then read again."
   });
 }
 function cannotWrite(chat) {
@@ -92277,7 +92603,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
         fireTimeout?.();
       }, DISPOSE_WAIT_MS);
       try {
-        await Promise.race([task.then(() => void 0), timeout]);
+        await Promise.race([task, timeout]);
       } finally {
         cancelTimer();
       }
@@ -92525,181 +92851,6 @@ async function registerSkills(context, skills = readSkills()) {
       });
     }
   });
-}
-
-// src/provider/guard.ts
-var SERVICE_CHAT_ID = "777000";
-var guarded = /* @__PURE__ */ new WeakSet();
-var CANONICAL_CHAT_ID = /^(?:-?[1-9]\d{0,19})$/;
-var CANONICAL_USER_ID = /^[1-9]\d{0,19}$/;
-function visibleMessage(message3) {
-  return message3.chatId !== SERVICE_CHAT_ID && message3.from?.id !== SERVICE_CHAT_ID;
-}
-function withLoginCodeGuard(port) {
-  if (guarded.has(port)) return port;
-  const wrapped = {
-    async user(alias, signal) {
-      return port.user(alias, signal);
-    },
-    async chats(alias, input, signal) {
-      const page = await port.chats(alias, input, signal);
-      return {
-        chats: page.chats.filter((chat) => chat.id !== SERVICE_CHAT_ID),
-        ...page.next === void 0 ? {} : { next: page.next }
-      };
-    },
-    async chat(alias, ref, signal) {
-      if ("id" in ref && ref.id === SERVICE_CHAT_ID) return void 0;
-      const found = await port.chat(alias, ref, signal);
-      return found === void 0 || found.id === SERVICE_CHAT_ID ? void 0 : found;
-    },
-    async history(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
-      const messages = await port.history(alias, input, signal);
-      return messages.filter(visibleMessage);
-    },
-    async newer(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
-      if (input.limit <= 0) return [];
-      const visible = [];
-      let afterId = input.afterId;
-      let remaining = input.limit;
-      const sinceThreshold = input.afterId === void 0 ? input.since : void 0;
-      let started = sinceThreshold === void 0;
-      for (; ; ) {
-        const messages = await port.newer(
-          alias,
-          {
-            chat: input.chat,
-            limit: remaining,
-            ...afterId === void 0 ? input.since === void 0 ? {} : { since: input.since } : { afterId }
-          },
-          signal
-        );
-        for (const message3 of messages) {
-          if (!visibleMessage(message3)) continue;
-          if (!started) {
-            if (sinceThreshold !== void 0 && message3.date < sinceThreshold) continue;
-            started = true;
-          }
-          visible.push(message3);
-          if (visible.length >= input.limit) return visible.slice(0, input.limit);
-        }
-        if (messages.length < remaining) return visible;
-        const last = messages[messages.length - 1];
-        if (last === void 0) return visible;
-        afterId = last.id;
-        remaining = input.limit - visible.length;
-        if (remaining <= 0) return visible.slice(0, input.limit);
-      }
-    },
-    async message(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
-      const found = await port.message(alias, input, signal);
-      return found === void 0 || !visibleMessage(found) ? void 0 : found;
-    },
-    async download(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      const found = await port.message(alias, { chat: input.chat, id: input.id }, signal);
-      if (found === void 0 || !visibleMessage(found)) throw noMessage(input.chat, input.id);
-      return port.download(alias, input, signal);
-    },
-    async search(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
-      const page = await port.search(alias, input, signal);
-      return {
-        messages: page.messages.filter(visibleMessage),
-        ...page.next === void 0 ? {} : { next: page.next }
-      };
-    },
-    async thread(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
-      const messages = await port.thread(alias, input, signal);
-      return messages.filter(visibleMessage);
-    },
-    async mentions(alias, input, signal) {
-      const page = await port.mentions(alias, input, signal);
-      return {
-        messages: page.messages.filter(visibleMessage),
-        ...page.next === void 0 ? {} : { next: page.next }
-      };
-    },
-    async folders(alias, signal) {
-      return port.folders(alias, signal);
-    },
-    async folderChats(alias, input, signal) {
-      const found = await port.folderChats(alias, input, signal);
-      if (found === void 0) return void 0;
-      return found.filter((chat) => chat.id !== SERVICE_CHAT_ID);
-    },
-    async watch(alias, listener, signal) {
-      return port.watch(
-        alias,
-        (note2) => {
-          if (!CANONICAL_CHAT_ID.test(note2.chatId)) return;
-          if (note2.chatId === SERVICE_CHAT_ID || note2.fromId === SERVICE_CHAT_ID) return;
-          listener(note2);
-        },
-        signal
-      );
-    },
-    async send(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.send(alias, input, signal);
-    },
-    async sendFiles(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.sendFiles(alias, input, signal);
-    },
-    async edit(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.edit(alias, input, signal);
-    },
-    async remove(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.remove(alias, input, signal);
-    },
-    async markRead(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.markRead(alias, input, signal);
-    },
-    async saveDraft(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.saveDraft(alias, input, signal);
-    },
-    async react(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.react(alias, input, signal);
-    },
-    async schedule(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.schedule(alias, input, signal);
-    },
-    async scheduled(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      const entries = await port.scheduled(alias, input, signal);
-      return entries.filter((entry) => entry.chatId !== SERVICE_CHAT_ID && entry.from?.id !== SERVICE_CHAT_ID);
-    },
-    async cancelScheduled(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.cancelScheduled(alias, input, signal);
-    },
-    async createPoll(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      return port.createPoll(alias, input, signal);
-    },
-    async poll(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID) throw noChat(input.chat);
-      return port.poll(alias, input, signal);
-    },
-    async invite(alias, input, signal) {
-      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat);
-      if (input.user === SERVICE_CHAT_ID || !CANONICAL_USER_ID.test(input.user)) throw noChat(input.user);
-      return port.invite(alias, input, signal);
-    }
-  };
-  guarded.add(wrapped);
-  return wrapped;
 }
 
 // src/handlers/shared.ts

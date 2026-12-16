@@ -2072,7 +2072,8 @@ test("a name that looks like a phone number is kept out of metadata and the labe
 })
 
 test("the phone guard runs after oneLine and the label strips bidi controls", () => {
-  const longName = `Ana${"x".repeat(80)}9996610001`
+  const phoneLikePlaceholder = FAKE_PERSONAL_PHONE.slice(1)
+  const longName = `Ana${"x".repeat(80)}${phoneLikePlaceholder}`
   const longHeld = credentialOf({ session: "fake-session-1", user: { id: "1000009", name: longName } })
   assert.equal(longHeld.metadata?.name, `Ana${"x".repeat(77)}`)
   assert.equal(labelOf(longHeld), `Ana${"x".repeat(77)}`)

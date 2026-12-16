@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { MtArgumentError, MtMessageNotFoundError, MtPeerNotFoundError, MtTimeoutError, MtUnsupportedError, TransportError } from "@mtcute/core"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
-import { RefusalError } from "../../src/errors.ts"
+import { failure, RefusalError } from "../../src/errors.ts"
 import { failureOf, isMessageNotFound, isPeerNotFound, isSessionGone, rpcNameOf } from "../../src/provider/failures.ts"
 import {
   alreadyMember,
@@ -199,6 +199,11 @@ test("failureOf turns network and unknown errors into the reached refusal withou
   assert.equal(argument.what, "this plugin sent Telegram something it would not take")
   assert.equal(argument.message.includes(marker), false)
   assertSame(failureOf(new MtUnsupportedError(marker), { signIn: true }), noTelegramAccount())
+  const peerNotFound = failureOf(new MtPeerNotFoundError(marker))
+  assertSame(peerNotFound, failure("INPUT_INVALID", "the chat cannot be read", "Run chats_list and pass a chat id from it."))
+  assert.equal(peerNotFound.message.includes(marker), false)
+  assertSame(failureOf(new MtPeerNotFoundError(marker), { op: "history", chat: "-100" }), noChat("-100"))
+  assertSame(failureOf(new MtPeerNotFoundError(marker), { op: "invite", user: "2" }), noChat("2"))
   assert.equal(isPeerNotFound(new MtPeerNotFoundError("x")), true)
   assert.equal(isMessageNotFound(new MtMessageNotFoundError(1, 2)), true)
   assert.equal(isPeerNotFound(Object.assign(new Error("x"), { name: "MtPeerNotFoundError" })), false)

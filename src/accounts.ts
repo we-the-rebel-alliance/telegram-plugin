@@ -349,7 +349,7 @@ export async function registerTelegramAccounts(
         fireTimeout?.()
       }, DISPOSE_WAIT_MS)
       try {
-        await Promise.race([task.then(() => undefined), timeout])
+        await Promise.race([task, timeout])
       } finally {
         cancelTimer()
       }

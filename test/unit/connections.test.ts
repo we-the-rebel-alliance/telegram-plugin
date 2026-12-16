@@ -18,7 +18,7 @@ interface Stub {
   updatesRunning(): boolean
 }
 
-function stubClient(): Stub {
+function stubClient(options: { readonly startUpdatesLoop?: () => Promise<void> | void } = {}): Stub {
   const listeners = new Set<(message: never) => void>()
   let destroyed = 0
   let started = 0
@@ -38,6 +38,7 @@ function stubClient(): Stub {
     },
     async startUpdatesLoop() {
       started += 1
+      await options.startUpdatesLoop?.()
       running = true
     },
     async stopUpdatesLoop() {
@@ -358,6 +359,123 @@ test("watch starts the updates loop once for the first watcher and stops it when
   } finally {
     await connections.dispose()
   }
+})
+
+test("a failed updates loop on a replacement client is retried on the next successful port call while watchers exist", async () => {
+  const stored: Record<string, StoredSession> = {
+    work: { session: "fake-session-1", registration: REGISTRATION },
+  }
+  const clients: Stub[] = []
+  let replacementStarts = 0
+  const connections = createConnections({
+    sessions: async (alias) => stored[alias],
+    open: () => {
+      const index = clients.length
+      const next = stubClient({
+        startUpdatesLoop: () => {
+          if (index === 1) {
+            replacementStarts += 1
+            if (replacementStarts === 1) throw new Error("updates loop failed")
+          }
+        },
+      })
+      clients.push(next)
+      return next.client
+    },
+  })
+  try {
+    const stop = await connections.watch("work", () => undefined)
+    assert.equal(clients[0]?.updatesRunning(), true)
+    stored["work"] = { session: "fake-session-2", registration: REGISTRATION }
+    await connections.use("work", undefined, async () => undefined)
+    for (let turn = 0; turn < 20 && clients[1]?.updatesStarted() !== 1; turn += 1) await Promise.resolve()
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    assert.equal(clients[1]?.updatesStarted(), 1)
+    assert.equal(clients[1]?.updatesRunning(), false)
+    await connections.use("work", undefined, async () => undefined)
+    for (let turn = 0; turn < 50 && clients[1]?.updatesRunning() !== true; turn += 1) await Promise.resolve()
+    assert.equal(clients[1]?.updatesStarted(), 2)
+    assert.equal(clients[1]?.updatesRunning(), true)
+    stop()
+  } finally {
+    await connections.dispose()
+  }
+})
+
+test("a startUpdatesLoop that settles after replacement stops the loop on the old client", async () => {
+  const stored: Record<string, StoredSession> = {
+    work: { session: "fake-session-1", registration: REGISTRATION },
+  }
+  const clients: Stub[] = []
+  let releaseOldStart: (() => void) | undefined
+  const connections = createConnections({
+    sessions: async (alias) => stored[alias],
+    open: () => {
+      const index = clients.length
+      const next = stubClient(
+        index === 0
+          ? {
+              startUpdatesLoop: () =>
+                new Promise<void>((resolve) => {
+                  releaseOldStart = resolve
+                }),
+            }
+          : {},
+      )
+      clients.push(next)
+      return next.client
+    },
+  })
+  try {
+    const watching = connections.watch("work", () => undefined)
+    for (let turn = 0; turn < 50 && releaseOldStart === undefined; turn += 1) await Promise.resolve()
+    assert.equal(clients[0]?.updatesStarted(), 1)
+    assert.ok(releaseOldStart !== undefined)
+    stored["work"] = { session: "fake-session-2", registration: REGISTRATION }
+    await connections.use("work", undefined, async () => undefined)
+    assert.equal(clients[0]?.destroyed(), 1)
+    assert.equal(clients[1]?.updatesStarted(), 1)
+    assert.equal(clients[1]?.updatesRunning(), true)
+    const release = releaseOldStart
+    release()
+    for (let turn = 0; turn < 100 && (clients[0]?.updatesStopped() ?? 0) < 2; turn += 1) await Promise.resolve()
+    assert.ok((clients[0]?.updatesStopped() ?? 0) >= 2)
+    assert.equal(clients[1]?.updatesRunning(), true)
+    const stop = await watching
+    stop()
+  } finally {
+    releaseOldStart?.()
+    await connections.dispose()
+  }
+})
+
+test("a startUpdatesLoop that settles after dispose stops the loop on the destroyed client", async () => {
+  const clients: Stub[] = []
+  let releaseStart: (() => void) | undefined
+  const connections = createConnections({
+    sessions: async () => ({ session: "fake-session-1", registration: REGISTRATION }),
+    open: () => {
+      const next = stubClient({
+        startUpdatesLoop: () =>
+          new Promise<void>((resolve) => {
+            releaseStart = resolve
+          }),
+      })
+      clients.push(next)
+      return next.client
+    },
+  })
+  const watching = connections.watch("work", () => undefined)
+  for (let turn = 0; turn < 50 && releaseStart === undefined; turn += 1) await Promise.resolve()
+  assert.equal(clients[0]?.updatesStarted(), 1)
+  assert.ok(releaseStart !== undefined)
+  await connections.dispose()
+  assert.equal(clients[0]?.destroyed(), 1)
+  const release = releaseStart
+  release()
+  for (let turn = 0; turn < 100 && (clients[0]?.updatesStopped() ?? 0) < 2; turn += 1) await Promise.resolve()
+  assert.ok((clients[0]?.updatesStopped() ?? 0) >= 2)
+  await watching.catch(() => undefined)
 })
 
 test("a late auth-gone answer from an old session does not drop the replacement client", async () => {

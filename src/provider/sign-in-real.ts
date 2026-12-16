@@ -5,8 +5,8 @@
  * check. A wrong code keeps the plugin's open client for another try, though OpenCode ends its attempt; every other
  * failure and every cancel closes it. A cancel rejects a pending finish at once with the attempt-expired refusal. If no
  * server call is in flight it starts closing the client at once; otherwise it waits for that call, signs a won session
- * out once on the still-open client, then
- * closes it, with a CANCEL_GRACE_MS deadline closing the client anyway when the call never settles. No session is
+ * out once on the still-open client, then closes it. CANCEL_GRACE_MS bounds both that sign-out and the standalone
+ * sign-out used by a credential revoke, destroying the client when logOut settles or at the deadline. No session is
  * exported or returned after a cancel.
  */
 import type { SentCode, User } from "@mtcute/core"
@@ -112,6 +112,7 @@ interface AttemptState {
   cancelled: boolean
   authenticated: boolean
   signOutStarted: boolean
+  signOutTask: Promise<void> | undefined
   inFlight: number
   cancelPending: boolean
   graceTimer: (() => void) | undefined
@@ -123,8 +124,18 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
   const open = options.open ?? openClient
   const later = options.later ?? defaultLater
   const attempts = new Set<AttemptState>()
+  const states = new Set<AttemptState>()
+  const stopping = new Set<Promise<void>>()
   let disposed = false
   let disposal: Promise<void> | undefined
+
+  const watchStop = (task: Promise<void>): void => {
+    stopping.add(task)
+    const clear = (): void => {
+      stopping.delete(task)
+    }
+    void task.then(clear, clear)
+  }
 
   const clearGrace = (state: AttemptState): void => {
     const cancel = state.graceTimer
@@ -134,7 +145,13 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
 
   const startClose = (state: AttemptState): void => {
     if (state.closing !== undefined) return
-    state.closing = destroyNow(state.client)
+    const closing = destroyNow(state.client)
+    state.closing = closing
+    watchStop(closing)
+    const clear = (): void => {
+      states.delete(state)
+    }
+    void closing.then(clear, clear)
   }
 
   const close = async (state: AttemptState): Promise<void> => {
@@ -144,16 +161,29 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
     if (state.closing !== undefined) await state.closing
   }
 
-  const startSignOut = (state: AttemptState): void => {
-    if (state.signOutStarted) return
+  const startSignOut = (state: AttemptState): Promise<void> => {
+    if (state.signOutTask !== undefined) return state.signOutTask
     state.signOutStarted = true
+    let cancelTimer: (() => void) | undefined
     const task = (async () => {
-      try {
-        await state.client.logOut()
-      } catch {
-        // Signing out a session won after cancel is best effort and never reaches the caller.
-      }
-      startClose(state)
+      const logout = (async () => {
+        try {
+          await state.client.logOut()
+        } catch {
+          // Signing out a session won after cancel is best effort and never reaches the caller.
+        }
+      })()
+      let timedOut = false
+      const deadline = new Promise<void>((resolve) => {
+        cancelTimer = later(() => {
+          timedOut = true
+          startClose(state)
+          resolve()
+        }, CANCEL_GRACE_MS)
+      })
+      await Promise.race([logout, deadline])
+      cancelTimer?.()
+      if (!timedOut) startClose(state)
       if (state.closing !== undefined) {
         try {
           await state.closing
@@ -162,17 +192,16 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         }
       }
     })()
-    void task.then(
-      () => undefined,
-      () => undefined,
-    )
+    state.signOutTask = task
+    watchStop(task)
+    return task
   }
 
   const finishStopped = (state: AttemptState): void => {
     if (state.closing !== undefined) return
     clearGrace(state)
     state.cancelPending = false
-    if (state.authenticated && !state.signOutStarted) startSignOut(state)
+    if (state.authenticated && !state.signOutStarted) void startSignOut(state)
     else startClose(state)
   }
 
@@ -337,12 +366,14 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         cancelled: false,
         authenticated: false,
         signOutStarted: false,
+        signOutTask: undefined,
         inFlight: 0,
         cancelPending: false,
         graceTimer: undefined,
         forcedClose: false,
       }
       attempts.add(state)
+      states.add(state)
       const attempt: SignInAttempt = {
         delivery,
         async finish(answer, finishSignal) {
@@ -486,19 +517,35 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         await destroyNow(client)
         throw shuttingDown()
       }
-      let failure: unknown
-      try {
+      const task = (async () => {
+        let failure: unknown
         if (aborted(signal)) {
           failure = stoppedFailure(signal)
+          await destroyNow(client)
         } else {
-          await client.logOut()
+          let cancelTimer: (() => void) | undefined
+          let destroyAtDeadline: Promise<void> | undefined
+          const logout = (async () => {
+            try {
+              await client.logOut()
+            } catch (error) {
+              if (!isSessionGone(error)) failure = fail(error, signal, kind)
+            }
+          })()
+          const deadline = new Promise<void>((resolve) => {
+            cancelTimer = later(() => {
+              destroyAtDeadline = destroyNow(client)
+              resolve()
+            }, CANCEL_GRACE_MS)
+          })
+          await Promise.race([logout, deadline])
+          cancelTimer?.()
+          await (destroyAtDeadline ?? destroyNow(client))
         }
-      } catch (error) {
-        if (!isSessionGone(error)) failure = fail(error, signal, kind)
-      } finally {
-        await destroyNow(client)
-      }
-      if (failure !== undefined) throw failure
+        if (failure !== undefined) throw failure
+      })()
+      watchStop(task)
+      await task
     },
   }
 
@@ -506,19 +553,31 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
     if (disposal !== undefined) return disposal
     disposed = true
     disposal = (async () => {
-      const openAttempts = [...attempts]
+      const openStates = [...states]
       attempts.clear()
-      for (const state of openAttempts) {
-        if (state.closed) continue
+      const waits: Promise<void>[] = []
+      for (const state of openStates) {
+        for (const waiter of [...state.active]) waiter(attemptExpired())
+        state.active.clear()
+        if (state.signOutTask !== undefined) {
+          waits.push(state.signOutTask)
+          continue
+        }
+        if (state.closing !== undefined) {
+          waits.push(state.closing)
+          continue
+        }
         state.closed = true
         state.cancelled = true
         clearGrace(state)
         state.cancelPending = false
-        if (state.authenticated) startSignOut(state)
-        else startClose(state)
-        for (const waiter of [...state.active]) waiter(attemptExpired())
-        state.active.clear()
+        if (state.authenticated) waits.push(startSignOut(state))
+        else {
+          startClose(state)
+          if (state.closing !== undefined) waits.push(state.closing)
+        }
       }
+      await Promise.all([...new Set([...waits, ...stopping])].map((task) => task.catch(() => undefined)))
     })()
     return disposal
   }

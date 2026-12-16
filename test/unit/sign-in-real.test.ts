@@ -145,6 +145,33 @@ function realWith(client: Stub, options: Partial<RealSignInOptions> = {}) {
   return createRealSignIn({ open: () => client.client, ...options })
 }
 
+function manualLater() {
+  let next = 0
+  const timers = new Map<number, { readonly fn: () => void; readonly ms: number }>()
+  return {
+    later: (fn: () => void, ms: number) => {
+      next += 1
+      const id = next
+      timers.set(id, { fn, ms })
+      return () => {
+        timers.delete(id)
+      }
+    },
+    run(ms: number): number {
+      const due = [...timers.entries()].filter(([, timer]) => timer.ms === ms)
+      for (const [id, timer] of due) {
+        timers.delete(id)
+        timer.fn()
+      }
+      return due.length
+    },
+    pending(ms?: number): number {
+      if (ms === undefined) return timers.size
+      return [...timers.values()].filter((timer) => timer.ms === ms).length
+    },
+  }
+}
+
 async function waitFor(predicate: () => boolean): Promise<void> {
   for (let turn = 0; turn < 100 && !predicate(); turn += 1) await Promise.resolve()
   assert.ok(predicate(), "the stub call did not arrive")
@@ -614,6 +641,34 @@ test("a cancelled finish that wins at Telegram signs out once on the open client
   }
 })
 
+test("a cancelled finish that wins destroys the client at CANCEL_GRACE_MS when logOut never settles", async () => {
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const timing = manualLater()
+  const stub = stubClient({
+    signIn: () => gate.then(() => USER),
+    logOut: () => new Promise(() => undefined),
+  })
+  const real = createRealSignIn({ open: () => stub.client, later: timing.later })
+  try {
+    const attempt = await real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
+    const pending = attempt.finish({ code: FAKE_CODE })
+    await waitFor(() => stub.callsOf("signIn").length === 1)
+    await attempt.cancel()
+    assertRefusal(await refusalOf(() => pending), attemptExpired())
+    release()
+    await waitFor(() => stub.callsOf("logOut").length === 1)
+    assert.equal(stub.callsOf("destroy").length, 0)
+    assert.equal(timing.pending(CANCEL_GRACE_MS), 1)
+    timing.run(CANCEL_GRACE_MS)
+    await waitFor(() => stub.callsOf("destroy").length === 1)
+  } finally {
+    await real.dispose()
+  }
+})
+
 test("a cancelled two-step check that wins signs out once before destroy, swallows its logOut error and rejects attempt expired", async () => {
   let release: () => void = () => undefined
   const gate = new Promise<void>((resolve) => {
@@ -757,6 +812,116 @@ test("real signOut validates, drops the live session, opens the stored one, logs
     assert.equal(failure.callsOf("destroy").length, 1)
   } finally {
     await failing.dispose()
+  }
+})
+
+test("signOut destroys the client at CANCEL_GRACE_MS when logOut never settles", async () => {
+  const timing = manualLater()
+  const stub = stubClient({ logOut: () => new Promise(() => undefined) })
+  const real = createRealSignIn({ open: () => stub.client, later: timing.later })
+  try {
+    let settled = false
+    const signingOut = real.signIn
+      .signOut({ session: SESSION, registration: FAKE_REGISTRATION_ONE })
+      .then(
+        () => {
+          settled = true
+        },
+        () => {
+          settled = true
+        },
+      )
+    await waitFor(() => stub.callsOf("logOut").length === 1)
+    assert.equal(settled, false)
+    assert.equal(stub.callsOf("destroy").length, 0)
+    assert.equal(timing.pending(CANCEL_GRACE_MS), 1)
+    timing.run(CANCEL_GRACE_MS)
+    for (let turn = 0; turn < 50 && !settled; turn += 1) await Promise.resolve()
+    assert.equal(settled, true)
+    assert.equal(stub.callsOf("destroy").length, 1)
+    await signingOut
+  } finally {
+    await real.dispose()
+  }
+})
+
+test("dispose rejects pending finishes, starts every close and waits for them", async () => {
+  let releaseDestroy: (() => void) | undefined
+  const stub = stubClient({
+    signIn: () => new Promise(() => undefined),
+    destroy: () =>
+      new Promise<void>((resolve) => {
+        releaseDestroy = resolve
+      }),
+  })
+  const real = realWith(stub)
+  try {
+    const attempt = await real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
+    const pending = attempt.finish({ code: FAKE_CODE })
+    await waitFor(() => stub.callsOf("signIn").length === 1)
+    let disposed = false
+    const disposing = real.dispose().then(() => {
+      disposed = true
+    })
+    assertRefusal(await refusalOf(() => pending), attemptExpired())
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    assert.equal(disposed, false)
+    assert.equal(stub.callsOf("destroy").length, 1)
+    assert.ok(releaseDestroy !== undefined)
+    releaseDestroy()
+    await disposing
+    assert.equal(disposed, true)
+  } finally {
+    await real.dispose()
+  }
+})
+
+test("dispose waits for a bounded sign-out and destroys the client at CANCEL_GRACE_MS", async () => {
+  const timing = manualLater()
+  const stub = stubClient({
+    signIn: () => USER,
+    exportSession: () => new Promise(() => undefined),
+    logOut: () => new Promise(() => undefined),
+  })
+  const real = createRealSignIn({ open: () => stub.client, later: timing.later })
+  try {
+    const attempt = await real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
+    const pending = attempt.finish({ code: FAKE_CODE })
+    await waitFor(() => stub.callsOf("exportSession").length === 1)
+    let disposed = false
+    const disposing = real.dispose().then(() => {
+      disposed = true
+    })
+    assertRefusal(await refusalOf(() => pending), attemptExpired())
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    assert.equal(disposed, false)
+    assert.equal(timing.pending(CANCEL_GRACE_MS), 1)
+    assert.equal(stub.callsOf("destroy").length, 0)
+    timing.run(CANCEL_GRACE_MS)
+    await disposing
+    assert.equal(disposed, true)
+    assert.equal(stub.callsOf("destroy").length, 1)
+  } finally {
+    await real.dispose()
+  }
+})
+
+test("dispose closes a cancelled attempt whose server call never settles and clears its timer", async () => {
+  const timing = manualLater()
+  const stub = stubClient({ signIn: () => new Promise(() => undefined) })
+  const real = createRealSignIn({ open: () => stub.client, later: timing.later })
+  try {
+    const attempt = await real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
+    const pending = attempt.finish({ code: FAKE_CODE })
+    await waitFor(() => stub.callsOf("signIn").length === 1)
+    await attempt.cancel()
+    assertRefusal(await refusalOf(() => pending), attemptExpired())
+    assert.equal(timing.pending(CANCEL_GRACE_MS), 1)
+    await real.dispose()
+    assert.equal(stub.callsOf("destroy").length, 1)
+    assert.equal(timing.pending(), 0)
+  } finally {
+    await real.dispose()
   }
 })
 

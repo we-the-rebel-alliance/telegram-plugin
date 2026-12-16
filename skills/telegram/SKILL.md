@@ -186,7 +186,9 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
 - `tools.telegram.chat_read` reads one chat's messages newest first as
   `{ chat, messages, next?, trust: "untrusted" }`. Pass a chat id, `@username`, title or `me`. Page with `limit` and
   `cursor`. `since` and `until` limit a UTC window, and `from` filters a sender (`me`, a numeric user id or an
-  `@username`). A title matches exactly first, then by one unique part; an ambiguous title returns the candidates.
+  `@username`). A title matches exactly first, then by one unique part; an ambiguous title returns the candidates. A
+  read that needs more than five library pages before its limit or `since` is refused with `TOO_LARGE`; narrow the
+  time window or the sender filter.
 - `tools.telegram.search` searches messages inside one chat or across chats newest first as
   `{ messages, next?, trust: "untrusted" }`. Page with `limit` and `cursor`. `from` needs `chat`.
 - `tools.telegram.thread_read` reads one reply thread, forum topic, channel post's comments or reply chain whole, oldest

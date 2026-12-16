@@ -527,6 +527,8 @@ export function failureOf(
 
   if (isSessionGone(error)) return sessionGoneFailure(held)
 
+  if (error instanceof MtPeerNotFoundError) return noChatFailure(held, held.chat === undefined && held.user !== undefined)
+
   if (name !== undefined) {
     const signInRefusal = SIGN_IN_NAMES[name]
     if (signInRefusal !== undefined) return signInRefusal(held)

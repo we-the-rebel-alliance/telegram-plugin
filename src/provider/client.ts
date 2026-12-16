@@ -4,8 +4,10 @@
  * The client uses memory storage because OpenCode stores the session; Node crypto and TCP need no WASM, native addon or
  * extra package. Ordinary calls are never retried and never sleep through a flood wait: the middlewares allow one attempt
  * and no flood sleep, so every wait reaches the caller. The library's file upload and download calls override that per
- * call with unlimited retries and flood sleeps; the adapter bounds each file call with a FILE_DEADLINE_MS abort signal, so
- * a file call is bounded by that deadline, while ordinary calls have no deadline beyond the caller's signal.
+ * call with unlimited retries and flood sleeps; the adapter bounds each file upload and each download with a separate
+ * FILE_DEADLINE_MS abort signal. The send call that follows uploads is not bounded by that deadline and only follows the
+ * caller's own signal, so a write is never reported unreached after it has been sent. Ordinary calls have no deadline
+ * beyond the caller's signal.
  */
 import { TelegramClient } from "@mtcute/core/client.js"
 import {

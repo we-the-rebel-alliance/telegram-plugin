@@ -85,9 +85,10 @@ the two-step password in memory only until the attempt ends. The status, answers
 phone number, login code, two-step password or Telegram registration value. When the sign-in is removed in OpenCode,
 the plugin calls the integration's `revoke` to sign the session out at Telegram, and OpenCode then removes the stored
 credential. `revoke` only signs out; OpenCode removes the credential. The sign-out attempt is bounded at
-`DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within the bound, OpenCode still
-removes the credential, the session may still be signed in at Telegram, and the person must end it from the device
-list in Telegram's own settings.
+`DISPOSE_WAIT_MS` (5000 ms). `revoke` answers at that bound and the background sign-out destroys its client when
+`logOut` settles or after `CANCEL_GRACE_MS` (30000 ms). If Telegram cannot be reached or does not answer within the
+bound, OpenCode still removes the credential, the session may still be signed in at Telegram, and the person must end
+it from the device list in Telegram's own settings.
 
 ## Scopes
 
@@ -129,7 +130,8 @@ never reaches `events`. A `changed` event is a content-free nudge: it carries on
 never message text, a title or a sender name. A folder scope confirms the chats in the folder at each call, never a
 stored membership, and confirming a channel does not confirm its linked discussion group. Paged cursors are bound to
 the plugin, method or source, account and scope, and message reads also bind a digest of the other inputs, so one
-account's cursor cannot page another account's data.
+account's cursor cannot page another account's data. The real adapter keeps its stored cursors in process memory, at
+most 256 tokens bound to their alias and operation, and a restart makes them `CURSOR_INVALID`.
 
 ## Redaction
 
@@ -166,8 +168,9 @@ or files changed after the plan refuses the commit with `PLAN_INVALID`, and a me
 own is `PERMISSION_DENIED`. The scheduled cancellation and invite commits read their targets again, and a changed or
 forbidden target refuses the commit. Mark read covers only the messages up to the newest id at the preview. A Read-only account
 refuses every plan and commit with `SCOPE_MISSING`. On `RATE_LIMITED`, the refusal carries Telegram's wait in
-`retryAfterSec`; ordinary calls never retry, and file uploads and downloads are bounded by `FILE_DEADLINE_MS`
-(120000 ms). The login-code guard refuses every write in the service chat before the
+`retryAfterSec`; ordinary calls never retry, and each file upload and each download is bounded by
+`FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads is not deadline-bounded and follows only the
+caller's signal. The login-code guard refuses every write in the service chat before the
 inner port. `direct_list`, `mentions_list` and `file_read` carry `effect: "deny"` until a rule allows them. The grant verifier in
 `src/grants.ts` and its wiring are in place for host-signed action grants, and local actions accept a grant with or
 without confirmation.
