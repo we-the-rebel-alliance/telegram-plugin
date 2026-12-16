@@ -33,5 +33,6 @@ opencode plugin add "github:we-the-rebel-alliance/telegram-plugin#<commit>"
 
 ## What the install carries
 
-`npm pack` ships `package.json`, `dist/index.js`, the `telegram` skill, the icons, `README.md`, `LICENSE` and `NOTICE`.
+`npm pack` ships `package.json`, `dist/index.js`, the two skills `telegram` (the main skill) and `telegram-search` (the
+find and read workflow), the icons, `README.md`, `LICENSE` and `NOTICE`.
 `NOTICE` carries the licence of every package inlined into the bundle.

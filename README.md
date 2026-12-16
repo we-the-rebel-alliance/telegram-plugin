@@ -145,8 +145,10 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   non-canonical chat id is refused, with no option to turn that off. An invite also refuses the service user.
 - **Serves several aliases at once.** One OpenCode integration per alias, named `telegram` for `default` and
   `telegram-<alias>` for others: `telegram`, `telegram-work` and `telegram-personal`.
-- **Gives the agent one skill.** The `telegram` skill says when to use the plugin, how to pick an account, how to plan
-  and commit every action and what each error means.
+- **Gives the agent two skills.** The [telegram](skills/telegram/SKILL.md) skill is the main skill: it says when to
+  use the plugin, how to pick an account, how to plan and commit every action and what each error means. The
+  [telegram-search](skills/telegram-search/SKILL.md) skill is the find and read workflow: list chats and folders, read
+  one chat, search messages, read a thread, and follow a feed with a cursor.
 
 ## Contract
 

@@ -29,7 +29,7 @@ interface Host {
   close(): Promise<void>
 }
 
-test("the real OpenCode 2.5.1 host registers every skills/telegram/SKILL.md after load", async () => {
+test("the real OpenCode 2.5.1 host registers every skills/<name>/SKILL.md after load", async () => {
   const entry = resolve({ directory: root }).server
   assert.ok(entry !== undefined, "the package has no server entry")
   const module = (await load(entry)) as { readonly default?: Plugin.Plugin }
@@ -41,6 +41,7 @@ test("the real OpenCode 2.5.1 host registers every skills/telegram/SKILL.md afte
     .map((entry) => entry.name)
     .sort()
   assert.ok(ids.length > 0, "the package ships no skill")
+  assert.deepEqual(ids, ["telegram", "telegram-search"])
 
   // An empty project: OpenCode discovers `<project>/skills/` itself, so using the repository root here would let
   // the test pass without `registerSkills`. The skills must come from the plugin's transform alone.

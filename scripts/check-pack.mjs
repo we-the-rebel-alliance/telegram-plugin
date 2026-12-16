@@ -3,7 +3,7 @@
 //   npm run pack
 //
 // `npm pack` reads package.json `files`; this check proves the tarball holds the manifest, the built server entry, the
-// skill, the assets, the README and the licence, and nothing else. It runs after `npm run bundle`, because
+// skills, the assets, the README and the licence, and nothing else. It runs after `npm run bundle`, because
 // `dist/index.js` is generated and committed.
 import { execFileSync } from "node:child_process"
 import { readFileSync, rmSync, mkdtempSync } from "node:fs"
@@ -29,7 +29,8 @@ const expected = [
   "assets/icon.svg",
   "dist/index.js",
   "package.json",
-  `skills/${plugin}/SKILL.md`,
+  "skills/telegram-search/SKILL.md",
+  "skills/telegram/SKILL.md",
 ].sort()
 
 const directory = mkdtempSync(join(tmpdir(), "plugin-pack-"))
