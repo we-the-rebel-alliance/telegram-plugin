@@ -21224,10 +21224,10 @@ import { randomBytes as randomBytes2, randomUUID as randomUUID4 } from "node:cry
 import { randomUUID as randomUUID22 } from "node:crypto";
 var RegisterError = class extends Error {
   refusal;
-  constructor(refusal2) {
-    super(refusal2.message);
+  constructor(refusal22) {
+    super(refusal22.message);
     this.name = "RegisterError";
-    this.refusal = refusal2;
+    this.refusal = refusal22;
   }
 };
 function carried(code, details) {
@@ -22583,66 +22583,81 @@ function oneLine2(value, max) {
 }
 
 // src/provider/telegram.ts
+function refusal2(spec) {
+  return new RefusalError(
+    spec.code,
+    spec.what,
+    spec.next,
+    spec.retryAfterSec === void 0 ? {} : { retryAfterSec: spec.retryAfterSec }
+  );
+}
 function needsSignIn(alias) {
   const integration = accountName("telegram", alias);
-  return new SourceError({
+  return refusal2({
     code: "NEEDS_SIGN_IN",
     what: `the account "${alias}" has no Telegram sign-in (${integration})`,
     next: `Sign in to ${integration} from OpenCode's sign-in screen.`
   });
 }
 function noChat(chat) {
-  return new SourceError({
+  return refusal2({
     code: "INPUT_INVALID",
     what: `no chat has the id ${cutText(chat, 60)}`,
     next: "Run chats_list and pass a chat id from it."
   });
 }
 function cannotWrite(chat) {
-  return new SourceError({
+  return refusal2({
     code: "PERMISSION_DENIED",
     what: `Telegram does not let this account write in the chat ${cutText(chat, 60)}`,
     next: "Ask the person where to send it instead."
   });
 }
 function cannotSendFiles(chat) {
-  return new SourceError({
+  return refusal2({
     code: "PERMISSION_DENIED",
     what: `Telegram does not let this account send a file in the chat ${cutText(chat, 60)}`,
     next: "Send the text alone, or tell the person."
   });
 }
 function noMessage(chat, id) {
-  return new SourceError({
+  return refusal2({
     code: "INPUT_INVALID",
     what: `the chat ${cutText(chat, 60)} has no message ${id}`,
     next: "Read the chat with chat_read and pass a message id from it."
   });
 }
 function noFile(chat, id, index) {
-  return new SourceError({
+  return refusal2({
     code: "INPUT_INVALID",
     what: `the message ${id} in the chat ${cutText(chat, 60)} has no file ${index}`,
     next: "Read the message and pass the position of one of its files, counted from 0."
   });
 }
 function noScheduled(chat, id) {
-  return new SourceError({
+  return refusal2({
     code: "INPUT_INVALID",
     what: `the chat ${cutText(chat, 60)} has no scheduled message ${id}`,
     next: "Run scheduled_list for the chat and pass a scheduled id from it."
   });
 }
 function cannotInvite(chat) {
-  return new SourceError({
+  return refusal2({
     code: "PERMISSION_DENIED",
     what: `Telegram does not let this account add members to the chat ${cutText(chat, 60)}`,
     next: "Tell the person; an administrator of the group can invite, or give this account the right to."
   });
 }
+function signInUnavailable() {
+  return refusal2({
+    code: "UNAVAILABLE",
+    what: "the sign-in could not be completed",
+    next: "Try the sign-in again, and tell the person if it repeats."
+  });
+}
 var WRONG_CODE_WHAT = "Telegram did not accept that login code";
 function wrongCode() {
-  return new SourceError({
+  return refusal2({
     code: "INPUT_INVALID",
     what: WRONG_CODE_WHAT,
     next: "Enter the newest code Telegram sent. Do not guess: Telegram limits wrong tries."
@@ -22652,21 +22667,21 @@ function isWrongCode(error2) {
   return error2 instanceof SourceError && error2.code === "INPUT_INVALID" && error2.what === WRONG_CODE_WHAT;
 }
 function attemptExpired() {
-  return new SourceError({
+  return refusal2({
     code: "INPUT_INVALID",
     what: "this sign-in attempt has ended",
     next: "Start the sign-in again."
   });
 }
 function badPassword() {
-  return new SourceError({
+  return refusal2({
     code: "INPUT_INVALID",
     what: "the two-step password holds a character that cannot be sent",
     next: "Type it again on one line."
   });
 }
 function badPhone() {
-  return new SourceError({
+  return refusal2({
     code: "INPUT_INVALID",
     what: "that is not a phone number Telegram accepts",
     next: "Enter the number in international format, with the country code."
@@ -22674,13 +22689,13 @@ function badPhone() {
 }
 function badRegistration(kind) {
   if (kind === "shared") {
-    return new SourceError({
+    return refusal2({
       code: "UNAVAILABLE",
       what: "Telegram did not accept the deployment's shared Telegram registration",
       next: "Tell the operator of this deployment; nothing you enter can fix it."
     });
   }
-  return new SourceError({
+  return refusal2({
     code: "INPUT_INVALID",
     what: "Telegram did not accept that Telegram registration",
     next: "Copy both values again from my.telegram.org, then start the sign-in again."
@@ -22980,6 +22995,9 @@ function defaultLater(fn, ms) {
 function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+function refusalFor(error2) {
+  return error2 instanceof RefusalError ? error2 : signInUnavailable();
+}
 async function registerTelegramAccounts(context, manifest2, options, signIn) {
   const now = signIn.now ?? Date.now;
   const later = signIn.later ?? defaultLater;
@@ -23020,7 +23038,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
     await cancelAttempt(state.attempt);
   };
   const authorizeFor = (alias) => {
-    return async (answer) => {
+    const authorize = async (answer) => {
       if (disposed) throw attemptExpired();
       const input = isRecord2(answer) ? answer : {};
       const phone = phoneOf(input.phone);
@@ -23122,7 +23140,9 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
         return reply;
       };
       const callback = (rawCode) => {
-        const running = runCallback(rawCode);
+        const running = runCallback(rawCode).catch((error2) => {
+          throw refusalFor(error2);
+        });
         callbacks.add(running);
         const clear = () => {
           callbacks.delete(running);
@@ -23138,13 +23158,22 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
         callback
       };
     };
+    return (answer) => {
+      return authorize(answer).catch((error2) => {
+        throw refusalFor(error2);
+      });
+    };
   };
   const revoke = async (credential) => {
-    const stored = storedOf(credential);
-    if (stored === void 0) return;
-    const registration2 = stored.registration ?? signIn.shared;
-    if (registration2 === void 0) return;
-    await signIn.port.signOut({ session: stored.session, registration: registration2 });
+    try {
+      const stored = storedOf(credential);
+      if (stored === void 0) return;
+      const registration2 = stored.registration ?? signIn.shared;
+      if (registration2 === void 0) return;
+      await signIn.port.signOut({ session: stored.session, registration: registration2 });
+    } catch (error2) {
+      throw refusalFor(error2);
+    }
   };
   const form = signInForm(signIn.shared !== void 0);
   const registration = await registerAccounts(context, {

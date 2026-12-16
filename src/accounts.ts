@@ -11,7 +11,7 @@
 import type { Plugin } from "@opencode/plugin"
 import { registerAccounts, type AccountsRegistration } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import { failure } from "./errors.ts"
+import { RefusalError, failure } from "./errors.ts"
 import {
   ATTEMPT_MS,
   SIGN_IN_HELP_URL,
@@ -28,7 +28,14 @@ import {
   type TelegramRegistration,
   type TelegramSignIn,
 } from "./provider/sign-in.ts"
-import { attemptExpired, badPassword, badRegistration, isWrongCode, wrongCode } from "./provider/telegram.ts"
+import {
+  attemptExpired,
+  badPassword,
+  badRegistration,
+  isWrongCode,
+  signInUnavailable,
+  wrongCode,
+} from "./provider/telegram.ts"
 
 /** The context part registration needs: the two transforms a plugin's setup context has. */
 export type AccountsContext = Pick<Plugin.Context, "integration" | "mcp">
@@ -101,6 +108,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+function refusalFor(error: unknown): RefusalError {
+  return error instanceof RefusalError ? error : signInUnavailable()
+}
+
 /** Register one integration per alias, with its sign-in method, and return what was registered. */
 export async function registerTelegramAccounts(
   context: AccountsContext,
@@ -154,7 +165,7 @@ export async function registerTelegramAccounts(
   }
 
   const authorizeFor = (alias: string) => {
-    return async (answer: unknown): Promise<CodeAuthorization> => {
+    const authorize = async (answer: unknown): Promise<CodeAuthorization> => {
       if (disposed) throw attemptExpired()
       const input = isRecord(answer) ? answer : {}
       const phone = phoneOf(input.phone)
@@ -270,7 +281,9 @@ export async function registerTelegramAccounts(
         return reply
       }
       const callback = (rawCode: string): Promise<ReturnType<typeof credentialOf>> => {
-        const running = runCallback(rawCode)
+        const running = runCallback(rawCode).catch((error: unknown) => {
+          throw refusalFor(error)
+        })
         callbacks.add(running)
         const clear = (): void => {
           callbacks.delete(running)
@@ -287,14 +300,23 @@ export async function registerTelegramAccounts(
         callback,
       }
     }
+    return (answer: unknown): Promise<CodeAuthorization> => {
+      return authorize(answer).catch((error: unknown) => {
+        throw refusalFor(error)
+      })
+    }
   }
 
   const revoke = async (credential: unknown): Promise<void> => {
-    const stored = storedOf(credential)
-    if (stored === undefined) return
-    const registration = stored.registration ?? signIn.shared
-    if (registration === undefined) return
-    await signIn.port.signOut({ session: stored.session, registration })
+    try {
+      const stored = storedOf(credential)
+      if (stored === undefined) return
+      const registration = stored.registration ?? signIn.shared
+      if (registration === undefined) return
+      await signIn.port.signOut({ session: stored.session, registration })
+    } catch (error) {
+      throw refusalFor(error)
+    }
   }
 
   const form = signInForm(signIn.shared !== undefined)

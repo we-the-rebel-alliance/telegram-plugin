@@ -3,7 +3,7 @@ import { test } from "node:test"
 import type { Credential } from "@opencode/plugin"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { DISPOSE_WAIT_MS, defaultLater, registerTelegramAccounts, type TelegramAccountsRegistration } from "../../src/accounts.ts"
-import { failure } from "../../src/errors.ts"
+import { RefusalError, failure } from "../../src/errors.ts"
 import { manifest } from "../../src/manifest.ts"
 import {
   ATTEMPT_MS,
@@ -1139,6 +1139,151 @@ test("dispose cancels its wait timer when the callbacks in flight settle first",
     if (!outcome.ok) assertRefusal(outcome.error, attemptExpired())
   } finally {
     held.release()
+    await h.registration.dispose()
+  }
+})
+
+test("a marker and its extra properties on a port error never leave authorize, callback or revoke", async () => {
+  const marker = "sign-in-port-failure-marker"
+  const leaky = (): Error => {
+    const error = new Error(marker) as Error & Record<string, unknown>
+    error["phone"] = FAKE_PERSONAL_PHONE
+    error["code"] = FAKE_CODE
+    error["marker"] = marker
+    return error
+  }
+  const expected = failure(
+    "UNAVAILABLE",
+    "the sign-in could not be completed",
+    "Try the sign-in again, and tell the person if it repeats.",
+  )
+  const assertFixed = (error: unknown): void => {
+    assert.ok(error instanceof RefusalError, `expected a RefusalError, got ${String(error)}`)
+    assert.equal(error.code, expected.code)
+    assert.equal(error.what, expected.what)
+    assert.equal(error.next, expected.next)
+    assert.equal(error.message, expected.message)
+    assert.ok(error instanceof Error)
+    assert.equal((error as { readonly cause?: unknown }).cause, undefined)
+    const text = [
+      error.message,
+      String(error.stack ?? ""),
+      JSON.stringify({ ...(error as object) }),
+      JSON.stringify({ ...(error as object), cause: (error as { readonly cause?: unknown }).cause }),
+    ].join("\n")
+    for (const needle of [marker, FAKE_PERSONAL_PHONE, FAKE_PERSONAL_PHONE.slice(1), FAKE_CODE]) {
+      assert.equal(text.includes(needle), false, `the refusal carried ${needle}`)
+    }
+  }
+
+  const beginHarness = await harness({
+    shared: SHARED,
+    port: () => ({
+      async begin() {
+        throw leaky()
+      },
+      async signOut() {
+        return undefined
+      },
+    }),
+  })
+  try {
+    const error = await refusalFor(() => start(beginHarness, "telegram-personal", { phone: FAKE_PERSONAL_PHONE }))
+    assertFixed(error)
+  } finally {
+    await beginHarness.registration.dispose()
+  }
+
+  const finishHarness = await harness({
+    shared: SHARED,
+    port: (service) => ({
+      async begin(input, signal) {
+        const attempt = await service.begin(input, signal)
+        return {
+          delivery: attempt.delivery,
+          async finish() {
+            throw leaky()
+          },
+          cancel: () => attempt.cancel(),
+        }
+      },
+      signOut(input, signal) {
+        return service.signOut(input, signal)
+      },
+    }),
+  })
+  try {
+    const authorization = await start(finishHarness, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    const error = await refusalFor(() => finishHarness.integrations.complete("telegram-personal", authorization, FAKE_CODE))
+    assertFixed(error)
+  } finally {
+    await finishHarness.registration.dispose()
+  }
+
+  const revokeHarness = await harness({
+    shared: SHARED,
+    port: (service) => ({
+      begin(input, signal) {
+        return service.begin(input, signal)
+      },
+      async signOut() {
+        throw leaky()
+      },
+    }),
+  })
+  try {
+    const method = revokeHarness.integrations.methodOf("telegram-work")
+    const revoke = method?.revoke
+    assert.ok(revoke !== undefined)
+    const credential = credentialOf({ session: "fake-session-1", user: WORK_USER })
+    const error = await refusalFor(() => revoke(credential))
+    assertFixed(error)
+  } finally {
+    await revokeHarness.registration.dispose()
+  }
+})
+
+test("a RefusalError from the port passes through authorize, callback and revoke unchanged", async () => {
+  const beginRefusal = new RefusalError("PERMISSION_DENIED", "the port refused to begin", "Do not retry.")
+  const finishRefusal = new RefusalError("INPUT_INVALID", "the port refused the finish", "Try another way.")
+  const signOutRefusal = new RefusalError(
+    "RATE_LIMITED",
+    "the port asked for a wait",
+    "Wait before trying again.",
+    { retryAfterSec: 7 },
+  )
+  const h = await harness({
+    shared: SHARED,
+    port: (service) => ({
+      async begin(input, signal) {
+        if (input.phone === FAKE_WORK_PHONE) throw beginRefusal
+        const attempt = await service.begin(input, signal)
+        return {
+          delivery: attempt.delivery,
+          async finish() {
+            throw finishRefusal
+          },
+          cancel: () => attempt.cancel(),
+        }
+      },
+      async signOut() {
+        throw signOutRefusal
+      },
+    }),
+  })
+  try {
+    const fromBegin = await refusalFor(() => start(h, "telegram-work", { phone: FAKE_WORK_PHONE }))
+    assert.equal(fromBegin, beginRefusal)
+    const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    const fromFinish = await refusalFor(() => h.integrations.complete("telegram-personal", authorization, FAKE_CODE))
+    assert.equal(fromFinish, finishRefusal)
+    const method = h.integrations.methodOf("telegram-work")
+    const revoke = method?.revoke
+    assert.ok(revoke !== undefined)
+    const credential = credentialOf({ session: "fake-session-1", user: WORK_USER })
+    const fromRevoke = await refusalFor(() => revoke(credential))
+    assert.equal(fromRevoke, signOutRefusal)
+  } finally {
     await h.registration.dispose()
   }
 })
