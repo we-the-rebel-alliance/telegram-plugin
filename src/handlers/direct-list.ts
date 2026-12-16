@@ -3,8 +3,9 @@
  *
  * Private chats are the chats of kind `user` and `bot`; Saved Messages, groups and channels are left out. A private
  * chat is a candidate when its newest message is at or after the window start, and at most 50 candidates are read.
- * Own messages carry `actors[0].self: true`. A message holding a secret is refused for good and the cursor moves past
- * it.
+ * Own messages carry `actors[0].self: true`. Each event carries the chat's link when one can be built and the Decisions
+ * labels: `self` or `self-reply` for an own message, `direct` for another message, then `dm` and `channel:<chat id>`.
+ * A message holding a secret is refused for good and the cursor moves past it.
  */
 import {
   EVENTS_LIST_INPUT_SCHEMA,
@@ -142,7 +143,7 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
           }
         }
         for (const message of found) {
-          listed.push({ message, event: messageEvent(DIRECT_SOURCE, call.account, message, true) })
+          listed.push({ message, event: messageEvent(DIRECT_SOURCE, call.account, message, true, chat) })
         }
       }
       listed.sort(

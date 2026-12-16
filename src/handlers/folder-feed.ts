@@ -115,7 +115,7 @@ export async function folderEventsList(
     for (const item of eligible) {
       listed.push({
         message: item.message,
-        event: messageEvent(CHATS_SOURCE, call.account, item.message),
+        event: messageEvent(CHATS_SOURCE, call.account, item.message, true, chat),
         at: item.at,
       })
     }

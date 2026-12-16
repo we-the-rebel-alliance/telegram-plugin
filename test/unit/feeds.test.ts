@@ -268,7 +268,7 @@ test("events_list answers exact events oldest first, with labels for files and t
     actors: [{ role: "from", id: "telegram:2000101", name: "Kai Example" }],
     title: "The release code is ready for review.",
     text: "The release code is ready for review.",
-    url: null,
+    url: "https://t.me/kaiexample",
     labels: [`chat:${KAI}`, "file:document"],
   }))
   const ownActors = page.events[1]?.["actors"] as ReadonlyArray<Record<string, unknown>>
@@ -312,14 +312,48 @@ test("direct_list answers private messages both ways with self marked and leaves
     actors: [{ role: "from", id: "telegram:1000001", name: "Ana Example", self: true }],
     title: "Thanks. I will check the photo.",
     text: "Thanks. I will check the photo.",
-    url: null,
-    labels: [`chat:${KAI}`, "file:photo"],
+    url: "https://t.me/kaiexample",
+    labels: [`chat:${KAI}`, "file:photo", "self", "dm", `channel:${KAI}`],
   }))
   assert.deepEqual(page.events[0]?.["actors"], [{ role: "from", id: "telegram:2000101", name: "Kai Example" }])
   const json = JSON.stringify(page)
   assert.equal(json.includes("Saved note"), false)
   assert.equal(json.includes("Group note"), false)
   assert.equal(json.includes("Channel note"), false)
+})
+
+test("direct_list labels another person's message, an own message and an own thread reply with links", async () => {
+  const PERSON = "2000199"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(PERSON, "user", "Thread Person", T0 + 3, { username: "thread_person" })],
+    messages: {
+      [PERSON]: [
+        messageOf(PERSON, 1, T0, KAI_SENDER, "Another person."),
+        messageOf(PERSON, 2, T0 + 1, ANA_SENDER, "My own message.", { out: true }),
+        messageOf(PERSON, 3, T0 + 2, ANA_SENDER, "My own thread reply.", { out: true, replyToId: 1, threadId: 1 }),
+      ],
+    },
+  })
+  const page = await pageOf(
+    runtimeWith(providerWith(data), TIE_NOW),
+    "direct_list",
+    { since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(page), [`${PERSON}:1`, `${PERSON}:2`, `${PERSON}:3`])
+  assert.deepEqual(
+    page.events.map((event) => event["labels"]),
+    [
+      [`chat:${PERSON}`, "direct", "dm", `channel:${PERSON}`],
+      [`chat:${PERSON}`, "self", "dm", `channel:${PERSON}`],
+      [`chat:${PERSON}`, "thread-reply", "self-reply", "dm", `channel:${PERSON}`],
+    ],
+  )
+  assert.deepEqual(
+    page.events.map((event) => event["url"]),
+    ["https://t.me/thread_person", "https://t.me/thread_person", "https://t.me/thread_person"],
+  )
 })
 
 test("mentions_list answers exact mentions, dropping own and login-code messages", async () => {
@@ -342,12 +376,48 @@ test("mentions_list answers exact mentions, dropping own and login-code messages
     actors: [{ role: "from", id: "telegram:2000101", name: "Kai Example" }],
     title: "Ana, can you confirm the design code?",
     text: "Ana, can you confirm the design code?",
-    url: null,
-    labels: [`chat:${DESIGN}`, "mention"],
+    url: "https://t.me/c/999000500000001/4",
+    labels: [`chat:${DESIGN}`, "mention", "group", `channel:${DESIGN}`],
   }))
   const json = JSON.stringify(page)
   assert.equal(json.includes(SERVICE_CHAT_ID), false)
   assert.equal(json.includes(SERVICE_TEXT), false)
+})
+
+test("mentions_list labels a basic group with group and channel and has no link", async () => {
+  const GROUP = "-4000999"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(GROUP, "group", "Basic Group", T0, { username: "groupname" })],
+    messages: { [GROUP]: [messageOf(GROUP, 5, T0, KAI_SENDER, "Hello Ana.", { mentioned: true })] },
+  })
+  const page = await pageOf(
+    runtimeWith(providerWith(data), TIE_NOW),
+    "mentions_list",
+    { since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(page), [`${GROUP}:5`])
+  assert.equal(page.events[0]?.["url"], null)
+  assert.deepEqual(page.events[0]?.["labels"], [`chat:${GROUP}`, "mention", "group", `channel:${GROUP}`])
+})
+
+test("mentions_list labels a positive chat with direct and dm and has a user link only when it can build one", async () => {
+  const PERSON = "2000198"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    chats: [chatOf(PERSON, "user", "Plain Person", T0)],
+    messages: { [PERSON]: [messageOf(PERSON, 6, T0, KAI_SENDER, "Hello there.", { mentioned: true })] },
+  })
+  const page = await pageOf(
+    runtimeWith(providerWith(data), TIE_NOW),
+    "mentions_list",
+    { since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(page), [`${PERSON}:6`])
+  assert.equal(page.events[0]?.["url"], null)
+  assert.deepEqual(page.events[0]?.["labels"], [`chat:${PERSON}`, "mention", "direct", "dm", `channel:${PERSON}`])
 })
 
 test("thread_read answers a supergroup reply thread the same from a reply and its top message", async () => {
@@ -374,7 +444,7 @@ test("thread_read answers a supergroup reply thread the same from a reply and it
     actors: [{ role: "from", id: "telegram:2000101", name: "Kai Example" }],
     title: "Design review starts here. The code draft is linked.",
     text: "Design review starts here. The code draft is linked.",
-    url: null,
+    url: "https://t.me/alpha_design/1",
     labels: [`chat:${DESIGN}`, "thread-parent"],
   }))
   assert.equal(fromTop.events[1]?.["thread"], `telegram-thread:${DESIGN}:1`)
@@ -395,6 +465,10 @@ test("thread_read answers a forum topic and starts at the first reply when the t
   assert.deepEqual(externalIdsOf(page), [`${FORUM}:10`, `${FORUM}:11`])
   assert.equal(page.events[1]?.["thread"], `telegram-thread:${FORUM}:10`)
   assert.deepEqual(page.events[1]?.["labels"], [`chat:${FORUM}`, "thread-reply"])
+  assert.deepEqual(page.events.map((event) => event["url"]), [
+    "https://t.me/design_forum/10",
+    "https://t.me/design_forum/11",
+  ])
 
   const REPLY_CHAT = "-1000000500000010"
   const absentTop = personalWith({
@@ -422,6 +496,8 @@ test("thread_read answers a channel post's comments with the discussion group's 
   const page = await pageOf(runtimeWith(), "thread_read", { chat: CHANNEL, message: 1 }, "personal")
   assert.deepEqual(externalIdsOf(page), [`${CHANNEL}:1`, `${DISCUSSION}:1`, `${DISCUSSION}:2`])
   assert.deepEqual(page.events[0]?.["labels"], [`chat:${CHANNEL}`, "thread-parent"])
+  assert.equal(page.events[0]?.["url"], "https://t.me/release_notes/1")
+  assert.equal(page.events[2]?.["url"], "https://t.me/c/999000500000003/2")
   assert.deepEqual(page.events[1], hashed({
     source: "chats",
     account: "personal",
@@ -432,7 +508,7 @@ test("thread_read answers a channel post's comments with the discussion group's 
     actors: [{ role: "from", id: "telegram:2000101", name: "Kai Example" }],
     title: "Great news.",
     text: "Great news.",
-    url: null,
+    url: "https://t.me/c/999000500000003/1",
     labels: [`chat:${DISCUSSION}`],
   }))
   const decoded = decodeBoundCursor(
@@ -1151,7 +1227,7 @@ test("thread_read refuses a thread over 500 replies and a page over 65536 bytes 
   assert.equal(longError.next, "Read the chat with chat_read in smaller pages.")
 })
 
-test("feed events carry document files as a label only, with no name, size, path or URL", async () => {
+test("feed events carry document files as a label only, with no file name, size, path or URL", async () => {
   const page = await pageOf(
     runtimeWith(),
     "events_list",
@@ -1162,9 +1238,9 @@ test("feed events carry document files as a label only, with no name, size, path
   assert.ok(documentEvent !== undefined)
   assert.ok(Array.isArray(documentEvent["labels"]))
   assert.ok((documentEvent["labels"] as readonly string[]).includes("file:document"))
-  assert.equal(documentEvent["url"], null)
+  assert.equal(documentEvent["url"], "https://t.me/kaiexample")
   const json = JSON.stringify(documentEvent)
-  for (const absent of ["release-notes.pdf", "24576", "application/pdf", "fileId", "https://", "data:"]) {
+  for (const absent of ["release-notes.pdf", "24576", "application/pdf", "fileId", "data:"]) {
     assert.equal(json.includes(absent), false, absent)
   }
 })
@@ -1625,6 +1701,13 @@ test("events_list reads the chats of a folder, oldest first by date and numeric 
   ]
   assert.deepEqual(externalIdsOf(byString), expected)
   assert.equal(byString.more, false)
+  const byId = new Map(byString.events.map((event) => [String(event["external_id"]), event]))
+  assert.equal(byId.get("-4000303:4")?.["url"], null)
+  assert.equal(byId.get(`${FORUM}:10`)?.["url"], "https://t.me/design_forum/10")
+  assert.equal(byId.get(`${DESIGN}:1`)?.["url"], "https://t.me/alpha_design/1")
+  assert.equal(byId.get(`${CHANNEL}:1`)?.["url"], "https://t.me/release_notes/1")
+  assert.deepEqual(byId.get(`${DESIGN}:1`)?.["labels"], [`chat:${DESIGN}`, "thread-parent"])
+  assert.deepEqual(byId.get(`${DESIGN}:4`)?.["labels"], [`chat:${DESIGN}`, "mention"])
 
   const byList = await pageOf(
     runtime,

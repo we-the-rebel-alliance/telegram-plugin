@@ -730,14 +730,21 @@
               "title": "Chat",
               "minLength": 1,
               "maxLength": 34,
-              "description": "One recipient: a chat id from chats_list, or an @username. Never a title."
+              "description": "One recipient, needed when external_id is not given: a chat id from chats_list, or an @username. Never a title."
             },
             "message": {
               "type": "integer",
               "title": "Message id",
               "minimum": 1,
               "maximum": 2147483647,
-              "description": "The id of the message to reply to, from chat_read, search or thread_read."
+              "description": "The id of the message to reply to, needed when external_id is not given, from chat_read, search or thread_read."
+            },
+            "external_id": {
+              "type": "string",
+              "title": "Event id",
+              "minLength": 3,
+              "maxLength": 32,
+              "description": "The external_id of a feed event or message, \"<chat id>:<message id>\", in place of chat and message."
             },
             "text": {
               "type": "string",
@@ -748,8 +755,6 @@
             }
           },
           "required": [
-            "chat",
-            "message",
             "text"
           ],
           "additionalProperties": false

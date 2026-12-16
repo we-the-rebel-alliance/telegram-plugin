@@ -3,7 +3,9 @@
  *
  * The person's own messages are not mentions and are dropped. The cursor keeps a position in the total order of
  * mentions: date, numeric chat id, then message id. A mention dated in the current second is held back for the next
- * call, so a late mention in that second is not skipped. A message holding a secret is refused for good and the cursor
+ * call, so a late mention in that second is not skipped. Each event carries a link built from the chat id alone, since
+ * this read holds no chat object, and the Decisions labels: `mention`, `direct` and `dm` for a positive chat id or
+ * `group` for a negative one, then `channel:<chat id>`. A message holding a secret is refused for good and the cursor
  * moves past it.
  */
 import {

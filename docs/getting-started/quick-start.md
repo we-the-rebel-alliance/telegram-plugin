@@ -95,7 +95,9 @@ and invite a person to a group, and the `changed` bus event. A `changed` event i
 and carries no content; the watch opens after the first successful port call for an alias and notes are best effort. The
 login-code service chat is never listed, read, searched, mentioned, fed or watched, and every write in it is refused.
 Reads never mark anything read. Message reads and feeds carry files as metadata only, as `file:<kind>` labels in feed
-and thread events; `file_read` alone fetches one file's bytes into `telegram-files` inside the working folder, is off
+and thread events. Feed events carry a Telegram `url` when one can be built, and the `direct` and `mentions` sources
+add the Decisions labels `self`, `self-reply`, `direct`, `dm`, `group` and `channel:<chat id>` as they apply.
+`file_read` alone fetches one file's bytes into `telegram-files` inside the working folder, is off
 until a rule allows it, and answers a path inside the working folder.
 
 ## 7. Send, reply and change messages
@@ -115,7 +117,8 @@ answered, with `{ planId }` alone:
 ```
 
 `commit_send` asks at every access level and sends once. `plan_reply` and `commit_reply` work the same way for one
-message, with `chat`, `message` and `text`. `plan_edit` and `commit_edit` change the text of the account's own message,
+message, with `chat`, `message` and `text`, or with a feed event's `external_id` as it is in place of `chat` and
+`message`. `plan_edit` and `commit_edit` change the text of the account's own message,
 and `plan_delete` and `commit_delete` remove it for everyone; someone else's message is refused, and both read the
 message again at commit. `plan_mark_read` and `commit_mark_read` mark a chat read up to the newest message at the
 preview. `plan_draft` and `commit_draft` save one draft and send nothing. `plan_note` and `commit_note` write a note to

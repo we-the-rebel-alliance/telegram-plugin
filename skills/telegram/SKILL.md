@@ -88,6 +88,17 @@ candidate groups for a mentions read, or more than 500 mentions since the cursor
 is too wide has a next step to use a later `since`. Feed cursors belong to one account and scope; a cursor from
 another account, source or scope is refused with `CURSOR_INVALID`.
 
+Each feed event carries a `url` when an `https` Telegram link can be built. The forms are
+`https://t.me/<username>/<message id>` for a message in a public supergroup or channel,
+`https://t.me/c/<channel>/<message id>` for a message in a private supergroup or channel, and
+`https://t.me/<username>` for a private chat with a username, which opens the chat and not the message. A person with
+no username has the documented `tg://user?id=<user id>` form, which an event's https-only `url` leaves out. A basic
+group and Saved Messages have no link. A `direct` event carries `self` or `self-reply` for an own message and `direct`
+for any other message, then `dm` and `channel:<chat id>`. A `mentions` event carries `mention`, then `direct` and `dm`
+for a positive chat id or `group` for a negative one, then `channel:<chat id>`. Events of the `chats` source and
+`thread_read` events carry no new label. A feed event's `external_id`, `<chat id>:<message id>`, can be passed as it is
+to `plan_reply` in place of `chat` and `message`.
+
 `direct_list`, `mentions_list` and `file_read` are off until a rule allows them. An allowing rule added to an agent
 after the generated rules lets a tool call run, `status.unguardedAgents` names that agent while `state` stays `ready`,
 and over RPC a denied method stays refused even with the rule because the plugin's own access setting is final there.
@@ -130,7 +141,8 @@ given, in one send. With files, `text` is the caption of the first file and is a
 line unless `attribution` is off. The preview lists each file by name and size in `output.files` and in `changes`; each
 attach line quotes the file name. The stored plan also keeps each file's relative path, size and SHA-256, which only the
 commit reads; the commit checks them again and refuses with `PLAN_INVALID` if one changed, moved or became a link.
-`plan_reply`, `plan_schedule`, `plan_note` and `plan_draft` take no files.
+`plan_reply`, `plan_schedule`, `plan_note` and `plan_draft` take no files. A feed event's `external_id`,
+`<chat id>:<message id>`, can be passed as it is to `plan_reply` in place of `chat` and `message`.
 
 Edit and delete work on the account's own messages only: the message must be outgoing and sent by the account's own
 Telegram user. Someone else's message is refused with `PERMISSION_DENIED` at plan time and again at commit, even where
@@ -208,13 +220,16 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   not in `events`, and the cursor moves past it. A folder scope reads the chats in the folder at each call and answers
   each message once.
 - `tools.telegram.direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest
-  first, as a page; an own message's first actor carries `self: true` (`actors[0].self`). It takes no scope. Page
-  with `limit` and `cursor`; without a cursor it starts at `since`, or 24 hours before now. `source` is `direct`. It
-  declares `effect: "deny"`, so the register refuses it with `PERMISSION_DENIED` until a rule allows it.
-- `tools.telegram.mentions_list` lists the messages that mention the signed-in user, across chats, oldest first, as a
-  page; own messages are not mentions. It takes no scope. Page with `limit` and `cursor`; without a cursor it starts at
-  `since`, or 24 hours before now. `source` is `mentions`. It declares `effect: "deny"`, so the register refuses it with
+  first, as a page; an own message's first actor carries `self: true` (`actors[0].self`). Each event carries the chat
+  link when one can be built and the labels `self` or `self-reply` for an own message, `direct` for another, `dm` and
+  `channel:<chat id>`. It takes no scope. Page with `limit` and `cursor`; without a cursor it starts at `since`, or
+  24 hours before now. `source` is `direct`. It declares `effect: "deny"`, so the register refuses it with
   `PERMISSION_DENIED` until a rule allows it.
+- `tools.telegram.mentions_list` lists the messages that mention the signed-in user, across chats, oldest first, as a
+  page; own messages are not mentions. Each event carries a link built from the chat id alone and the labels `mention`,
+  `direct` and `dm` for a positive chat id or `group` for a negative one, then `channel:<chat id>`. It takes no scope.
+  Page with `limit` and `cursor`; without a cursor it starts at `since`, or 24 hours before now. `source` is
+  `mentions`. It declares `effect: "deny"`, so the register refuses it with `PERMISSION_DENIED` until a rule allows it.
 - `tools.telegram.plan_send` previews one message to one recipient. Pass `to`, a chat id or `@username` from
   `chats_list` and never a title, `text`, and optional `files`, 1 to 10 paths inside the session's working folder,
   relative or absolute, with links resolved. Hidden files and files in hidden folders are refused. Each file is sent as
@@ -229,10 +244,11 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   with `reason: "send"` for `telegram.chats` and for `telegram.direct` on a private chat, and answers `message_id` and
   `sent_at`, or with files `message_id` (the first), `message_ids` (all in order) and `sent_at`.
 - `tools.telegram.plan_reply` previews one reply to one message. Pass `chat` (a chat id or `@username` from
-  `chats_list`, never a title), `message` (a message id from `chat_read`, `search` or `thread_read`) and `text`.
-  Saved Messages is refused. It reads the message, sets `topic` only in a forum topic other than General or the
-  message's own top message, and never copies the replied message's text into the plan. It answers a `planId`, the
-  account, chat, exact text, `reply_to`, optional `topic`, reach, changes and cost, and writes nothing.
+  `chats_list`, never a title), `message` (a message id from `chat_read`, `search` or `thread_read`) and `text`, or
+  pass a feed event's `external_id` as it is in place of `chat` and `message`. Saved Messages is refused. It reads
+  the message, sets `topic` only in a forum topic other than General or the message's own top message, and never
+  copies the replied message's text into the plan. It answers a `planId`, the account, chat, exact text, `reply_to`,
+  optional `topic`, reach, changes and cost, and writes nothing.
 - `tools.telegram.commit_reply` commits a `plan_reply` with `{ planId }` alone. It sends the planned reply once with its
   `replyToId` and optional `topicId`, asks at every access level, emits `changed` with `reason: "reply"` for
   `telegram.chats` and for `telegram.direct` on a private chat, and answers `message_id` and `sent_at`.

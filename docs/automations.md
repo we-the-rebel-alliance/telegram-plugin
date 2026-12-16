@@ -35,6 +35,27 @@ later message of that chat, and a drained cursor keeps a 60 second floor behind 
 candidate groups for `mentions_list` or more than 500 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
 stays with the alias and moves to the replacement client after a session changes.
 
+## Events in a Decisions queue
+
+A feed event's `url` is the message's Telegram link when one can be built. A message in a public supergroup or channel
+opens by `https://t.me/<username>/<message id>` and a message in a private supergroup or channel opens by
+`https://t.me/c/<channel>/<message id>`, where `<channel>` is the bare channel id from the chat id. A private user or
+bot with a username opens by `https://t.me/<username>`, which opens the chat and not the message. A user or bot with
+no username has the documented `tg://user?id=<user id>` form. A basic group and Saved Messages have no link, and the
+plugin never builds a phone link. The plugin contract accepts only an `https` link in an event's `url`, so the
+`tg://` form is null in an event today.
+
+The `direct` source labels its events `self` or `self-reply` for an own message, `direct` for any other message, then
+`dm` and `channel:<chat id>`. The `mentions` source labels its events `mention`, then `direct` and `dm` for a positive
+chat id or `group` for a negative one, then `channel:<chat id>`. Events of the `chats` source and `thread_read` events
+carry no new label. The existing `chat:<chat id>`, thread, mention and `file:<kind>` labels stay first.
+
+A feed event's `external_id` is `<chat id>:<message id>`, and `plan_reply` takes it as it is in place of `chat` and
+`message`. Marking a row done in a Decisions queue does not mark the message read in Telegram: the plugin's reads
+never mark anything read, and only `commit_mark_read` marks a chat read. Decisions today keeps only `http` and `https`
+links, so a `tg://` link is dropped there until Decisions changes. None of this has been run against a real Telegram
+client or a running Decisions service.
+
 The plugin declares thirty-eight methods: fourteen reads, the twelve plans `plan_send`, `plan_reply`, `plan_edit`,
 `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note`, `plan_react`, `plan_schedule`, `plan_schedule_cancel`,
 `plan_poll` and `plan_invite`, and the twelve commits `commit_send`, `commit_reply`, `commit_edit`, `commit_delete`,

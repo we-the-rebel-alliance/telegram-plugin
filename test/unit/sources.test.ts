@@ -189,6 +189,13 @@ test("no feed shows the service chat, its mention, its new messages or its curso
       assert.equal(String(event["external_id"]).startsWith(`${SERVICE_CHAT_ID}:`), false, entry.method)
       const labels = event["labels"] as readonly string[]
       assert.equal(labels.includes(`chat:${SERVICE_CHAT_ID}`), false, entry.method)
+      for (const field of ["url", "labels", "external_id", "thread"] as const) {
+        assert.equal(
+          JSON.stringify(event[field]).includes(SERVICE_CHAT_ID),
+          false,
+          `${entry.method} ${field} names the service chat`,
+        )
+      }
     }
     for (const refused of page.refused ?? []) {
       assert.equal(String(refused["external_id"]).startsWith(`${SERVICE_CHAT_ID}:`), false, entry.method)

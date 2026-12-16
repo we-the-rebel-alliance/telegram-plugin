@@ -131,11 +131,15 @@ Every method, source, action and bus event the manifest declares.
   `folders_list`.
 - **`direct_list`** takes an optional account and lists the messages of the private chats of kind `user` and `bot`,
   both ways, oldest first, as a page. It takes no scope and accepts `source: "direct"`. Own messages carry
-  `actors[0].self: true`; Saved Messages, groups and channels are left out. More than 50 candidate chats, or five chat
-  pages that do not reach the window start, is `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
+  `actors[0].self: true`; Saved Messages, groups and channels are left out. Each event carries the chat's link when
+  one can be built and the labels `self` or `self-reply` for an own message, `direct` for another, `dm` and
+  `channel:<chat id>`. More than 50 candidate chats, or five chat pages that do not reach the window start, is
+  `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
 - **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
   oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
-  are ordered by date, numeric chat id and message id. The cursor keeps that position rather than a list of ids, and a
+  are ordered by date, numeric chat id and message id. Each event carries a link built from the chat id alone and the
+  labels `mention`, `direct` and `dm` for a positive chat id or `group` for a negative one, then `channel:<chat id>`.
+  The cursor keeps that position rather than a list of ids, and a
   mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions
   through a port that reads the chat list by recency with pinned chats from both the main and archive lists separate,
   searches at most 20 group or supergroup candidate chats in pages of 100, refuses with `TOO_LARGE` above 20 candidate
@@ -191,10 +195,11 @@ Every method, source, action and bus event the manifest declares.
   its cadence. `status` and `accounts_list` read every account and so start every account's watch; a watch stays with
   the alias and moves to the replacement client after a session changes. `scope.suggest` lists chats, and folder ids
   come from `folders_list`.
-- **Feed events carry files as labels only.** `messageEvent` builds one contract event per message: the external id is
-  `<chat id>:<message id>`, the thread is the thread key when the message has one, labels name the chat, thread
-  position, mention and one `file:<kind>` per distinct file kind. No event carries a file name, size, path or URL, and
-  every event's `url` is `null`.
+- **Feed events carry links, and files as labels only.** `messageEvent` builds one contract event per message: the
+  external id is `<chat id>:<message id>`, the thread is the thread key when the message has one, `url` is the
+  message's Telegram link when one can be built (see "Events in a Decisions queue" in [Automations](automations.md)),
+  and labels name the chat, thread position, mention, one `file:<kind>` per distinct file kind, and the Decisions
+  labels for the `direct` and `mentions` sources. No event carries a file name, size, path or file URL.
 - **Paged reads use bound cursors.** `chats_list`, `chat_read` and `search` bind their cursor to the plugin, method and
   account, and keep a digest of the resolved chat, query, sender and time window. `events_list`, `direct_list` and
   `mentions_list` bind their page cursors to the plugin, source, account and, when given, scope. `thread_read` binds
@@ -219,8 +224,9 @@ Every method, source, action and bus event the manifest declares.
   sets `attribution: false`; an edit does not double the line when the words already end with it. A draft and a note
   carry no line: the plugin sends nothing for a draft, and only the person reads Saved Messages for a note. A chat is
   named by a chat id or an `@username`, never a title. `plan_reply` reads the message it answers, sets `topic` only in
-  a forum topic other than General or the message's own top message, and copies none of the replied message's text into
-  the plan. `plan_edit` and `plan_delete` read the message and accept it only when `out` is true and the sender is the
+  a forum topic other than General or the message's own top message, copies none of the replied message's text into
+  the plan, and takes either `chat` and `message` or a feed event's `external_id` as it is. `plan_edit` and
+  `plan_delete` read the message and accept it only when `out` is true and the sender is the
   signed-in user; someone else's message is refused with `PERMISSION_DENIED`, even where Telegram would allow it.
   `plan_edit` refuses a message carrying a file and a new text equal to the current one. `plan_mark_read` pins the
   newest message id and the chat's unread count at the preview; its commit marks the chat read only up to that id, so

@@ -8,6 +8,7 @@ import { AGENT_LINE } from "../../src/handlers/attribution.ts"
 import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
 import { CHATS_LIST_SCHEMA } from "../../src/handlers/chats-list.ts"
 import { REPLY_INPUT, REPLY_OUTPUT, REPLY_PLAN_ANSWER } from "../../src/handlers/reply.ts"
+import { MAX_MESSAGE_ID } from "../../src/handlers/shared.ts"
 import { manifest } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
 import type { TelegramMessage, TelegramSender } from "../../src/provider/port.ts"
@@ -529,6 +530,115 @@ test("the service chat is refused for a reply at plan time exactly like an unkno
     serviceName.message.replaceAll(String(service.username), "<name>"),
     unknownName.message.replaceAll("nobodyhere", "<name>"),
   )
+})
+
+test("plan_reply takes external_id alone or chat and message together and refuses every other form before the port", async () => {
+  const cases: ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>]> = [
+    ["external_id with chat", { external_id: `${KAI}:10`, chat: KAI, text: TEXT }],
+    ["external_id with message", { external_id: `${KAI}:10`, message: 10, text: TEXT }],
+    ["external_id with chat and message", { external_id: `${KAI}:10`, chat: KAI, message: 10, text: TEXT }],
+    ["neither form", { text: TEXT }],
+    ["only chat", { chat: KAI, text: TEXT }],
+    ["only message", { message: 10, text: TEXT }],
+  ]
+  for (const [name, input] of cases) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const error = await refusalOf(() => run(runtime, "plan_reply", input, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.ok(error.next.includes("external_id"), name)
+    assert.ok(error.next.includes("chat"), name)
+    assert.ok(error.next.includes("message"), name)
+    assert.deepEqual(fake.calls, [], name)
+  }
+})
+
+test("plan_reply refuses a malformed external_id before the port", async () => {
+  const bad: ReadonlyArray<readonly [string, unknown]> = [
+    ["no colon", "12"],
+    ["empty message", "12:"],
+    ["empty chat", ":5"],
+    ["zero message", "12:0"],
+    ["leading zero message", "12:05"],
+    ["leading space", " 12:5"],
+    ["trailing space", "12:5 "],
+    ["username", "@name:5"],
+    ["extra part", "12:5:6"],
+    ["above maximum", `12:${MAX_MESSAGE_ID + 1}`],
+    ["too many chat digits", `1${"0".repeat(20)}:5`],
+    ["not text", 12],
+  ]
+  for (const [name, external_id] of bad) {
+    const fake = fakeTelegram()
+    const runtime = runtimeFor(undefined, { provider: fake })
+    const error = await refusalOf(() => run(runtime, "plan_reply", { external_id, text: TEXT }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", name)
+    assert.deepEqual(fake.calls, [], name)
+  }
+})
+
+test("plan_reply with external_id equals chat and message, and its commit sends once to the right message", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const byReference = await previewReply(runtime, { external_id: `${KAI}:10`, text: TEXT }, "personal")
+  const byFields = await previewReply(runtime, { chat: KAI, message: 10, text: TEXT }, "personal")
+  assert.deepEqual(byReference, byFields)
+  const receipt = await commitReply(runtime, byReference, "personal")
+  assert.equal(receipt["message_id"], 12)
+  assert.deepEqual(withoutSignal(fake), [
+    { method: "send", alias: "personal", input: { chat: KAI, text: POSTED_TEXT, replyToId: 10 } },
+  ])
+})
+
+test("a reference to the service chat is refused exactly like chat with that id and nothing is sent", async () => {
+  const fake = fakeTelegram()
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const byReference = await refusalOf(() =>
+    run(runtime, "plan_reply", { external_id: `${SERVICE_CHAT_ID}:1`, text: TEXT }, "personal"),
+  )
+  const byFields = await refusalOf(() =>
+    run(runtime, "plan_reply", { chat: SERVICE_CHAT_ID, message: 1, text: TEXT }, "personal"),
+  )
+  assert.equal(byReference.code, "INPUT_INVALID")
+  assert.equal(byReference.code, byFields.code)
+  assert.equal(byReference.message, byFields.message)
+  assert.equal(sends(fake).length, 0)
+})
+
+test("a direct_list event grounds the telegram.reply action input by property name", async () => {
+  const runtime = runtimeFor(undefined, { provider: fakeTelegram() })
+  const listed = answerOf(
+    await run(runtime, "direct_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "personal"),
+  )
+  const event = (listed["events"] as ReadonlyArray<Record<string, unknown>>).find(
+    (entry) => entry["external_id"] === `${KAI}:10`,
+  )
+  assert.ok(event !== undefined)
+  const action = manifest.actions.find((entry) => entry.id === "telegram.reply")
+  assert.ok(action !== undefined)
+  const schema = action.input as {
+    readonly properties?: Record<string, Record<string, unknown>>
+    readonly required?: readonly string[]
+  }
+  const input: Record<string, unknown> = {}
+  // This mirrors `grounded_value` in the Decisions engine: it fills `externalid` from the event's external id and
+  // `text` from the draft, by property name only. It is not a run against Decisions.
+  for (const [name, property] of Object.entries(schema.properties ?? {})) {
+    if (property["type"] !== "string") continue
+    if (name === "external_id") input[name] = event["external_id"]
+    else if (name === "text") input[name] = "Thanks, I will check it."
+  }
+  for (const name of schema.required ?? []) {
+    assert.equal(input[name] !== undefined, true, `required property ${name} is filled`)
+  }
+  assert.deepEqual(Object.keys(input).sort(), ["external_id", "text"])
+  for (const name of Object.keys(input)) {
+    assert.equal(name in (schema.properties ?? {}), true, `unknown property ${name}`)
+  }
+  const plan = await previewReply(runtime, input, "personal")
+  const output = plan["output"] as Answer
+  assert.equal(output["chat_id"], KAI)
+  assert.equal(output["reply_to"], 10)
 })
 
 test("reply attribution is on by default and off for the account switch, and the 4096 limit counts the line", async () => {

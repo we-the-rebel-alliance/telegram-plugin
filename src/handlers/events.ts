@@ -16,7 +16,8 @@ import {
   type SourceEvent,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import { cutText } from "../cut.ts"
-import type { TelegramMessage } from "../provider/port.ts"
+import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
+import { messageLink } from "./links.ts"
 import { threadKey } from "./messages.ts"
 
 /** The source names of the feed reads. */
@@ -37,9 +38,17 @@ function cut(value: string, max: number): string {
 
 /**
  * One contract event for one Telegram message. Files appear only as `file:<kind>` labels, never by name, size, path
- * or URL. When `self` is allowed and the message is the person's own, its actor carries `self: true`.
+ * or URL. The url is the message's Telegram link when one can be built, and null otherwise. When `self` is allowed
+ * and the message is the person's own, its actor carries `self: true`. The direct and mentions sources add the labels
+ * Decisions keys on after the existing labels.
  */
-export function messageEvent(source: string, account: string, message: TelegramMessage, self = true): SourceEvent {
+export function messageEvent(
+  source: string,
+  account: string,
+  message: TelegramMessage,
+  self = true,
+  chat?: TelegramChat,
+): SourceEvent {
   const reply = message.threadId !== undefined && message.threadId !== message.id
   const parent = message.replies !== undefined && message.replies > 0
   const threadRef = message.threadId ?? (parent ? message.id : undefined)
@@ -50,6 +59,29 @@ export function messageEvent(source: string, account: string, message: TelegramM
   else if (parent) labels.push("thread-parent")
   if (message.mentioned) labels.push("mention")
   for (const kind of new Set(message.files.map((file) => file.kind))) labels.push(`file:${kind}`)
+  if (source === DIRECT_SOURCE || source === MENTIONS_SOURCE) {
+    const add = (label: string): void => {
+      if (!labels.includes(label)) labels.push(label)
+    }
+    if (source === DIRECT_SOURCE) {
+      if (self && message.out) add(reply ? "self-reply" : "self")
+      else add("direct")
+      add("dm")
+      add(`channel:${message.chatId}`)
+    } else {
+      add("mention")
+      if (/^-?\d+$/.test(message.chatId)) {
+        const value = BigInt(message.chatId)
+        if (value > 0n) {
+          add("direct")
+          add("dm")
+        } else if (value < 0n) {
+          add("group")
+        }
+      }
+      add(`channel:${message.chatId}`)
+    }
+  }
   return makeEvent({
     source,
     account,
@@ -70,7 +102,7 @@ export function messageEvent(source: string, account: string, message: TelegramM
           ],
     title: first === "" ? `Message in ${message.chatId}` : cut(first, 120),
     text: cut(message.text, EVENT_LIMITS.text),
-    url: null,
+    url: messageLink(message, chat),
     labels,
   })
 }

@@ -85,8 +85,10 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   comes first. `events_list` lists the messages of confirmed chats or folders after a cursor, with folder membership
   resolved at each call; confirming a channel does not confirm its linked discussion group. `direct_list` lists the
   private chats both ways with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in
-  user. Feed events carry files as `file:<kind>` labels only, screen secrets into `refused`, and bind their cursors to
-  the plugin, source, account and scope. A folder scope reads each chat in ascending message id order and merges by
+  user. Feed events carry a Telegram `url` when one can be built, the `direct` and `mentions` sources add the Decisions
+  labels `self`, `self-reply`, `direct`, `dm`, `group` and `channel:<chat id>` as they apply, files stay `file:<kind>`
+  labels only, secrets are screened into `refused`, and cursors bind to the plugin, source, account and scope. A folder
+  scope reads each chat in ascending message id order and merges by
   effective date, the running maximum of the dates so far in that chat's read, while events keep their real dates. It
   reads at most 100 active chats since the cursor, holds back messages whose effective date is in the current second
   with every later message of that chat, and keeps a 60 second floor behind the clock on a drained cursor. `direct_list`
@@ -110,7 +112,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   take no files. Send, reply and edit text ends with `Sent by an agent on my behalf.` unless the account
   turned `attribution` off, and an edit does not double the line when the words already end with it. Edits and deletes
   accept only the account's own messages and read the message again at commit; a changed message refuses the commit.
-  A reply carries a forum topic only when one applies and never copies the replied message's text into the plan. The
+  A reply carries a forum topic only when one applies and never copies the replied message's text into the plan.
+  `plan_reply` takes `chat` and `message`, or a feed event's `external_id` as it is in place of both. The
   commits take only `{ planId }`, ask at every access level, write once, and emit `changed` with reason `send`, `reply`,
   `edit` or `delete`. A plan lasts 15 minutes and commits once. A Read-only account refuses every plan and commit, and
   `status` lists one shortfall per action. On `RATE_LIMITED`, ordinary calls report the wait and never retry; each
