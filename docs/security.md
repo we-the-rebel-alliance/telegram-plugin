@@ -10,9 +10,9 @@ message's files are metadata only: kind, name, MIME type and size in message rea
 feed and thread events.
 `file_read` alone fetches a file's bytes, is off until a rule allows it, and answers a path inside the session's working
 folder; at most 20 MB, and only `photo`, `document`, `audio` and `sticker` kinds are fetched. Any other kind and any
-`video/` MIME type are refused. No other answer carries file bytes, a path, a URL or a file id. Feed events carry a
-`url` that is a Telegram link built from the chat id or username, never a file URL, and they never carry a file name or
-size. The port fetches a file through `download`,
+`video/` MIME type are refused. No other answer carries file bytes, a path, a URL or a file id. Feed and thread events
+carry a `url` that is a Telegram link built from the chat id or username, never a file URL, and they never carry a file
+name or size. The port fetches a file through `download`,
 sends files through `sendFiles`, and has no member that votes in a poll, creates a chat, joins a chat or leaves a chat.
 The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to
 Telegram: every test uses fakes and stub clients and no test opens a connection.

@@ -220,16 +220,19 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   not in `events`, and the cursor moves past it. A folder scope reads the chats in the folder at each call and answers
   each message once.
 - `tools.telegram.direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest
-  first, as a page; an own message's first actor carries `self: true` (`actors[0].self`). Each event carries the chat
-  link when one can be built and the labels `self` or `self-reply` for an own message, `direct` for another, `dm` and
+  first, as a page; an own message's first actor carries `self: true` (`actors[0].self`). A `direct_list` event carries
+  a Telegram link only when the other person or bot has a username; a private chat with no username, a basic group and
+  Saved Messages have `url: null`. The labels are `self` or `self-reply` for an own message, `direct` for another, `dm` and
   `channel:<chat id>`. It takes no scope. Page with `limit` and `cursor`; without a cursor it starts at `since`, or
   24 hours before now. `source` is `direct`. It declares `effect: "deny"`, so the register refuses it with
   `PERMISSION_DENIED` until a rule allows it.
 - `tools.telegram.mentions_list` lists the messages that mention the signed-in user, across chats, oldest first, as a
-  page; own messages are not mentions. Each event carries a link built from the chat id alone and the labels `mention`,
-  `direct` and `dm` for a positive chat id or `group` for a negative one, then `channel:<chat id>`. It takes no scope.
-  Page with `limit` and `cursor`; without a cursor it starts at `since`, or 24 hours before now. `source` is
-  `mentions`. It declares `effect: "deny"`, so the register refuses it with `PERMISSION_DENIED` until a rule allows it.
+  page; own messages are not mentions. A `mentions_list` event carries a link only for a supergroup or channel, in the
+  `https://t.me/c/<channel>/<message id>` form because the read holds no chat; a private chat with no username, a basic
+  group and Saved Messages have `url: null`. The labels are `mention`, `direct` and `dm` for a positive chat id or
+  `group` for a negative one, then `channel:<chat id>`. It takes no scope. Page with `limit` and `cursor`; without a
+  cursor it starts at `since`, or 24 hours before now. `source` is `mentions`. It declares `effect: "deny"`, so the
+  register refuses it with `PERMISSION_DENIED` until a rule allows it.
 - `tools.telegram.plan_send` previews one message to one recipient. Pass `to`, a chat id or `@username` from
   `chats_list` and never a title, `text`, and optional `files`, 1 to 10 paths inside the session's working folder,
   relative or absolute, with links resolved. Hidden files and files in hidden folders are refused. Each file is sent as

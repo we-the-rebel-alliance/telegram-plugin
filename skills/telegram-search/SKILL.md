@@ -57,9 +57,10 @@ comments; include that group in scope or the read is refused with `PERMISSION_DE
 or both; a folder means the chats in it at each read. Page with `limit` and the page's `cursor`; without a cursor it
 starts at `since`, or 24 hours before now. `source` is `chats`.
 
-Each event carries a `url` when an `https` Telegram link can be built, and `url` is null for a basic group, Saved
-Messages or the user link form. A feed event's `external_id` is what `plan_reply` takes in place of `chat` and
-`message`.
+A `direct_list` event carries a link only when the other person or bot has a username, and a `mentions_list` event
+carries a link only for a supergroup or channel, in the `https://t.me/c/<channel>/<message id>` form because the read
+holds no chat; a private chat with no username, a basic group and Saved Messages have `url: null`. A feed event's
+`external_id` is what `plan_reply` takes in place of `chat` and `message`.
 
 `direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest first; an own
 message's first actor carries `self: true` (`actors[0].self`). `mentions_list` lists messages that mention the

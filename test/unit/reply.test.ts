@@ -88,6 +88,78 @@ function withoutKey(record: Answer, key: string): Answer {
   return copy
 }
 
+// This helper mirrors `grounded_value` in the Decisions engine: it fills `externalid` from the event's external id
+// and `text` from the draft, by property name only. It is not a run against Decisions.
+function groundedValue(
+  event: Readonly<Record<string, unknown>>,
+  name: string,
+  schema: Readonly<Record<string, unknown>>,
+  draft: string,
+): string | undefined {
+  const key = name.replace(/[^A-Za-z0-9]/g, "").toLowerCase()
+  const type = schema["type"]
+  const wantsString = type === undefined || type === "string"
+  const actors = Array.isArray(event["actors"])
+    ? (event["actors"] as ReadonlyArray<Record<string, unknown>>)
+    : []
+  const from = actors.find((actor) => actor["role"] === "from")
+  const rawActorId = from?.["id"]
+  const actorId = typeof rawActorId === "string" ? rawActorId : undefined
+  const rawActorName = from?.["name"]
+  const actorName = typeof rawActorName === "string" ? rawActorName : undefined
+  let value: unknown
+  if (key.includes("thread")) {
+    const thread = event["thread"]
+    if (typeof thread === "string") {
+      const colon = thread.lastIndexOf(":")
+      value = colon === -1 ? thread : thread.slice(colon + 1)
+    }
+  } else if (key === "url" || key === "link" || key === "href" || key.includes("permalink")) {
+    value = event["url"]
+  } else if (key === "source" || key === "sourceid") {
+    value = event["source"]
+  } else if (key === "account" || key === "channel") {
+    value = event["account"]
+  } else if (key === "sender" || key === "senderaddress" || key === "from" || key === "author") {
+    if (actorId !== undefined) {
+      const colon = actorId.indexOf(":")
+      value = colon === -1 ? actorId : actorId.slice(colon + 1)
+    }
+  } else if (key === "senderid") {
+    value = actorId
+  } else if (
+    key === "id" ||
+    key === "externalid" ||
+    key === "eventid" ||
+    key === "messageid" ||
+    key === "recordid" ||
+    key === "itemid" ||
+    key === "identifier"
+  ) {
+    value = event["external_id"]
+  } else if (key === "title" || key === "subject" || key === "headline") {
+    value = event["title"]
+  } else if (key === "sendername" || key === "authorname") {
+    value = actorName
+  } else if (key === "occurredat" || key === "timestamp" || key === "when" || key === "at") {
+    const occurred = event["occurred_at"]
+    value = occurred === undefined || occurred === null ? undefined : String(occurred)
+  } else if (
+    key === "body" ||
+    key === "text" ||
+    key === "message" ||
+    key === "draft" ||
+    key === "content" ||
+    key === "note" ||
+    key === "comment" ||
+    key === "reply"
+  ) {
+    value = draft
+  }
+  if (!wantsString || typeof value !== "string" || value === "") return undefined
+  return value
+}
+
 function readOnlyPersonalId(): string {
   const found = PERSONAL.chats.find((entry) => entry.canSend === false)
   assert.ok(found !== undefined, "the personal fake has no read-only channel")
@@ -621,17 +693,16 @@ test("a direct_list event grounds the telegram.reply action input by property na
     readonly required?: readonly string[]
   }
   const input: Record<string, unknown> = {}
-  // This mirrors `grounded_value` in the Decisions engine: it fills `externalid` from the event's external id and
-  // `text` from the draft, by property name only. It is not a run against Decisions.
+  const draft = "Thanks, I will check it."
   for (const [name, property] of Object.entries(schema.properties ?? {})) {
-    if (property["type"] !== "string") continue
-    if (name === "external_id") input[name] = event["external_id"]
-    else if (name === "text") input[name] = "Thanks, I will check it."
+    const value = groundedValue(event, name, property, draft)
+    if (value !== undefined) input[name] = value
   }
+  const expectedInput: Record<string, unknown> = { external_id: event["external_id"], text: draft }
+  assert.deepEqual(input, expectedInput)
   for (const name of schema.required ?? []) {
     assert.equal(input[name] !== undefined, true, `required property ${name} is filled`)
   }
-  assert.deepEqual(Object.keys(input).sort(), ["external_id", "text"])
   for (const name of Object.keys(input)) {
     assert.equal(name in (schema.properties ?? {}), true, `unknown property ${name}`)
   }

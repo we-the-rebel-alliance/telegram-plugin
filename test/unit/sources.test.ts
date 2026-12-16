@@ -56,6 +56,7 @@ const EXPECTED_SOURCES = [
     cost: { class: "free" },
     maxBytes: 65536,
     details: [{ id: "telegram.chats.thread", method: "thread_read", from: ["thread"] }],
+    urlHosts: ["t.me"],
   },
   {
     id: "telegram.direct",
@@ -70,6 +71,7 @@ const EXPECTED_SOURCES = [
     private: true,
     cost: { class: "free" },
     maxBytes: 65536,
+    urlHosts: ["t.me"],
   },
   {
     id: "telegram.mentions",
@@ -84,6 +86,7 @@ const EXPECTED_SOURCES = [
     private: true,
     cost: { class: "free" },
     maxBytes: 65536,
+    urlHosts: ["t.me"],
   },
 ] as const
 

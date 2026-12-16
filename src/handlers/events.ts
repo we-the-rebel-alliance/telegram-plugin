@@ -38,8 +38,9 @@ function cut(value: string, max: number): string {
 
 /**
  * One contract event for one Telegram message. Files appear only as `file:<kind>` labels, never by name, size, path
- * or URL. The url is the message's Telegram link when one can be built, and null otherwise. When `self` is allowed
- * and the message is the person's own, its actor carries `self: true`. The direct and mentions sources add the labels
+ * or URL. The url is the message's Telegram link when one can be built, and null otherwise. The pinned contract keeps
+ * only `https` links in an event's `url`, so the `tg://` form does not reach an event. When `self` is allowed and the
+ * message is the person's own, its actor carries `self: true`. The direct and mentions sources add the labels
  * Decisions keys on after the existing labels.
  */
 export function messageEvent(

@@ -131,14 +131,17 @@ Every method, source, action and bus event the manifest declares.
   `folders_list`.
 - **`direct_list`** takes an optional account and lists the messages of the private chats of kind `user` and `bot`,
   both ways, oldest first, as a page. It takes no scope and accepts `source: "direct"`. Own messages carry
-  `actors[0].self: true`; Saved Messages, groups and channels are left out. Each event carries the chat's link when
-  one can be built and the labels `self` or `self-reply` for an own message, `direct` for another, `dm` and
+  `actors[0].self: true`; Saved Messages, groups and channels are left out. A `direct_list` event carries a Telegram
+  link only when the other person or bot has a username; a private chat with no username, a basic group and Saved
+  Messages have `url: null`. The labels are `self` or `self-reply` for an own message, `direct` for another, `dm` and
   `channel:<chat id>`. More than 50 candidate chats, or five chat pages that do not reach the window start, is
   `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
 - **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
   oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
-  are ordered by date, numeric chat id and message id. Each event carries a link built from the chat id alone and the
-  labels `mention`, `direct` and `dm` for a positive chat id or `group` for a negative one, then `channel:<chat id>`.
+  are ordered by date, numeric chat id and message id. A `mentions_list` event carries a link only for a supergroup or
+  channel, in the `https://t.me/c/<channel>/<message id>` form because the read holds no chat; a private chat with no
+  username, a basic group and Saved Messages have `url: null`. The labels are `mention`, `direct` and `dm` for a positive chat id
+  or `group` for a negative one, then `channel:<chat id>`.
   The cursor keeps that position rather than a list of ids, and a
   mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions
   through a port that reads the chat list by recency with pinned chats from both the main and archive lists separate,

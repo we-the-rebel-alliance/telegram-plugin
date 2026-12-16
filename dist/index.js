@@ -93973,7 +93973,7 @@ function commitDeleteHandler(runtime) {
 }
 
 // src/handlers/links.ts
-var CHAT_ID3 = /^-?\d{1,20}$/;
+var CHAT_ID3 = /^-?[1-9]\d{0,19}$/;
 var USERNAME3 = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
 var SUPERGROUP_FLOOR = -1000000000000n;
 var PUBLIC_LINK = "https://t.me/";

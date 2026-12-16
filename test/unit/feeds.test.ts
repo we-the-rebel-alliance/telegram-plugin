@@ -6,6 +6,7 @@ import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
 import { handlersFor } from "../../src/handlers/index.ts"
 import { cursorBinding, cursorFor } from "../../src/handlers/inputs.ts"
+import { messageLink } from "../../src/handlers/links.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
 import type { TelegramChat, TelegramMessage, TelegramPort, TelegramSender } from "../../src/provider/port.ts"
 import { fakeTelegram, PERSONAL, PERSONAL_USER, SERVICE_TEXT, WORK_USER, type FakeAccountData } from "../support/fake.ts"
@@ -354,6 +355,27 @@ test("direct_list labels another person's message, an own message and an own thr
     page.events.map((event) => event["url"]),
     ["https://t.me/thread_person", "https://t.me/thread_person", "https://t.me/thread_person"],
   )
+})
+
+// The pinned contract keeps only `https` links in an event's `url`. This test must change when the contract carries other schemes.
+test("a direct_list event for a person with no username has no url while messageLink answers the user form", async () => {
+  const PERSON = "2000196"
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const chat = chatOf(PERSON, "user", "Plain Person", T0)
+  const message = messageOf(PERSON, 1, T0, KAI_SENDER, "Hello.")
+  const data = personalWith({
+    chats: [chat],
+    messages: { [PERSON]: [message] },
+  })
+  const page = await pageOf(
+    runtimeWith(providerWith(data), TIE_NOW),
+    "direct_list",
+    { since: TIE_SINCE, limit: 100 },
+    "personal",
+  )
+  assert.deepEqual(externalIdsOf(page), [`${PERSON}:1`])
+  assert.equal(page.events[0]?.["url"], null)
+  assert.equal(messageLink(message, chat), `tg://user?id=${PERSON}`)
 })
 
 test("mentions_list answers exact mentions, dropping own and login-code messages", async () => {
@@ -1239,10 +1261,33 @@ test("feed events carry document files as a label only, with no file name, size,
   assert.ok(Array.isArray(documentEvent["labels"]))
   assert.ok((documentEvent["labels"] as readonly string[]).includes("file:document"))
   assert.equal(documentEvent["url"], "https://t.me/kaiexample")
-  const json = JSON.stringify(documentEvent)
-  for (const absent of ["release-notes.pdf", "24576", "application/pdf", "fileId", "data:"]) {
+  const { url: _url, ...withoutUrl } = documentEvent
+  const json = JSON.stringify(withoutUrl)
+  for (const absent of ["release-notes.pdf", "24576", "application/pdf", "fileId", "https://", "data:"]) {
     assert.equal(json.includes(absent), false, absent)
   }
+})
+
+test("every non-null feed event url has the t.me host", async () => {
+  const runtime = runtimeWith()
+  const pages = [
+    await pageOf(runtime, "events_list", { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z", limit: 100 }, "personal"),
+    await pageOf(runtime, "events_list", { scope: { folders: ["1"] }, since: "2026-11-18T00:00:00Z", limit: 100 }, "personal"),
+    await pageOf(runtime, "direct_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "personal"),
+    await pageOf(runtime, "mentions_list", { since: "2026-11-18T00:00:00Z", limit: 100 }, "personal"),
+    await pageOf(runtime, "thread_read", { chat: DESIGN, message: 1 }, "personal"),
+  ]
+  let links = 0
+  for (const page of pages) {
+    for (const event of page.events) {
+      const url = event["url"]
+      if (url === null) continue
+      assert.ok(typeof url === "string")
+      links += 1
+      assert.equal(new URL(url).host, "t.me")
+    }
+  }
+  assert.ok(links > 0)
 })
 
 test("the login-code chat is absent from every feed method and the raw fake would answer it first", async () => {

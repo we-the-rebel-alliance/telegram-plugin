@@ -520,6 +520,9 @@
               "thread"
             ]
           }
+        ],
+        "urlHosts": [
+          "t.me"
         ]
       },
       {
@@ -549,7 +552,10 @@
         "cost": {
           "class": "free"
         },
-        "maxBytes": 65536
+        "maxBytes": 65536,
+        "urlHosts": [
+          "t.me"
+        ]
       },
       {
         "id": "telegram.mentions",
@@ -577,7 +583,10 @@
         "cost": {
           "class": "free"
         },
-        "maxBytes": 65536
+        "maxBytes": 65536,
+        "urlHosts": [
+          "t.me"
+        ]
       }
     ],
     "actions": [

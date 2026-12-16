@@ -232,6 +232,16 @@ const CASES: ReadonlyArray<{
     expected: null,
   },
   {
+    name: "chat id with leading zeros",
+    message: { chatId: "0777000", id: 42 },
+    expected: null,
+  },
+  {
+    name: "short chat id with leading zeros",
+    message: { chatId: "007", id: 4 },
+    expected: null,
+  },
+  {
     name: "message id zero",
     message: { chatId: "-1001234567890", id: 0 },
     chat: chatOf("-1001234567890", "supergroup", "alpha_design"),
@@ -358,6 +368,8 @@ test("messageLink is null for a bad chat id or a bad message id", () => {
     "chat id too long",
     "zero chat id",
     "negative zero chat id",
+    "chat id with leading zeros",
+    "short chat id with leading zeros",
     "message id zero",
     "negative message id",
     "fractional message id",

@@ -233,6 +233,9 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     manifest.sources.map((source) => source.id),
     ["telegram.chats", "telegram.direct", "telegram.mentions"],
   )
+  for (const source of manifest.sources) {
+    assert.deepEqual(source.urlHosts, ["t.me"], `${source.id} urlHosts`)
+  }
   assert.deepEqual(
     manifest.actions.map((entry) => entry.id),
     [
