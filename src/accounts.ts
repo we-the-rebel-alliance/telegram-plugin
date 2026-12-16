@@ -18,6 +18,7 @@ import {
   SIGN_IN_LABEL,
   SIGN_IN_METHOD_ID,
   credentialOf,
+  hasControl,
   labelOf,
   phoneOf,
   signInForm,
@@ -27,7 +28,7 @@ import {
   type TelegramRegistration,
   type TelegramSignIn,
 } from "./provider/sign-in.ts"
-import { attemptExpired, badRegistration, isWrongCode, wrongCode, wrongPassword } from "./provider/telegram.ts"
+import { attemptExpired, badPassword, badRegistration, isWrongCode, wrongCode } from "./provider/telegram.ts"
 
 /** The context part registration needs: the two transforms a plugin's setup context has. */
 export type AccountsContext = Pick<Plugin.Context, "integration" | "mcp">
@@ -62,21 +63,15 @@ interface AttemptState {
   readonly generation: number
   password: string | undefined
   timer: (() => void) | undefined
-  inflight: Promise<unknown> | undefined
   finishing: boolean
   closed: boolean
 }
 
+/** How long `dispose` waits for sign-in callbacks in flight before it answers anyway, in milliseconds. */
+export const DISPOSE_WAIT_MS = 5000
+
 const API_ID_PATTERN = /^[0-9]{1,12}$/
 const API_HASH_PATTERN = /^[0-9a-fA-F]{32}$/
-
-function hasControl(value: string): boolean {
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) return true
-  }
-  return false
-}
 
 const INSTRUCTIONS: Readonly<Record<CodeDelivery, string>> = {
   telegram: "Telegram sent a login code to your other signed-in Telegram devices. Enter it here.",
@@ -117,8 +112,10 @@ export async function registerTelegramAccounts(
   const later: (fn: () => void, ms: number) => () => void = signIn.later ?? defaultLater
   const attempts = new Map<string, AttemptState>()
   const generations = new Map<string, number>()
+  const callbacks = new Set<Promise<unknown>>()
   let nextGeneration = 0
   let disposed = false
+  let disposal: Promise<void> | undefined
 
   const forget = (alias: string, state: AttemptState): void => {
     state.closed = true
@@ -163,7 +160,7 @@ export async function registerTelegramAccounts(
       const phone = phoneOf(input.phone)
       const rawPassword = input.password
       const password = typeof rawPassword === "string" && rawPassword !== "" ? rawPassword : undefined
-      if (password !== undefined && hasControl(password)) throw wrongPassword()
+      if (password !== undefined && hasControl(password)) throw badPassword()
 
       let registration: TelegramRegistration
       let own: boolean
@@ -198,12 +195,6 @@ export async function registerTelegramAccounts(
         await cancelAttempt(attempt)
         throw attemptExpired()
       }
-      const existing = attempts.get(alias)
-      if (existing !== undefined) await endAttempt(alias, existing)
-      if (disposed || generations.get(alias) !== generation) {
-        await cancelAttempt(attempt)
-        throw attemptExpired()
-      }
 
       const state: AttemptState = {
         attempt,
@@ -213,7 +204,6 @@ export async function registerTelegramAccounts(
         generation,
         password,
         timer: undefined,
-        inflight: undefined,
         finishing: false,
         closed: false,
       }
@@ -246,7 +236,13 @@ export async function registerTelegramAccounts(
           })
         } catch (error) {
           state.finishing = false
-          if (isWrongCode(error)) throw error
+          if (isWrongCode(error)) {
+            if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
+              await endAttempt(alias, state)
+              throw attemptExpired()
+            }
+            throw error
+          }
           await endAttempt(alias, state)
           throw error
         }
@@ -275,13 +271,11 @@ export async function registerTelegramAccounts(
       }
       const callback = (rawCode: string): Promise<ReturnType<typeof credentialOf>> => {
         const running = runCallback(rawCode)
-        if (state.inflight === undefined) {
-          state.inflight = running
-          const clear = (): void => {
-            if (state.inflight === running) state.inflight = undefined
-          }
-          running.then(clear, clear)
+        callbacks.add(running)
+        const clear = (): void => {
+          callbacks.delete(running)
         }
+        running.then(clear, clear)
         return running
       }
 
@@ -318,14 +312,37 @@ export async function registerTelegramAccounts(
     ],
   })
 
+  const waitForCallbacks = async (): Promise<void> => {
+    if (callbacks.size === 0) return
+    const pending = [...callbacks]
+    await new Promise<void>((resolve) => {
+      let done = false
+      let cancel: (() => void) | undefined
+      const finish = (): void => {
+        if (done) return
+        done = true
+        cancel?.()
+        cancel = undefined
+        resolve()
+      }
+      cancel = later(finish, DISPOSE_WAIT_MS)
+      void Promise.all(pending.map((promise) => promise.catch(() => undefined))).then(finish)
+    })
+  }
+
+  const dispose = (): Promise<void> => {
+    if (disposal !== undefined) return disposal
+    disposed = true
+    disposal = (async () => {
+      const open = [...attempts.entries()]
+      await Promise.all(open.map(([alias, state]) => endAttempt(alias, state)))
+      await waitForCallbacks()
+    })()
+    return disposal
+  }
+
   return {
     ...registration,
-    async dispose(): Promise<void> {
-      disposed = true
-      const open = [...attempts.entries()]
-      const pending = open.flatMap(([, state]) => (state.inflight === undefined ? [] : [state.inflight]))
-      await Promise.all(open.map(([alias, state]) => endAttempt(alias, state)))
-      await Promise.all(pending.map((promise) => promise.catch(() => undefined)))
-    },
+    dispose,
   }
 }

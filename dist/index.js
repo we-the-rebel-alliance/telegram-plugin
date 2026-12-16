@@ -22658,11 +22658,11 @@ function attemptExpired() {
     next: "Start the sign-in again."
   });
 }
-function wrongPassword() {
+function badPassword() {
   return new SourceError({
     code: "INPUT_INVALID",
-    what: "Telegram did not accept the two-step password",
-    next: "Start the sign-in again and enter it carefully. Do not guess: Telegram limits wrong tries."
+    what: "the two-step password holds a character that cannot be sent",
+    next: "Type it again on one line."
   });
 }
 function badPhone() {
@@ -22847,9 +22847,16 @@ function registrationFrom(value) {
 function validSession(session) {
   return typeof session === "string" && session.length > 0 && session.trim() !== "" && session.length <= 16384;
 }
+function strippedOf(value) {
+  return value.normalize("NFKC").replace(new RegExp("[\\s().\\-/+_]|\\p{Cf}", "gu"), "");
+}
 function safeName(name) {
-  const stripped = name.replace(new RegExp("[\\s().-]|\\p{Cf}", "gu"), "");
-  return /[0-9]{7,}/.test(stripped) ? "" : name;
+  return new RegExp("\\p{Nd}{7,}", "u").test(strippedOf(name)) ? "" : name;
+}
+function safeUsername(username) {
+  const stripped = strippedOf(username);
+  if (stripped === "" || new RegExp("^\\p{Nd}+$", "u").test(stripped)) return "";
+  return username;
 }
 function credentialOf(stored) {
   const session = stored.session;
@@ -22878,12 +22885,13 @@ function credentialOf(stored) {
   });
   const user = stored.user;
   const held = user !== void 0 && typeof user.id === "string" && user.id.trim() !== "" ? user : void 0;
-  const username = held !== void 0 && held.username !== void 0 && safeName(held.username) !== "" ? held.username : void 0;
+  const name = held === void 0 ? "" : typeof held.name === "string" ? safeName(held.name) : "";
+  const username = held !== void 0 && typeof held.username === "string" && safeUsername(held.username) !== "" ? held.username : void 0;
   const metadata = {
     registration: registration === void 0 ? "shared" : "own",
     ...held === void 0 ? {} : {
       userId: held.id,
-      name: safeName(held.name),
+      name,
       ...username === void 0 ? {} : { username }
     }
   };
@@ -22939,7 +22947,7 @@ function storedOf(credential) {
 function labelOf(credential) {
   const user = storedOf(credential)?.user;
   if (user === void 0) return void 0;
-  const username = user.username !== void 0 && safeName(user.username) !== "" ? `@${user.username}` : void 0;
+  const username = user.username !== void 0 && safeUsername(user.username) !== "" ? `@${user.username}` : void 0;
   const name = safeName(user.name);
   const candidate = username ?? name;
   if (candidate === "") return void 0;
@@ -22951,15 +22959,9 @@ function isRecord(value) {
 }
 
 // src/accounts.ts
+var DISPOSE_WAIT_MS = 5e3;
 var API_ID_PATTERN2 = /^[0-9]{1,12}$/;
 var API_HASH_PATTERN2 = /^[0-9a-fA-F]{32}$/;
-function hasControl3(value) {
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    if (code <= 31 || code >= 127 && code <= 159 || code === 8232 || code === 8233) return true;
-  }
-  return false;
-}
 var INSTRUCTIONS = {
   telegram: "Telegram sent a login code to your other signed-in Telegram devices. Enter it here.",
   sms: "Telegram sent a login code by SMS. Enter it here.",
@@ -22983,8 +22985,10 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
   const later = signIn.later ?? defaultLater;
   const attempts = /* @__PURE__ */ new Map();
   const generations = /* @__PURE__ */ new Map();
+  const callbacks = /* @__PURE__ */ new Set();
   let nextGeneration = 0;
   let disposed = false;
+  let disposal;
   const forget = (alias, state) => {
     state.closed = true;
     const cancelTimer = state.timer;
@@ -23022,7 +23026,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
       const phone = phoneOf(input.phone);
       const rawPassword = input.password;
       const password = typeof rawPassword === "string" && rawPassword !== "" ? rawPassword : void 0;
-      if (password !== void 0 && hasControl3(password)) throw wrongPassword();
+      if (password !== void 0 && hasControl2(password)) throw badPassword();
       let registration2;
       let own2;
       if (signIn.shared === void 0) {
@@ -23048,12 +23052,6 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
         await cancelAttempt(attempt);
         throw attemptExpired();
       }
-      const existing = attempts.get(alias);
-      if (existing !== void 0) await endAttempt(alias, existing);
-      if (disposed || generations.get(alias) !== generation) {
-        await cancelAttempt(attempt);
-        throw attemptExpired();
-      }
       const state = {
         attempt,
         endsAt: now() + ATTEMPT_MS,
@@ -23062,7 +23060,6 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
         generation,
         password,
         timer: void 0,
-        inflight: void 0,
         finishing: false,
         closed: false
       };
@@ -23083,7 +23080,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
           throw failure3("INPUT_INVALID", "a login code is already being checked for this sign-in", "Wait for it to finish.");
         }
         const code = typeof rawCode === "string" ? rawCode.trim() : "";
-        if (code.length < 1 || code.length > 64 || hasControl3(code)) throw wrongCode();
+        if (code.length < 1 || code.length > 64 || hasControl2(code)) throw wrongCode();
         state.finishing = true;
         let result;
         try {
@@ -23093,7 +23090,13 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
           });
         } catch (error2) {
           state.finishing = false;
-          if (isWrongCode(error2)) throw error2;
+          if (isWrongCode(error2)) {
+            if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
+              await endAttempt(alias, state);
+              throw attemptExpired();
+            }
+            throw error2;
+          }
           await endAttempt(alias, state);
           throw error2;
         }
@@ -23120,13 +23123,11 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
       };
       const callback = (rawCode) => {
         const running = runCallback(rawCode);
-        if (state.inflight === void 0) {
-          state.inflight = running;
-          const clear = () => {
-            if (state.inflight === running) state.inflight = void 0;
-          };
-          running.then(clear, clear);
-        }
+        callbacks.add(running);
+        const clear = () => {
+          callbacks.delete(running);
+        };
+        running.then(clear, clear);
         return running;
       };
       return {
@@ -23159,15 +23160,36 @@ async function registerTelegramAccounts(context, manifest2, options, signIn) {
       }
     ]
   });
+  const waitForCallbacks = async () => {
+    if (callbacks.size === 0) return;
+    const pending = [...callbacks];
+    await new Promise((resolve3) => {
+      let done = false;
+      let cancel;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        cancel?.();
+        cancel = void 0;
+        resolve3();
+      };
+      cancel = later(finish, DISPOSE_WAIT_MS);
+      void Promise.all(pending.map((promise2) => promise2.catch(() => void 0))).then(finish);
+    });
+  };
+  const dispose = () => {
+    if (disposal !== void 0) return disposal;
+    disposed = true;
+    disposal = (async () => {
+      const open4 = [...attempts.entries()];
+      await Promise.all(open4.map(([alias, state]) => endAttempt(alias, state)));
+      await waitForCallbacks();
+    })();
+    return disposal;
+  };
   return {
     ...registration,
-    async dispose() {
-      disposed = true;
-      const open4 = [...attempts.entries()];
-      const pending = open4.flatMap(([, state]) => state.inflight === void 0 ? [] : [state.inflight]);
-      await Promise.all(open4.map(([alias, state]) => endAttempt(alias, state)));
-      await Promise.all(pending.map((promise2) => promise2.catch(() => void 0)));
-    }
+    dispose
   };
 }
 

@@ -29,7 +29,10 @@ export interface SignInAttempt {
     input: { readonly code: string; readonly password?: string },
     signal?: AbortSignal,
   ): Promise<{ readonly session: string; readonly user: TelegramUser }>
-  /** Give the attempt up and close whatever it holds. Never throws; safe to call twice and after `finish`. */
+  /**
+   * Give the attempt up and close whatever it holds. After cancel, a pending finish rejects promptly and a later finish
+   * rejects. Never throws; safe to call twice and after `finish`.
+   */
   cancel(): Promise<void>
 }
 
@@ -94,7 +97,8 @@ export function signInForm(shared: boolean): Form.Fields {
   return shared ? [PHONE_FIELD, PASSWORD_FIELD] : [PHONE_FIELD, PASSWORD_FIELD, API_ID_FIELD, API_HASH_FIELD]
 }
 
-function hasControl(value: string): boolean {
+/** True for a control character, a line or paragraph separator, or a bidi control. */
+export function hasControl(value: string): boolean {
   for (const char of value) {
     const code = char.codePointAt(0) ?? 0
     if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) return true
@@ -139,9 +143,18 @@ function validSession(session: unknown): session is string {
   return typeof session === "string" && session.length > 0 && session.trim() !== "" && session.length <= 16384
 }
 
+function strippedOf(value: string): string {
+  return value.normalize("NFKC").replace(/[\s().\-/+_]|\p{Cf}/gu, "")
+}
+
 function safeName(name: string): string {
-  const stripped = name.replace(/[\s().-]|\p{Cf}/gu, "")
-  return /[0-9]{7,}/.test(stripped) ? "" : name
+  return /\p{Nd}{7,}/u.test(strippedOf(name)) ? "" : name
+}
+
+function safeUsername(username: string): string {
+  const stripped = strippedOf(username)
+  if (stripped === "" || /^\p{Nd}+$/u.test(stripped)) return ""
+  return username
 }
 
 /** The host's OAuth credential for one stored session. */
@@ -172,15 +185,18 @@ export function credentialOf(stored: StoredSession): Credential.OAuth {
   })
   const user = stored.user
   const held = user !== undefined && typeof user.id === "string" && user.id.trim() !== "" ? user : undefined
+  const name = held === undefined ? "" : typeof held.name === "string" ? safeName(held.name) : ""
   const username =
-    held !== undefined && held.username !== undefined && safeName(held.username) !== "" ? held.username : undefined
+    held !== undefined && typeof held.username === "string" && safeUsername(held.username) !== ""
+      ? held.username
+      : undefined
   const metadata: Record<string, unknown> = {
     registration: registration === undefined ? "shared" : "own",
     ...(held === undefined
       ? {}
       : {
           userId: held.id,
-          name: safeName(held.name),
+          name,
           ...(username === undefined ? {} : { username }),
         }),
   }
@@ -241,7 +257,7 @@ export function labelOf(credential: unknown): string | undefined {
   const user = storedOf(credential)?.user
   if (user === undefined) return undefined
   const username =
-    user.username !== undefined && safeName(user.username) !== "" ? `@${user.username}` : undefined
+    user.username !== undefined && safeUsername(user.username) !== "" ? `@${user.username}` : undefined
   const name = safeName(user.name)
   const candidate = username ?? name
   if (candidate === "") return undefined

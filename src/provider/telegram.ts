@@ -246,6 +246,15 @@ export function passwordNeeded(): SourceError {
   })
 }
 
+/** The refusal for a two-step password with a character that cannot be sent, in the contract's one form. */
+export function badPassword(): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "the two-step password holds a character that cannot be sent",
+    next: "Type it again on one line.",
+  })
+}
+
 /** The refusal for a two-step password Telegram did not accept, in the contract's one form. */
 export function wrongPassword(): SourceError {
   return new SourceError({

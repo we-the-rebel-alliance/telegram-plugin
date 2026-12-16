@@ -151,6 +151,8 @@ export function fakeSignIn(options: FakeSignInOptions = {}): FakeSignIn {
     const record = { method: "finish" as const, phone: attempt.phone, code: input.code }
     calls.push(input.password === undefined ? record : withTwoStep(record, input.password))
     if (!attempt.open) throw attemptExpired()
+    await Promise.resolve()
+    if (!attempt.open) throw attemptExpired()
     const planted = finishFailures.get(attempt.phone)
     if (planted !== undefined) {
       finishFailures.delete(attempt.phone)
