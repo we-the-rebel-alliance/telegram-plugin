@@ -82,6 +82,11 @@ test("the Telegram skills are checked, with their frontmatter names, description
   assert.match(skill.content, /^# Telegram\n/)
   assert.equal(skill.content.includes("---"), false)
   assert.equal(skill.content.includes("```"), false)
+  assert.equal(
+    (skill.content.match(/`/g) ?? []).length % 2,
+    0,
+    `an unpaired backtick in the ${skill.id} skill would hide every later name from the method check`,
+  )
   assert.equal(skill.path, join(root, "skills", "telegram", "SKILL.md"))
 
   const search = skills[1]
@@ -93,6 +98,11 @@ test("the Telegram skills are checked, with their frontmatter names, description
   assert.match(search.content, /^# Telegram find and read\n/)
   assert.equal(search.content.includes("---"), false)
   assert.equal(search.content.includes("```"), false)
+  assert.equal(
+    (search.content.match(/`/g) ?? []).length % 2,
+    0,
+    `an unpaired backtick in the ${search.id} skill would hide every later name from the method check`,
+  )
   assert.equal(search.path, join(root, "skills", "telegram-search", "SKILL.md"))
 })
 
@@ -152,7 +162,7 @@ test("every tools.telegram name and every backticked name shaped like a method i
   assert.deepEqual(undeclaredMethods("call `tools.telegram.plan_send`"), [])
   assert.deepEqual(undeclaredMethods("call `commit_send({ planId })`"), [])
   for (const skill of skills) {
-    assert.deepEqual(undeclaredMethods(skill.content), [], `${skill.id} names an undeclared method-shaped token`)
+    assert.deepEqual(undeclaredMethods(skill.content), [], `${skill.id} names an undeclared name shaped like a method`)
   }
   const main = skills.find((skill) => skill.id === "telegram")
   assert.ok(main !== undefined)
