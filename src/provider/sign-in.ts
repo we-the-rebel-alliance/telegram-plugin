@@ -31,7 +31,8 @@ export interface SignInAttempt {
   ): Promise<{ readonly session: string; readonly user: TelegramUser }>
   /**
    * Give the attempt up and close whatever it holds. After cancel, a pending finish rejects promptly and a later finish
-   * rejects. Never throws; safe to call twice and after `finish`.
+   * rejects. cancel settles promptly and callers do not wait for it. Never throws; safe to call twice and after
+   * `finish`.
    */
   cancel(): Promise<void>
 }
@@ -102,14 +103,19 @@ export function hasControl(value: string): boolean {
   for (const char of value) {
     const code = char.codePointAt(0) ?? 0
     if (code <= 0x1f || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029) return true
+    if (code === 0x200e || code === 0x200f) return true
+    if (code >= 0x202a && code <= 0x202e) return true
+    if (code >= 0x2066 && code <= 0x2069) return true
   }
   return false
 }
 
 /** A Telegram phone number in international form, or the bad-phone refusal. The refusal never echoes the value. */
 export function phoneOf(value: unknown): string {
-  if (typeof value !== "string" || hasControl(value)) throw badPhone()
-  const cleaned = value.trim().replace(/[ ().-]/g, "")
+  if (typeof value !== "string") throw badPhone()
+  const trimmed = value.trim()
+  if (hasControl(trimmed)) throw badPhone()
+  const cleaned = trimmed.replace(/[ ().-]/g, "")
   const digits = cleaned.startsWith("+") ? cleaned.slice(1) : cleaned
   if (!/^[0-9]{7,15}$/.test(digits)) throw badPhone()
   return `+${digits}`
@@ -184,12 +190,16 @@ export function credentialOf(stored: StoredSession): Credential.OAuth {
     ...(registration === undefined ? {} : { registration: { id: registration.id, hash: registration.hash } }),
   })
   const user = stored.user
-  const held = user !== undefined && typeof user.id === "string" && user.id.trim() !== "" ? user : undefined
-  const name = held === undefined ? "" : typeof held.name === "string" ? safeName(held.name) : ""
-  const username =
-    held !== undefined && typeof held.username === "string" && safeUsername(held.username) !== ""
-      ? held.username
-      : undefined
+  const held = user !== undefined && typeof user.id === "string" && /^[0-9]{1,20}$/.test(user.id) ? user : undefined
+  const name = held === undefined ? "" : typeof held.name === "string" ? oneLine(safeName(held.name), 80) : ""
+  let username: string | undefined
+  if (held !== undefined && typeof held.username === "string") {
+    const safe = safeUsername(held.username)
+    if (safe !== "") {
+      const text = oneLine(safe, 64)
+      if (text !== "") username = text
+    }
+  }
   const metadata: Record<string, unknown> = {
     registration: registration === undefined ? "shared" : "own",
     ...(held === undefined

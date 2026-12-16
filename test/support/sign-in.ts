@@ -85,6 +85,11 @@ export interface FakeSignInOptions {
   readonly beginFailures?: Readonly<Record<string, Error>>
   readonly finishFailures?: Readonly<Record<string, Error>>
   readonly signOutFailures?: Readonly<Record<string, Error>>
+  /**
+   * Gate a successful finish until `release()`: `"gate"` rejects a pending finish when cancel is called, while `"hold"`
+   * keeps it waiting until `release()` even after cancel.
+   */
+  readonly finish?: "gate" | "hold"
 }
 
 /** One call the fake sign-in received. A registration is recorded by id only, never by hash. */
@@ -100,6 +105,10 @@ export interface FakeSignInCall {
 /** The fake sign-in port, with its calls, live sessions and open attempts. */
 export interface FakeSignIn extends TelegramSignIn {
   readonly calls: readonly FakeSignInCall[]
+  /** Release every finish held by the `"gate"` or `"hold"` option. */
+  release(): void
+  /** How many finishes are waiting at the gate now. */
+  waiting(): number
   live(session: string): boolean
   end(session: string): void
   openAttempts(): number
@@ -127,6 +136,11 @@ interface OpenAttempt {
   readonly person: Person
   readonly delivery: CodeDelivery
   open: boolean
+  cancelGate?: ((error: unknown) => void) | undefined
+}
+
+interface GateWaiter {
+  resolve(): void
 }
 
 /** A deterministic sign-in port for tests: two people, two registrations, invented sessions and no network. */
@@ -137,6 +151,8 @@ export function fakeSignIn(options: FakeSignInOptions = {}): FakeSignIn {
   const beginFailures = new Map(Object.entries(options.beginFailures ?? {}))
   const finishFailures = new Map(Object.entries(options.finishFailures ?? {}))
   const signOutFailures = new Map(Object.entries(options.signOutFailures ?? {}))
+  const gateWaiters = new Set<GateWaiter>()
+  let gateReleased = false
   let nextSession = 0
 
   const close = (attempt: OpenAttempt): void => {
@@ -174,7 +190,29 @@ export function fakeSignIn(options: FakeSignInOptions = {}): FakeSignIn {
     nextSession += 1
     const session = `fake-session-${nextSession}`
     liveSessions.add(session)
-    return { session, user: attempt.person.user }
+    const result = { session, user: attempt.person.user }
+    if (options.finish === undefined || gateReleased) return result
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const finishWait = (): void => {
+          gateWaiters.delete(waiter)
+          if (attempt.cancelGate === rejectWait) attempt.cancelGate = undefined
+          resolve()
+        }
+        const rejectWait = (error: unknown): void => {
+          gateWaiters.delete(waiter)
+          if (attempt.cancelGate === rejectWait) attempt.cancelGate = undefined
+          reject(error)
+        }
+        const waiter: GateWaiter = { resolve: finishWait }
+        gateWaiters.add(waiter)
+        if (options.finish === "gate") attempt.cancelGate = rejectWait
+      })
+    } catch (error) {
+      liveSessions.delete(result.session)
+      throw error
+    }
+    return result
   }
 
   return {
@@ -205,6 +243,9 @@ export function fakeSignIn(options: FakeSignInOptions = {}): FakeSignIn {
         finish: (value, _signal) => finishAttempt(attempt, value),
         cancel: async () => {
           close(attempt)
+          const rejectGate = attempt.cancelGate
+          attempt.cancelGate = undefined
+          if (options.finish === "gate" && rejectGate !== undefined) rejectGate(attemptExpired())
         },
       }
     },
@@ -217,6 +258,13 @@ export function fakeSignIn(options: FakeSignInOptions = {}): FakeSignIn {
       const planted = signOutFailures.get(input.session)
       if (planted !== undefined) throw planted
       liveSessions.delete(input.session)
+    },
+    release() {
+      gateReleased = true
+      for (const waiter of [...gateWaiters]) waiter.resolve()
+    },
+    waiting() {
+      return gateWaiters.size
     },
     live(session) {
       return liveSessions.has(session)

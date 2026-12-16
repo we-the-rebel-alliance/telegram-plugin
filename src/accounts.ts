@@ -123,10 +123,19 @@ export async function registerTelegramAccounts(
   const later: (fn: () => void, ms: number) => () => void = signIn.later ?? defaultLater
   const attempts = new Map<string, AttemptState>()
   const generations = new Map<string, number>()
-  const callbacks = new Set<Promise<unknown>>()
+  const inFlight = new Set<Promise<unknown>>()
   let nextGeneration = 0
   let disposed = false
   let disposal: Promise<void> | undefined
+
+  const track = <T>(promise: Promise<T>): Promise<T> => {
+    inFlight.add(promise)
+    const clear = (): void => {
+      inFlight.delete(promise)
+    }
+    promise.then(clear, clear)
+    return promise
+  }
 
   const forget = (alias: string, state: AttemptState): void => {
     state.closed = true
@@ -137,12 +146,20 @@ export async function registerTelegramAccounts(
     if (attempts.get(alias) === state) attempts.delete(alias)
   }
 
-  const cancelAttempt = async (attempt: SignInAttempt): Promise<void> => {
+  const cancelAttempt = (attempt: SignInAttempt): void => {
+    let cancelling: Promise<void>
     try {
-      await attempt.cancel()
+      cancelling = Promise.resolve(attempt.cancel())
     } catch {
-      // The attempt is already ended; cancelling it is best effort.
+      // A synchronous throw from cancel is swallowed; the attempt is already ended.
+      return
     }
+    track(
+      cancelling.then(
+        () => undefined,
+        () => undefined,
+      ),
+    )
   }
 
   const signOutFresh = async (registration: TelegramRegistration, session: string): Promise<void> => {
@@ -153,7 +170,7 @@ export async function registerTelegramAccounts(
     }
   }
 
-  const endAttempt = async (alias: string, state: AttemptState): Promise<void> => {
+  const endAttempt = (alias: string, state: AttemptState): void => {
     if (state.closed) return
     state.closed = true
     const cancelTimer = state.timer
@@ -161,7 +178,7 @@ export async function registerTelegramAccounts(
     if (cancelTimer !== undefined) cancelTimer()
     state.password = undefined
     if (attempts.get(alias) === state) attempts.delete(alias)
-    await cancelAttempt(state.attempt)
+    cancelAttempt(state.attempt)
   }
 
   const authorizeFor = (alias: string) => {
@@ -198,12 +215,13 @@ export async function registerTelegramAccounts(
       nextGeneration = generation
       generations.set(alias, generation)
       const previous = attempts.get(alias)
-      if (previous !== undefined) await endAttempt(alias, previous)
+      if (previous !== undefined) endAttempt(alias, previous)
       if (disposed || generations.get(alias) !== generation) throw attemptExpired()
 
-      const attempt = await signIn.port.begin({ phone, registration })
+      const beginning = track(Promise.resolve().then(() => signIn.port.begin({ phone, registration })))
+      const attempt = await beginning
       if (disposed || generations.get(alias) !== generation) {
-        await cancelAttempt(attempt)
+        cancelAttempt(attempt)
         throw attemptExpired()
       }
 
@@ -220,16 +238,16 @@ export async function registerTelegramAccounts(
       }
       attempts.set(alias, state)
       state.timer = later(() => {
-        void endAttempt(alias, state)
+        endAttempt(alias, state)
       }, ATTEMPT_MS)
 
       const runCallback = async (rawCode: string): Promise<ReturnType<typeof credentialOf>> => {
         if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
-          await endAttempt(alias, state)
+          endAttempt(alias, state)
           throw attemptExpired()
         }
         if (now() >= state.endsAt) {
-          await endAttempt(alias, state)
+          endAttempt(alias, state)
           throw attemptExpired()
         }
         if (state.finishing) {
@@ -249,18 +267,18 @@ export async function registerTelegramAccounts(
           state.finishing = false
           if (isWrongCode(error)) {
             if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
-              await endAttempt(alias, state)
+              endAttempt(alias, state)
               throw attemptExpired()
             }
             throw error
           }
-          await endAttempt(alias, state)
+          endAttempt(alias, state)
           throw error
         }
         state.finishing = false
 
         if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
-          await endAttempt(alias, state)
+          endAttempt(alias, state)
           await signOutFresh(state.registration, result.session)
           throw attemptExpired()
         }
@@ -273,7 +291,7 @@ export async function registerTelegramAccounts(
             ...(state.own ? { registration: state.registration } : {}),
           })
         } catch (error) {
-          await endAttempt(alias, state)
+          endAttempt(alias, state)
           await signOutFresh(state.registration, result.session)
           throw error
         }
@@ -284,12 +302,7 @@ export async function registerTelegramAccounts(
         const running = runCallback(rawCode).catch((error: unknown) => {
           throw refusalFor(error)
         })
-        callbacks.add(running)
-        const clear = (): void => {
-          callbacks.delete(running)
-        }
-        running.then(clear, clear)
-        return running
+        return track(running)
       }
 
       return {
@@ -334,31 +347,37 @@ export async function registerTelegramAccounts(
     ],
   })
 
-  const waitForCallbacks = async (): Promise<void> => {
-    if (callbacks.size === 0) return
-    const pending = [...callbacks]
-    await new Promise<void>((resolve) => {
-      let done = false
-      let cancel: (() => void) | undefined
-      const finish = (): void => {
-        if (done) return
-        done = true
-        cancel?.()
-        cancel = undefined
-        resolve()
-      }
-      cancel = later(finish, DISPOSE_WAIT_MS)
-      void Promise.all(pending.map((promise) => promise.catch(() => undefined))).then(finish)
+  const waitForInFlight = async (): Promise<void> => {
+    if (inFlight.size === 0) return
+    let timedOut = false
+    let fireTimeout: (() => void) | undefined
+    const timeout = new Promise<void>((resolve) => {
+      fireTimeout = resolve
     })
+    const cancelTimer = later(() => {
+      timedOut = true
+      fireTimeout?.()
+    }, DISPOSE_WAIT_MS)
+    try {
+      while (!timedOut && inFlight.size > 0) {
+        const pending = [...inFlight]
+        if (pending.length === 0) break
+        await Promise.race([
+          Promise.all(pending.map((promise) => promise.catch(() => undefined))).then(() => undefined),
+          timeout,
+        ])
+      }
+    } finally {
+      cancelTimer()
+    }
   }
 
   const dispose = (): Promise<void> => {
     if (disposal !== undefined) return disposal
     disposed = true
     disposal = (async () => {
-      const open = [...attempts.entries()]
-      await Promise.all(open.map(([alias, state]) => endAttempt(alias, state)))
-      await waitForCallbacks()
+      for (const [alias, state] of [...attempts.entries()]) endAttempt(alias, state)
+      await waitForInFlight()
     })()
     return disposal
   }

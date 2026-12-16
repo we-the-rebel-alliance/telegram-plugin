@@ -6,7 +6,6 @@
  * `telegram-<alias>` for every other alias. This file names no Telegram library.
  */
 import { accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
-import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { cutText } from "../cut.ts"
 import { RefusalError, failure } from "../errors.ts"
 import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPoll, TelegramPort, TelegramScheduled, TelegramUser } from "./port.ts"
@@ -241,7 +240,7 @@ export function wrongCode(): RefusalError {
 
 /** True for the wrong-code refusal, read from its code and what sentence rather than its message text. */
 export function isWrongCode(error: unknown): boolean {
-  return error instanceof SourceError && error.code === "INPUT_INVALID" && error.what === WRONG_CODE_WHAT
+  return error instanceof RefusalError && error.code === "INPUT_INVALID" && error.what === WRONG_CODE_WHAT
 }
 
 /** The refusal for a login code that has expired, in the contract's one form. */

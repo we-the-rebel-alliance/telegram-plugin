@@ -4,11 +4,9 @@ import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { TelegramPort } from "../../src/provider/port.ts"
 import type { TelegramSignIn, TelegramRegistration } from "../../src/provider/sign-in.ts"
-import { attemptExpired, badPhone } from "../../src/provider/telegram.ts"
+import { badPhone } from "../../src/provider/telegram.ts"
 
 const REGISTRATION: TelegramRegistration = { id: 1, hash: "0".repeat(32) }
-const PHONE = "+9996610001"
-const CODE = "00000"
 
 /** What one port suite run needs from the port and sign-in under test. */
 export interface PortSuiteResources {
@@ -135,42 +133,6 @@ export function signInInputSuite(name: string, make: () => PortSuiteResources): 
     }
   })
 
-  test(`${name}: cancel refuses a later finish and a finish that was already pending`, async () => {
-    const made = make()
-    try {
-      const expected = attemptExpired()
-      const first = await made.signIn.begin({ phone: PHONE, registration: REGISTRATION })
-      await first.cancel()
-      await first.cancel()
-      let later: unknown
-      try {
-        await first.finish({ code: CODE })
-      } catch (error) {
-        later = error
-      }
-      assert.ok(later instanceof SourceError, `expected the attempt-expired refusal, got ${String(later)}`)
-      assert.equal(later.code, expected.code)
-      assert.equal(later.what, expected.what)
-      assert.equal(later.next, expected.next)
-
-      const second = await made.signIn.begin({ phone: PHONE, registration: REGISTRATION })
-      const pending = second.finish({ code: CODE })
-      await second.cancel()
-      let settled: unknown
-      try {
-        await pending
-        assert.fail("a cancelled finish answered")
-      } catch (error) {
-        settled = error
-      }
-      assert.ok(settled instanceof SourceError, `expected the attempt-expired refusal, got ${String(settled)}`)
-      assert.equal(settled.code, expected.code)
-      assert.equal(settled.what, expected.what)
-      assert.equal(settled.next, expected.next)
-    } finally {
-      await made.dispose?.()
-    }
-  })
 }
 
 /** Register the port tests that need no network under the given name. */
