@@ -31,8 +31,8 @@ export interface SignInAttempt {
   ): Promise<{ readonly session: string; readonly user: TelegramUser }>
   /**
    * Give the attempt up and close whatever it holds. After cancel, a pending finish rejects promptly and a later finish
-   * rejects. cancel settles promptly and callers do not wait for it. Never throws; safe to call twice and after
-   * `finish`.
+   * rejects; an adapter signs out a session that was won after cancel. cancel settles promptly and callers do not wait
+   * for it. Never throws; safe to call twice and after `finish`.
    */
   cancel(): Promise<void>
 }

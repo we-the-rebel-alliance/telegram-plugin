@@ -1,0 +1,1325 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import { failure, RefusalError } from "../../src/errors.ts"
+import { chatIdOf, createAdapter, fileOf, markedIdOf, messageOf, pollOf, userOf } from "../../src/provider/adapter.ts"
+import type { LibraryClient } from "../../src/provider/client.ts"
+import { createConnections, type Connections } from "../../src/provider/connections.ts"
+import type { TelegramNote, TelegramPort } from "../../src/provider/port.ts"
+import {
+  alreadyMember,
+  badFiles,
+  badOffset,
+  badPoll,
+  badReaction,
+  badScheduleTime,
+  cannotBeInvited,
+  cannotCancel,
+  cannotChange,
+  cannotInvite,
+  cannotPoll,
+  cannotSendFiles,
+  cannotWrite,
+  fileTooLarge,
+  needsSignIn,
+  noChat,
+  noFile,
+  noMessage,
+  noScheduled,
+  scheduleFull,
+} from "../../src/provider/telegram.ts"
+
+const SESSION = "fake-session-1"
+const REGISTRATION = { id: 1, hash: "0".repeat(32) }
+const at = (iso: string): number => Math.floor(Date.parse(iso) / 1000)
+const MARKER = "library-private-marker"
+const METHODS = [
+  "getMe",
+  "iterDialogs",
+  "findDialogs",
+  "getHistory",
+  "getMessages",
+  "downloadAsBuffer",
+  "searchMessages",
+  "searchGlobal",
+  "getFolders",
+  "getDiscussionMessage",
+  "sendText",
+  "sendMediaGroup",
+  "editMessage",
+  "deleteMessagesById",
+  "readHistory",
+  "saveDraft",
+  "sendReaction",
+  "getAllScheduledMessages",
+  "deleteScheduledMessages",
+  "sendMedia",
+  "getPollResults",
+  "addChatMembers",
+  "destroy",
+] as const
+type StubMethod = (typeof METHODS)[number]
+type Handler = (...args: unknown[]) => unknown
+
+interface Stub {
+  readonly client: LibraryClient
+  readonly calls: readonly { readonly method: StubMethod; readonly args: readonly unknown[] }[]
+  readonly listeners: () => number
+  callsOf(method: StubMethod): readonly { readonly method: StubMethod; readonly args: readonly unknown[] }[]
+  emit(message: unknown): void
+}
+
+function asyncIterableOf<T>(items: readonly T[]): AsyncIterableIterator<T> {
+  return (async function* () {
+    for (const item of items) yield item
+  })()
+}
+
+function paginated<T>(items: readonly T[], next?: unknown): T[] & { readonly total: number; readonly next?: unknown } {
+  const result = [...items] as T[] & { readonly total: number; readonly next?: unknown }
+  ;(result as { total: number }).total = items.length
+  if (next !== undefined) (result as { next?: unknown }).next = next
+  return result
+}
+
+function stubClient(options: { readonly handlers?: Partial<Record<StubMethod, Handler>>; readonly dialogs?: readonly unknown[] } = {}): Stub {
+  const calls: Array<{ readonly method: StubMethod; readonly args: readonly unknown[] }> = []
+  const listeners = new Set<(message: unknown) => void>()
+  const emitter = {
+    get length() {
+      return listeners.size
+    },
+    add(listener: (message: unknown) => void) {
+      listeners.add(listener)
+    },
+    remove(listener: (message: unknown) => void) {
+      listeners.delete(listener)
+    },
+    emit(message: unknown) {
+      for (const listener of [...listeners]) listener(message)
+    },
+  }
+  const defaults: Record<StubMethod, Handler> = {
+    getMe: () => userPeer({ id: 1000001, firstName: "Ana", lastName: "Example", username: "anaexample" }),
+    iterDialogs: () => asyncIterableOf(options.dialogs ?? []),
+    findDialogs: () => [],
+    getHistory: () => paginated([]),
+    getMessages: () => [],
+    downloadAsBuffer: () => new Uint8Array(),
+    searchMessages: () => paginated([]),
+    searchGlobal: () => paginated([]),
+    getFolders: () => ({ filters: [] }),
+    getDiscussionMessage: () => null,
+    sendText: () => ({ id: 9, date: new Date("2026-12-16T10:00:00Z") }),
+    sendMediaGroup: () => [],
+    editMessage: () => ({ editDate: new Date("2026-12-16T10:00:00Z"), date: new Date("2026-12-15T10:00:00Z") }),
+    deleteMessagesById: () => undefined,
+    readHistory: () => undefined,
+    saveDraft: () => undefined,
+    sendReaction: () => null,
+    getAllScheduledMessages: () => [],
+    deleteScheduledMessages: () => undefined,
+    sendMedia: () => ({ id: 12, date: new Date("2026-12-16T10:00:00Z") }),
+    getPollResults: () => pollPayload(),
+    addChatMembers: () => [],
+    destroy: () => undefined,
+  }
+  const handlers: Record<StubMethod, Handler> = { ...defaults, ...options.handlers }
+  const object: Record<string, unknown> = { onNewMessage: emitter }
+  for (const method of METHODS) {
+    if (method === "iterDialogs") {
+      object[method] = (params: unknown) => {
+        calls.push({ method, args: [params] })
+        return handlers[method](params)
+      }
+    } else {
+      object[method] = async (...args: unknown[]) => {
+        calls.push({ method, args })
+        return await handlers[method](...args)
+      }
+    }
+  }
+  return {
+    client: object as unknown as LibraryClient,
+    calls,
+    listeners: () => listeners.size,
+    callsOf: (method) => calls.filter((call) => call.method === method),
+    emit(message) {
+      emitter.emit(message)
+    },
+  }
+}
+
+function userPeer(overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    type: "user",
+    id: 2000101,
+    firstName: "Kai",
+    lastName: "Example",
+    username: "kaiexample",
+    isSelf: false,
+    isBot: false,
+    ...overrides,
+  }
+}
+
+function chatPeer(overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    type: "chat",
+    id: -4000303,
+    chatType: "group",
+    title: "Project Alpha",
+    username: "alpha_group",
+    membersCount: 3,
+    isForum: false,
+    isCreator: false,
+    isAdmin: false,
+    isBanned: false,
+    permissions: null,
+    defaultPermissions: null,
+    adminRights: null,
+    ...overrides,
+  }
+}
+
+function dialogOf(peer: Record<string, unknown>, extra: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    peer,
+    unreadCount: 0,
+    unreadMentionsCount: 0,
+    lastMessage: null,
+    ...extra,
+  }
+}
+
+function messageOfStub(overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    id: 7,
+    date: new Date("2026-12-15T12:00:00Z"),
+    editDate: null,
+    isOutgoing: false,
+    sender: userPeer({ id: 2000101 }),
+    chat: userPeer({ id: 2000101 }),
+    text: "Hello",
+    replyToMessage: null,
+    replies: null,
+    isMention: false,
+    media: null,
+    ...overrides,
+  }
+}
+
+function documentMedia(overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    type: "document",
+    fileName: "notes.pdf",
+    mimeType: "application/pdf",
+    fileSize: 2048,
+    ...overrides,
+  }
+}
+
+function pollPayload(overrides: Readonly<Record<string, unknown>> = {}): Record<string, unknown> {
+  return {
+    question: "Which day?",
+    answers: [
+      { text: "Monday", result: { voters: 2 } },
+      { text: "Tuesday", result: { voters: 1 } },
+    ],
+    results: { totalVoters: 3 },
+    isClosed: false,
+    isPublic: false,
+    isQuiz: false,
+    isMultiple: true,
+    hideResultsUntilClose: false,
+    ...overrides,
+  }
+}
+
+function rpc(name: string, code = 400, extra: Readonly<Record<string, unknown>> = {}): Error {
+  return Object.assign(new Error(MARKER), { code, text: name, ...extra })
+}
+
+function assertRefusal(error: unknown, expected: SourceError): void {
+  assert.ok(error instanceof SourceError, `expected ${expected.message}, got ${String(error)}`)
+  assert.equal(error.code, expected.code)
+  assert.equal(error.what, expected.what)
+  assert.equal(error.next, expected.next)
+  assert.equal(error.message, expected.message)
+  assert.equal(error.message.includes(MARKER), false)
+  assert.equal(JSON.stringify({ ...error }).includes(MARKER), false)
+}
+
+async function refusalOf(action: () => Promise<unknown>): Promise<SourceError> {
+  try {
+    await action()
+  } catch (error) {
+    assert.ok(error instanceof SourceError, `expected a SourceError, got ${String(error)}`)
+    return error
+  }
+  assert.fail("the call answered")
+}
+
+async function withPort<T>(
+  stub: Stub,
+  action: (port: TelegramPort, connections: Connections) => Promise<T>,
+  options: { readonly ended?: (alias: string) => void | Promise<void>; readonly signedOut?: boolean } = {},
+): Promise<T> {
+  const connections = createConnections({
+    sessions: async () =>
+      options.signedOut === true ? undefined : { session: SESSION, registration: REGISTRATION },
+    open: () => stub.client,
+    ...(options.ended === undefined ? {} : { ended: options.ended }),
+  })
+  try {
+    return await action(createAdapter(connections), connections)
+  } finally {
+    await connections.dispose()
+  }
+}
+
+test("adapter conversions keep plain data and never build a name from a phone number", () => {
+  assert.equal(chatIdOf(-1000000500000001), "-1000000500000001")
+  assert.equal(markedIdOf("-1000000500000001"), -1000000500000001)
+  assert.equal(markedIdOf("2000101"), 2000101)
+  for (const bad of ["", "0", "+1", "1.5", "abc", "-0", "99999999999999999999"]) {
+    assert.equal(markedIdOf(bad), undefined, bad)
+  }
+  assert.deepEqual(userOf(userPeer({ id: 1000001, firstName: "Ana", lastName: "Example", username: "anaexample" }) as never), {
+    id: "1000001",
+    name: "Ana Example",
+    username: "anaexample",
+  })
+  assert.deepEqual(userOf(userPeer({ id: 1000002, firstName: "Bo", lastName: null, username: null }) as never), {
+    id: "1000002",
+    name: "Bo",
+  })
+  assert.deepEqual(
+    userOf(
+      userPeer({
+        id: 1000003,
+        firstName: "",
+        lastName: "",
+        username: "",
+        phoneNumber: "+9996610001",
+      }) as never,
+    ),
+    { id: "1000003", name: "" },
+  )
+
+  assert.deepEqual(fileOf(documentMedia() as never), {
+    kind: "document",
+    name: "notes.pdf",
+    mime: "application/pdf",
+    size: 2048,
+  })
+  assert.deepEqual(fileOf({ type: "photo", fileSize: 1024 } as never), { kind: "photo", size: 1024 })
+  assert.deepEqual(fileOf({ type: "audio", fileName: "a.mp3", mimeType: "audio/mpeg", fileSize: 12 } as never), {
+    kind: "audio",
+    name: "a.mp3",
+    mime: "audio/mpeg",
+    size: 12,
+  })
+  assert.deepEqual(fileOf({ type: "voice", fileName: null, mimeType: "audio/ogg", fileSize: 5 } as never), {
+    kind: "voice",
+    mime: "audio/ogg",
+    size: 5,
+  })
+  assert.deepEqual(fileOf({ type: "video", isAnimation: true, fileName: "a.mp4", mimeType: "video/mp4", fileSize: 8 } as never), {
+    kind: "animation",
+    name: "a.mp4",
+    mime: "video/mp4",
+    size: 8,
+  })
+  assert.deepEqual(fileOf({ type: "video", isRound: true, fileName: "a.mp4", mimeType: "video/mp4" } as never), {
+    kind: "video_note",
+    name: "a.mp4",
+    mime: "video/mp4",
+  })
+  assert.deepEqual(fileOf({ type: "sticker", fileName: null, mimeType: "image/webp", fileSize: 3 } as never), {
+    kind: "sticker",
+    mime: "image/webp",
+    size: 3,
+  })
+  assert.equal(fileOf({ type: "poll" } as never), undefined)
+  assert.equal(fileOf(null as never), undefined)
+
+  const held = messageOf(
+    messageOfStub({
+      chat: chatPeer(),
+      date: new Date("2026-12-15T12:00:00Z"),
+      editDate: new Date("2026-12-15T12:30:00Z"),
+      isOutgoing: true,
+      text: "The caption",
+      replyToMessage: { id: 3, threadId: 1 },
+      replies: { count: 4 },
+      isMention: true,
+      media: documentMedia(),
+    }) as never,
+  )
+  assert.deepEqual(held, {
+    chatId: "-4000303",
+    id: 7,
+    date: at("2026-12-15T12:00:00Z"),
+    editedAt: at("2026-12-15T12:30:00Z"),
+    out: true,
+    from: { id: "2000101", name: "Kai Example", username: "kaiexample" },
+    text: "The caption",
+    replyToId: 3,
+    threadId: 1,
+    replies: 4,
+    mentioned: true,
+    files: [{ kind: "document", name: "notes.pdf", mime: "application/pdf", size: 2048 }],
+  })
+  const empty = messageOf(messageOfStub({ sender: { type: "anonymous" }, media: { type: "poll" } }) as never)
+  assert.equal(empty.from, undefined)
+  assert.deepEqual(empty.files, [])
+  assert.equal(empty.editedAt, undefined)
+  assert.equal(empty.replyToId, undefined)
+  assert.equal(empty.threadId, undefined)
+  assert.equal(empty.replies, undefined)
+
+  assert.deepEqual(pollOf(pollPayload() as never), {
+    question: "Which day?",
+    options: [
+      { text: "Monday", voters: 2 },
+      { text: "Tuesday", voters: 1 },
+    ],
+    totalVoters: 3,
+    closed: false,
+    multiple: true,
+    anonymous: true,
+    quiz: false,
+  })
+  assert.deepEqual(
+    pollOf(pollPayload({ answers: [{ text: "Monday", result: undefined }], results: undefined }) as never),
+    {
+      question: "Which day?",
+      options: [{ text: "Monday" }],
+      closed: false,
+      multiple: true,
+      anonymous: true,
+      quiz: false,
+    },
+  )
+  assert.deepEqual(
+    pollOf({
+      question: "Getters only",
+      answers: [{ text: "Yes", voters: 4 }],
+      voters: 4,
+      isClosed: true,
+      isPublic: true,
+      isQuiz: false,
+      isMultiple: false,
+      hideResultsUntilClose: false,
+    } as never),
+    {
+      question: "Getters only",
+      options: [{ text: "Yes", voters: 4 }],
+      totalVoters: 4,
+      closed: true,
+      multiple: false,
+      anonymous: false,
+      quiz: false,
+    },
+  )
+  assert.equal(
+    pollOf({
+      question: "Hidden getters",
+      answers: [{ text: "Yes", voters: 4 }],
+      voters: 4,
+      isClosed: false,
+      isPublic: false,
+      isQuiz: false,
+      isMultiple: false,
+      hideResultsUntilClose: true,
+    } as never).totalVoters,
+    undefined,
+  )
+})
+
+test("adapter maps a missing session, stopped signals, ended sessions and hidden library errors", async () => {
+  const stub = stubClient()
+  await withPort(
+    stub,
+    async (port) => {
+      assertRefusal(await refusalOf(() => port.user("work")), needsSignIn("work"))
+      assert.equal(stub.calls.length, 0)
+    },
+    { signedOut: true },
+  )
+
+  const controller = new AbortController()
+  controller.abort()
+  const stoppedStub = stubClient()
+  await withPort(stoppedStub, async (port) => {
+    const error = await refusalOf(() => port.user("work", controller.signal))
+    assert.equal(error.code, "UNAVAILABLE")
+    assert.equal(error.what, "the call was stopped")
+    assert.equal(stoppedStub.callsOf("getMe").length, 0)
+  })
+
+  const thrown = stubClient({ handlers: { getMe: () => { throw rpc("SOME_NEW_REFUSAL") } } })
+  await withPort(thrown, async (port) => {
+    const error = await refusalOf(() => port.user("work"))
+    assert.ok(error instanceof RefusalError)
+    assert.equal(error.code, "UNAVAILABLE")
+    assert.equal(error.what, "Telegram refused the call (SOME_NEW_REFUSAL)")
+    assert.equal(error.message.includes(MARKER), false)
+  })
+
+  let ended = 0
+  let opens = 0
+  const gone = stubClient({
+    handlers: {
+      getMe: () => {
+        throw rpc("AUTH_KEY_UNREGISTERED", 401)
+      },
+    },
+  })
+  const connections = createConnections({
+    sessions: async () => ({ session: SESSION, registration: REGISTRATION }),
+    ended: () => {
+      ended += 1
+    },
+    open: () => {
+      opens += 1
+      return gone.client
+    },
+  })
+  try {
+    const port = createAdapter(connections)
+    assertRefusal(await refusalOf(() => port.user("work")), needsSignIn("work"))
+    assert.equal(ended, 1)
+    assert.equal(gone.callsOf("destroy").length, 1)
+    assertRefusal(await refusalOf(() => port.user("work")), needsSignIn("work"))
+    assert.equal(ended, 1)
+    assert.equal(opens, 1)
+  } finally {
+    await connections.dispose()
+  }
+})
+
+test("adapter maps user, chats and chat through findDialogs with the port's chat shape", async () => {
+  const peers = [
+    dialogOf(userPeer({ id: 2000101 }), {
+      unreadCount: 2,
+      unreadMentionsCount: 1,
+      lastMessage: { date: new Date("2026-12-16T09:00:00Z") },
+    }),
+    dialogOf(userPeer({ id: 1000001, firstName: "Ana", isSelf: true, username: null })),
+    dialogOf(userPeer({ id: 3000202, firstName: "Reminder", lastName: "Bot", isBot: true, username: null })),
+    dialogOf(chatPeer({ id: -1000000600000002, chatType: "channel", title: "Announcements", username: null, membersCount: 5 })),
+    dialogOf(chatPeer({ id: -1000000500000002, chatType: "supergroup", isForum: true, membersCount: 20 })),
+    dialogOf(
+      chatPeer({
+        permissions: { canSendMessages: false, canSendMedia: false, canSendFiles: false, canInviteUsers: false },
+      }),
+    ),
+  ]
+  const stub = stubClient({
+    dialogs: peers,
+    handlers: {
+      findDialogs: (input) => {
+        const found = peers[0]
+        if ((input === 2000101 || input === "kaiexample") && found !== undefined) return [found]
+        throw Object.assign(new Error(MARKER), { name: "MtPeerNotFoundError" })
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    assert.deepEqual(await port.user("work"), {
+      id: "1000001",
+      name: "Ana Example",
+      username: "anaexample",
+    })
+    const page = await port.chats("work", { limit: 2, offset: "v1:1" })
+    assert.deepEqual(stub.callsOf("iterDialogs")[0]?.args[0], { limit: 4, archived: "keep" })
+    assert.equal(page.chats.length, 2)
+    assert.equal(page.chats[0]?.id, "1000001")
+    assert.equal(page.chats[0]?.kind, "self")
+    assert.equal(page.chats[0]?.title, "Saved Messages")
+    assert.equal(page.chats[0]?.username, undefined)
+    assert.equal(page.chats[1]?.kind, "bot")
+    assert.equal(page.next, "v1:3")
+
+    const first = await port.chat("work", { id: "2000101" })
+    assert.equal(first?.username, "kaiexample")
+    assert.equal(first?.unread, 2)
+    assert.equal(first?.mentions, 1)
+    assert.equal(first?.lastMessageAt, at("2026-12-16T09:00:00Z"))
+    assert.equal(await port.chat("work", { id: "999999" }), undefined)
+    assert.equal(await port.chat("work", { id: "not-an-id" }), undefined)
+    const byName = await port.chat("work", { username: "kaiexample" })
+    assert.equal(byName?.id, "2000101")
+    assert.deepEqual(stub.callsOf("findDialogs").map((call) => call.args[0]), [2000101, 999999, "kaiexample"])
+    assertRefusal(await refusalOf(() => port.chats("work", { limit: 1, offset: "bad" })), badOffset())
+
+    for (const [index, kind, title] of [
+      [3, "channel", "Announcements"],
+      [4, "supergroup", "Project Alpha"],
+      [5, "group", "Project Alpha"],
+    ] as const) {
+      const chat = await port.chat("work", { id: String(index) })
+      assert.equal(chat, undefined)
+      const all = await port.chats("work", { limit: 10 })
+      const held = all.chats[index]
+      assert.equal(held?.kind, kind)
+      assert.equal(held?.title, title)
+      if (index === 3) {
+        assert.equal(held?.canSend, false)
+        assert.equal(held?.canInvite, false)
+      } else if (index === 4) {
+        assert.equal(held?.forum, true)
+        assert.equal(held?.members, 20)
+      } else {
+        assert.equal(held?.canSend, false)
+        assert.equal(held?.canSendFiles, false)
+        assert.equal(held?.canInvite, false)
+      }
+    }
+  })
+})
+
+test("adapter history, newer and message filter, sort and paginate as the port promises", async () => {
+  const messages = [
+    messageOfStub({ id: 5, date: new Date("2026-12-15T10:00:00Z"), sender: userPeer({ id: 2000101 }) }),
+    messageOfStub({ id: 6, date: new Date("2026-12-15T11:00:00Z"), sender: userPeer({ id: 2000102, firstName: "Sam" }) }),
+    messageOfStub({ id: 7, date: new Date("2026-12-15T12:00:00Z"), sender: userPeer({ id: 2000101 }) }),
+  ]
+  const pages = [paginated([messages[0], messages[1]], { id: 5, date: 0 }), paginated([messages[2]])]
+  let pageIndex = 0
+  const stub = stubClient({
+    handlers: {
+      getHistory: (_peer, params) => {
+        if ((params as { readonly reverse?: boolean; readonly offset?: unknown })?.reverse === true) {
+          return paginated([messages[0], messages[1], messages[2]])
+        }
+        const page = pages[pageIndex] ?? paginated([])
+        pageIndex += 1
+        return page
+      },
+      getMessages: (_peer, id) => (id === 7 ? [messages[2]] : id === 404 ? [null] : [null]),
+    },
+  })
+  const since = at("2026-12-15T00:00:00Z")
+  const until = at("2026-12-15T23:59:59Z")
+  await withPort(stub, async (port) => {
+    const history = await port.history("work", {
+      chat: "-4000303",
+      limit: 5,
+      beforeId: 9,
+      afterId: 2,
+      since,
+      until,
+      fromId: "2000101",
+    })
+    assert.equal(history.length, 2)
+    assert.deepEqual(history.map((message) => message.id), [7, 5])
+    assert.equal(stub.callsOf("getHistory")[0]?.args[0], -4000303)
+    const firstCall = stub.callsOf("getHistory")[0]?.args[1] as Record<string, unknown>
+    assert.equal(firstCall["maxId"], 9)
+    assert.equal(firstCall["minId"], 2)
+    assert.equal(firstCall["limit"], 5)
+    assert.equal(stub.callsOf("getHistory").length, 2)
+    const secondCall = stub.callsOf("getHistory")[1]?.args[1] as Record<string, unknown>
+    assert.deepEqual(secondCall["offset"], { id: 5, date: 0 })
+
+    const newer = await port.newer("work", { chat: "-4000303", limit: 2, afterId: 5 })
+    assert.deepEqual(newer.map((message) => message.id), [6, 7])
+    const newerCall = stub.callsOf("getHistory")[2]?.args[1] as Record<string, unknown>
+    assert.equal(newerCall["reverse"], true)
+    assert.deepEqual(newerCall["offset"], { id: 6, date: 0 })
+
+    const sinceTime = at("2026-12-15T12:00:00Z")
+    const sinceMessages = await port.newer("work", { chat: "-4000303", limit: 3, since: sinceTime })
+    assert.deepEqual(sinceMessages.map((message) => message.id), [7])
+    const sinceCall = stub.callsOf("getHistory")[3]?.args[1] as Record<string, unknown>
+    assert.deepEqual(sinceCall["offset"], { id: 1, date: sinceTime })
+
+    const outOfOrder = stubClient({
+      handlers: {
+        getHistory: () =>
+          paginated([
+            messageOfStub({ id: 7, date: new Date("2026-12-15T11:00:00Z") }),
+            messageOfStub({ id: 6, date: new Date("2026-12-15T12:00:00Z") }),
+            messageOfStub({ id: 5, date: new Date("2026-12-15T10:00:00Z") }),
+          ]),
+      },
+    })
+    await withPort(outOfOrder, async (outPort) => {
+      const byId = await outPort.newer("work", { chat: "-4000303", limit: 2, afterId: 5 })
+      assert.deepEqual(byId.map((message) => message.id), [6, 7])
+      const fromSince = await outPort.newer("work", { chat: "-4000303", limit: 2, since: sinceTime })
+      assert.deepEqual(fromSince.map((message) => message.id), [6, 7])
+    })
+
+    const one = await port.message("work", { chat: "-4000303", id: 7 })
+    assert.equal(one?.id, 7)
+    assert.equal(await port.message("work", { chat: "-4000303", id: 404 }), undefined)
+    assert.equal(await port.message("work", { chat: "-4000303", id: 405 }), undefined)
+  })
+})
+
+test("adapter download checks the index, declared size and byte count and passes the signal", async () => {
+  const media = documentMedia({ fileSize: 4 })
+  const bytes = new Uint8Array([1, 2, 3, 4])
+  const controller = new AbortController()
+  const signal = controller.signal
+  const stub = stubClient({
+    handlers: {
+      getMessages: (_peer, id) => {
+        if (id === 1) return [messageOfStub({ media })]
+        if (id === 2) return [messageOfStub({ media: { type: "poll" } })]
+        return [null]
+      },
+      downloadAsBuffer: (location, params) => {
+        assert.equal(location, media)
+        assert.deepEqual(params, { limit: 5, fileSize: 4, abortSignal: signal })
+        return bytes
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    const answer = await port.download("work", { chat: "-4000303", id: 1, index: 0, maxBytes: 4 }, signal)
+    assert.notEqual(answer, bytes)
+    assert.deepEqual([...answer], [1, 2, 3, 4])
+    const call = stub.callsOf("downloadAsBuffer")[0]
+    assert.deepEqual(call?.args[1], { limit: 5, fileSize: 4, abortSignal: signal })
+    assertRefusal(
+      await refusalOf(() => port.download("work", { chat: "-4000303", id: 1, index: 0, maxBytes: 3 })),
+      fileTooLarge(3),
+    )
+    assert.equal(stub.callsOf("downloadAsBuffer").length, 1)
+    assertRefusal(
+      await refusalOf(() => port.download("work", { chat: "-4000303", id: 2, index: 0, maxBytes: 10 })),
+      noFile("-4000303", 2, 0),
+    )
+    assertRefusal(
+      await refusalOf(() => port.download("work", { chat: "-4000303", id: 3, index: 0, maxBytes: 10 })),
+      noMessage("-4000303", 3),
+    )
+    assertRefusal(
+      await refusalOf(() => port.download("work", { chat: "-4000303", id: 1, index: 1, maxBytes: 10 })),
+      noFile("-4000303", 1, 1),
+    )
+  })
+
+  const oversize = stubClient({
+    handlers: {
+      getMessages: () => [messageOfStub({ media: { type: "photo" } })],
+      downloadAsBuffer: () => new Uint8Array([1, 2, 3]),
+    },
+  })
+  await withPort(oversize, async (port) => {
+    assertRefusal(
+      await refusalOf(() => port.download("work", { chat: "-4000303", id: 1, index: 0, maxBytes: 2 })),
+      fileTooLarge(2),
+    )
+  })
+
+  const failure = stubClient({
+    handlers: {
+      getMessages: () => [messageOfStub({ media })],
+      downloadAsBuffer: () => {
+        throw rpc("FILE_TOO_BIG")
+      },
+    },
+  })
+  await withPort(failure, async (port) => {
+    assertRefusal(
+      await refusalOf(() => port.download("work", { chat: "-4000303", id: 1, index: 0, maxBytes: 100 })),
+      fileTooLarge(100),
+    )
+  })
+})
+
+test("adapter search, mentions and thread map their library calls and cursors", async () => {
+  const first = messageOfStub({ id: 8, date: new Date("2026-12-15T12:00:00Z"), isMention: true, text: "Ana, code?" })
+  const second = messageOfStub({ id: 9, date: new Date("2026-12-15T13:00:00Z"), isMention: true, text: "Code again" })
+  const other = messageOfStub({ id: 10, date: new Date("2026-12-15T14:00:00Z"), isMention: false, text: "No mention" })
+  const since = at("2026-12-15T00:00:00Z")
+  const until = at("2026-12-15T23:59:59Z")
+  const stub = stubClient({
+    handlers: {
+      searchMessages: (params) => {
+        const held = params as {
+          readonly chatId?: unknown
+          readonly fromUser?: unknown
+          readonly minDate?: unknown
+          readonly maxDate?: unknown
+          readonly threadId?: unknown
+        }
+        assert.equal(held.chatId, -4000303)
+        if (held.threadId === 7) return paginated([first, second, other])
+        assert.equal(held.fromUser, 2000101)
+        assert.equal(held.minDate, since * 1000)
+        assert.equal(held.maxDate, until * 1000)
+        return paginated([first, second])
+      },
+      searchGlobal: (params) => {
+        const held = params as { readonly query?: unknown; readonly minDate?: unknown }
+        if (held.query === "code") return paginated([second, first])
+        assert.equal(held.query, "@")
+        assert.equal(held.minDate, since * 1000)
+        return paginated([second, first, other])
+      },
+      getDiscussionMessage: (params) => {
+        assert.deepEqual(params, { chatId: -4000303, message: 7 })
+        return null
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    const chatSearch = await port.search("work", {
+      query: "code",
+      chat: "-4000303",
+      fromId: "2000101",
+      since,
+      until,
+      limit: 1,
+    })
+    assert.equal(chatSearch.messages.length, 1)
+    assert.equal(chatSearch.messages[0]?.id, 9)
+    assert.equal(chatSearch.next, "v1:1")
+    const secondPage = await port.search("work", {
+      query: "code",
+      chat: "-4000303",
+      fromId: "2000101",
+      since,
+      until,
+      limit: 1,
+      offset: "v1:1",
+    })
+    assert.equal(secondPage.messages[0]?.id, 8)
+    assert.equal(secondPage.next, undefined)
+
+    const global = await port.search("work", {
+      query: "code",
+      since,
+      until,
+      limit: 2,
+    })
+    assert.equal(global.messages.length, 2)
+    assert.deepEqual(global.messages.map((message) => message.id), [9, 8])
+    assertRefusal(
+      await refusalOf(() => port.search("work", { query: "code", fromId: "2000101", limit: 1 })),
+      failure("INPUT_INVALID", "search across every chat cannot filter by sender", "Pass a chat with the sender filter."),
+    )
+
+    const mentions = await port.mentions("work", { since, limit: 1 })
+    assert.equal(mentions.messages.length, 1)
+    assert.equal(mentions.messages[0]?.id, 9)
+    assert.equal(mentions.next, "v1:1")
+
+    const thread = await port.thread("work", { chat: "-4000303", rootId: 7, limit: 2 })
+    assert.equal(thread.length, 2)
+    const threadCall = stub.callsOf("searchMessages").at(-1)?.args[0] as Record<string, unknown>
+    assert.equal(threadCall["query"], "")
+    assert.equal(threadCall["chatId"], -4000303)
+    assert.equal(threadCall["threadId"], 7)
+    assert.equal(threadCall["limit"], 2)
+  })
+})
+
+test("adapter thread follows a channel post's discussion message into its discussion group", async () => {
+  const comment = messageOfStub({ id: 4, chat: chatPeer({ id: -1000000500000003 }), text: "Comment" })
+  const stub = stubClient({
+    handlers: {
+      getDiscussionMessage: () => ({
+        id: 99,
+        chat: chatPeer({ id: -1000000500000003 }),
+        replyToMessage: null,
+        replies: null,
+        sender: userPeer(),
+        text: "",
+        date: new Date(),
+        editDate: null,
+        isOutgoing: false,
+        isMention: false,
+        media: null,
+      }),
+      searchMessages: (params) => {
+        assert.equal((params as { readonly chatId?: unknown }).chatId, -1000000500000003)
+        assert.equal((params as { readonly threadId?: unknown }).threadId, 99)
+        return paginated([comment])
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    const replies = await port.thread("work", { chat: "-1000000600000001", rootId: 1, limit: 10 })
+    assert.deepEqual(replies.map((reply) => ({ id: reply.id, chatId: reply.chatId })), [
+      { id: 4, chatId: "-1000000500000003" },
+    ])
+  })
+})
+
+test("adapter folders and folderChats follow the account's folders and remove the default", async () => {
+  const filter = {
+    _: "dialogFilter",
+    id: 1,
+    title: { text: "Projects", entities: [] },
+    pinnedPeers: [],
+    includePeers: [],
+    excludePeers: [],
+  }
+  const chatlist = {
+    _: "dialogFilterChatlist",
+    id: 2,
+    title: { text: "Imported", entities: [] },
+    pinnedPeers: [],
+    includePeers: [],
+  }
+  const defaultFilter = { _: "dialogFilterDefault" }
+  const dialogs = [dialogOf(userPeer({ id: 2000101 }), { lastMessage: { date: new Date("2026-12-16T09:00:00Z") } })]
+  const stub = stubClient({
+    handlers: {
+      getFolders: () => ({ filters: [defaultFilter, filter, chatlist] }),
+      iterDialogs: (params) => {
+        const folder = (params as { readonly folder?: unknown }).folder
+        return asyncIterableOf(folder === 2 ? [] : dialogs)
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    assert.deepEqual(await port.folders("work"), [
+      { id: 1, title: "Projects" },
+      { id: 2, title: "Imported" },
+    ])
+    const chats = await port.folderChats("work", { folder: 1 })
+    assert.equal(chats?.length, 1)
+    assert.equal(chats?.[0]?.id, "2000101")
+    const call = stub.callsOf("iterDialogs")[0]?.args[0] as { readonly folder?: unknown }
+    assert.equal(call.folder, filter)
+    assert.deepEqual(await port.folderChats("work", { folder: 2 }), [])
+    const secondCall = stub.callsOf("iterDialogs")[1]?.args[0] as { readonly folder?: unknown }
+    assert.equal(secondCall.folder, 2)
+    assert.equal(await port.folderChats("work", { folder: 99 }), undefined)
+    assert.equal(stub.callsOf("iterDialogs").length, 2)
+  })
+})
+
+test("adapter watch turns onNewMessage into content-free notes until stopped and survives listener errors", async () => {
+  const stub = stubClient()
+  await withPort(stub, async (port) => {
+    const notes: TelegramNote[] = []
+    const stop = await port.watch("work", (note) => {
+      notes.push(note)
+      throw new Error("listener failure")
+    })
+    assert.equal(stub.listeners(), 1)
+    stub.emit(
+      messageOfStub({
+        chat: chatPeer({ id: -4000303 }),
+        sender: userPeer({ id: 2000101 }),
+        isMention: true,
+        text: "secret text must not be in the note",
+      }),
+    )
+    assert.deepEqual(notes, [{ chatId: "-4000303", fromId: "2000101", mentioned: true }])
+    assert.equal(JSON.stringify(notes).includes("secret text"), false)
+    stop()
+    stop()
+    assert.equal(stub.listeners(), 0)
+  })
+})
+
+test("adapter send and sendFiles send once with plain text, documents and the abort signal", async () => {
+  const controller = new AbortController()
+  const medias: unknown[] = []
+  const stub = stubClient({
+    handlers: {
+      sendText: (peer, text, params) => {
+        assert.equal(peer, -4000303)
+        assert.equal(text, "Hello")
+        assert.deepEqual(params, { replyTo: 4, threadId: 2, abortSignal: controller.signal })
+        return { id: 9, date: new Date("2026-12-16T10:00:00Z") }
+      },
+      sendMediaGroup: (peer, list, params) => {
+        assert.equal(peer, -4000303)
+        assert.deepEqual(params, { abortSignal: controller.signal })
+        medias.push(...(list as unknown[]))
+        return [
+          { id: 20, date: new Date("2026-12-16T10:00:00Z") },
+          { id: 21, date: new Date("2026-12-16T10:00:00Z") },
+        ]
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    assert.deepEqual(
+      await port.send(
+        "work",
+        { chat: "-4000303", text: "Hello", replyToId: 4, topicId: 2 },
+        controller.signal,
+      ),
+      { id: 9, date: at("2026-12-16T10:00:00Z") },
+    )
+    const one = new Uint8Array([1, 2])
+    const two = new Uint8Array([3])
+    assert.deepEqual(
+      await port.sendFiles(
+        "work",
+        {
+          chat: "-4000303",
+          caption: "Files",
+          files: [
+            { name: "one.txt", bytes: one },
+            { name: "two.txt", bytes: two },
+          ],
+        },
+        controller.signal,
+      ),
+      { ids: [20, 21], date: at("2026-12-16T10:00:00Z") },
+    )
+    assert.equal(medias.length, 2)
+    assert.deepEqual(medias[0], { type: "document", file: one, fileName: "one.txt", caption: "Files" })
+    assert.deepEqual(medias[1], { type: "document", file: two, fileName: "two.txt" })
+    const firstMedia = medias[0] as { readonly file?: unknown; readonly fileName?: unknown }
+    const fileValue: unknown = firstMedia.file
+    assert.ok(fileValue === one)
+    assert.notEqual(fileValue, "one.txt")
+    assert.equal(typeof fileValue, "object")
+    assert.equal(firstMedia.fileName, "one.txt")
+  })
+
+  const write = stubClient({
+    handlers: {
+      sendText: () => {
+        throw rpc("CHAT_WRITE_FORBIDDEN")
+      },
+      sendMediaGroup: () => {
+        throw rpc("CHAT_SEND_DOCS_FORBIDDEN")
+      },
+    },
+  })
+  await withPort(write, async (port) => {
+    assertRefusal(await refusalOf(() => port.send("work", { chat: "-4000303", text: "x" })), cannotWrite("-4000303"))
+    assertRefusal(
+      await refusalOf(() =>
+        port.sendFiles("work", { chat: "-4000303", caption: "x", files: [{ name: "a.txt", bytes: new Uint8Array([1]) }] }),
+      ),
+      cannotSendFiles("-4000303"),
+    )
+  })
+
+  const bad = stubClient({
+    handlers: {
+      sendMediaGroup: () => {
+        throw rpc("MEDIA_INVALID")
+      },
+    },
+  })
+  await withPort(bad, async (port) => {
+    assertRefusal(
+      await refusalOf(() =>
+        port.sendFiles("work", { chat: "-4000303", caption: "x", files: [{ name: "a.txt", bytes: new Uint8Array([1]) }] }),
+      ),
+      badFiles("-4000303"),
+    )
+  })
+})
+
+test("adapter sendFiles passes a local file's bytes with the port's name, never the bare path string", async () => {
+  const localPath = "/tmp/local-notes.txt"
+  const bytes = new TextEncoder().encode("local notes")
+  let received: { readonly type?: unknown; readonly file?: unknown; readonly fileName?: unknown; readonly caption?: unknown } | undefined
+  const stub = stubClient({
+    handlers: {
+      sendMediaGroup: (_peer, medias) => {
+        received = (medias as readonly { readonly type?: unknown; readonly file?: unknown; readonly fileName?: unknown; readonly caption?: unknown }[])[0]
+        return [{ id: 40, date: new Date("2026-12-16T10:00:00Z") }]
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    const sent = await port.sendFiles("work", {
+      chat: "-4000303",
+      caption: "Notes",
+      files: [{ name: "local-notes.txt", bytes }],
+    })
+    assert.deepEqual(sent, { ids: [40], date: at("2026-12-16T10:00:00Z") })
+  })
+  assert.ok(received !== undefined)
+  assert.equal(received.type, "document")
+  assert.equal(received.fileName, "local-notes.txt")
+  assert.notEqual(received.file, localPath)
+  assert.notEqual(received.file, "local-notes.txt")
+  assert.equal(typeof received.file, "object")
+  assert.ok(received.file instanceof Uint8Array)
+  assert.deepEqual([...(received.file as Uint8Array)], [...bytes])
+  assert.equal(received.caption, "Notes")
+})
+
+test("adapter edit, remove, markRead, saveDraft and react call once and map refusals", async () => {
+  const stub = stubClient({
+    handlers: {
+      editMessage: (params) => {
+        assert.deepEqual(params, { chatId: -4000303, message: 4, text: "Edited" })
+        return { editDate: new Date("2026-12-16T10:00:00Z"), date: new Date("2026-12-15T10:00:00Z") }
+      },
+      sendReaction: (params) => {
+        const held = params as { readonly emoji?: unknown; readonly message?: unknown; readonly chatId?: unknown }
+        if (held.emoji === "👍") throw rpc("MESSAGE_NOT_MODIFIED")
+        return null
+      },
+    },
+  })
+  await withPort(stub, async (port) => {
+    assert.deepEqual(await port.edit("work", { chat: "-4000303", id: 4, text: "Edited" }), {
+      date: at("2026-12-16T10:00:00Z"),
+    })
+    await port.remove("work", { chat: "-4000303", id: 4 })
+    assert.deepEqual(stub.callsOf("deleteMessagesById")[0]?.args, [-4000303, [4], { revoke: true }])
+    await port.markRead("work", { chat: "-4000303", maxId: 6 })
+    assert.deepEqual(stub.callsOf("readHistory")[0]?.args, [-4000303, { maxId: 6 }])
+    await port.saveDraft("work", { chat: "-4000303", text: "Draft" })
+    assert.deepEqual(stub.callsOf("saveDraft")[0]?.args, [-4000303, { message: "Draft" }])
+    await port.react("work", { chat: "-4000303", id: 4, emoji: "👍" })
+    assert.deepEqual(stub.callsOf("sendReaction")[0]?.args[0], {
+      chatId: -4000303,
+      message: 4,
+      emoji: "👍",
+    })
+    await port.react("work", { chat: "-4000303", id: 4 })
+    assert.deepEqual(stub.callsOf("sendReaction")[1]?.args[0], {
+      chatId: -4000303,
+      message: 4,
+      emoji: null,
+    })
+  })
+
+  const failures = stubClient({
+    handlers: {
+      editMessage: () => {
+        throw rpc("MESSAGE_AUTHOR_REQUIRED")
+      },
+      deleteMessagesById: () => {
+        throw rpc("MESSAGE_DELETE_FORBIDDEN")
+      },
+      readHistory: () => {
+        throw rpc("PEER_ID_INVALID")
+      },
+      saveDraft: () => {
+        throw rpc("CHAT_WRITE_FORBIDDEN")
+      },
+      sendReaction: () => {
+        throw rpc("REACTION_INVALID")
+      },
+    },
+  })
+  await withPort(failures, async (port) => {
+    assertRefusal(await refusalOf(() => port.edit("work", { chat: "-4000303", id: 4, text: "x" })), cannotChange("-4000303", 4))
+    assertRefusal(await refusalOf(() => port.remove("work", { chat: "-4000303", id: 4 })), cannotChange("-4000303", 4))
+    assertRefusal(await refusalOf(() => port.markRead("work", { chat: "-4000303", maxId: 6 })), noChat("-4000303"))
+    assertRefusal(await refusalOf(() => port.saveDraft("work", { chat: "-4000303", text: "x" })), cannotWrite("-4000303"))
+    assertRefusal(
+      await refusalOf(() => port.react("work", { chat: "-4000303", id: 4, emoji: "x" })),
+      badReaction("x", "-4000303"),
+    )
+  })
+})
+
+test("adapter schedule, scheduled, cancelScheduled, createPoll, poll and invite map their answers and refusals", async () => {
+  const scheduledMessages = [
+    messageOfStub({ id: 2, date: new Date("2026-12-18T10:00:00Z"), isOutgoing: true, text: "Later" }),
+    messageOfStub({ id: 1, date: new Date("2026-12-17T10:00:00Z"), isOutgoing: true, text: "Soon", media: documentMedia() }),
+  ]
+  const media = { type: "poll" }
+  const poll = pollPayload()
+  const when = at("2026-12-20T10:00:00Z")
+  const stub = stubClient({
+    handlers: {
+      sendText: (peer, text, params) => {
+        assert.equal(peer, -4000303)
+        assert.equal(text, "Scheduled")
+        assert.deepEqual(params, { schedule: when * 1000 })
+        return { id: 31, date: new Date(when * 1000) }
+      },
+      getAllScheduledMessages: () => scheduledMessages,
+      sendMedia: (peer, content, params) => {
+        assert.equal(peer, -4000303)
+        assert.deepEqual(content, {
+          type: "poll",
+          question: "Which day?",
+          answers: ["Monday", "Tuesday"],
+          public: false,
+          multiple: true,
+        })
+        assert.deepEqual(params, {})
+        return { id: 12, date: new Date("2026-12-16T10:00:00Z") }
+      },
+      getMessages: () => [messageOfStub({ id: 12, media })],
+      getPollResults: () => poll,
+      addChatMembers: () => [],
+    },
+  })
+  await withPort(stub, async (port) => {
+    assert.deepEqual(await port.schedule("work", { chat: "-4000303", text: "Scheduled", sendAt: when }), {
+      id: 31,
+      sendAt: when,
+    })
+    const queue = await port.scheduled("work", { chat: "-4000303" })
+    assert.deepEqual(queue.map((entry) => ({ id: entry.id, sendAt: entry.sendAt, files: entry.files.length })), [
+      { id: 1, sendAt: at("2026-12-17T10:00:00Z"), files: 1 },
+      { id: 2, sendAt: at("2026-12-18T10:00:00Z"), files: 0 },
+    ])
+    await port.cancelScheduled("work", { chat: "-4000303", id: 1 })
+    assert.deepEqual(stub.callsOf("deleteScheduledMessages")[0]?.args, [-4000303, [1]])
+    assert.deepEqual(
+      await port.createPoll("work", {
+        chat: "-4000303",
+        question: "Which day?",
+        options: ["Monday", "Tuesday"],
+        multiple: true,
+        anonymous: true,
+      }),
+      { id: 12, date: at("2026-12-16T10:00:00Z") },
+    )
+    assert.deepEqual(await port.poll("work", { chat: "-4000303", id: 12 }), {
+      question: "Which day?",
+      options: [
+        { text: "Monday", voters: 2 },
+        { text: "Tuesday", voters: 1 },
+      ],
+      totalVoters: 3,
+      closed: false,
+      multiple: true,
+      anonymous: true,
+      quiz: false,
+    })
+    await port.invite("work", { chat: "-4000303", user: "2000101" })
+    assert.deepEqual(stub.callsOf("addChatMembers")[0]?.args, [-4000303, 2000101, { forwardCount: 0 }])
+  })
+
+  const missing = stubClient({
+    handlers: {
+      getMessages: () => [messageOfStub({ media: null })],
+    },
+  })
+  await withPort(missing, async (port) => {
+    assert.equal(await port.poll("work", { chat: "-4000303", id: 12 }), undefined)
+    assert.equal(missing.callsOf("getPollResults").length, 0)
+  })
+
+  const failures = stubClient({
+    handlers: {
+      sendText: () => {
+        throw rpc("SCHEDULE_DATE_TOO_LATE")
+      },
+      deleteScheduledMessages: () => {
+        throw rpc("MESSAGE_ID_INVALID")
+      },
+      sendMedia: () => {
+        throw rpc("POLL_QUESTION_INVALID")
+      },
+      addChatMembers: () => [{ userId: 2000101 }],
+      getMessages: () => [messageOfStub({ media })],
+      getPollResults: () => {
+        throw rpc("MESSAGE_ID_INVALID")
+      },
+    },
+  })
+  await withPort(failures, async (port) => {
+    assertRefusal(
+      await refusalOf(() => port.schedule("work", { chat: "-4000303", text: "x", sendAt: when })),
+      badScheduleTime("-4000303"),
+    )
+    assertRefusal(
+      await refusalOf(() => port.cancelScheduled("work", { chat: "-4000303", id: 1 })),
+      noScheduled("-4000303", 1),
+    )
+    assertRefusal(
+      await refusalOf(() =>
+        port.createPoll("work", {
+          chat: "-4000303",
+          question: "Q",
+          options: ["A", "B"],
+          multiple: false,
+          anonymous: true,
+        }),
+      ),
+      badPoll("-4000303"),
+    )
+    assertRefusal(
+      await refusalOf(() => port.invite("work", { chat: "-4000303", user: "2000101" })),
+      cannotBeInvited("2000101", "-4000303"),
+    )
+    assert.equal(await port.poll("work", { chat: "-4000303", id: 12 }), undefined)
+  })
+
+  const moreFailures = stubClient({
+    handlers: {
+      sendText: () => {
+        throw rpc("SCHEDULE_TOO_MUCH")
+      },
+      deleteScheduledMessages: () => {
+        throw rpc("MESSAGE_DELETE_FORBIDDEN")
+      },
+      sendMedia: () => {
+        throw rpc("CHAT_SEND_POLL_FORBIDDEN")
+      },
+      addChatMembers: () => {
+        throw rpc("USER_PRIVACY_RESTRICTED")
+      },
+    },
+  })
+  await withPort(moreFailures, async (port) => {
+    assertRefusal(
+      await refusalOf(() => port.schedule("work", { chat: "-4000303", text: "x", sendAt: when })),
+      scheduleFull("-4000303"),
+    )
+    assertRefusal(
+      await refusalOf(() => port.cancelScheduled("work", { chat: "-4000303", id: 1 })),
+      cannotCancel("-4000303", 1),
+    )
+    assertRefusal(
+      await refusalOf(() =>
+        port.createPoll("work", {
+          chat: "-4000303",
+          question: "Q",
+          options: ["A", "B"],
+          multiple: false,
+          anonymous: true,
+        }),
+      ),
+      cannotPoll("-4000303"),
+    )
+    assertRefusal(
+      await refusalOf(() => port.invite("work", { chat: "-4000303", user: "2000101" })),
+      cannotBeInvited("2000101", "-4000303"),
+    )
+  })
+
+  const inviteFailures = stubClient({
+    handlers: {
+      addChatMembers: () => {
+        throw rpc("USER_ALREADY_PARTICIPANT")
+      },
+    },
+  })
+  await withPort(inviteFailures, async (port) => {
+    assertRefusal(
+      await refusalOf(() => port.invite("work", { chat: "-4000303", user: "2000101" })),
+      alreadyMember("2000101", "-4000303"),
+    )
+  })
+
+  const adminFailures = stubClient({
+    handlers: {
+      addChatMembers: () => {
+        throw rpc("CHAT_ADMIN_REQUIRED")
+      },
+    },
+  })
+  await withPort(adminFailures, async (port) => {
+    assertRefusal(
+      await refusalOf(() => port.invite("work", { chat: "-4000303", user: "2000101" })),
+      cannotInvite("-4000303"),
+    )
+    assertRefusal(
+      await refusalOf(() => port.invite("work", { chat: "-4000303", user: "not-a-user" })),
+      noChat("not-a-user"),
+    )
+  })
+})

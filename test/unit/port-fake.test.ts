@@ -61,6 +61,7 @@ test("the fake: a gated finish rejects promptly with attempt expired when cancel
   assert.equal(signIn.waiting(), 1)
   assert.equal(signIn.live("fake-session-1"), true)
   await attempt.cancel()
+  signIn.release()
   let caught: unknown
   try {
     await pending
@@ -74,4 +75,6 @@ test("the fake: a gated finish rejects promptly with attempt expired when cancel
   assert.equal(caught.what, expected.what)
   assert.equal(caught.next, expected.next)
   assert.equal(signIn.live("fake-session-1"), false)
+  const signOuts = signIn.calls.filter((call) => call.method === "signOut" && call.session === "fake-session-1")
+  assert.equal(signOuts.length, 1)
 })

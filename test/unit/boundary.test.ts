@@ -92,9 +92,10 @@ export function boundaryFindings(source: string): string[] {
   return findings
 }
 
-const DEPENDENCY_SECTIONS = ["dependencies", "peerDependencies", "devDependencies"] as const
+const DEPENDENCY_SECTIONS = ["dependencies", "peerDependencies", "optionalDependencies"] as const
+const CORE_LIBRARY = `@${"mt" + "cute"}/core`
 
-/** Every Telegram client library named in a package.json dependency section. */
+/** Every Telegram client library named in a package.json non-development dependency section. */
 export function dependencyFindings(pkg: unknown): string[] {
   const findings: string[] = []
   if (typeof pkg !== "object" || pkg === null || Array.isArray(pkg)) return findings
@@ -106,6 +107,27 @@ export function dependencyFindings(pkg: unknown): string[] {
       const library = libraryOf(name)
       if (library !== undefined) findings.push(`${section}.${name} names the Telegram client library ${library}`)
     }
+  }
+  return findings
+}
+
+/** Findings for devDependencies: exactly one Telegram client library, the bundled client, pinned exact. */
+export function devDependencyFindings(pkg: unknown): string[] {
+  const findings: string[] = []
+  if (typeof pkg !== "object" || pkg === null || Array.isArray(pkg)) return findings
+  const deps = (pkg as Record<string, unknown>)["devDependencies"]
+  if (typeof deps !== "object" || deps === null || Array.isArray(deps)) {
+    findings.push("devDependencies holds no packages")
+    return findings
+  }
+  const held = deps as Record<string, unknown>
+  const libraries = Object.keys(held).filter((name) => libraryOf(name) !== undefined)
+  if (libraries.length !== 1 || libraries[0] !== CORE_LIBRARY) {
+    findings.push(`devDependencies names Telegram client libraries other than ${CORE_LIBRARY}: ${libraries.join(", ")}`)
+  }
+  const pin = held[CORE_LIBRARY]
+  if (typeof pin !== "string" || !/^\d+\.\d+\.\d+$/.test(pin) || /[~^<>=*\s]/.test(pin)) {
+    findings.push(`devDependencies.${CORE_LIBRARY} is not pinned exact: ${String(pin)}`)
   }
   return findings
 }
@@ -123,9 +145,17 @@ test("no file under src outside src/provider names a Telegram library, host or I
   }
 })
 
-test("package.json declares no Telegram client library", () => {
+test("package.json has no dependencies key and declares no Telegram client library outside devDependencies", () => {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as unknown
+  assert.equal(typeof pkg === "object" && pkg !== null && Object.hasOwn(pkg, "dependencies"), false)
   assert.deepEqual(dependencyFindings(pkg), [])
+})
+
+test("package.json names exactly one Telegram client library in devDependencies, pinned exact", () => {
+  const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as unknown
+  assert.deepEqual(devDependencyFindings(pkg), [])
+  const held = pkg as { readonly devDependencies: Record<string, string> }
+  assert.match(held.devDependencies[CORE_LIBRARY] ?? "", /^\d+\.\d+\.\d+$/)
 })
 
 test("the boundary scan reports each planted source form", () => {
@@ -158,12 +188,16 @@ test("the boundary scan reports each planted source form", () => {
   assert.deepEqual(boundaryFindings('import { readFileSync } from "node:fs"'), [])
 })
 
-test("the dependency scan reports planted Telegram client libraries", () => {
+test("the dependency scan reports planted Telegram client libraries in non-development sections", () => {
   const t = T
   const mt = "mt" + "cute"
   const tdlib = "td" + "lib"
   assert.ok(dependencyFindings({ dependencies: { [t]: "1.0.0" } }).length > 0)
   assert.ok(dependencyFindings({ peerDependencies: { [`@${mt}/client`]: "1.0.0" } }).length > 0)
-  assert.ok(dependencyFindings({ devDependencies: { [`node-${tdlib}`]: "1.0.0" } }).length > 0)
+  assert.ok(dependencyFindings({ optionalDependencies: { [`node-${tdlib}`]: "1.0.0" } }).length > 0)
   assert.deepEqual(dependencyFindings({ dependencies: { typescript: "5.9.3" } }), [])
+  assert.deepEqual(dependencyFindings({ devDependencies: { [CORE_LIBRARY]: "0.32.9" } }), [])
+  assert.deepEqual(devDependencyFindings({ devDependencies: { [CORE_LIBRARY]: "0.32.9" } }), [])
+  assert.ok(devDependencyFindings({ devDependencies: { [CORE_LIBRARY]: "^0.32.9" } }).length > 0)
+  assert.ok(devDependencyFindings({ devDependencies: { [CORE_LIBRARY]: "0.32.9", [`node-${tdlib}`]: "1.0.0" } }).length > 0)
 })

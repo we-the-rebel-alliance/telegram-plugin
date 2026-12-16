@@ -7,13 +7,14 @@
  * does not discover on its own. This file never calls `ctx.tool`, `ctx.rpc` or `ctx.permission` itself.
  */
 import { Plugin } from "@opencode/plugin"
-import { accountsOf, createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import { accountName, accountsOf, createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { assertHost } from "@we-the-rebel-alliance/plugin-contract/register"
 import { registerTelegramAccounts } from "./accounts.ts"
 import { grantWiring } from "./grants.ts"
 import { manifest, packageName, version } from "./manifest.ts"
 import { sharedRegistration } from "./registration.ts"
-import { createSignIn, createTelegram } from "./provider/telegram.ts"
+import { sessionReader } from "./sessions.ts"
+import { createTelegram } from "./provider/telegram.ts"
 import { readSkills, registerSkills } from "./skills.ts"
 import { wireTelegram } from "./wiring.ts"
 
@@ -30,8 +31,28 @@ export default Plugin.define({
 
     // The plugin holds each account's credential: one integration per alias, named <plugin> or <plugin>-<alias>.
     const shared = sharedRegistration(process.env)
+    const sessions = sessionReader(context.integration.connection, manifest.plugin.name)
+    const ended = async (alias: string): Promise<void> => {
+      const integrationID = accountName(manifest.plugin.name, alias)
+      try {
+        const connection = await context.integration.connection.active(integrationID)
+        if (connection === undefined) return
+        await context.integration.connection.status({
+          integrationID,
+          connection,
+          status: { status: "needs_auth", message: "Telegram ended this session. Sign in again." },
+        })
+      } catch {
+        // Reporting an ended session to the host is best effort.
+      }
+    }
+    const telegram = createTelegram({
+      sessions,
+      ...(shared.registration === undefined ? {} : { shared: shared.registration }),
+      ended,
+    })
     const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
-      port: createSignIn(),
+      port: telegram.signIn,
       ...(shared.registration === undefined ? {} : { shared: shared.registration }),
     })
 
@@ -46,7 +67,7 @@ export default Plugin.define({
         version,
         hostVersion: context.app.version,
         accounts: plan.value.accounts,
-        provider: createTelegram(),
+        provider: telegram.port,
         problems: [
           ...accountRegistration.problems,
           ...(shared.problem === undefined ? [] : [shared.problem]),
@@ -67,7 +88,11 @@ export default Plugin.define({
         try {
           await wired.dispose()
         } finally {
-          await accountRegistration.dispose()
+          try {
+            await accountRegistration.dispose()
+          } finally {
+            await telegram.dispose()
+          }
         }
       }
     }

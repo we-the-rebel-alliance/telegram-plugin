@@ -86,8 +86,8 @@ export interface FakeSignInOptions {
   readonly finishFailures?: Readonly<Record<string, Error>>
   readonly signOutFailures?: Readonly<Record<string, Error>>
   /**
-   * Gate a successful finish until `release()`: `"gate"` rejects a pending finish when cancel is called, while `"hold"`
-   * keeps it waiting until `release()` even after cancel.
+   * Gate a successful finish until `release()`: `"gate"` rejects a pending finish when cancel is called and records one
+   * sign-out for the session it had won, while `"hold"` keeps it waiting until `release()` even after cancel.
    */
   readonly finish?: "gate" | "hold"
 }
@@ -135,6 +135,7 @@ interface OpenAttempt {
   readonly phone: string
   readonly person: Person
   readonly delivery: CodeDelivery
+  readonly registrationId: number
   open: boolean
   cancelGate?: ((error: unknown) => void) | undefined
 }
@@ -210,6 +211,7 @@ export function fakeSignIn(options: FakeSignInOptions = {}): FakeSignIn {
       })
     } catch (error) {
       liveSessions.delete(result.session)
+      calls.push({ method: "signOut", session: result.session, registrationId: attempt.registrationId })
       throw error
     }
     return result
@@ -235,6 +237,7 @@ export function fakeSignIn(options: FakeSignInOptions = {}): FakeSignIn {
         phone,
         person,
         delivery: options.delivery ?? "telegram",
+        registrationId: registration.id,
         open: true,
       }
       open.add(attempt)

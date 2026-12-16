@@ -1,15 +1,37 @@
 /**
- * The Telegram port the plugin runs with: `createTelegram`.
+ * The Telegram provider the plugin runs with: `createTelegram`.
  *
- * The plugin has no sign-in yet; a later change adds it with the real adapter. Until then no account has a session, so
- * every port method refuses every alias with NEEDS_SIGN_IN and names the alias's integration: `telegram` for `default`,
- * `telegram-<alias>` for every other alias. This file names no Telegram library.
+ * It wires the per-alias connections, the real plain-data port and the real sign-in, with one dispose for both. A
+ * missing session refuses with NEEDS_SIGN_IN naming the alias's integration: `telegram` for `default`, `telegram-<alias>`
+ * for every other alias. This file names no Telegram library.
  */
 import { accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { cutText } from "../cut.ts"
-import { RefusalError, failure } from "../errors.ts"
-import type { TelegramChat, TelegramFolder, TelegramMessage, TelegramNote, TelegramPoll, TelegramPort, TelegramScheduled, TelegramUser } from "./port.ts"
-import type { TelegramSignIn } from "./sign-in.ts"
+import { RefusalError } from "../errors.ts"
+import { createAdapter } from "./adapter.ts"
+import type { ClientOpener, LibraryClient } from "./client.ts"
+import { createConnections } from "./connections.ts"
+import type { TelegramPort } from "./port.ts"
+import type { StoredSession, TelegramRegistration, TelegramSignIn } from "./sign-in.ts"
+import { createRealSignIn } from "./sign-in-real.ts"
+
+/** The options that wire the real Telegram port and sign-in. */
+export interface TelegramOptions {
+  readonly sessions: (alias: string) => Promise<StoredSession | undefined>
+  readonly shared?: TelegramRegistration
+  readonly ended?: (alias: string) => void | Promise<void>
+  readonly open?: ClientOpener
+  readonly openClient?: ClientOpener
+  readonly createClient?: ClientOpener
+  readonly client?: ClientOpener | LibraryClient
+}
+
+/** What the real provider returns: the plain-data port, the sign-in port and one dispose for both. */
+export interface TelegramProvider {
+  readonly port: TelegramPort
+  readonly signIn: TelegramSignIn
+  dispose(): Promise<void>
+}
 
 interface RefusalSpec {
   readonly code: ConstructorParameters<typeof RefusalError>[0]
@@ -218,6 +240,15 @@ export function mustWait(seconds: number): RefusalError {
   })
 }
 
+/** The refusal after the plugin has begun shutting down. */
+export function shuttingDown(): RefusalError {
+  return refusal({
+    code: "UNAVAILABLE",
+    what: "the plugin is shutting down",
+    next: "Try again after OpenCode restarts the plugin.",
+  })
+}
+
 /** The one fixed refusal for a sign-in step that failed for a reason the port did not name. */
 export function signInUnavailable(): RefusalError {
   return refusal({
@@ -360,98 +391,36 @@ export function noRegistration(alias: string): RefusalError {
   })
 }
 
-/** The sign-in port this build has. The real adapter arrives in a later change. */
-export function createSignIn(): TelegramSignIn {
-  return {
-    async begin(): Promise<never> {
-      throw failure("UNAVAILABLE", "this build cannot reach Telegram yet", "Wait for the next change of this plugin.")
-    },
-    async signOut(): Promise<void> {
-      throw failure("UNAVAILABLE", "this build cannot reach Telegram yet", "Wait for the next change of this plugin.")
-    },
+/** The real Telegram provider: the port, the sign-in port and one dispose for both. */
+export function createTelegram(
+  options: TelegramOptions = { sessions: async () => undefined },
+): TelegramProvider {
+  const connections = createConnections(options)
+  const port = createAdapter(connections)
+  const real = createRealSignIn({
+    ...(options.open === undefined ? {} : { open: options.open }),
+    ...(options.openClient === undefined ? {} : { openClient: options.openClient }),
+    ...(options.createClient === undefined ? {} : { createClient: options.createClient }),
+    ...(options.client === undefined ? {} : { client: options.client }),
+    ...(options.shared === undefined ? {} : { shared: options.shared }),
+    dropSession: (session) => connections.closeSession(session),
+  })
+  let disposal: Promise<void> | undefined
+  const dispose = (): Promise<void> => {
+    if (disposal !== undefined) return disposal
+    disposal = (async () => {
+      try {
+        await real.dispose()
+      } catch {
+        // Disposing the sign-in attempts never throws.
+      }
+      try {
+        await connections.dispose()
+      } catch {
+        // Disposing the connections never throws.
+      }
+    })()
+    return disposal
   }
-}
-
-/** The Telegram port the plugin runs with. No account has a session until a later change adds sign-in. */
-export function createTelegram(): TelegramPort {
-  return {
-    async user(alias: string): Promise<TelegramUser> {
-      throw needsSignIn(alias)
-    },
-    async chats(alias: string): Promise<{ readonly chats: readonly TelegramChat[]; readonly next?: string }> {
-      throw needsSignIn(alias)
-    },
-    async chat(alias: string): Promise<TelegramChat | undefined> {
-      throw needsSignIn(alias)
-    },
-    async history(alias: string): Promise<readonly TelegramMessage[]> {
-      throw needsSignIn(alias)
-    },
-    async newer(alias: string): Promise<readonly TelegramMessage[]> {
-      throw needsSignIn(alias)
-    },
-    async message(alias: string): Promise<TelegramMessage | undefined> {
-      throw needsSignIn(alias)
-    },
-    async download(alias: string): Promise<Uint8Array> {
-      throw needsSignIn(alias)
-    },
-    async search(alias: string): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }> {
-      throw needsSignIn(alias)
-    },
-    async thread(alias: string): Promise<readonly TelegramMessage[]> {
-      throw needsSignIn(alias)
-    },
-    async mentions(alias: string): Promise<{ readonly messages: readonly TelegramMessage[]; readonly next?: string }> {
-      throw needsSignIn(alias)
-    },
-    async folders(alias: string): Promise<readonly TelegramFolder[]> {
-      throw needsSignIn(alias)
-    },
-    async folderChats(alias: string): Promise<readonly TelegramChat[] | undefined> {
-      throw needsSignIn(alias)
-    },
-    async watch(alias: string, _listener: (note: TelegramNote) => void): Promise<() => void> {
-      throw needsSignIn(alias)
-    },
-    async send(alias: string): Promise<{ readonly id: number; readonly date: number }> {
-      throw needsSignIn(alias)
-    },
-    async sendFiles(alias: string): Promise<{ readonly ids: readonly number[]; readonly date: number }> {
-      throw needsSignIn(alias)
-    },
-    async edit(alias: string): Promise<{ readonly date: number }> {
-      throw needsSignIn(alias)
-    },
-    async remove(alias: string): Promise<void> {
-      throw needsSignIn(alias)
-    },
-    async markRead(alias: string): Promise<void> {
-      throw needsSignIn(alias)
-    },
-    async saveDraft(alias: string): Promise<void> {
-      throw needsSignIn(alias)
-    },
-    async react(alias: string): Promise<void> {
-      throw needsSignIn(alias)
-    },
-    async schedule(alias: string): Promise<{ readonly id: number; readonly sendAt: number }> {
-      throw needsSignIn(alias)
-    },
-    async scheduled(alias: string): Promise<readonly TelegramScheduled[]> {
-      throw needsSignIn(alias)
-    },
-    async cancelScheduled(alias: string): Promise<void> {
-      throw needsSignIn(alias)
-    },
-    async createPoll(alias: string): Promise<{ readonly id: number; readonly date: number }> {
-      throw needsSignIn(alias)
-    },
-    async poll(alias: string): Promise<TelegramPoll | undefined> {
-      throw needsSignIn(alias)
-    },
-    async invite(alias: string): Promise<void> {
-      throw needsSignIn(alias)
-    },
-  }
+  return { port, signIn: real.signIn, dispose }
 }

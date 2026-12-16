@@ -11,8 +11,8 @@ Telegram's connector for OpenCode, in skeleton form. It works with a person's ow
 integration per account alias, and answers fourteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
 `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`, plus twelve action
 pairs named `plan_<x>` and `commit_<x>`. Every handler asks the plain-data Telegram port in `src/provider/`,
-wrapped by the login-code guard in `src/provider/guard.ts`. Sign-in arrives with a later change, so until then every
-account reports `needs_sign_in`. The plugin declares three private events sources, `telegram.chats`, `telegram.direct`
+wrapped by the login-code guard in `src/provider/guard.ts`. Sign-in uses the phone number and login code of the person's
+account. The plugin declares three private events sources, `telegram.chats`, `telegram.direct`
 and `telegram.mentions`, read by `events_list`, `direct_list` and `mentions_list`, the `changed` event and twelve
 actions: send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite a person to a group. The plugin never votes in a poll and never creates, joins or leaves a group. A folder scope reads the chats in the folder at
 each call, and after the first successful port call for an alias one watch through the guarded port feeds content-free
@@ -55,8 +55,7 @@ no bot accounts and is not for talking to an agent from Telegram. The
 - `src/errors.ts`: `RefusalError` and `failure`, carrying a rate limit, account or shortfall beside the code and next
   step.
 - `src/provider/`: `port.ts` (the plain-data Telegram port, including `download`, `send`, `sendFiles`, `edit`, `remove`, `markRead`, `saveDraft`,
-  `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`), `sign-in.ts` (the plain-data sign-in port, form fields, stored-session codec, `phoneOf` and `registrationOf`), `telegram.ts` (`createTelegram`, which refuses every alias with `NEEDS_SIGN_IN`
-  until sign-in arrives, `createSignIn`, and `noChat`, `noMessage`, `noFile`, `fileTooLarge`, `cannotWrite`, `cannotSendFiles`, `badFiles`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember`, `wrongCode`, `isWrongCode`, `codeExpired`, `attemptExpired`, `passwordNeeded`, `wrongPassword`, `badPhone`, `phoneRefused`, `noTelegramAccount`, `badRegistration`, `unsupportedStep`, `signInWait`, `noRegistration` and `mustWait`) and
+  `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`, `invite`, `folderChats` and `watch`), `sign-in.ts` (the plain-data sign-in port, form fields, stored-session codec, `phoneOf` and `registrationOf`), `telegram.ts` (`createTelegram(options)` returning the port, real sign-in and one dispose, and `noChat`, `noMessage`, `noFile`, `fileTooLarge`, `cannotWrite`, `cannotSendFiles`, `badFiles`, `cannotChange`, `badReaction`, `noScheduled`, `badScheduleTime`, `scheduleFull`, `cannotCancel`, `cannotPoll`, `badPoll`, `cannotInvite`, `cannotBeInvited`, `alreadyMember`, `wrongCode`, `isWrongCode`, `codeExpired`, `attemptExpired`, `passwordNeeded`, `wrongPassword`, `badPhone`, `phoneRefused`, `noTelegramAccount`, `badRegistration`, `unsupportedStep`, `signInWait`, `noRegistration`, `shuttingDown` and `mustWait`), `adapter.ts` (the real plain-data port over the client), `client.ts` (the library client, Node platform, TCP transport and no-retry middlewares), `connections.ts` (per-alias clients, session freshness, auth-gone handling, watches and dispose), `crypto.ts` (the Node crypto provider), `failures.ts` (library errors to refusals), `sign-in-real.ts` (real phone and login-code sign-in) and
   `guard.ts` (the login-code guard, `withLoginCodeGuard` and `SERVICE_CHAT_ID`, which covers folders, watch notes, poll and schedule queues, service users,
   downloads, file sends, filtered `newer` pages and every write).
 - `src/handlers/`: one file per method (`status`, `accounts_list`, `probe`, `chats_list`, `folders_list`, `chat_read`,
@@ -99,10 +98,10 @@ no bot accounts and is not for talking to an agent from Telegram. The
 
 ## Tests
 
-- `test/unit/accounts.test.ts`, `test/unit/registration.test.ts`, `test/unit/sign-in.test.ts`, `test/unit/sign-in-host.test.ts`, `test/unit/port-fake.test.ts`, `test/unit/provider.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
+- `test/unit/accounts.test.ts`, `test/unit/registration.test.ts`, `test/unit/sign-in.test.ts`, `test/unit/sign-in-host.test.ts`, `test/unit/sign-in-real.test.ts`, `test/unit/port-fake.test.ts`, `test/unit/port-real.test.ts`, `test/unit/provider.test.ts`, `test/unit/adapter.test.ts`, `test/unit/connections.test.ts`, `test/unit/crypto.test.ts`, `test/unit/failures.test.ts`, `test/unit/handlers.test.ts`, `test/unit/manifest.test.ts`
 - `test/unit/guard.test.ts`, `test/unit/chats.test.ts`, `test/unit/reads.test.ts`, `test/unit/feeds.test.ts`
 - `test/unit/sources.test.ts`, `test/unit/send.test.ts`, `test/unit/send-files.test.ts`, `test/unit/reply.test.ts`, `test/unit/edit.test.ts`, `test/unit/delete.test.ts`, `test/unit/mark-read.test.ts`, `test/unit/draft.test.ts`, `test/unit/note.test.ts`, `test/unit/react.test.ts`, `test/unit/schedule.test.ts`, `test/unit/scheduled-list.test.ts`, `test/unit/schedule-cancel.test.ts`, `test/unit/poll.test.ts`, `test/unit/poll-read.test.ts`, `test/unit/file-read.test.ts`, `test/unit/invite.test.ts`, `test/unit/actions.test.ts`, `test/unit/nudges.test.ts`
-- `test/unit/notice.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
+- `test/unit/notice.test.ts`, `test/unit/bundle.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
 - `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`, `test/unit/names.test.ts`, `test/unit/boundary.test.ts`
 - `test/conformance/fixture.test.ts`
 - `test/host/entry.test.ts`, `test/host/sources.test.ts`, `test/host/act.test.ts`, `test/host/host.test.ts`, `test/host/skills.test.ts`
