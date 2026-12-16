@@ -67,7 +67,7 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
 - `skills/telegram/SKILL.md`: agent guide; `docs/` and `mkdocs.yml`: Material site; `fixtures/conformance.json`:
   recorded answers; `test/support/`: the fake Telegram port, handler runtime, manual timing seams and fake host context
   for the register, plus `sign-in.ts` and `port-suite.ts`.
-- `scripts/`: `build.mjs`, `check-pack.mjs`, `record-fixture.mjs`, `brand-guard.mjs`.
+- `scripts/`: `brand-allowlist.json`, `brand-guard.mjs`, `build.mjs`, `bundle-options.d.mts`, `bundle-options.mjs`, `check-pack.mjs`, `record-fixture.mjs`.
 
 ## Rules
 

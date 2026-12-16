@@ -137,10 +137,11 @@ Every method, source, action and bus event the manifest declares.
   oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
   are ordered by date, numeric chat id and message id. The cursor keeps that position rather than a list of ids, and a
   mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions
-  through a port that reads the chat list by recency with pinned chats separate, searches at most 20 group or
-  supergroup candidate chats in pages of 100, refuses with `TOO_LARGE` above 20 candidate chats or above five pages
-  for one chat, skips a chat Telegram refuses as unreadable, and merges every chat's messages newest first with a skip
-  cursor. More than 500 mentions in the window is `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
+  through a port that reads the chat list by recency with pinned chats from both the main and archive lists separate,
+  searches at most 20 group or supergroup candidate chats in pages of 100, refuses with `TOO_LARGE` above 20 candidate
+  chats or above five pages for one chat, skips a chat Telegram refuses as unreadable, searches no other chat type,
+  and merges every chat's messages newest first with an anchor cursor. More than 500 mentions in the window is
+  `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
 - **Scheduled messages, polls and invites are previewed and committed.** `plan_schedule` needs an `at` with seconds
   and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead; the commit refuses a
   planned time under 30 seconds away, and a
@@ -271,7 +272,8 @@ Every method, source, action and bus event the manifest declares.
   adapter and sign-in inside `src/provider/`; a missing or ended session refuses with `NEEDS_SIGN_IN` and names the
   alias's integration. The adapter caps history and search at five library pages per port call, fetches history in
   fixed pages of 100 and refuses a history read with `TOO_LARGE` only when capped with more to read, reads pinned
-  chats separately for mentions and searches at most 20 group or supergroup candidate chats per call in pages of 100
+  chats from both the main and archive lists for mentions and searches at most 20 group or supergroup candidate chats
+  per call in pages of 100
   with `SearchFilters.MyMention` because global search does not support that filter, skips a chat Telegram refuses as
   unreadable, shares one in-flight chat-list refill per client and stamps its 60 second throttle only after success,
   ends a caller's wait on a shared refill at once when its signal aborts, resolves `fromId` and invite users the same

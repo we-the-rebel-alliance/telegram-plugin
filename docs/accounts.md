@@ -29,10 +29,14 @@ is malformed, `status` reports the fixed problem sentence from `src/registration
 their values, and the form asks for an own registration.
 
 What is stored: OpenCode's credential store holds the session and, for an own registration, those two values. The
-plugin keeps no credential file. The plugin never stores the phone number, login code or two-step password in a file or
-credential store, and never logs them or puts them in an answer. The plugin keeps the two-step password in memory until
-its own ten minute limit or until the next sign-in starts, whichever is first. After a wrong code, OpenCode has already
-ended its attempt while the plugin still holds its own attempt until then.
+credential's metadata holds whether the registration is shared or own, plus the account's Telegram user id and name
+and its username when it has one; the phone number is not among them. The plugin keeps no credential file. The plugin
+never stores the phone number, login code or two-step password in a file or credential store, and never logs them or
+puts them in an answer. The plugin holds the two-step password in memory only for its own sign-in attempt, and never
+stores or logs it. It clears the password at once when the sign-in succeeds, when that attempt ends on any refusal
+other than a wrong code, when the ten minute limit passes, when the next sign-in for the same account starts and when
+the plugin is disposed, so after a wrong code or when the person never enters a code the password can stay in memory
+for up to ten minutes.
 
 Known limits: the host form has no masked field, so the two-step password shows in clear as it is typed. A sign-in
 attempt lasts ten minutes. A wrong code is refused, OpenCode ends the attempt, and the person starts the sign-in again,

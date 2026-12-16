@@ -72,9 +72,8 @@ Between the path check and the open, a local process that can write in the worki
 for a link; only the last part of the path is opened without following a link, and the commit's size and SHA-256 check
 still holds for what is sent. The host form has no masked field, so the two-step password shows in clear as it is
 typed. A sign-in attempt lasts ten minutes. A wrong code is refused, OpenCode ends its attempt, and the person starts
-the sign-in again, which makes Telegram send a new code; the plugin keeps its own attempt after a wrong code, and after
-a wrong code it holds the two-step password in memory until its own ten minute limit or until the next sign-in starts,
-whichever is first, although OpenCode has already ended its attempt. A wrong two-step password is refused, OpenCode ends the attempt,
+the sign-in again, which makes Telegram send a new code; the plugin keeps its own attempt after a wrong code, although
+OpenCode has already ended its attempt. A wrong two-step password is refused, OpenCode ends the attempt,
 and the plugin closes its own attempt too; the person starts the sign-in again, which makes Telegram send a new code.
 Switching an account from a shared Telegram registration to an own one is not offered while a shared registration is
 set.
@@ -85,7 +84,11 @@ The plugin registers one integration per alias, and OpenCode holds each account'
 auth method, `Phone number and login code`. The credential store holds the session and, for an own Telegram
 registration, the two values the person typed. The plugin keeps no credential file. The plugin never stores or logs the
 phone number, login code or two-step password in a file or credential store, and never puts them in an answer. The
-two-step password is never stored or logged by the plugin. The status, answers and fixtures never carry a session, phone
+plugin holds the two-step password in memory only for its own sign-in attempt, and never stores or logs it. It clears
+the password at once when the sign-in succeeds, when that attempt ends on any refusal other than a wrong code, when the
+ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so after a
+wrong code or when the person never enters a code the password can stay in memory for up to ten minutes. The status,
+answers and fixtures never carry a session, phone
 number, login code, two-step password or Telegram registration value. When the sign-in is removed in OpenCode, OpenCode
 calls the integration's `revoke`, which the plugin implements; it signs the session out at Telegram, and OpenCode then
 removes the stored credential. `revoke` only signs out; OpenCode removes the credential. The sign-out attempt is

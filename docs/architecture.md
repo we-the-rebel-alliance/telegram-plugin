@@ -80,15 +80,17 @@ once with `iterDialogs` (up to 300 entries, keeping nothing from it), stamps the
 succeeds, and retries the resolve once; a new client starts with no refill and no stamp, a caller's abort ends only its
 own wait on a shared refill, a failed read goes through `failureOf`, the library's peer-not-found error maps to
 `INPUT_INVALID` (a chat id to `noChat`, a user id to `noUser`), and a write is never retried. History and search make at
-most five library calls per port call; history fetches a fixed page of 100, starts at `until`, stops when a page's oldest
+most five library pages per port call; history fetches a fixed page of 100, starts at `until`, stops when a page's oldest
 message is older than `since`, a page is empty, a page is shorter than 100 or the limit is met, and refuses with
 `historyTooWide` (`TOO_LARGE`) only when capped with more to read; search answers a cursor for the rest. Mentions reads
-the chat list by recency with pinned chats excluded and reads pinned chats separately, stops at the first unpinned chat
-older than `since`, skips a chat with no last message, searches at most 20 group or supergroup candidate chats once
-each with `searchMessages` and `SearchFilters.MyMention` in pages of 100, skips a chat Telegram refuses as unreadable,
-refuses with `mentionsTooWide` (`TOO_LARGE`) when more than 20 candidate chats or a chat's page cap runs out, and
-merges every chat's messages into one newest-first order with a skip cursor anchored to the last answered message,
-because global search does not support that filter. Each file is uploaded with `uploadFile` before the send call, and a
+the chat list by recency with pinned chats excluded and reads pinned chats from both the main and archive lists, stops
+at the first unpinned chat older than `since`, skips a chat with no last message, searches at most 20 group or
+supergroup candidate chats once each with `searchMessages` and `SearchFilters.MyMention` in pages of 100, skips a chat
+Telegram refuses as unreadable, refuses with `mentionsTooWide` (`TOO_LARGE`) when more than 20 candidate chats or a
+chat's page cap runs out, and merges every chat's messages into one newest-first order with an anchor cursor holding
+the last answered message. On continuation it bounds each chat's search by the anchor's date and reads only messages
+older than the anchor, so a message is never answered twice, a newer arrival is left to the next read and no older
+mention is skipped, because global search does not support that filter. Each file is uploaded with `uploadFile` before the send call, and a
 download uses a library-valid limit; each file upload and each download is bounded by `FILE_DEADLINE_MS` (120000 ms)
 with an abort signal, while the send call that follows uploads is not deadline-bounded and follows only the caller's
 signal, so a caller abort during the send can still answer stopped. Ordinary calls are not retried and never sleep
@@ -189,7 +191,8 @@ five chat pages that do not reach the window start is `TOO_LARGE`. `mentions_lis
 own messages and those at or after the current second, and orders by date, numeric chat id and message id; its cursor is
 a position in that order, and more than 500 mentions in the window is `TOO_LARGE`. The mentions port refuses more than
 20 candidate chats or a chat over its five-page cap with `TOO_LARGE` and a next step to use a later `since`, skips a
-chat Telegram refuses as unreadable, and merges every chat's messages newest first with a skip cursor. `thread_read` reads the top message,
+chat Telegram refuses as unreadable, searches only groups and supergroups, and merges every chat's messages newest
+first with an anchor cursor. `thread_read` reads the top message,
 up to five reply pages, or a reply chain of at most 20 steps in a private chat. It refuses a thread whole when it is over
 65,536 bytes or over 500 replies, whichever comes first, and a scope of chats, folders or both must hold every chat of
 the messages the page would answer. Feed cursors are bound to the plugin, source, account and scope; the thread cursor

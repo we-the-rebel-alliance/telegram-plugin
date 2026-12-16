@@ -18,12 +18,14 @@ scheduled message, create a poll and invite actions.
   is malformed `status` reports the fixed problem sentence from `src/registration.ts`. OpenCode's credential store
   holds the session and any own registration; the plugin keeps no credential file. The plugin never stores or logs the
   phone number, login code or two-step password in a file or credential store, and never puts them in an answer. The
-  two-step password is never stored or logged by the plugin. An attempt lasts ten minutes. The host form has no masked
+  plugin holds the two-step password in memory only for its own sign-in attempt, and never stores or logs it. It clears
+  the password at once when the sign-in succeeds, when that attempt ends on any refusal other than a wrong code, when
+  the ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so
+  after a wrong code or when the person never enters a code the password can stay in memory for up to ten minutes. An
+  attempt lasts ten minutes. The host form has no masked
   field; a wrong code is refused, OpenCode ends its attempt, and the person starts the sign-in again, which makes
   Telegram send a new code. The plugin keeps its own attempt after a wrong code, but OpenCode does not offer another
-  try. After a wrong code, the plugin
-  holds the two-step password in memory until its own ten minute limit or until the next sign-in starts, whichever is
-  first, although OpenCode has already ended its attempt. A wrong two-step password is refused, OpenCode ends the
+  try. A wrong two-step password is refused, OpenCode ends the
   attempt, and the plugin closes its own attempt too; the person starts the sign-in again, which makes Telegram send a
   new code. Switching from shared to own registration is not offered while a shared one is set. When the sign-in is
   removed, OpenCode calls the integration's `revoke`, which the plugin implements; it signs the session out at
@@ -43,10 +45,11 @@ scheduled message, create a poll and invite actions.
   sign-in behind the port; a missing or ended session refuses with `NEEDS_SIGN_IN` and a next step that names the
   alias's integration. History fetches a fixed page of 100, starts at `until`, stops at a short or exhausted page, and
   refuses with `TOO_LARGE` rather than answer short only when its five-page cap stops it with more to read; history and
-  search cap at five library pages per port call; mentions reads pinned chats separately and the chat list by recency,
-  searches at most 20 group or supergroup candidate chats in pages of 100 with `SearchFilters.MyMention` because global
-  search does not support that filter, skips a chat Telegram refuses as unreadable, and merges every chat's messages
-  newest first with a skip cursor anchored to the last answered message; each file upload and each download is bounded
+  search cap at five library pages per port call; mentions reads pinned chats from both the main and archive lists and
+  the chat list by recency, searches at most 20 group or supergroup candidate chats in pages of 100 with
+  `SearchFilters.MyMention` because global search does not support that filter, skips a chat Telegram refuses as
+  unreadable, and merges every chat's messages newest first with an anchor cursor holding the last answered message;
+  each file upload and each download is bounded
   by `FILE_DEADLINE_MS` (120000 ms) while the send call after uploads is not deadline-bounded and a caller abort during
   it can answer stopped; one shared chat-list refill per client is stamped only after success, a new client starts with
   none, a caller's abort ends its wait on a shared refill at once, and it resolves `fromId` and invite users too, with a

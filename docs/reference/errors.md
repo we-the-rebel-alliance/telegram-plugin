@@ -67,7 +67,8 @@ Sign-in uses the same contract codes, with these next steps:
 - `PERMISSION_DENIED` when Telegram does not let that phone number sign in; next step: "Tell the person; only Telegram
   can lift this."
 - `RATE_LIMITED` with `retryAfterSec` when Telegram asks for a wait at sign-in; next step: "Wait that long, then start
-  the sign-in again. Do not retry sooner." A phone flood with no wait length reports one day as a conservative wait.
+  the sign-in again. Do not retry sooner." A phone flood, or any wait with no wait length, reports one day as a
+  conservative wait.
 - `SCHEMA_VIOLATION` when Telegram answered a session this plugin cannot store. Next step: "Try the sign-in again, and
   tell the person if it repeats."
 - `SCHEMA_VIOLATION` when this plugin sent Telegram something it would not take. Next step: "Try again, then tell the
@@ -82,7 +83,6 @@ Sign-in uses the same contract codes, with these next steps:
   person if it repeats."
 - `UNAVAILABLE` when Telegram answered an error this plugin cannot read. Next step: "Try again, then tell the person if
   it repeats."
-- `UNAVAILABLE` when the account's session changed while it was opening. Next step: "Try again."
 - `UNAVAILABLE` when the sign-in could not be completed. Next step: "Try the sign-in again, and tell the person if it
   repeats."
 - `UNAVAILABLE` when Telegram rejects the deployment's shared Telegram registration (next step: "Tell the operator of
@@ -124,11 +124,12 @@ The port helpers answer these refusals for reads and writes:
   "Tell the person; an administrator of the group can invite, or give this account the right to."; and
   `cannotBeInvited(user, chat)` "Tell the person; they can send that user an invite link themselves in Telegram.".
 - `RATE_LIMITED` from `mustWait(seconds)` has what `Telegram asked this account to wait <seconds> seconds` and next
-  step "Wait that long, then plan the message again. Do not retry sooner."; `signInWait(seconds)` has the sign-in next
-  step above.
+  step "Wait that long, then plan the message again. Do not retry sooner."; a wait with no number is reported as one
+  day as a conservative wait; `signInWait(seconds)` has the sign-in next step above.
 - `UNAVAILABLE` from `connectionFailure()` has what `Telegram could not be reached` and next step "Check this device's
-  network connection, then try again."; `stoppedFailure()` has what `the call was stopped` and next step "Try again if
-  you still need it."; `unsupportedFailure()` has what `Telegram answered in a way this plugin does not support` and
+  network connection, then try again."; the session-changed refusal has what `the account's session changed while it
+  was opening` and next step "Try again."; `stoppedFailure()` has what `the call was stopped` and next step "Try again
+  if you still need it."; `unsupportedFailure()` has what `Telegram answered in a way this plugin does not support` and
   next step "Try again, then tell the person if it repeats."; `shuttingDown()` has what `the plugin is shutting down`
   and next step "Try again after OpenCode restarts the plugin."; an unreadable answer has what `Telegram answered an
   error this plugin cannot read` and next step "Try again, then tell the person if it repeats."; and an unknown RPC
@@ -162,9 +163,9 @@ folder scope with more than 100 chats active since the cursor, more than 50 priv
 `direct_list`, more than 500 mentions for `mentions_list`, a thread over 500 replies or 65,536 bytes, a file over
 20 MB for `file_read` or `plan_send`, a history read for a chat whose five library pages stopped before its limit
 while the chat or `since` was not exhausted, whose next step is `Narrow the time window or the sender filter, then read
-again.`, and a mentions read with more than 20 candidate chats or one chat whose five library pages stopped before its
-window, whose next step is `Use a later since, then read again.` A history page shorter than 100 means the chat is
-exhausted and is answered short rather than refused.
+again.`, and a mentions read with more than 20 candidate chats or one chat whose five library pages stopped with more
+to read before its window, whose next step is `Use a later since, then read again.` A history page shorter than 100
+means the chat is exhausted and is answered short rather than refused.
 `SOURCE_UNKNOWN` covers an unknown `source` on a feed method or `probe`.
 
 ## Writes and waits

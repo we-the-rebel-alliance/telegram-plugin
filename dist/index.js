@@ -79835,9 +79835,19 @@ function peerKind(peer) {
     if (peer.isBot) return "bot";
     return "user";
   }
-  if (peer.chatType === "group") return "group";
-  if (peer.chatType === "channel") return "channel";
-  return "supergroup";
+  switch (peer.chatType) {
+    case "group":
+      return "group";
+    case "supergroup":
+      return "supergroup";
+    case "channel":
+    case "gigagroup":
+    case "monoforum":
+    case "community":
+      return "channel";
+    default:
+      return "channel";
+  }
 }
 function canSendOf(peer) {
   if (peer.isBanned) return false;
@@ -80083,6 +80093,14 @@ function createAdapter(connections, options = {}) {
     if (held === void 0 || held.alias !== alias || held.op !== op || held.kind !== kind) throw badOffset();
     return held;
   };
+  const readMentionsCursor = (alias, token) => {
+    if (token === void 0) return { alias, op: "mentions", kind: "mentions" };
+    const held = savedCursors.get(token);
+    if (held === void 0 || held.alias !== alias || held.op !== "mentions" || held.kind !== "mentions" || "skip" in held) {
+      throw badOffset();
+    }
+    return held;
+  };
   const run = async (alias, signal, context, action2) => {
     if (signal?.aborted === true) throw failureOf2(void 0, { signal });
     try {
@@ -80165,12 +80183,12 @@ function createAdapter(connections, options = {}) {
       throw error2;
     }
   };
-  const peerOf = async (_alias, client, chat, signal) => {
+  const peerOf = async (client, chat, signal) => {
     const peer = chatNumber(chat);
     if (!await resolveWithRefill(client, peer, signal)) throw noChat(chat);
     return peer;
   };
-  const userPeerOf = async (_alias, client, user, signal) => {
+  const userPeerOf = async (client, user, signal) => {
     const peer = userNumber(user);
     if (!await resolveWithRefill(client, peer, signal)) throw noUser(user);
     return peer;
@@ -80303,7 +80321,7 @@ function createAdapter(connections, options = {}) {
     },
     async history(alias, input, signal) {
       return run(alias, signal, operation("history", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         const limit = Math.max(0, input.limit);
         if (limit === 0) return [];
         const kept = [];
@@ -80346,7 +80364,7 @@ function createAdapter(connections, options = {}) {
     },
     async newer(alias, input, signal) {
       return run(alias, signal, operation("newer", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         const limit = Math.max(0, input.limit);
         if (limit === 0) return [];
         stopped(signal);
@@ -80369,7 +80387,7 @@ function createAdapter(connections, options = {}) {
     },
     async message(alias, input, signal) {
       return run(alias, signal, operation("message", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         try {
           stopped(signal);
           const found = await client.getMessages(peer, input.id);
@@ -80392,7 +80410,7 @@ function createAdapter(connections, options = {}) {
           maxBytes: input.maxBytes
         }),
         async (client) => {
-          const peer = await peerOf(alias, client, input.chat, signal);
+          const peer = await peerOf(client, input.chat, signal);
           let found;
           try {
             stopped(signal);
@@ -80440,7 +80458,7 @@ function createAdapter(connections, options = {}) {
           if (input.chat !== void 0) {
             const state2 = readCursor(alias, "search", "chat-search", input.offset);
             const needed2 = state2.skip + limit + 1;
-            const peer = await peerOf(alias, client, input.chat, signal);
+            const peer = await peerOf(client, input.chat, signal);
             const fromNumber2 = input.fromId === void 0 ? void 0 : markedIdOf(input.fromId);
             if (input.fromId !== void 0 && fromNumber2 === void 0) return { messages: [] };
             if (fromNumber2 !== void 0) {
@@ -80493,7 +80511,7 @@ function createAdapter(connections, options = {}) {
     },
     async thread(alias, input, signal) {
       return run(alias, signal, operation("thread", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         const limit = Math.max(0, input.limit);
         if (limit === 0) return [];
         stopped(signal);
@@ -80529,13 +80547,14 @@ function createAdapter(connections, options = {}) {
     },
     async mentions(alias, input, signal) {
       return run(alias, signal, operation("mentions"), async (client) => {
-        const state = readCursor(alias, "mentions", "mentions", input.offset);
+        const state = readMentionsCursor(alias, input.offset);
         const limit = Math.max(0, input.limit);
-        const needed = state.skip + limit + 1;
+        const needed = limit + 1;
+        const anchor2 = state.anchor;
         const candidates = [];
         const seen = /* @__PURE__ */ new Set();
-        const addCandidate = (dialog, last) => {
-          if (last < input.since) return;
+        const addCandidate = (dialog, last2) => {
+          if (last2 < input.since) return;
           if (chatIdOf(dialog.peer.id) === SERVICE_CHAT_ID) return;
           const kind = peerKind(dialog.peer);
           if (kind !== "group" && kind !== "supergroup") return;
@@ -80548,23 +80567,27 @@ function createAdapter(connections, options = {}) {
         stopped(signal);
         for await (const dialog of client.iterDialogs({ archived: "keep", pinned: "exclude" })) {
           stopped(signal);
-          const last = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
-          if (last === void 0) continue;
-          if (last < input.since) break;
-          addCandidate(dialog, last);
+          const last2 = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
+          if (last2 === void 0) continue;
+          if (last2 < input.since) break;
+          addCandidate(dialog, last2);
         }
-        stopped(signal);
-        for await (const dialog of client.iterDialogs({ archived: "keep", pinned: "only" })) {
+        for (const archived of ["exclude", "only"]) {
           stopped(signal);
-          const last = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
-          if (last === void 0) continue;
-          addCandidate(dialog, last);
+          for await (const dialog of client.iterDialogs({ archived, pinned: "only" })) {
+            stopped(signal);
+            const last2 = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
+            if (last2 === void 0) continue;
+            addCandidate(dialog, last2);
+          }
         }
         const found = /* @__PURE__ */ new Map();
+        let stoppedWithMore = false;
         for (const peer of candidates) {
           stopped(signal);
           let skipped = false;
           let tooWide2 = false;
+          let rawSeen = 0;
           let offset;
           const held = [];
           for (let pages = 0; pages < MAX_PAGES && held.length < needed; pages += 1) {
@@ -80576,6 +80599,7 @@ function createAdapter(connections, options = {}) {
                 chatId: peer,
                 filter: SearchFilters.MyMention,
                 minDate: input.since * 1e3,
+                ...anchor2 === void 0 ? {} : { maxDate: (anchor2.date + 1) * 1e3 },
                 limit: PAGE_SIZE,
                 ...offset === void 0 ? {} : { offset }
               });
@@ -80589,18 +80613,23 @@ function createAdapter(connections, options = {}) {
             }
             const list2 = [...page];
             if (list2.length === 0) break;
+            rawSeen += list2.length;
             for (const message3 of list2) {
               const one = messageOf(message3);
               if (!one.mentioned || one.date < input.since) continue;
               if (one.chatId === SERVICE_CHAT_ID || one.from?.id === SERVICE_CHAT_ID) continue;
+              if (anchor2 !== void 0 && byNewestMention(one, anchor2) <= 0) continue;
               held.push(one);
               if (held.length >= needed) break;
             }
-            if (held.length >= needed) break;
+            if (held.length >= needed) {
+              stoppedWithMore = true;
+              break;
+            }
             const total = typeof page.total === "number" && page.total > list2.length ? page.total : void 0;
-            if (total !== void 0 && held.length >= total) break;
+            const exhausted = total !== void 0 && rawSeen >= total;
             const next2 = page.next;
-            if (list2.length < PAGE_SIZE || next2 === void 0 || next2 === offset) break;
+            if (list2.length < PAGE_SIZE || next2 === void 0 || next2 === offset || exhausted) break;
             if (pages === MAX_PAGES - 1) {
               tooWide2 = true;
               break;
@@ -80612,21 +80641,16 @@ function createAdapter(connections, options = {}) {
           for (const message3 of held) found.set(`${message3.chatId}:${message3.id}`, message3);
         }
         const merged = [...found.values()].sort(byNewestMention);
-        const anchor2 = state.offset;
-        const eligible = anchor2 === void 0 ? merged : merged.filter((message3) => byNewestMention(message3, anchor2) > 0);
-        const start2 = anchor2 === void 0 ? state.skip : 0;
-        const slice = eligible.slice(start2, start2 + limit);
-        const leftover = eligible.length > start2 + slice.length;
+        const slice = merged.slice(0, limit);
+        const more = merged.length > limit || stoppedWithMore;
         let next;
-        if (leftover) {
-          const last = slice[slice.length - 1];
-          const nextAnchor = last === void 0 ? anchor2 : { date: last.date, chatId: last.chatId, id: last.id };
+        const last = slice[slice.length - 1];
+        if (more && last !== void 0) {
           next = saveCursor({
             alias,
             op: "mentions",
             kind: "mentions",
-            skip: state.skip + slice.length,
-            ...nextAnchor === void 0 ? {} : { offset: nextAnchor }
+            anchor: { date: last.date, chatId: last.chatId, id: last.id }
           });
         }
         return { messages: slice, ...next === void 0 ? {} : { next } };
@@ -80676,7 +80700,7 @@ function createAdapter(connections, options = {}) {
     },
     async send(alias, input, signal) {
       return run(alias, signal, operation("send", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         stopped(signal);
         const sent = await client.sendText(peer, input.text, {
           ...input.replyToId === void 0 ? {} : { replyTo: input.replyToId },
@@ -80688,7 +80712,7 @@ function createAdapter(connections, options = {}) {
     },
     async sendFiles(alias, input, signal) {
       return run(alias, signal, operation("sendFiles", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         const medias = [];
         for (const [index, file3] of input.files.entries()) {
           stopped(signal);
@@ -80726,7 +80750,7 @@ function createAdapter(connections, options = {}) {
     },
     async edit(alias, input, signal) {
       return run(alias, signal, operation("edit", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         stopped(signal);
         try {
           const edited = await client.editMessage({ chatId: peer, message: input.id, text: input.text });
@@ -80743,21 +80767,21 @@ function createAdapter(connections, options = {}) {
     },
     async remove(alias, input, signal) {
       return run(alias, signal, operation("remove", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         stopped(signal);
         await client.deleteMessagesById(peer, [input.id], { revoke: true });
       });
     },
     async markRead(alias, input, signal) {
       return run(alias, signal, operation("markRead", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         stopped(signal);
         await client.readHistory(peer, { maxId: input.maxId });
       });
     },
     async saveDraft(alias, input, signal) {
       return run(alias, signal, operation("saveDraft", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         stopped(signal);
         await client.saveDraft(peer, { message: input.text });
       });
@@ -80772,7 +80796,7 @@ function createAdapter(connections, options = {}) {
           ...input.emoji === void 0 ? {} : { emoji: input.emoji }
         }),
         async (client) => {
-          const peer = await peerOf(alias, client, input.chat, signal);
+          const peer = await peerOf(client, input.chat, signal);
           stopped(signal);
           try {
             await client.sendReaction({ chatId: peer, message: input.id, emoji: input.emoji ?? null });
@@ -80785,7 +80809,7 @@ function createAdapter(connections, options = {}) {
     },
     async schedule(alias, input, signal) {
       return run(alias, signal, operation("schedule", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         stopped(signal);
         const sent = await client.sendText(peer, input.text, {
           schedule: input.sendAt * 1e3,
@@ -80796,7 +80820,7 @@ function createAdapter(connections, options = {}) {
     },
     async scheduled(alias, input, signal) {
       return run(alias, signal, operation("scheduled", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         stopped(signal);
         const list2 = await client.getAllScheduledMessages(peer);
         return list2.map((message3) => scheduledOf(message3, input.chat)).sort((left, right) => left.sendAt - right.sendAt || left.id - right.id);
@@ -80808,7 +80832,7 @@ function createAdapter(connections, options = {}) {
         signal,
         operation("cancelScheduled", { chat: input.chat, id: input.id }),
         async (client) => {
-          const peer = await peerOf(alias, client, input.chat, signal);
+          const peer = await peerOf(client, input.chat, signal);
           stopped(signal);
           await client.deleteScheduledMessages(peer, [input.id]);
         }
@@ -80816,7 +80840,7 @@ function createAdapter(connections, options = {}) {
     },
     async createPoll(alias, input, signal) {
       return run(alias, signal, operation("createPoll", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         stopped(signal);
         const sent = await client.sendMedia(
           peer,
@@ -80835,7 +80859,7 @@ function createAdapter(connections, options = {}) {
     },
     async poll(alias, input, signal) {
       return run(alias, signal, operation("poll", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
+        const peer = await peerOf(client, input.chat, signal);
         let found;
         try {
           stopped(signal);
@@ -80862,8 +80886,8 @@ function createAdapter(connections, options = {}) {
     },
     async invite(alias, input, signal) {
       return run(alias, signal, operation("invite", { chat: input.chat, user: input.user }), async (client) => {
-        const peer = await peerOf(alias, client, input.chat, signal);
-        const user = await userPeerOf(alias, client, input.user, signal);
+        const peer = await peerOf(client, input.chat, signal);
+        const user = await userPeerOf(client, input.user, signal);
         stopped(signal);
         const missing = await client.addChatMembers(peer, user, { forwardCount: 0 });
         if (Array.isArray(missing) && missing.length > 0) throw cannotBeInvited(input.user, input.chat);
