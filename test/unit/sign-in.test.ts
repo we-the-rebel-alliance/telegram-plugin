@@ -7,7 +7,11 @@ import { DISPOSE_WAIT_MS, defaultLater, registerTelegramAccounts, type TelegramA
 import { RefusalError, failure } from "../../src/errors.ts"
 import { manifest } from "../../src/manifest.ts"
 import { connectionFailure } from "../../src/provider/failures.ts"
-import { createSharedRegistration, type SharedRegistrationSource } from "../../src/registration.ts"
+import {
+  createSharedRegistration,
+  type SharedRegistrationAnswer,
+  type SharedRegistrationSource,
+} from "../../src/registration.ts"
 import {
   ATTEMPT_MS,
   SIGN_IN_HELP_URL,
@@ -71,6 +75,7 @@ const OPTIONS = { accounts: { personal: {}, work: {} } } as const
 const BROKER_MALFORMED =
   "the shared Telegram registration from the host's connector broker is not valid, so no shared Telegram registration is used"
 const HOST_TEXT = "host-text-must-not-leak"
+const NOT_A_PAIR = "not a pair"
 
 function seams(timing: ManualTiming) {
   return {
@@ -2934,7 +2939,7 @@ test("a malformed broker answer asks for an own registration, lets it work and r
       return {
         ok: true,
         value: {
-          accessToken: "not-a-registration",
+          accessToken: NOT_A_PAIR,
           tokenType: "Bearer",
           kind: "telegram",
           source: "host",
@@ -2974,6 +2979,92 @@ test("a malformed broker answer asks for an own registration, lets it work and r
   } finally {
     source.dispose()
     await registration.dispose()
+  }
+})
+
+test("a disconnect whose shared registration is unavailable is refused with connectionFailure and signs nothing out", async () => {
+  const integrations = fakeIntegrations()
+  const service = fakeSignIn()
+  const timing = manualTiming()
+  let answer: ConnectorTokenResult = hostToken(FAKE_REGISTRATION_ONE, 5)
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => answer,
+    ...seams(timing),
+  })
+  const registration = await registerTelegramAccounts(
+    integrations.context,
+    manifest,
+    { accounts: { personal: {} } },
+    { port: service, shared: source, now: timing.now, later: seams(timing).later },
+  )
+  try {
+    assert.deepEqual(await source.resolve(), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
+    const authorization = await integrations.start("telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    await integrations.complete("telegram-personal", authorization, FAKE_CODE)
+    timing.tick(5 * 1000)
+    answer = hostFailure("UNAVAILABLE")
+    await expectRefusal(() => integrations.disconnect("telegram-personal"), connectionFailure())
+    assert.equal(service.calls.filter((call) => call.method === "signOut").length, 0)
+  } finally {
+    source.dispose()
+    await registration.dispose()
+  }
+})
+
+test("a disconnect whose shared registration is absent resolves quietly without signing out", async () => {
+  const integrations = fakeIntegrations()
+  const service = fakeSignIn()
+  const timing = manualTiming()
+  let answer: ConnectorTokenResult = hostToken(FAKE_REGISTRATION_ONE, 5)
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => answer,
+    ...seams(timing),
+  })
+  const registration = await registerTelegramAccounts(
+    integrations.context,
+    manifest,
+    { accounts: { personal: {} } },
+    { port: service, shared: source, now: timing.now, later: seams(timing).later },
+  )
+  try {
+    assert.deepEqual(await source.resolve(), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
+    const authorization = await integrations.start("telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    await integrations.complete("telegram-personal", authorization, FAKE_CODE)
+    timing.tick(5 * 1000)
+    answer = hostFailure("NEEDS_SIGN_IN")
+    await integrations.disconnect("telegram-personal")
+    assert.equal(service.calls.filter((call) => call.method === "signOut").length, 0)
+    assert.equal(integrations.stored("telegram-personal"), undefined)
+  } finally {
+    source.dispose()
+    await registration.dispose()
+  }
+})
+
+test("dispose while waiting for the shared registration refuses authorize before begin", async () => {
+  let release: ((answer: SharedRegistrationAnswer) => void) | undefined
+  const source: SharedRegistrationSource = {
+    resolve: () =>
+      new Promise<SharedRegistrationAnswer>((settle) => {
+        release = settle
+      }),
+    expected: () => true,
+    problems: () => [],
+    dispose: () => undefined,
+  }
+  const h = await harness({ shared: source })
+  try {
+    const pending = start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    for (let turn = 0; turn < 20 && release === undefined; turn += 1) await Promise.resolve()
+    assert.ok(release !== undefined)
+    await h.registration.dispose()
+    release({ registration: FAKE_REGISTRATION_ONE, route: "environment" })
+    await expectRefusal(() => pending, attemptExpired())
+    assert.equal(callsOf(h, "begin").length, 0)
+  } finally {
+    await h.registration.dispose()
   }
 })
 

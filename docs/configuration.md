@@ -41,7 +41,7 @@ The options and their defaults, generated from `capabilities.options`.
 - `allowUntestedHost` starts the plugin outside `>=2.4.5 <2.6.0`. Leave it `false`: the plugin refuses an untested host
   with `HOST_UNTESTED` and a next step.
 
-## Shared Telegram registration
+## Environment variables
 
 | Variable | Purpose |
 |---|---|
@@ -60,13 +60,22 @@ hexadecimal characters". Neither sentence echoes a value. A half-set or malforme
 broker route off: no shared registration is used and the form asks for an own registration. The trimmed values, the
 positive id and the lower-case hash rules are unchanged.
 
-The broker ask is bounded at five seconds. Only a host-sourced answer counts, and its access token must be the exact
-compact pair with a numeric id and a 32 character lower-case hash. The plugin holds the pair in memory only, for at
-most its stated life and never more than ten minutes, then drops it and asks again the next time it needs it. A failed
-ask is remembered for ten seconds. A live client and a sign-in attempt in progress keep the registration they were
-built with. When the last broker answer was malformed, `status` reports "the shared Telegram registration from the
-host's connector broker is not valid, so no shared Telegram registration is used", and a later good, absent or
-unavailable answer clears that sentence; an unavailable broker is not a `status` problem.
+The contract helper finds the host's connector broker through the host's bridge, the environment variable
+`OPENCODE_CONNECTOR_TOKEN_URL` (with `OPENCODE_CONNECTOR_TOKEN_AUTH`), or the plugin options `connectorTokenEndpoint`
+and `connectorTokenAccessor`. The plugin sets none of them itself.
+
+The broker ask is bounded at five seconds. Only a host-sourced answer counts: an answer from any other source is
+treated as absent, and only a host answer whose access token fails the parse is malformed. The plugin refuses anything
+in what the helper hands it that is not the exact compact pair, with an id from 1 to 2147483647 and a 32 character
+lower-case hash; the helper trims outer whitespace before the plugin sees the token. The plugin holds the pair in
+memory only, for at most its stated life and never more than ten minutes, then drops it and asks again the next time it
+needs it. A failed ask is remembered for ten seconds. When the last answer said no shared registration is expected, the
+plugin retries in the background five times, at 10, 30, 60, 120 and 300 seconds after each failure; a good answer or
+dispose cancels the retries and resets the list. A live client and a sign-in attempt in progress keep the registration
+they were built with. The form is rebuilt after `setup` has finished when the broker's answer changes. When the last
+broker answer was malformed, `status` reports "the shared Telegram registration from the host's connector broker is not
+valid, so no shared Telegram registration is used", and a later good, absent or unavailable answer clears that
+sentence; an unavailable broker is not a `status` problem.
 
 A shared registration is never stored; it is used only. An own registration is stored with the session in OpenCode's
 credential store, and an upper-case hash is stored in lower case. The broker route is provisional until the two

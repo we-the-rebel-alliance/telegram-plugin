@@ -186,8 +186,9 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   Apache-2.0 licences; `NOTICE` carries each licence text. An install builds nothing.
 - **Sign-in through integrations.** The plugin registers one integration per alias, and OpenCode holds each account's
   credential. The sign-in method is `Phone number and login code`; there is no QR sign-in. A deployment can set a shared
-  Telegram registration in `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, a managed host can supply the shared Telegram
-  registration through its connector broker, or the person enters their own `api_id` and `api_hash` from my.telegram.org. The credential store holds the session and any own registration; the plugin never
+  Telegram registration in `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`, a managed host can supply the shared
+  Telegram registration through its connector broker, or the person enters their own `api_id` and `api_hash` from
+  my.telegram.org. The credential store holds the session and any own registration; the plugin never
   stores or logs the phone number, login code or two-step password, and never puts them in an answer. The plugin holds
   the two-step password in memory only for its own sign-in attempt, clearing it on success, on any attempt-ending
   refusal other than a wrong code, at ten minutes, on the next sign-in for the same account or on dispose; it can stay

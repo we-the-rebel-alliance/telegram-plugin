@@ -96,10 +96,11 @@ number, login code, two-step password or Telegram registration value.
 
 A shared Telegram registration from the host's connector broker is a secret that enters the plugin process. It is held
 in memory only, never stored or logged, and never put in an answer, `status`, an error or telemetry. The plugin accepts
-it only from the host's connector broker and never from a stored credential: only a host-sourced answer counts, and
-its access token must parse strictly as the exact compact pair with a numeric id and a 32 character lower-case hash,
-with no extra keys, whitespace or numeric forms. Any other answer is malformed and no shared Telegram registration is
-used.
+it only from the host's connector broker and never from a stored credential. Only a host-sourced answer counts; an
+answer from any other source is treated as absent, and only a host answer whose access token fails the parse is
+malformed. The plugin refuses anything in what the helper hands it that is not the exact compact pair, with an id from
+1 to 2147483647, a 32 character lower-case hash, no extra keys, no inner whitespace and no numeric forms. The contract
+helper trims outer whitespace before the plugin sees the token.
 
 When the sign-in is removed in OpenCode, OpenCode
 calls the integration's `revoke`, which the plugin implements; it signs the session out at Telegram, and OpenCode then

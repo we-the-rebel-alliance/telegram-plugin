@@ -91842,6 +91842,9 @@ function createConnections(options) {
         if (answer.registration !== void 0) {
           registration = answer.registration;
         } else if (answer.reason === "unavailable" || answer.reason === "malformed") {
+          if (entries.has(alias)) await dropAlias(alias);
+          const opening2 = openings.get(alias);
+          if (opening2 !== void 0 && opening2.key !== key) openings.delete(alias);
           throw registrationUnavailable(alias);
         } else {
           if (entries.has(alias)) await dropAlias(alias);
@@ -92571,7 +92574,7 @@ function createRealSignIn(options = {}) {
       }
       if (aborted3(signal)) throw stoppedFailure2(signal);
       if (typeof input.session !== "string" || input.session.trim() === "") return;
-      const kind = "own";
+      const kind = input.kind ?? "own";
       try {
         await options.dropSession?.(input.session);
       } catch {
@@ -93452,9 +93455,9 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       )
     );
   };
-  const signOutFresh = async (registration2, session) => {
+  const signOutFresh = async (registration2, session, kind) => {
     try {
-      await signIn2.port.signOut({ session, registration: registration2 });
+      await signIn2.port.signOut({ session, registration: registration2, kind });
     } catch {
     }
   };
@@ -93481,6 +93484,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       const source2 = signIn2.shared;
       const expectedBefore = source2?.expected() === true;
       const resolved2 = source2 === void 0 ? void 0 : await source2.resolve();
+      if (disposed) throw attemptExpired();
       if (resolved2?.registration !== void 0) {
         registration2 = resolved2.registration;
         own2 = false;
@@ -93568,7 +93572,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
         state.finishing = false;
         if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
           endAttempt(alias, state);
-          await signOutFresh(state.registration, result.session);
+          await signOutFresh(state.registration, result.session, state.own ? "own" : "shared");
           throw attemptExpired();
         }
         let reply;
@@ -93580,7 +93584,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
           });
         } catch (error2) {
           endAttempt(alias, state);
-          await signOutFresh(state.registration, result.session);
+          await signOutFresh(state.registration, result.session, state.own ? "own" : "shared");
           throw error2;
         }
         forget(alias, state);
@@ -93610,9 +93614,24 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
     try {
       const stored = storedOf(credential);
       if (stored === void 0) return;
-      const registration2 = stored.registration ?? (await signIn2.shared?.resolve())?.registration;
+      let registration2 = stored.registration;
+      let kind = "own";
+      if (registration2 === void 0) {
+        const resolved2 = await signIn2.shared?.resolve();
+        if (resolved2 === void 0) return;
+        if (resolved2.registration !== void 0) {
+          registration2 = resolved2.registration;
+          kind = "shared";
+        } else if (resolved2.reason === "unavailable" || resolved2.reason === "malformed") {
+          throw connectionFailure();
+        } else {
+          return;
+        }
+      }
       if (registration2 === void 0) return;
-      const task = track(Promise.resolve().then(() => signIn2.port.signOut({ session: stored.session, registration: registration2 })));
+      const task = track(
+        Promise.resolve().then(() => signIn2.port.signOut({ session: stored.session, registration: registration2, kind }))
+      );
       let timedOut = false;
       let fireTimeout;
       const timeout = new Promise((resolve3) => {
@@ -93784,6 +93803,7 @@ var BROKER_MALFORMED = "the shared Telegram registration from the host's connect
 var BROKER_WAIT_MS = 5e3;
 var BROKER_MAX_LIFE_MS = 6e5;
 var BROKER_RETRY_MS = 1e4;
+var BROKER_BACKGROUND_RETRY_MS = [1e4, 3e4, 6e4, 12e4, 3e5];
 function sharedRegistration(env) {
   const idText = (env["TELEGRAM_API_ID"] ?? "").trim();
   const hashText = (env["TELEGRAM_API_HASH"] ?? "").trim();
@@ -93808,7 +93828,7 @@ function parseBrokerRegistration(token) {
   }
   const id = record3["id"];
   const hash2 = record3["hash"];
-  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return void 0;
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 || id > 2147483647) return void 0;
   if (typeof hash2 !== "string" || !/^[0-9a-f]{32}$/.test(hash2)) return void 0;
   if (token !== JSON.stringify({ id, hash: hash2 }) && token !== JSON.stringify({ hash: hash2, id })) return void 0;
   return { id, hash: hash2 };
@@ -93822,6 +93842,39 @@ function brokerAsk(options, env) {
     timeoutMs: BROKER_WAIT_MS,
     signal
   });
+}
+function createReloadGate(reload) {
+  let isReady = false;
+  let pending = false;
+  let closed = false;
+  const run = () => {
+    try {
+      void Promise.resolve(reload()).catch(() => void 0);
+    } catch {
+    }
+  };
+  return {
+    changed() {
+      if (closed) return;
+      if (!isReady) {
+        pending = true;
+        return;
+      }
+      run();
+    },
+    ready() {
+      if (closed || isReady) return;
+      isReady = true;
+      if (pending) {
+        pending = false;
+        run();
+      }
+    },
+    close() {
+      closed = true;
+      pending = false;
+    }
+  };
 }
 function defaultLater3(fn, ms) {
   const timer = setTimeout(fn, ms);
@@ -93864,6 +93917,9 @@ function createSharedRegistration(options) {
   let failure4;
   let inflight;
   let disposed = false;
+  let retryCancel;
+  let retryIndex = 0;
+  let scheduleRetry = () => void 0;
   const notifyChanged = () => {
     if (options.changed === void 0) return;
     try {
@@ -93875,6 +93931,12 @@ function createSharedRegistration(options) {
     if (lastExpected === value) return;
     lastExpected = value;
     notifyChanged();
+  };
+  const cancelRetry = () => {
+    if (retryCancel === void 0) return;
+    const cancel = retryCancel;
+    retryCancel = void 0;
+    cancel();
   };
   const dropHeld = () => {
     if (held === void 0) return;
@@ -93921,6 +93983,8 @@ function createSharedRegistration(options) {
     if (inflight === record3) inflight = void 0;
     let answer;
     if (outcome.kind === "registration") {
+      cancelRetry();
+      retryIndex = 0;
       hold(outcome.registration, outcome.expiresIn);
       failure4 = void 0;
       lastBrokerReason = void 0;
@@ -93932,6 +93996,7 @@ function createSharedRegistration(options) {
       lastBrokerReason = outcome.kind;
       answer = { reason: outcome.kind };
       setExpected(false);
+      scheduleRetry();
     }
     record3.answer = answer;
     const waiters = [...record3.waiters];
@@ -94011,6 +94076,7 @@ function createSharedRegistration(options) {
     });
   };
   const resolve3 = async (signal) => {
+    if (disposed) return { reason: "unavailable" };
     if (envResult.registration !== void 0) {
       return { registration: envResult.registration, route: "environment" };
     }
@@ -94024,6 +94090,19 @@ function createSharedRegistration(options) {
     let record3 = inflight;
     if (record3 === void 0) record3 = startAsk(ask);
     return join3(record3, signal);
+  };
+  scheduleRetry = () => {
+    if (disposed || lastExpected) return;
+    if (retryIndex >= BROKER_BACKGROUND_RETRY_MS.length) return;
+    const delay = BROKER_BACKGROUND_RETRY_MS[retryIndex];
+    if (delay === void 0) return;
+    retryIndex += 1;
+    cancelRetry();
+    retryCancel = later(() => {
+      retryCancel = void 0;
+      if (disposed) return;
+      void resolve3().catch(() => void 0);
+    }, delay);
   };
   const expected = () => {
     if (!disposed && ask !== void 0 && envResult.registration === void 0 && envResult.problem === void 0) {
@@ -94042,6 +94121,8 @@ function createSharedRegistration(options) {
   };
   const dispose = () => {
     disposed = true;
+    cancelRetry();
+    retryIndex = 0;
     dropHeld();
     const record3 = inflight;
     if (record3 === void 0) return;
@@ -99678,16 +99759,11 @@ var src_default = Plugin.define({
     const options = context.options ?? {};
     const plan = accountsOf(manifest, options);
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`);
+    const reloadGate = createReloadGate(() => context.integration.reload());
     const shared = createSharedRegistration({
       env: process.env,
       ask: brokerAsk(options, process.env),
-      changed: () => {
-        try {
-          return context.integration.reload().catch(() => void 0);
-        } catch {
-          return void 0;
-        }
-      }
+      changed: () => reloadGate.changed()
     });
     const sessions = sessionReader(context.integration.connection, manifest.plugin.name);
     const ended = async (alias) => {
@@ -99731,7 +99807,9 @@ var src_default = Plugin.define({
       }
     );
     const skillRegistration = await registerSkills(context, skills);
+    reloadGate.ready();
     return async () => {
+      reloadGate.close();
       try {
         await skillRegistration.dispose();
       } finally {

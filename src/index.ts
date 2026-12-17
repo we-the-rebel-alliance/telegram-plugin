@@ -12,7 +12,7 @@ import { assertHost } from "@we-the-rebel-alliance/plugin-contract/register"
 import { registerTelegramAccounts } from "./accounts.ts"
 import { grantWiring } from "./grants.ts"
 import { manifest, packageName, version } from "./manifest.ts"
-import { brokerAsk, createSharedRegistration } from "./registration.ts"
+import { brokerAsk, createReloadGate, createSharedRegistration } from "./registration.ts"
 import { sessionReader } from "./sessions.ts"
 import { createTelegram } from "./provider/telegram.ts"
 import { readSkills, registerSkills } from "./skills.ts"
@@ -30,16 +30,11 @@ export default Plugin.define({
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`)
 
     // The plugin holds each account's credential: one integration per alias, named <plugin> or <plugin>-<alias>.
+    const reloadGate = createReloadGate(() => context.integration.reload())
     const shared = createSharedRegistration({
       env: process.env,
       ask: brokerAsk(options, process.env),
-      changed: () => {
-        try {
-          return context.integration.reload().catch(() => undefined)
-        } catch {
-          return undefined
-        }
-      },
+      changed: () => reloadGate.changed(),
     })
     const sessions = sessionReader(context.integration.connection, manifest.plugin.name)
     const ended = async (alias: string): Promise<void> => {
@@ -88,7 +83,9 @@ export default Plugin.define({
       },
     )
     const skillRegistration = await registerSkills(context, skills)
+    reloadGate.ready()
     return async () => {
+      reloadGate.close()
       try {
         await skillRegistration.dispose()
       } finally {

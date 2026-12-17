@@ -2,10 +2,12 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { ConnectorTokenResult } from "@we-the-rebel-alliance/plugin-contract/credentials"
 import {
+  BROKER_BACKGROUND_RETRY_MS,
   BROKER_MAX_LIFE_MS,
   BROKER_RETRY_MS,
   BROKER_WAIT_MS,
   brokerAsk,
+  createReloadGate,
   createSharedRegistration,
   parseBrokerRegistration,
   sharedRegistration,
@@ -20,6 +22,8 @@ const INVALID =
 const BROKER_MALFORMED =
   "the shared Telegram registration from the host's connector broker is not valid, so no shared Telegram registration is used"
 const HOST_TEXT = "host-text-must-not-leak"
+const NOT_A_PAIR = "not a pair"
+const OPAQUE = "opaque"
 
 const HASH = "0".repeat(32)
 const UPPER_HASH = "F".repeat(32)
@@ -130,6 +134,10 @@ test("parseBrokerRegistration accepts only the exact compact pair in either key 
   const one = FAKE_REGISTRATION_ONE
   assert.deepEqual(parseBrokerRegistration(JSON.stringify({ id: one.id, hash: one.hash })), one)
   assert.deepEqual(parseBrokerRegistration(JSON.stringify({ hash: one.hash, id: one.id })), one)
+  assert.deepEqual(parseBrokerRegistration(JSON.stringify({ id: 2_147_483_647, hash: one.hash })), {
+    id: 2_147_483_647,
+    hash: one.hash,
+  })
   const compact = JSON.stringify({ id: one.id, hash: one.hash })
   const refused: readonly string[] = [
     JSON.stringify([one]),
@@ -139,6 +147,7 @@ test("parseBrokerRegistration accepts only the exact compact pair in either key 
     JSON.stringify({ id: 0, hash: one.hash }),
     JSON.stringify({ id: -1, hash: one.hash }),
     JSON.stringify({ id: 1.5, hash: one.hash }),
+    JSON.stringify({ id: 2_147_483_648, hash: one.hash }),
     JSON.stringify({ id: Number.MAX_SAFE_INTEGER + 1, hash: one.hash }),
     JSON.stringify({ id: one.id, hash: FAKE_REGISTRATION_TWO.hash.toUpperCase() }),
     JSON.stringify({ id: one.id, hash: one.hash.slice(0, 31) }),
@@ -153,7 +162,7 @@ test("parseBrokerRegistration accepts only the exact compact pair in either key 
     `{"id":1e3,"hash":"${one.hash}"}`,
     `{"id":1.0,"hash":"${one.hash}"}`,
     `{"id":01,"hash":"${one.hash}"}`,
-    "ordinary-opaque-token",
+    OPAQUE,
     "",
   ]
   for (const token of refused) assert.equal(parseBrokerRegistration(token), undefined, token)
@@ -373,7 +382,7 @@ test("an ask that throws, rejects or answers something else answers unavailable"
   }
 })
 
-test("an ask that never settles answers unavailable after BROKER_WAIT_MS, aborts its signal and leaves no timer", async () => {
+test("an ask that never settles answers unavailable after BROKER_WAIT_MS, aborts its signal and leaves only the background retry timer", async () => {
   const timing = manualTiming()
   let asks = 0
   let askedSignal: AbortSignal | undefined
@@ -394,7 +403,7 @@ test("an ask that never settles answers unavailable after BROKER_WAIT_MS, aborts
     timing.tick(BROKER_WAIT_MS)
     assert.deepEqual(await pending, { reason: "unavailable" })
     assert.equal(askedSignal?.aborted, true)
-    assert.equal(timing.pending(), 0)
+    assert.equal(timing.pending(), 1)
   } finally {
     source.dispose()
   }
@@ -458,6 +467,43 @@ test("a caller abort stops only its wait and the shared ask goes on for the othe
   }
 })
 
+test("the last caller aborting aborts the ask signal, leaves no timer and does not remember a failure", async () => {
+  const timing = manualTiming()
+  const signals: AbortSignal[] = []
+  let asks = 0
+  let releaseSecond: ((result: ConnectorTokenResult) => void) | undefined
+  const source = createSharedRegistration({
+    env: {},
+    ask: (signal) => {
+      asks += 1
+      signals.push(signal)
+      if (asks === 1) return new Promise<ConnectorTokenResult>(() => undefined)
+      return new Promise<ConnectorTokenResult>((resolve) => {
+        releaseSecond = resolve
+      })
+    },
+    ...seams(timing),
+  })
+  try {
+    const controller = new AbortController()
+    const pending = source.resolve(controller.signal)
+    assert.equal(asks, 1)
+    assert.equal(timing.pending(), 1)
+    controller.abort()
+    assert.deepEqual(await pending, { reason: "unavailable" })
+    assert.equal(signals[0]?.aborted, true)
+    assert.equal(timing.pending(), 0)
+    const second = source.resolve()
+    assert.equal(asks, 2)
+    const release = releaseSecond
+    assert.ok(release !== undefined)
+    release(hostToken(FAKE_REGISTRATION_ONE))
+    assert.deepEqual(await second, { registration: FAKE_REGISTRATION_ONE, route: "broker" })
+  } finally {
+    source.dispose()
+  }
+})
+
 test("a failed ask is remembered for ten seconds and then asked again", async () => {
   const timing = manualTiming()
   let asks = 0
@@ -476,8 +522,8 @@ test("a failed ask is remembered for ten seconds and then asked again", async ()
     timing.tick(BROKER_RETRY_MS - 1)
     assert.deepEqual(await source.resolve(), { reason: "unavailable" })
     assert.equal(asks, 1)
-    timing.tick(1)
     answer = hostToken(FAKE_REGISTRATION_ONE)
+    timing.tick(1)
     assert.deepEqual(await source.resolve(), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
     assert.equal(asks, 2)
   } finally {
@@ -490,7 +536,7 @@ test("a malformed broker answer is the one fixed problem until a later answer cl
   let answer: ConnectorTokenResult = {
     ok: true,
     value: {
-      accessToken: "not-a-registration",
+      accessToken: NOT_A_PAIR,
       tokenType: "Bearer",
       kind: "telegram",
       source: "host",
@@ -506,16 +552,16 @@ test("a malformed broker answer is the one fixed problem until a later answer cl
   try {
     assert.deepEqual(await source.resolve(), { reason: "malformed" })
     assert.deepEqual(source.problems(), [BROKER_MALFORMED])
-    timing.tick(BROKER_RETRY_MS)
     answer = hostFailure("NEEDS_SIGN_IN")
+    timing.tick(BROKER_RETRY_MS)
     assert.deepEqual(await source.resolve(), { reason: "absent" })
     assert.deepEqual(source.problems(), [])
-    timing.tick(BROKER_RETRY_MS)
     answer = hostFailure("UNAVAILABLE")
+    timing.tick(BROKER_RETRY_MS)
     assert.deepEqual(await source.resolve(), { reason: "unavailable" })
     assert.deepEqual(source.problems(), [])
-    timing.tick(BROKER_RETRY_MS)
     answer = hostToken(FAKE_REGISTRATION_ONE, 600)
+    timing.tick(BROKER_RETRY_MS)
     assert.deepEqual(await source.resolve(), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
     assert.deepEqual(source.problems(), [])
   } finally {
@@ -560,6 +606,152 @@ test("expected starts one background ask, follows the last answer and calls chan
   }
 })
 
+test("a failed ask retries in the background at ten seconds and a good answer makes expected true and changed fires once", async () => {
+  const timing = manualTiming()
+  let asks = 0
+  let changedCalls = 0
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return asks === 1 ? hostFailure("NEEDS_SIGN_IN") : hostToken(FAKE_REGISTRATION_ONE, 600)
+    },
+    changed: () => {
+      changedCalls += 1
+    },
+    ...seams(timing),
+  })
+  try {
+    assert.deepEqual(await source.resolve(), { reason: "absent" })
+    assert.equal(source.expected(), false)
+    assert.equal(changedCalls, 0)
+    assert.equal(asks, 1)
+    timing.tick(BROKER_BACKGROUND_RETRY_MS[0])
+    for (let turn = 0; turn < 20 && changedCalls === 0; turn += 1) await Promise.resolve()
+    assert.equal(asks, 2)
+    assert.equal(source.expected(), true)
+    assert.equal(changedCalls, 1)
+    assert.deepEqual(await source.resolve(), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
+    assert.equal(asks, 2)
+  } finally {
+    source.dispose()
+  }
+})
+
+test("background retries run at 10, 30, 60, 120 and 300 seconds and then stop", async () => {
+  const timing = manualTiming()
+  let asks = 0
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return hostFailure("UNAVAILABLE")
+    },
+    ...seams(timing),
+  })
+  try {
+    assert.deepEqual(BROKER_BACKGROUND_RETRY_MS, [10_000, 30_000, 60_000, 120_000, 300_000])
+    assert.deepEqual(await source.resolve(), { reason: "unavailable" })
+    assert.equal(asks, 1)
+    assert.equal(timing.pending(), 1)
+    for (let index = 0; index < BROKER_BACKGROUND_RETRY_MS.length; index += 1) {
+      const delay = BROKER_BACKGROUND_RETRY_MS[index]
+      assert.ok(delay !== undefined)
+      timing.tick(delay)
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+      assert.equal(asks, index + 2)
+      assert.equal(timing.pending(), index + 1 < BROKER_BACKGROUND_RETRY_MS.length ? 1 : 0)
+    }
+    timing.tick(1_000_000)
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+    assert.equal(asks, 6)
+    assert.equal(timing.pending(), 0)
+  } finally {
+    source.dispose()
+  }
+})
+
+test("dispose cancels a pending background retry", async () => {
+  const timing = manualTiming()
+  let asks = 0
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return hostFailure("NEEDS_SIGN_IN")
+    },
+    ...seams(timing),
+  })
+  try {
+    assert.deepEqual(await source.resolve(), { reason: "absent" })
+    assert.equal(timing.pending(), 1)
+    source.dispose()
+    assert.equal(timing.pending(), 0)
+    timing.tick(1_000_000)
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+    assert.equal(asks, 1)
+  } finally {
+    source.dispose()
+  }
+})
+
+test("after dispose resolve answers unavailable without asking and expected starts nothing", async () => {
+  let asks = 0
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return hostToken(FAKE_REGISTRATION_ONE)
+    },
+  })
+  source.dispose()
+  assert.equal(source.expected(), false)
+  await Promise.resolve()
+  assert.equal(asks, 0)
+  assert.deepEqual(await source.resolve(), { reason: "unavailable" })
+  assert.equal(asks, 0)
+})
+
+test("createReloadGate holds changes before ready, flushes once, reloads after ready and stops after close", () => {
+  let reloads = 0
+  const gate = createReloadGate(() => {
+    reloads += 1
+  })
+  gate.changed()
+  gate.changed()
+  assert.equal(reloads, 0)
+  gate.ready()
+  assert.equal(reloads, 1)
+  gate.changed()
+  assert.equal(reloads, 2)
+  gate.changed()
+  assert.equal(reloads, 3)
+  gate.close()
+  gate.changed()
+  gate.ready()
+  gate.changed()
+  assert.equal(reloads, 3)
+})
+
+test("errors from a reload through the gate are swallowed", async () => {
+  for (const reload of [
+    () => {
+      throw new Error(HOST_TEXT)
+    },
+    async () => {
+      throw new Error(HOST_TEXT)
+    },
+  ]) {
+    const gate = createReloadGate(reload)
+    gate.changed()
+    gate.ready()
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+    gate.changed()
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+    gate.close()
+  }
+})
+
 test("errors from changed are swallowed", async () => {
   for (const changed of [
     () => {
@@ -595,7 +787,7 @@ test("no reason answer, problem or thrown value carries the registration, its pa
   const malformed = {
     ok: true as const,
     value: {
-      accessToken: "ordinary-opaque-token",
+      accessToken: OPAQUE,
       tokenType: "Bearer" as const,
       kind: "telegram",
       source: "host" as const,
@@ -629,6 +821,7 @@ test("no reason answer, problem or thrown value carries the registration, its pa
 test("brokerAsk reads the host bridge with scope registration:read and answers a good pair", async () => {
   const symbol = Symbol.for("opencode.plugin.connectorToken")
   const holder = globalThis as unknown as Record<symbol, unknown>
+  const timing = manualTiming()
   const calls: Array<{ readonly kind: string; readonly input: unknown }> = []
   holder[symbol] = async (kind: string, input: unknown) => {
     calls.push({ kind, input })
@@ -644,12 +837,30 @@ test("brokerAsk reads the host bridge with scope registration:read and answers a
     assert.equal(calls.length, 1)
     assert.equal(calls[0]?.kind, "telegram")
     assert.equal((calls[0]?.input as { readonly scope?: unknown } | undefined)?.scope, "registration:read")
-    holder[symbol] = async () => "ordinary-opaque-token"
+    holder[symbol] = async () => OPAQUE
     const malformed = createSharedRegistration({ env: {}, ask: brokerAsk({}, {}) })
     try {
       assert.deepEqual(await malformed.resolve(), { reason: "malformed" })
     } finally {
       malformed.dispose()
+    }
+    let objectCalls = 0
+    holder[symbol] = async () => {
+      objectCalls += 1
+      return {
+        accessToken: JSON.stringify({ id: FAKE_REGISTRATION_ONE.id, hash: FAKE_REGISTRATION_ONE.hash }),
+        tokenType: "registration",
+        expiresIn: 600,
+        scope: "registration:read",
+      }
+    }
+    const held = createSharedRegistration({ env: {}, ask: brokerAsk({}, {}), ...seams(timing) })
+    try {
+      assert.deepEqual(await held.resolve(), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
+      assert.deepEqual(await held.resolve(), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
+      assert.equal(objectCalls, 1)
+    } finally {
+      held.dispose()
     }
   } finally {
     delete holder[symbol]

@@ -754,13 +754,59 @@ test("a broker unavailable answer refuses with registrationUnavailable, leaves t
     assert.equal(asks, 1)
     assert.equal(ended, 0)
     assert.equal(opened.length, 0)
+    answer = hostToken(FAKE_REGISTRATION_ONE, 600)
     timing.tick(BROKER_RETRY_MS)
-    answer = hostToken(FAKE_REGISTRATION_ONE)
     const client = await connections.use("work", undefined, async (held) => held)
     assert.equal(client, clients[0]?.client)
     assert.equal(asks, 2)
     assert.equal(ended, 0)
     assert.deepEqual(opened, [FAKE_REGISTRATION_ONE])
+  } finally {
+    source.dispose()
+    await connections.dispose()
+  }
+})
+
+test("a broker unavailable answer after a session change drops the old client before refusing", async () => {
+  const timing = manualTiming()
+  let answer: ConnectorTokenResult = hostToken(FAKE_REGISTRATION_ONE, 600)
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => answer,
+    ...seams(timing),
+  })
+  const stored: Record<string, StoredSession> = {
+    work: { session: "fake-session-1" },
+  }
+  const clients: Stub[] = []
+  const connections = createConnections({
+    sessions: async (alias) => stored[alias],
+    shared: source,
+    open: () => {
+      const next = stubClient()
+      clients.push(next)
+      return next.client
+    },
+  })
+  try {
+    await connections.use("work", undefined, async () => undefined)
+    assert.equal(clients.length, 1)
+    assert.equal(clients[0]?.destroyed(), 0)
+    stored["work"] = { session: "fake-session-2" }
+    timing.tick(600 * 1000)
+    answer = hostFailure("UNAVAILABLE")
+    let caught: unknown
+    try {
+      await connections.use("work", undefined, async () => undefined)
+    } catch (error) {
+      caught = error
+    }
+    assert.ok(caught instanceof SourceError)
+    assert.equal(caught.code, "UNAVAILABLE")
+    assert.equal(caught.what, registrationUnavailable("work").what)
+    assert.equal(caught.next, registrationUnavailable("work").next)
+    assert.equal(clients[0]?.destroyed(), 1)
+    assert.equal(clients.length, 1)
   } finally {
     source.dispose()
     await connections.dispose()

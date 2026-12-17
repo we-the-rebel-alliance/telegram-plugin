@@ -268,6 +268,9 @@ export function createConnections(options: ConnectionsOptions): Connections {
         if (answer.registration !== undefined) {
           registration = answer.registration
         } else if (answer.reason === "unavailable" || answer.reason === "malformed") {
+          if (entries.has(alias)) await dropAlias(alias)
+          const opening = openings.get(alias)
+          if (opening !== undefined && opening.key !== key) openings.delete(alias)
           throw registrationUnavailable(alias)
         } else {
           if (entries.has(alias)) await dropAlias(alias)

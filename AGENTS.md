@@ -43,7 +43,7 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
 ## Layout
 
 - `src/index.ts`: `Plugin.define({ id, setup })`, `assertHost`, skills, `registerTelegramAccounts`, the session reader, the ended-session status update, grant verifier and
-  the shared `wireTelegram` call with the provider dispose last; `src/wiring.ts` builds the handlers with the watch, registers them, binds the late bus
+  the shared `wireTelegram` call with the provider dispose and then the shared registration source last; `src/wiring.ts` builds the handlers with the watch, registers them, binds the late bus
   and disposes the watch before the registration.
 - `src/accounts.ts`, `src/registration.ts`, `src/sessions.ts`, `src/grants.ts`, `src/manifest.ts`, `src/skills.ts`: integration accounts, the shared Telegram registration resolver (environment first, else lazily from the host's connector broker, in memory only), the stored-session reader, grant verifier, manifest
   and skills. `src/nudges.ts` turns guarded message notes into coalesced `changed` nudges.

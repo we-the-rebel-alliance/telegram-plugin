@@ -493,7 +493,7 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
       }
       if (aborted(signal)) throw stoppedFailure(signal)
       if (typeof input.session !== "string" || input.session.trim() === "") return
-      const kind: "own" | "shared" = "own"
+      const kind = input.kind ?? "own"
       try {
         await options.dropSession?.(input.session)
       } catch {

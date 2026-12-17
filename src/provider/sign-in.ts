@@ -49,7 +49,14 @@ export interface TelegramSignIn {
     signal?: AbortSignal,
   ): Promise<SignInAttempt>
   /** Sign a session out at Telegram, so it leaves the person's device list. One call, never retried. */
-  signOut(input: { readonly session: string; readonly registration: TelegramRegistration }, signal?: AbortSignal): Promise<void>
+  signOut(
+    input: {
+      readonly session: string
+      readonly registration: TelegramRegistration
+      readonly kind?: "own" | "shared"
+    },
+    signal?: AbortSignal,
+  ): Promise<void>
 }
 
 /** The OAuth method id for the phone and login code sign-in. */

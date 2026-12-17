@@ -174,9 +174,13 @@ export async function registerTelegramAccounts(
     )
   }
 
-  const signOutFresh = async (registration: TelegramRegistration, session: string): Promise<void> => {
+  const signOutFresh = async (
+    registration: TelegramRegistration,
+    session: string,
+    kind: "own" | "shared",
+  ): Promise<void> => {
     try {
-      await signIn.port.signOut({ session, registration })
+      await signIn.port.signOut({ session, registration, kind })
     } catch {
       // The fresh session could not be signed out; the refusal still stands.
     }
@@ -207,6 +211,7 @@ export async function registerTelegramAccounts(
       const source = signIn.shared
       const expectedBefore = source?.expected() === true
       const resolved = source === undefined ? undefined : await source.resolve()
+      if (disposed) throw attemptExpired()
       if (resolved?.registration !== undefined) {
         registration = resolved.registration
         own = false
@@ -310,7 +315,7 @@ export async function registerTelegramAccounts(
 
         if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
           endAttempt(alias, state)
-          await signOutFresh(state.registration, result.session)
+          await signOutFresh(state.registration, result.session, state.own ? "own" : "shared")
           throw attemptExpired()
         }
 
@@ -323,7 +328,7 @@ export async function registerTelegramAccounts(
           })
         } catch (error) {
           endAttempt(alias, state)
-          await signOutFresh(state.registration, result.session)
+          await signOutFresh(state.registration, result.session, state.own ? "own" : "shared")
           throw error
         }
         forget(alias, state)
@@ -355,9 +360,24 @@ export async function registerTelegramAccounts(
     try {
       const stored = storedOf(credential)
       if (stored === undefined) return
-      const registration = stored.registration ?? (await signIn.shared?.resolve())?.registration
+      let registration: TelegramRegistration | undefined = stored.registration
+      let kind: "own" | "shared" = "own"
+      if (registration === undefined) {
+        const resolved = await signIn.shared?.resolve()
+        if (resolved === undefined) return
+        if (resolved.registration !== undefined) {
+          registration = resolved.registration
+          kind = "shared"
+        } else if (resolved.reason === "unavailable" || resolved.reason === "malformed") {
+          throw connectionFailure()
+        } else {
+          return
+        }
+      }
       if (registration === undefined) return
-      const task = track(Promise.resolve().then(() => signIn.port.signOut({ session: stored.session, registration })))
+      const task = track(
+        Promise.resolve().then(() => signIn.port.signOut({ session: stored.session, registration, kind })),
+      )
       let timedOut = false
       let fireTimeout: (() => void) | undefined
       const timeout = new Promise<void>((resolve) => {

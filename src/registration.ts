@@ -21,6 +21,8 @@ export const BROKER_WAIT_MS = 5000
 export const BROKER_MAX_LIFE_MS = 600_000
 /** How long a broker failure is remembered before the broker is asked again, in milliseconds. */
 export const BROKER_RETRY_MS = 10_000
+/** The delays for background retries after a failed ask, in milliseconds, one retry per entry. */
+export const BROKER_BACKGROUND_RETRY_MS = [10_000, 30_000, 60_000, 120_000, 300_000] as const
 
 /** Read the shared Telegram registration from the environment, or answer the one problem with it. */
 export function sharedRegistration(
@@ -51,7 +53,7 @@ export function parseBrokerRegistration(token: string): TelegramRegistration | u
   }
   const id = record["id"]
   const hash = record["hash"]
-  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return undefined
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0 || id > 2_147_483_647) return undefined
   if (typeof hash !== "string" || !/^[0-9a-f]{32}$/.test(hash)) return undefined
   if (token !== JSON.stringify({ id, hash }) && token !== JSON.stringify({ hash, id })) return undefined
   return { id, hash }
@@ -88,6 +90,49 @@ export interface SharedRegistrationSource {
   problems(): readonly string[]
   /** Drop the held value and stop timers. */
   dispose(): void
+}
+
+/** The reload gate for changes that arrive before setup has finished. */
+export interface ReloadGate {
+  changed(): void
+  ready(): void
+  close(): void
+}
+
+/** Build a gate that holds changes until ready, flushes once, and calls reload without waiting or throwing. */
+export function createReloadGate(reload: () => void | Promise<void>): ReloadGate {
+  let isReady = false
+  let pending = false
+  let closed = false
+  const run = (): void => {
+    try {
+      void Promise.resolve(reload()).catch(() => undefined)
+    } catch {
+      // Errors from reload are swallowed.
+    }
+  }
+  return {
+    changed() {
+      if (closed) return
+      if (!isReady) {
+        pending = true
+        return
+      }
+      run()
+    },
+    ready() {
+      if (closed || isReady) return
+      isReady = true
+      if (pending) {
+        pending = false
+        run()
+      }
+    },
+    close() {
+      closed = true
+      pending = false
+    },
+  }
 }
 
 /** The options that build the shared registration resolver. */
@@ -170,6 +215,9 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
   let failure: { readonly reason: BrokerReason; readonly until: number } | undefined
   let inflight: InFlight | undefined
   let disposed = false
+  let retryCancel: (() => void) | undefined
+  let retryIndex = 0
+  let scheduleRetry: () => void = () => undefined
 
   const notifyChanged = (): void => {
     if (options.changed === undefined) return
@@ -184,6 +232,13 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
     if (lastExpected === value) return
     lastExpected = value
     notifyChanged()
+  }
+
+  const cancelRetry = (): void => {
+    if (retryCancel === undefined) return
+    const cancel = retryCancel
+    retryCancel = undefined
+    cancel()
   }
 
   const dropHeld = (): void => {
@@ -235,6 +290,8 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
     if (inflight === record) inflight = undefined
     let answer: SharedRegistrationAnswer
     if (outcome.kind === "registration") {
+      cancelRetry()
+      retryIndex = 0
       hold(outcome.registration, outcome.expiresIn)
       failure = undefined
       lastBrokerReason = undefined
@@ -246,6 +303,7 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
       lastBrokerReason = outcome.kind
       answer = { reason: outcome.kind }
       setExpected(false)
+      scheduleRetry()
     }
     record.answer = answer
     const waiters = [...record.waiters]
@@ -329,6 +387,7 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
   }
 
   const resolve: SharedRegistrationSource["resolve"] = async (signal) => {
+    if (disposed) return { reason: "unavailable" }
     if (envResult.registration !== undefined) {
       return { registration: envResult.registration, route: "environment" }
     }
@@ -342,6 +401,20 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
     let record = inflight
     if (record === undefined) record = startAsk(ask)
     return join(record, signal)
+  }
+
+  scheduleRetry = (): void => {
+    if (disposed || lastExpected) return
+    if (retryIndex >= BROKER_BACKGROUND_RETRY_MS.length) return
+    const delay = BROKER_BACKGROUND_RETRY_MS[retryIndex]
+    if (delay === undefined) return
+    retryIndex += 1
+    cancelRetry()
+    retryCancel = later(() => {
+      retryCancel = undefined
+      if (disposed) return
+      void resolve().catch(() => undefined)
+    }, delay)
   }
 
   const expected = (): boolean => {
@@ -368,6 +441,8 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
 
   const dispose = (): void => {
     disposed = true
+    cancelRetry()
+    retryIndex = 0
     dropHeld()
     const record = inflight
     if (record === undefined) return

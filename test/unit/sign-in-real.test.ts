@@ -815,6 +815,34 @@ test("real signOut validates, drops the live session, opens the stored one, logs
   }
 })
 
+test("real signOut uses the kind for a refused registration", async () => {
+  const cases: ReadonlyArray<readonly [boolean, SourceError]> = [
+    [true, badRegistration("shared")],
+    [false, badRegistration("own")],
+  ]
+  for (const [shared, expected] of cases) {
+    const stub = stubClient({
+      logOut: () => {
+        throw rpc("API_ID_INVALID")
+      },
+    })
+    const real = realWith(stub)
+    try {
+      const error = await refusalOf(() =>
+        real.signIn.signOut({
+          session: SESSION,
+          registration: FAKE_REGISTRATION_ONE,
+          ...(shared ? { kind: "shared" as const } : {}),
+        }),
+      )
+      assertRefusal(error, expected)
+      assert.equal(stub.callsOf("destroy").length, 1)
+    } finally {
+      await real.dispose()
+    }
+  }
+})
+
 test("signOut rejects with the could-not-be-reached refusal and destroys the client at CANCEL_GRACE_MS when logOut never settles", async () => {
   const timing = manualLater()
   const stub = stubClient({ logOut: () => new Promise(() => undefined) })

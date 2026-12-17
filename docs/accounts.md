@@ -68,10 +68,12 @@ OpenCode logs its warning, then removes the stored credential either way, and th
 Nothing on screen says the sign-out was not confirmed. The background sign-out destroys its client when `logOut`
 settles or after `CANCEL_GRACE_MS` (30000 ms), and the sign-in port's `signOut` rejects with the fixed
 could-not-be-reached refusal at that deadline, so a caller knows the session may still be signed in at Telegram;
-`revoke` consumes that late rejection. When the credential is unreadable or its registration is no longer
-available, `revoke` makes no call. After a disconnect, check the device list in Telegram's own settings and end the
-session there if it is still listed. An ended session is signed out without an error because there is nothing left to
-end.
+`revoke` consumes that late rejection. When the credential is unreadable or its registration is absent, `revoke` makes
+no call. When the shared registration cannot be read from the broker, `revoke` makes no sign-out call and rejects with
+the fixed could-not-be-reached refusal, so the host logs the refusal; the session may stay in the person's device list
+at Telegram, and the person can end it under Devices in Telegram's own settings. After a disconnect, check the device
+list in Telegram's own settings and end the session there if it is still listed. An ended session is signed out
+without an error because there is nothing left to end.
 
 After sign-in, `status` reports the alias as ready with its owner and `accounts_list` lists the alias, its Telegram user
 id, name and username. Reads and writes go through the real adapter. When Telegram ends a session, `status` reports the
