@@ -29,7 +29,9 @@ The plugin moves to contract v0.7.0 and the reply action input names the account
   to 2147483647. The plugin holds the pair in memory only, for at most its stated life and never more than ten minutes,
   then asks again, and remembers a failure for ten seconds. The plugin retries a failed background ask five times, at
   10, 30, 60, 120 and 300 seconds after each failure, and a good answer or dispose cancels the retries and resets the
-  list. A live client and a sign-in attempt in progress keep the registration they were built with. An account with an
+  list. Only the background chain advances the five retries; a call from outside, such as a sign-in, a client being
+  built or a form build, asks on its own after the ten-second memory. A live client and a sign-in attempt in progress
+  keep the registration they were built with. An account with an
   own registration always uses its own. Two new `UNAVAILABLE` refusals cover a sign-in without an own registration
   whose shared registration cannot be read and a client whose shared registration cannot be read, which leaves the
   account signed in. A disconnect whose shared registration cannot be read is refused with the could-not-be-reached

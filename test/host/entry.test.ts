@@ -15,6 +15,7 @@ import plugin from "../../src/index.ts"
 import { wireTelegram } from "../../src/wiring.ts"
 import { fakeTelegram } from "../support/fake.ts"
 import { runtimeFor } from "../support/handlers.ts"
+import { FAKE_REGISTRATION_ONE } from "../support/sign-in.ts"
 import { manualTiming } from "../support/timing.ts"
 
 /** The far end of the doors: what `setup` registered, and a call that answers the way the RPC door does. */
@@ -23,6 +24,7 @@ interface Doors {
   readonly integrations: string[]
   readonly mcpCalls: string[]
   readonly emitted: Array<{ readonly type: string; readonly data: unknown }>
+  readonly reloads: number[]
   readonly call: (sessionID: string, method: string, input: unknown) => Promise<unknown>
 }
 
@@ -31,6 +33,7 @@ function doors(): Doors {
   const integrations: string[] = []
   const mcpCalls: string[] = []
   const emitted: Array<{ readonly type: string; readonly data: unknown }> = []
+  const reloads: number[] = []
   const agents: { id: string; permissions: PermissionRule[] }[] = [{ id: "build", permissions: [] }]
   const sessions = new Map<string, PermissionRule[]>([["ses_test", [{ action: "*", resource: "*", effect: "allow" }]]])
   let methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
@@ -39,6 +42,9 @@ function doors(): Doors {
     app: { version: "2.5.1" },
     options: { accounts: { work: {}, personal: {} }, access: "all" },
     integration: {
+      async reload() {
+        reloads.push(reloads.length)
+      },
       transform: async (callback: (editor: { update(id: string, change: (integration: { id: string; name: string }) => void): void; method: { update(registration: unknown): void } }) => void) => {
         callback({
           update(id, change) {
@@ -150,7 +156,7 @@ function doors(): Doors {
     if (answer instanceof Error) throw answer
     return answer
   }
-  return { ctx: context as unknown as Record<string, unknown>, integrations, mcpCalls, emitted, call }
+  return { ctx: context as unknown as Record<string, unknown>, integrations, mcpCalls, emitted, reloads, call }
 }
 
 /** The plugin's own `setup`, as OpenCode calls it. */
@@ -322,6 +328,69 @@ test("the plans and commits for send, reply, edit, delete, mark_read, draft, not
     }
   } finally {
     await dispose()
+  }
+})
+
+test("a broker answer during setup reloads the integration once after setup and not after dispose", async () => {
+  const symbol = Symbol.for("opencode.plugin.connectorToken")
+  const holder = globalThis as unknown as Record<symbol, unknown>
+  const previous = {
+    id: process.env["TELEGRAM_API_ID"],
+    hash: process.env["TELEGRAM_API_HASH"],
+    url: process.env["OPENCODE_CONNECTOR_TOKEN_URL"],
+  }
+  delete process.env["TELEGRAM_API_ID"]
+  delete process.env["TELEGRAM_API_HASH"]
+  delete process.env["OPENCODE_CONNECTOR_TOKEN_URL"]
+  const host = doors()
+  let releaseSkill: (() => void) | undefined
+  const skillGate = new Promise<void>((resolve) => {
+    releaseSkill = resolve
+  })
+  let skillCalled = false
+  const skill = host.ctx["skill"] as {
+    transform: (callback: (editor: { add(skill: unknown): void }) => void) => Promise<unknown>
+  }
+  const transform = skill.transform
+  skill.transform = async (callback) => {
+    skillCalled = true
+    await skillGate
+    return transform(callback)
+  }
+  let bridgeCalled = false
+  holder[symbol] = async () => {
+    bridgeCalled = true
+    return JSON.stringify({ id: FAKE_REGISTRATION_ONE.id, hash: FAKE_REGISTRATION_ONE.hash })
+  }
+  let dispose: (() => Promise<void>) | undefined
+  try {
+    const pending = setup(host.ctx)
+    for (let turn = 0; turn < 1000 && (!skillCalled || !bridgeCalled); turn += 1) await Promise.resolve()
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    assert.equal(skillCalled, true)
+    assert.equal(bridgeCalled, true)
+    assert.equal(host.reloads.length, 0)
+    const release = releaseSkill
+    assert.ok(release !== undefined)
+    release()
+    dispose = await pending
+    assert.equal(host.reloads.length, 1)
+    await dispose()
+    dispose = undefined
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    assert.equal(host.reloads.length, 1)
+  } finally {
+    releaseSkill?.()
+    await dispose?.()
+    delete holder[symbol]
+    for (const [name, value] of [
+      ["TELEGRAM_API_ID", previous.id],
+      ["TELEGRAM_API_HASH", previous.hash],
+      ["OPENCODE_CONNECTOR_TOKEN_URL", previous.url],
+    ] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
   }
 })
 

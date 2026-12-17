@@ -94093,14 +94093,15 @@ function createSharedRegistration(options) {
   };
   scheduleRetry = () => {
     if (disposed || lastExpected) return;
+    if (retryCancel !== void 0) return;
     if (retryIndex >= BROKER_BACKGROUND_RETRY_MS.length) return;
     const delay = BROKER_BACKGROUND_RETRY_MS[retryIndex];
     if (delay === void 0) return;
     retryIndex += 1;
-    cancelRetry();
     retryCancel = later(() => {
       retryCancel = void 0;
       if (disposed) return;
+      failure4 = void 0;
       void resolve3().catch(() => void 0);
     }, delay);
   };
@@ -99765,69 +99766,75 @@ var src_default = Plugin.define({
       ask: brokerAsk(options, process.env),
       changed: () => reloadGate.changed()
     });
-    const sessions = sessionReader(context.integration.connection, manifest.plugin.name);
-    const ended = async (alias) => {
-      const integrationID = accountName(manifest.plugin.name, alias);
-      try {
-        const connection = await context.integration.connection.active(integrationID);
-        if (connection === void 0) return;
-        await context.integration.connection.status({
-          integrationID,
-          connection,
-          status: { status: "needs_auth", message: "Telegram ended this session. Sign in again." }
-        });
-      } catch {
-      }
-    };
-    const telegram = createTelegram({
-      sessions,
-      shared,
-      ended
-    });
-    const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
-      port: telegram.signIn,
-      shared
-    });
-    const wiring = grantWiring(context, packageName);
-    const wired = await wireTelegram(
-      context,
-      {
-        manifest,
-        version: version2,
-        hostVersion: context.app.version,
-        accounts: plan.value.accounts,
-        provider: telegram.port,
-        problems: () => [...accountRegistration.problems, ...shared.problems()],
-        accountTelemetry: createAccountTelemetry(manifest, { version: version2 }),
-        workingFolder: context.location?.directory
-      },
-      {
-        ...wiring === void 0 ? {} : { grant: wiring },
-        telemetry: { version: version2 }
-      }
-    );
-    const skillRegistration = await registerSkills(context, skills);
-    reloadGate.ready();
-    return async () => {
-      reloadGate.close();
-      try {
-        await skillRegistration.dispose();
-      } finally {
+    try {
+      const sessions = sessionReader(context.integration.connection, manifest.plugin.name);
+      const ended = async (alias) => {
+        const integrationID = accountName(manifest.plugin.name, alias);
         try {
-          await wired.dispose();
+          const connection = await context.integration.connection.active(integrationID);
+          if (connection === void 0) return;
+          await context.integration.connection.status({
+            integrationID,
+            connection,
+            status: { status: "needs_auth", message: "Telegram ended this session. Sign in again." }
+          });
+        } catch {
+        }
+      };
+      const telegram = createTelegram({
+        sessions,
+        shared,
+        ended
+      });
+      const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
+        port: telegram.signIn,
+        shared
+      });
+      const wiring = grantWiring(context, packageName);
+      const wired = await wireTelegram(
+        context,
+        {
+          manifest,
+          version: version2,
+          hostVersion: context.app.version,
+          accounts: plan.value.accounts,
+          provider: telegram.port,
+          problems: () => [...accountRegistration.problems, ...shared.problems()],
+          accountTelemetry: createAccountTelemetry(manifest, { version: version2 }),
+          workingFolder: context.location?.directory
+        },
+        {
+          ...wiring === void 0 ? {} : { grant: wiring },
+          telemetry: { version: version2 }
+        }
+      );
+      const skillRegistration = await registerSkills(context, skills);
+      reloadGate.ready();
+      return async () => {
+        reloadGate.close();
+        try {
+          await skillRegistration.dispose();
         } finally {
           try {
-            await accountRegistration.dispose();
+            await wired.dispose();
           } finally {
             try {
-              await telegram.dispose();
+              await accountRegistration.dispose();
             } finally {
-              shared.dispose();
+              try {
+                await telegram.dispose();
+              } finally {
+                shared.dispose();
+              }
             }
           }
         }
-      }
-    };
+      };
+    } catch (error2) {
+      reloadGate.close();
+      shared.dispose();
+      throw error2;
+    }
   }
 });
 export {

@@ -36,73 +36,79 @@ export default Plugin.define({
       ask: brokerAsk(options, process.env),
       changed: () => reloadGate.changed(),
     })
-    const sessions = sessionReader(context.integration.connection, manifest.plugin.name)
-    const ended = async (alias: string): Promise<void> => {
-      const integrationID = accountName(manifest.plugin.name, alias)
-      try {
-        const connection = await context.integration.connection.active(integrationID)
-        if (connection === undefined) return
-        await context.integration.connection.status({
-          integrationID,
-          connection,
-          status: { status: "needs_auth", message: "Telegram ended this session. Sign in again." },
-        })
-      } catch {
-        // Reporting an ended session to the host is best effort.
-      }
-    }
-    const telegram = createTelegram({
-      sessions,
-      shared,
-      ended,
-    })
-    const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
-      port: telegram.signIn,
-      shared,
-    })
-
-    // A host that publishes its action key and keeps durable storage gets a grant verifier, so a commit can run with
-    // the grant a person's confirmation signs. A host that publishes neither gets no verifier: the plugin starts, and
-    // every non-read method stays behind a permission ask.
-    const wiring = grantWiring(context, packageName)
-    const wired = await wireTelegram(
-      context,
-      {
-        manifest,
-        version,
-        hostVersion: context.app.version,
-        accounts: plan.value.accounts,
-        provider: telegram.port,
-        problems: () => [...accountRegistration.problems, ...shared.problems()],
-        accountTelemetry: createAccountTelemetry(manifest, { version }),
-        workingFolder: context.location?.directory,
-      },
-      {
-        ...(wiring === undefined ? {} : { grant: wiring }),
-        telemetry: { version },
-      },
-    )
-    const skillRegistration = await registerSkills(context, skills)
-    reloadGate.ready()
-    return async () => {
-      reloadGate.close()
-      try {
-        await skillRegistration.dispose()
-      } finally {
+    try {
+      const sessions = sessionReader(context.integration.connection, manifest.plugin.name)
+      const ended = async (alias: string): Promise<void> => {
+        const integrationID = accountName(manifest.plugin.name, alias)
         try {
-          await wired.dispose()
+          const connection = await context.integration.connection.active(integrationID)
+          if (connection === undefined) return
+          await context.integration.connection.status({
+            integrationID,
+            connection,
+            status: { status: "needs_auth", message: "Telegram ended this session. Sign in again." },
+          })
+        } catch {
+          // Reporting an ended session to the host is best effort.
+        }
+      }
+      const telegram = createTelegram({
+        sessions,
+        shared,
+        ended,
+      })
+      const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
+        port: telegram.signIn,
+        shared,
+      })
+
+      // A host that publishes its action key and keeps durable storage gets a grant verifier, so a commit can run with
+      // the grant a person's confirmation signs. A host that publishes neither gets no verifier: the plugin starts, and
+      // every non-read method stays behind a permission ask.
+      const wiring = grantWiring(context, packageName)
+      const wired = await wireTelegram(
+        context,
+        {
+          manifest,
+          version,
+          hostVersion: context.app.version,
+          accounts: plan.value.accounts,
+          provider: telegram.port,
+          problems: () => [...accountRegistration.problems, ...shared.problems()],
+          accountTelemetry: createAccountTelemetry(manifest, { version }),
+          workingFolder: context.location?.directory,
+        },
+        {
+          ...(wiring === undefined ? {} : { grant: wiring }),
+          telemetry: { version },
+        },
+      )
+      const skillRegistration = await registerSkills(context, skills)
+      reloadGate.ready()
+      return async () => {
+        reloadGate.close()
+        try {
+          await skillRegistration.dispose()
         } finally {
           try {
-            await accountRegistration.dispose()
+            await wired.dispose()
           } finally {
             try {
-              await telegram.dispose()
+              await accountRegistration.dispose()
             } finally {
-              shared.dispose()
+              try {
+                await telegram.dispose()
+              } finally {
+                shared.dispose()
+              }
             }
           }
         }
       }
+    } catch (error) {
+      reloadGate.close()
+      shared.dispose()
+      throw error
     }
   },
 })

@@ -504,8 +504,9 @@ test("the last caller aborting aborts the ask signal, leaves no timer and does n
   }
 })
 
-test("a failed ask is remembered for ten seconds and then asked again", async () => {
+test("a failed ask is remembered for ten seconds and an outside resolve then asks again", async () => {
   const timing = manualTiming()
+  let nowValue = 0
   let asks = 0
   let answer: ConnectorTokenResult = hostFailure("UNAVAILABLE")
   const source = createSharedRegistration({
@@ -514,18 +515,92 @@ test("a failed ask is remembered for ten seconds and then asked again", async ()
       asks += 1
       return answer
     },
-    ...seams(timing),
+    now: () => nowValue,
+    later: seams(timing).later,
   })
   try {
     assert.deepEqual(await source.resolve(), { reason: "unavailable" })
     assert.equal(asks, 1)
-    timing.tick(BROKER_RETRY_MS - 1)
+    nowValue = BROKER_RETRY_MS - 1
     assert.deepEqual(await source.resolve(), { reason: "unavailable" })
     assert.equal(asks, 1)
+    assert.equal(timing.pending(), 1)
     answer = hostToken(FAKE_REGISTRATION_ONE)
-    timing.tick(1)
+    nowValue = BROKER_RETRY_MS
     assert.deepEqual(await source.resolve(), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
     assert.equal(asks, 2)
+    assert.equal(timing.pending(), 0)
+  } finally {
+    source.dispose()
+  }
+})
+
+test("a background retry clears the remembered failure when the timer fires before the memory ends", async () => {
+  const timing = manualTiming()
+  let nowValue = 0
+  let asks = 0
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return hostFailure("UNAVAILABLE")
+    },
+    now: () => nowValue,
+    later: seams(timing).later,
+  })
+  try {
+    assert.deepEqual(await source.resolve(), { reason: "unavailable" })
+    assert.equal(asks, 1)
+    assert.equal(timing.pending(), 1)
+    nowValue = BROKER_RETRY_MS - 1
+    timing.tick(BROKER_BACKGROUND_RETRY_MS[0])
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    assert.equal(asks, 2)
+    assert.equal(timing.pending(), 1)
+    timing.tick(29_999)
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+    assert.equal(asks, 2)
+    timing.tick(1)
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+    assert.equal(asks, 3)
+  } finally {
+    source.dispose()
+  }
+})
+
+test("outside resolve failures leave a pending retry timer and its delay alone", async () => {
+  const timing = manualTiming()
+  let nowValue = 0
+  let asks = 0
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return hostFailure("UNAVAILABLE")
+    },
+    now: () => nowValue,
+    later: seams(timing).later,
+  })
+  try {
+    assert.deepEqual(await source.resolve(), { reason: "unavailable" })
+    assert.equal(asks, 1)
+    assert.equal(timing.pending(), 1)
+    for (let index = 0; index < 3; index += 1) {
+      nowValue += BROKER_RETRY_MS + 1
+      assert.deepEqual(await source.resolve(), { reason: "unavailable" })
+      assert.equal(asks, index + 2)
+      assert.equal(timing.pending(), 1)
+    }
+    timing.tick(BROKER_BACKGROUND_RETRY_MS[0])
+    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+    assert.equal(asks, 5)
+    assert.equal(timing.pending(), 1)
+    timing.tick(29_999)
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+    assert.equal(asks, 5)
+    timing.tick(1)
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve()
+    assert.equal(asks, 6)
   } finally {
     source.dispose()
   }
@@ -536,7 +611,7 @@ test("a malformed broker answer is the one fixed problem until a later answer cl
   let answer: ConnectorTokenResult = {
     ok: true,
     value: {
-      accessToken: NOT_A_PAIR,
+      accessToken: String(NOT_A_PAIR),
       tokenType: "Bearer",
       kind: "telegram",
       source: "host",
@@ -787,7 +862,7 @@ test("no reason answer, problem or thrown value carries the registration, its pa
   const malformed = {
     ok: true as const,
     value: {
-      accessToken: OPAQUE,
+      accessToken: String(OPAQUE),
       tokenType: "Bearer" as const,
       kind: "telegram",
       source: "host" as const,

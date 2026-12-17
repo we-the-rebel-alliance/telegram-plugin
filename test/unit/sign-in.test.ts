@@ -2939,7 +2939,7 @@ test("a malformed broker answer asks for an own registration, lets it work and r
       return {
         ok: true,
         value: {
-          accessToken: NOT_A_PAIR,
+          accessToken: String(NOT_A_PAIR),
           tokenType: "Bearer",
           kind: "telegram",
           source: "host",

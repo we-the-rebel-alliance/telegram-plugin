@@ -71,7 +71,9 @@ lower-case hash; the helper trims outer whitespace before the plugin sees the to
 memory only, for at most its stated life and never more than ten minutes, then drops it and asks again the next time it
 needs it. A failed ask is remembered for ten seconds. When the last answer said no shared registration is expected, the
 plugin retries in the background five times, at 10, 30, 60, 120 and 300 seconds after each failure; a good answer or
-dispose cancels the retries and resets the list. A live client and a sign-in attempt in progress keep the registration
+dispose cancels the retries and resets the list. Only the background chain advances the five retries; a call from
+outside, such as a sign-in, a client being built or a form build, asks on its own after the ten-second memory. A live
+client and a sign-in attempt in progress keep the registration
 they were built with. The form is rebuilt after `setup` has finished when the broker's answer changes. When the last
 broker answer was malformed, `status` reports "the shared Telegram registration from the host's connector broker is not
 valid, so no shared Telegram registration is used", and a later good, absent or unavailable answer clears that

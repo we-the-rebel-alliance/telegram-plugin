@@ -405,14 +405,15 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
 
   scheduleRetry = (): void => {
     if (disposed || lastExpected) return
+    if (retryCancel !== undefined) return
     if (retryIndex >= BROKER_BACKGROUND_RETRY_MS.length) return
     const delay = BROKER_BACKGROUND_RETRY_MS[retryIndex]
     if (delay === undefined) return
     retryIndex += 1
-    cancelRetry()
     retryCancel = later(() => {
       retryCancel = undefined
       if (disposed) return
+      failure = undefined
       void resolve().catch(() => undefined)
     }, delay)
   }
