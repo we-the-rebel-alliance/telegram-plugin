@@ -88,11 +88,21 @@ auth method, `Phone number and login code`. The credential store holds the sessi
 registration, the two values the person typed. The plugin keeps no credential file. The plugin never stores or logs the
 phone number, login code or two-step password in a file or credential store, and never puts them in an answer. The
 plugin holds the two-step password in memory only for its own sign-in attempt, and never stores or logs it. It clears
-the password at once when the sign-in succeeds, when that attempt ends on any refusal other than a wrong code, when the
-ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so after a
-wrong code or when the person never enters a code the password can stay in memory for up to ten minutes. The status,
+the password at once when the sign-in succeeds, when that attempt ends on any refusal including a wrong code, when the
+ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so only when
+the person never enters a code can the password stay in memory for up to ten minutes. The status,
 answers and fixtures never carry a session, phone
-number, login code, two-step password or Telegram registration value. When the sign-in is removed in OpenCode, OpenCode
+number, login code, two-step password or Telegram registration value.
+
+A shared Telegram registration from the host's connector broker is a secret that enters the plugin process. It is held
+in memory only, never stored or logged, and never put in an answer, `status`, an error or telemetry. The plugin accepts
+it only from the host's connector broker and never from a stored credential. Only a host-sourced answer counts; an
+answer from any other source is treated as absent, and only a host answer whose access token fails the parse is
+malformed. The plugin refuses anything in what the helper hands it that is not the exact compact pair, with an id from
+1 to 2147483647, a 32 character lower-case hash, no extra keys, no inner whitespace and no numeric forms. The contract
+helper trims outer whitespace before the plugin sees the token.
+
+When the sign-in is removed in OpenCode, OpenCode
 calls the integration's `revoke`, which the plugin implements; it signs the session out at Telegram, and OpenCode then
 removes the stored credential. `revoke` only signs out; OpenCode removes the credential. The sign-out attempt is
 bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within that bound, `revoke`

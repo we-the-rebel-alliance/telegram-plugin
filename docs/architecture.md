@@ -23,8 +23,9 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
 2. `assertHost` refuses an OpenCode release outside `>=2.4.5 <2.6.0`, unless `allowUntestedHost` is set.
 3. The account wiring in `src/accounts.ts` adds one integration per alias through `ctx.integration.transform`, named
    `telegram` or `telegram-<alias>`, with one auth method, `Phone number and login code`, whose form asks for the phone
-   number, the two-step password when the account has one and the person's own Telegram registration when the
-   deployment sets no shared one.
+   number, the two-step password when the account has one and the person's own Telegram registration when neither
+   the environment nor the host's connector broker supplies a shared one; the form is rebuilt when the broker's answer
+   changes.
 4. `wireTelegram` builds the handler table with the guarded port observed by the message watch, calls `register`, then
    binds the returned bus to the watch. `register` checks the handler table against `capabilities.methods`, resolves the
    accounts from the options, generates the access rules into every agent, and registers the tools and the single RPC
@@ -35,7 +36,7 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
 6. A call resolves the account, validates the input against the handler's schema, asserts the method's operations,
    runs the handler against the Telegram port, checks the answer and maps a failure to the contract's error table.
 7. Disposing the plugin stops the skills, disposes the message watch before the registration, closes the accounts'
-   sign-in attempts, cancels its timers and disposes the provider last.
+   sign-in attempts, cancels its timers, disposes the provider and disposes the shared registration source last.
 
 ## The provider
 
@@ -71,7 +72,8 @@ scheduled message the user may not cancel, `cannotPoll` for a chat that refuses 
 options Telegram does not accept, `cannotInvite` for a chat the user may not add members to, `cannotBeInvited` for a
 user whose privacy settings refuse the add, `alreadyMember` for a user already in the group, `mustWait` for a wait
 Telegram asked for, and the sign-in refusals in the same file. A missing session, an ended session or a missing shared
-Telegram registration refuses with `NEEDS_SIGN_IN` and a next step that names the alias's integration. The real adapter
+Telegram registration refuses with `NEEDS_SIGN_IN` and a next step that names the alias's integration; an unavailable or
+malformed shared registration from the broker refuses with `UNAVAILABLE` and leaves the account signed in. The real adapter
 in `src/provider/adapter.ts` answers every port method through the client assembled in `src/provider/client.ts`, with
 per-alias connections in `src/provider/connections.ts`, the Node crypto provider in `src/provider/crypto.ts`, library
 error mapping in `src/provider/failures.ts` and the real phone and login-code sign-in in `src/provider/sign-in-real.ts`.
@@ -314,7 +316,9 @@ declared action for a Read-only account, in manifest order.
 ## State and caching
 
 The plugin keeps no content cache and no credential of its own. OpenCode's credential store holds each session and an
-own Telegram registration; the plugin keeps no credential file and its clients use memory storage. Every read asks the
+own Telegram registration; a shared Telegram registration comes from the environment first, else lazily from the host's
+connector broker, and stays in memory only for its stated life and never more than ten minutes; the plugin keeps no
+credential file and its clients use memory storage. Every read asks the
 port at the call, and every caller cursor is bound to its plugin, source or method; the real adapter keeps its stored
 cursors in process memory, at most 256 tokens bound to their alias and operation, so a restart makes them
 `CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps each live plan for 15 minutes

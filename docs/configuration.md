@@ -48,13 +48,37 @@ The options and their defaults, generated from `capabilities.options`.
 | `TELEGRAM_API_ID` | The api_id of the deployment's shared Telegram registration, 1 to 12 digits. |
 | `TELEGRAM_API_HASH` | The api_hash of the deployment's shared Telegram registration, 32 hexadecimal characters. |
 
-The plugin reads these two variables once when it starts. When both are set and valid, every alias signs in with that
-shared Telegram registration and the form has no registration fields. When neither is set, each alias uses an own
-registration and the form asks the person for the two values from my.telegram.org. When only one is set, `status`
-reports "the shared Telegram registration in the environment is incomplete: set both TELEGRAM_API_ID and
-TELEGRAM_API_HASH, or neither". When a value is malformed, `status` reports "the shared Telegram registration in the
-environment is not valid: TELEGRAM_API_ID must be a number and TELEGRAM_API_HASH 32 hexadecimal characters". Neither
-sentence echoes a value. In both cases no shared registration is used and the form asks for an own registration. The
-values are trimmed, the id must be positive, and the hash is used in lower case. A shared registration is never stored;
-it is used only. An own registration is stored with the session in OpenCode's credential store, and an upper-case hash
-is stored in lower case.
+The shared Telegram registration comes from one of two routes: the environment variables or the host's connector
+broker. The environment comes first, as the explicit local override. The plugin reads these two variables once when it
+starts. When both are set and valid, every alias signs in with that shared Telegram registration and the broker is
+never asked. When neither is set, the plugin asks the host's connector broker lazily, never in `setup`, with the
+`registration:read` scope, and the form has no registration fields when the shared Telegram registration is available.
+When only one variable is set, `status` reports "the shared Telegram registration in the environment is incomplete:
+set both TELEGRAM_API_ID and TELEGRAM_API_HASH, or neither". When a value is malformed, `status` reports "the shared
+Telegram registration in the environment is not valid: TELEGRAM_API_ID must be a number and TELEGRAM_API_HASH 32
+hexadecimal characters". Neither sentence echoes a value. A half-set or malformed environment pair still switches the
+broker route off: no shared registration is used and the form asks for an own registration. The trimmed values, the
+positive id and the lower-case hash rules are unchanged.
+
+The contract helper finds the host's connector broker through the host's bridge, the environment variable
+`OPENCODE_CONNECTOR_TOKEN_URL` (with `OPENCODE_CONNECTOR_TOKEN_AUTH`), or the plugin options `connectorTokenEndpoint`
+and `connectorTokenAccessor`. The plugin sets none of them itself.
+
+The broker ask is bounded at five seconds. Only a host-sourced answer counts: an answer from any other source is
+treated as absent, and only a host answer whose access token fails the parse is malformed. The plugin refuses anything
+in what the helper hands it that is not the exact compact pair, with an id from 1 to 2147483647 and a 32 character
+lower-case hash; the helper trims outer whitespace before the plugin sees the token. The plugin holds the pair in
+memory only, for at most its stated life and never more than ten minutes, then drops it and asks again the next time it
+needs it. A failed ask is remembered for ten seconds. When the last answer said no shared registration is expected, the
+plugin retries in the background five times, at 10, 30, 60, 120 and 300 seconds after each failure; a good answer or
+dispose cancels the retries and resets the list. Only the background chain advances the five retries; a call from
+outside, such as a sign-in, a client being built or a form build, asks on its own after the ten-second memory. A live
+client and a sign-in attempt in progress keep the registration
+they were built with. The form is rebuilt after `setup` has finished when the broker's answer changes. When the last
+broker answer was malformed, `status` reports "the shared Telegram registration from the host's connector broker is not
+valid, so no shared Telegram registration is used", and a later good, absent or unavailable answer clears that
+sentence; an unavailable broker is not a `status` problem.
+
+A shared registration is never stored; it is used only. An own registration is stored with the session in OpenCode's
+credential store, and an upper-case hash is stored in lower case. The broker route follows the provisional registration
+connector class in `plugin-contract` until its wire shape settles.

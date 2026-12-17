@@ -1,12 +1,47 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import type { ConnectorTokenResult } from "@we-the-rebel-alliance/plugin-contract/credentials"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { LibraryClient } from "../../src/provider/client.ts"
 import { createConnections } from "../../src/provider/connections.ts"
 import type { StoredSession, TelegramRegistration } from "../../src/provider/sign-in.ts"
-import { needsSignIn, noRegistration, shuttingDown } from "../../src/provider/telegram.ts"
+import { needsSignIn, noRegistration, registrationUnavailable, shuttingDown } from "../../src/provider/telegram.ts"
+import { BROKER_RETRY_MS, createSharedRegistration, type SharedRegistrationSource } from "../../src/registration.ts"
+import { FAKE_REGISTRATION_ONE, FAKE_REGISTRATION_TWO } from "../support/sign-in.ts"
+import { manualTiming, type ManualTiming } from "../support/timing.ts"
 
 const REGISTRATION: TelegramRegistration = { id: 1, hash: "0".repeat(32) }
+const HOST_TEXT = "host-text-must-not-leak"
+
+function seams(timing: ManualTiming) {
+  return {
+    now: timing.now,
+    later: (fn: () => void, ms: number) => {
+      const handle = timing.timing.setTimeout?.(fn, ms)
+      return () => {
+        timing.timing.clearTimeout?.(handle)
+      }
+    },
+  }
+}
+
+function hostToken(registration: TelegramRegistration, expiresIn?: number): ConnectorTokenResult {
+  return {
+    ok: true,
+    value: {
+      accessToken: JSON.stringify({ id: registration.id, hash: registration.hash }),
+      tokenType: "Bearer",
+      kind: "telegram",
+      source: "host",
+      ...(expiresIn === undefined ? {} : { expiresIn }),
+      scope: "registration:read",
+    },
+  }
+}
+
+function hostFailure(code: "UNAVAILABLE" | "NEEDS_SIGN_IN"): ConnectorTokenResult {
+  return { ok: false, code, what: HOST_TEXT, next: HOST_TEXT, message: HOST_TEXT }
+}
 
 interface Stub {
   readonly client: LibraryClient
@@ -598,6 +633,253 @@ test("dropAlias and closeSession clear the failed updates loop for the alias", a
     } finally {
       await connections.dispose()
     }
+  }
+})
+
+test("a shared session asks the broker once when its client is built and keeps that client after the life ends", async () => {
+  const timing = manualTiming()
+  let asks = 0
+  let answer: ConnectorTokenResult = hostToken(FAKE_REGISTRATION_ONE, 60)
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return answer
+    },
+    ...seams(timing),
+  })
+  const opened: TelegramRegistration[] = []
+  const created = stubClient()
+  const connections = createConnections({
+    sessions: async () => ({ session: "fake-session-1" }),
+    shared: source,
+    open: async (registration) => {
+      opened.push(registration)
+      return created.client
+    },
+  })
+  try {
+    const first = await connections.use("work", undefined, async (client) => client)
+    assert.equal(first, created.client)
+    assert.equal(asks, 1)
+    assert.deepEqual(opened, [FAKE_REGISTRATION_ONE])
+    timing.tick(60 * 1000)
+    answer = hostFailure("UNAVAILABLE")
+    const second = await connections.use("work", undefined, async (client) => client)
+    assert.equal(second, created.client)
+    assert.equal(asks, 1)
+    assert.equal(opened.length, 1)
+  } finally {
+    source.dispose()
+    await connections.dispose()
+  }
+})
+
+test("an own session always uses its own registration and never asks the source", async () => {
+  let resolveCalls = 0
+  const answering: SharedRegistrationSource = {
+    async resolve() {
+      resolveCalls += 1
+      return { registration: FAKE_REGISTRATION_ONE, route: "broker" }
+    },
+    expected: () => true,
+    problems: () => [],
+    dispose: () => undefined,
+  }
+  const throwing: SharedRegistrationSource = {
+    async resolve() {
+      resolveCalls += 1
+      throw new Error("resolve must not be called")
+    },
+    expected: () => true,
+    problems: () => [],
+    dispose: () => undefined,
+  }
+  for (const shared of [answering, throwing]) {
+    const opened: TelegramRegistration[] = []
+    const created = stubClient()
+    const connections = createConnections({
+      sessions: async () => ({ session: "fake-session-1", registration: FAKE_REGISTRATION_TWO }),
+      shared,
+      open: async (registration) => {
+        opened.push(registration)
+        return created.client
+      },
+    })
+    try {
+      assert.equal(await connections.use("work", undefined, async (client) => client), created.client)
+      assert.deepEqual(opened, [FAKE_REGISTRATION_TWO])
+    } finally {
+      await connections.dispose()
+    }
+  }
+  assert.equal(resolveCalls, 0)
+})
+
+test("a broker unavailable answer refuses with registrationUnavailable, leaves the session signed in and works after the retry window", async () => {
+  const timing = manualTiming()
+  let asks = 0
+  let answer: ConnectorTokenResult = hostFailure("UNAVAILABLE")
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return answer
+    },
+    ...seams(timing),
+  })
+  const opened: TelegramRegistration[] = []
+  const clients: Stub[] = []
+  let ended = 0
+  const connections = createConnections({
+    sessions: async () => ({ session: "fake-session-1" }),
+    shared: source,
+    ended: () => {
+      ended += 1
+    },
+    open: async (registration) => {
+      opened.push(registration)
+      const next = stubClient()
+      clients.push(next)
+      return next.client
+    },
+  })
+  try {
+    await rejectsWith(() => connections.use("work", undefined, async () => undefined), registrationUnavailable("work"))
+    assert.equal(registrationUnavailable("work").code, "UNAVAILABLE")
+    assert.notEqual(registrationUnavailable("work").code, "NEEDS_SIGN_IN")
+    assert.equal(ended, 0)
+    assert.equal(asks, 1)
+    await rejectsWith(() => connections.use("work", undefined, async () => undefined), registrationUnavailable("work"))
+    assert.equal(asks, 1)
+    assert.equal(ended, 0)
+    assert.equal(opened.length, 0)
+    answer = hostToken(FAKE_REGISTRATION_ONE, 600)
+    timing.tick(BROKER_RETRY_MS)
+    const client = await connections.use("work", undefined, async (held) => held)
+    assert.equal(client, clients[0]?.client)
+    assert.equal(asks, 2)
+    assert.equal(ended, 0)
+    assert.deepEqual(opened, [FAKE_REGISTRATION_ONE])
+  } finally {
+    source.dispose()
+    await connections.dispose()
+  }
+})
+
+test("a broker unavailable answer after a session change drops the old client before refusing", async () => {
+  const timing = manualTiming()
+  let answer: ConnectorTokenResult = hostToken(FAKE_REGISTRATION_ONE, 600)
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => answer,
+    ...seams(timing),
+  })
+  const stored: Record<string, StoredSession> = {
+    work: { session: "fake-session-1" },
+  }
+  const clients: Stub[] = []
+  const connections = createConnections({
+    sessions: async (alias) => stored[alias],
+    shared: source,
+    open: () => {
+      const next = stubClient()
+      clients.push(next)
+      return next.client
+    },
+  })
+  try {
+    await connections.use("work", undefined, async () => undefined)
+    assert.equal(clients.length, 1)
+    assert.equal(clients[0]?.destroyed(), 0)
+    stored["work"] = { session: "fake-session-2" }
+    timing.tick(600 * 1000)
+    answer = hostFailure("UNAVAILABLE")
+    let caught: unknown
+    try {
+      await connections.use("work", undefined, async () => undefined)
+    } catch (error) {
+      caught = error
+    }
+    assert.ok(caught instanceof SourceError)
+    assert.equal(caught.code, "UNAVAILABLE")
+    assert.equal(caught.what, registrationUnavailable("work").what)
+    assert.equal(caught.next, registrationUnavailable("work").next)
+    assert.equal(clients[0]?.destroyed(), 1)
+    assert.equal(clients.length, 1)
+  } finally {
+    source.dispose()
+    await connections.dispose()
+  }
+})
+
+test("a broker absent answer refuses with noRegistration as before", async () => {
+  const timing = manualTiming()
+  let asks = 0
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return hostFailure("NEEDS_SIGN_IN")
+    },
+    ...seams(timing),
+  })
+  let opens = 0
+  const connections = createConnections({
+    sessions: async () => ({ session: "fake-session-1" }),
+    shared: source,
+    open: () => {
+      opens += 1
+      return stubClient().client
+    },
+  })
+  try {
+    await rejectsWith(() => connections.use("work", undefined, async () => undefined), noRegistration("work"))
+    assert.equal(asks, 1)
+    assert.equal(opens, 0)
+  } finally {
+    source.dispose()
+    await connections.dispose()
+  }
+})
+
+test("two concurrent first uses of a shared session make one broker ask and one client", async () => {
+  let asks = 0
+  let release: ((result: ConnectorTokenResult) => void) | undefined
+  const source = createSharedRegistration({
+    env: {},
+    ask: () => {
+      asks += 1
+      return new Promise<ConnectorTokenResult>((resolve) => {
+        release = resolve
+      })
+    },
+  })
+  const opened: TelegramRegistration[] = []
+  const created = stubClient()
+  const connections = createConnections({
+    sessions: async () => ({ session: "fake-session-1" }),
+    shared: source,
+    open: async (registration) => {
+      opened.push(registration)
+      return created.client
+    },
+  })
+  try {
+    const first = connections.use("work", undefined, async (client) => client)
+    const second = connections.use("work", undefined, async (client) => client)
+    for (let turn = 0; turn < 20 && release === undefined; turn += 1) await Promise.resolve()
+    assert.equal(asks, 1)
+    const answer = release
+    assert.ok(answer !== undefined)
+    answer(hostToken(FAKE_REGISTRATION_ONE))
+    assert.equal(await first, created.client)
+    assert.equal(await second, created.client)
+    assert.equal(asks, 1)
+    assert.deepEqual(opened, [FAKE_REGISTRATION_ONE])
+  } finally {
+    source.dispose()
+    await connections.dispose()
   }
 })
 

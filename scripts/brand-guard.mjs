@@ -23,12 +23,20 @@ import { fileURLToPath } from "node:url"
 const root = join(fileURLToPath(import.meta.url), "..", "..")
 
 /** The names, assembled from fragments so this file never writes one whole. */
-const NAMES = Object.freeze(["jel" + "ly", "to" + "qan", "ru" + "ne"])
+const NAMES = Object.freeze([
+  "jel" + "ly",
+  "to" + "qan",
+  "ru" + "ne",
+  "its" + "normal",
+  "normal" + "apps",
+  "met" + "al.identity",
+  "met" + "al",
+])
 
-/** The two app names. They match anywhere, as the platform's guard does: a camelCase or compound identifier is a name too. */
-const SUBSTRING_NAMES = Object.freeze([NAMES[0], NAMES[1]])
-/** The renderer's name. It is a four-letter word inside many others, so it matches at a word edge, plural included. */
-const EDGE_NAMES = Object.freeze([NAMES[2]])
+/** Substring names match anywhere, as the platform's guard does: a camelCase or compound identifier is a name too. */
+const SUBSTRING_NAMES = Object.freeze([NAMES[0], NAMES[1], NAMES[3], NAMES[4], NAMES[5]])
+/** Short words inside ordinary English words match only at a word edge, plural included. */
+const EDGE_NAMES = Object.freeze([NAMES[2], NAMES[6]])
 
 /** The directories a guard never reads: generated, installed, a tool's own state or history. */
 const OUTSIDE = new Set([
@@ -66,10 +74,14 @@ const TEST_FILE = /(?:[._-](?:test|spec)\.[^/]+|_test\.[^/]+|test_[^/]*\.py)$/
  * only at a word edge, where an edge is the line's start or end or a byte that is not a letter or a digit, and its plural
  * fails too (as the platform's guard specifies).
  */
-const namePattern = (name) =>
-  EDGE_NAMES.includes(name)
-    ? new RegExp(`(^|[^A-Za-z0-9])${name}s?([^A-Za-z0-9]|$)`, "i")
-    : new RegExp(name, "i")
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+const namePattern = (name) => {
+  const escaped = escapeRegExp(name)
+  return EDGE_NAMES.includes(name)
+    ? new RegExp(`(^|[^A-Za-z0-9])${escaped}s?([^A-Za-z0-9]|$)`, "i")
+    : new RegExp(escaped, "i")
+}
 
 /** Each name with its pattern, in one place. */
 const PATTERNS = NAMES.map((name) => ({ name, pattern: namePattern(name) }))

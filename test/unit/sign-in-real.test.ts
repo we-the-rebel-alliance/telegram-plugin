@@ -278,10 +278,10 @@ test("real begin refuses an already signed-in answer and maps library errors wit
         throw failure
       },
     })
-    const made = realWith(stub, kind === "shared" ? { shared: FAKE_REGISTRATION_ONE } : {})
+    const made = realWith(stub)
     try {
       const error = await refusalOf(() =>
-        made.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE }),
+        made.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE, kind }),
       )
       assertRefusal(error, expected)
       assert.equal(stub.callsOf("destroy").length, 1)
@@ -812,6 +812,34 @@ test("real signOut validates, drops the live session, opens the stored one, logs
     assert.equal(failure.callsOf("destroy").length, 1)
   } finally {
     await failing.dispose()
+  }
+})
+
+test("real signOut uses the kind for a refused registration", async () => {
+  const cases: ReadonlyArray<readonly [boolean, SourceError]> = [
+    [true, badRegistration("shared")],
+    [false, badRegistration("own")],
+  ]
+  for (const [shared, expected] of cases) {
+    const stub = stubClient({
+      logOut: () => {
+        throw rpc("API_ID_INVALID")
+      },
+    })
+    const real = realWith(stub)
+    try {
+      const error = await refusalOf(() =>
+        real.signIn.signOut({
+          session: SESSION,
+          registration: FAKE_REGISTRATION_ONE,
+          ...(shared ? { kind: "shared" as const } : {}),
+        }),
+      )
+      assertRefusal(error, expected)
+      assert.equal(stub.callsOf("destroy").length, 1)
+    } finally {
+      await real.dispose()
+    }
   }
 })
 

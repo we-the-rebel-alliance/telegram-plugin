@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import { generateKeyPairSync } from "node:crypto"
 import { test } from "node:test"
-import { ACTION_KEY, grantStore, grantWiring, hostKeys, keysOf, LEGACY_ACTION_KEY, RECEIPT_PREFIX } from "../../src/grants.ts"
+import { ACTION_KEY, grantStore, grantWiring, hostKeys, keysOf, RECEIPT_PREFIX } from "../../src/grants.ts"
 
 /** A durable store a test can read, standing in for OpenCode's `ctx.storage`. */
 function memory(): { readonly read: Map<string, unknown>; readonly storage: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown> } } {
@@ -41,32 +41,15 @@ test("the host's published key is read as one Ed25519 key, and a private one is 
   assert.equal(keysOf(undefined), undefined)
 })
 
-test("hostKeys reads the contract's global, falls back to the older name, and prefers the newer one", () => {
+test("hostKeys reads the host's neutral global action key", () => {
   const first = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }).toString()
-  const second = generateKeyPairSync("ed25519").publicKey.export({ type: "spki", format: "pem" }).toString()
   const published = (kid: string, publicKey: string) => ({ kid, publicKey })
 
-  // The contract's own name.
-  const newer: Record<PropertyKey, unknown> = {}
-  Object.defineProperty(newer, ACTION_KEY, { value: published("host_new", first), configurable: true })
-  const fromNewer = hostKeys(newer)
-  assert.ok(fromNewer !== undefined)
-  assert.deepEqual(Object.keys(fromNewer.keys), ["host_new"])
-
-  // The older host publishes only under its own name: the fallback still finds it, so an older host gets a verifier.
-  const older: Record<PropertyKey, unknown> = {}
-  Object.defineProperty(older, LEGACY_ACTION_KEY, { value: published("host_old", second), configurable: true })
-  const fromOlder = hostKeys(older)
-  assert.ok(fromOlder !== undefined, "the older host's published key must be read")
-  assert.deepEqual(Object.keys(fromOlder.keys), ["host_old"])
-
-  // Both published: the contract's own name wins.
-  const both: Record<PropertyKey, unknown> = {}
-  Object.defineProperty(both, ACTION_KEY, { value: published("host_new", first), configurable: true })
-  Object.defineProperty(both, LEGACY_ACTION_KEY, { value: published("host_old", second), configurable: true })
-  const fromBoth = hostKeys(both)
-  assert.ok(fromBoth !== undefined)
-  assert.deepEqual(Object.keys(fromBoth.keys), ["host_new"], "the newer name must win when both are published")
+  const scope: Record<PropertyKey, unknown> = {}
+  Object.defineProperty(scope, ACTION_KEY, { value: published("host_new", first), configurable: true })
+  const fromScope = hostKeys(scope)
+  assert.ok(fromScope !== undefined)
+  assert.deepEqual(Object.keys(fromScope.keys), ["host_new"])
 
   // Nothing published: no verifier, which is a refusal and never an allow.
   assert.equal(hostKeys({}), undefined)
@@ -88,11 +71,6 @@ test("grantWiring needs both a key and durable storage, and never widens what th
   assert.equal(grantWiring({ storage: {} }, "@we-the-rebel-alliance/telegram-plugin", scope), undefined)
   // No key: no verifier.
   assert.equal(grantWiring({ storage }, "@we-the-rebel-alliance/telegram-plugin", {}), undefined)
-
-  // An older host that publishes only under its own name still gets a verifier.
-  const legacy: Record<PropertyKey, unknown> = {}
-  Object.defineProperty(legacy, LEGACY_ACTION_KEY, { value: published, configurable: true })
-  assert.ok(grantWiring({ storage }, "@we-the-rebel-alliance/telegram-plugin", legacy) !== undefined, "an older host must still wire a verifier")
 })
 
 test("the ledger spends a grant once, keys the receipt by jti, and refuses a second call", async () => {

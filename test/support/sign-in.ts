@@ -62,6 +62,7 @@ import {
   type TelegramRegistration,
   type TelegramSignIn,
 } from "../../src/provider/sign-in.ts"
+import type { SharedRegistrationAnswer, SharedRegistrationSource } from "../../src/registration.ts"
 import { PERSONAL_USER, WORK_USER } from "./fake.ts"
 
 export const FAKE_PERSONAL_PHONE = "+9996610001"
@@ -72,6 +73,18 @@ export const TWO_STEP = "not-a-real-password"
 export const WRONG_TWO_STEP = "also-not-real"
 export const FAKE_REGISTRATION_ONE: TelegramRegistration = { id: 1, hash: "0".repeat(32) }
 export const FAKE_REGISTRATION_TWO: TelegramRegistration = { id: 2, hash: "f".repeat(32) }
+
+/** A fixed shared registration source for tests that passed a registration directly before the broker route. */
+export function fixedShared(registration: TelegramRegistration): SharedRegistrationSource {
+  return {
+    async resolve(): Promise<SharedRegistrationAnswer> {
+      return { registration, route: "environment" }
+    },
+    expected: () => true,
+    problems: () => [],
+    dispose: () => undefined,
+  }
+}
 
 /** Answer with the optional two-step field set. */
 export function withTwoStep<T extends Readonly<Record<string, unknown>>>(answer: T, value: string) {
@@ -301,12 +314,15 @@ export interface FakeIntegrations {
   complete(integrationID: string, heldGrant: CodeReply, code: string): Promise<Credential.OAuth>
   disconnect(integrationID: string): Promise<void>
   stored(integrationID: string): Credential.Value | undefined
+  /** Run every registered integration transform callback again, as a host reload does. */
+  reload(): Promise<void>
 }
 
 /** A small stand-in for the host's integration door and credential store. */
 export function fakeIntegrations(): FakeIntegrations {
   const integrations = new Map<string, { id: string; name: string }>()
   const methods: OAuthRegistration[] = []
+  const callbacks: Array<(value: unknown) => void> = []
   const updates: string[] = []
   const store = new Map<string, Credential.OAuth>()
   const connectionToIntegration = new Map<string, string>()
@@ -353,7 +369,11 @@ export function fakeIntegrations(): FakeIntegrations {
       list: (integrationID: string) => methods.filter((method) => method.integrationID === integrationID),
       update(registration: unknown) {
         const method = registration as OAuthRegistration
-        methods.push(method)
+        const index = methods.findIndex(
+          (entry) => entry.integrationID === method.integrationID && entry.method.id === method.method.id,
+        )
+        if (index === -1) methods.push(method)
+        else methods[index] = method
       },
       remove(integrationID: string, method: { readonly method?: unknown }) {
         const index = methods.findIndex((entry) => entry.integrationID === integrationID && entry.method === method.method)
@@ -365,8 +385,14 @@ export function fakeIntegrations(): FakeIntegrations {
   const context = {
     integration: {
       transform: async (callback: (value: unknown) => void) => {
+        callbacks.push(callback)
         callback(editor)
-        return { dispose: async () => undefined }
+        return {
+          dispose: async () => {
+            const index = callbacks.indexOf(callback)
+            if (index !== -1) callbacks.splice(index, 1)
+          },
+        }
       },
       connection,
     },
@@ -411,6 +437,9 @@ export function fakeIntegrations(): FakeIntegrations {
     },
     stored(integrationID) {
       return store.get(integrationID)
+    },
+    async reload() {
+      for (const callback of [...callbacks]) callback(editor)
     },
   }
 }

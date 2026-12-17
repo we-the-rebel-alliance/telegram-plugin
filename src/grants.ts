@@ -1,8 +1,8 @@
 /**
  * The action-grant verifier `register` takes as its fourth argument (contract §8, §13).
  *
- * A host that supports preview-then-commit publishes its Ed25519 public key on `globalThis` at `Symbol.for("metal.action-key")`
- * (or `opencode.action-key` on an older host), and keeps durable storage in `ctx.storage`. This module reads that key and
+ * A host that supports preview-then-commit publishes its Ed25519 public key on `globalThis` at
+ * `Symbol.for("opencode.action-key")`, and keeps durable storage in `ctx.storage`. This module reads that key and
  * backs the single-use `jti` ledger with that storage, so a commit carrying a host-signed grant is verified here and
  * nowhere else: `register` does the checking, and this module only supplies the key, the audience and the ledger.
  *
@@ -14,10 +14,8 @@ import { createPublicKey, type KeyObject } from "node:crypto"
 import type { GrantClaims, GrantKeys, GrantStore } from "@we-the-rebel-alliance/plugin-contract/grant"
 import type { GrantWiring } from "@we-the-rebel-alliance/plugin-contract/register"
 
-/** Where a host publishes its active Ed25519 action key. The contract's name is `metal.action-key`. */
-export const ACTION_KEY = Symbol.for("metal.action-key")
-/** The name an older host publishes its key under. */
-export const LEGACY_ACTION_KEY = Symbol.for("opencode.action-key")
+/** Where a host publishes its active Ed25519 action key. */
+export const ACTION_KEY = Symbol.for("opencode.action-key")
 
 /** The storage prefix for one grant's receipt: the grant's `jti`, so a second call with it is `GRANT_REPLAYED`. */
 export const RECEIPT_PREFIX = "grant:jti:"
@@ -66,7 +64,7 @@ export function keysOf(value: unknown): GrantKeys | undefined {
 /** The host's published key, read once at setup, or undefined when there is none. */
 export function hostKeys(scope: object = globalThis): GrantKeys | undefined {
   const globals = scope as Record<PropertyKey, unknown>
-  return keysOf(globals[ACTION_KEY] ?? globals[LEGACY_ACTION_KEY])
+  return keysOf(globals[ACTION_KEY])
 }
 
 /** The durable single-use ledger over OpenCode's storage. A storage that fails makes the verifier refuse, never allow. */

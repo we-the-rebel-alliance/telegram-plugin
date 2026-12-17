@@ -84,6 +84,24 @@ test("status redacts a next step and reports an error state", async () => {
   assert.equal(answer.nextStep, "the provider refused the refresh token at https://example.test/callback?token=…")
 })
 
+test("status reads problems at call time when they are a function", async () => {
+  let calls = 0
+  const runtime = runtimeFor(undefined, {
+    problems: () => {
+      calls += 1
+      return calls === 1 ? [] : ["the second problem"]
+    },
+  })
+  assert.equal(calls, 0)
+  const first = answerOf(await run(runtime, "status", {}))
+  assert.equal(calls, 1)
+  assert.equal(first.nextStep, null)
+  const second = answerOf(await run(runtime, "status", {}))
+  assert.equal(calls, 2)
+  assert.equal(second.state, "error")
+  assert.equal(second.nextStep, "the second problem")
+})
+
 test("status marks an alias without a session needs_sign_in and leaves the other ready", async () => {
   const runtime = runtimeFor(undefined, { provider: fakeTelegram({ signedOut: ["work"] }) })
   const answer = answerOf(await run(runtime, "status", {}))

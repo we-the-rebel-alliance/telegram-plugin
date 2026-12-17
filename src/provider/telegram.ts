@@ -8,17 +8,18 @@
 import { accountName } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { cutText } from "../cut.ts"
 import { RefusalError } from "../errors.ts"
+import type { SharedRegistrationSource } from "../registration.ts"
 import { createAdapter } from "./adapter.ts"
 import type { ClientOpener } from "./client.ts"
 import { createConnections } from "./connections.ts"
 import type { TelegramPort } from "./port.ts"
-import type { StoredSession, TelegramRegistration, TelegramSignIn } from "./sign-in.ts"
+import type { StoredSession, TelegramSignIn } from "./sign-in.ts"
 import { createRealSignIn } from "./sign-in-real.ts"
 
 /** The options that wire the real Telegram port and sign-in. */
 export interface TelegramOptions {
   readonly sessions: (alias: string) => Promise<StoredSession | undefined>
-  readonly shared?: TelegramRegistration
+  readonly shared?: SharedRegistrationSource
   readonly ended?: (alias: string) => void | Promise<void>
   readonly open?: ClientOpener
 }
@@ -410,6 +411,15 @@ export function signInWait(seconds: number): RefusalError {
   })
 }
 
+/** The refusal for a sign-in without an own registration whose shared registration could not be read. */
+export function sharedRegistrationUnavailable(): RefusalError {
+  return refusal({
+    code: "UNAVAILABLE",
+    what: "the deployment's shared Telegram registration could not be read, and this sign-in carried no own Telegram registration",
+    next: "Start the sign-in again from OpenCode's sign-in screen. If the form now asks for a Telegram registration, enter your own; if this repeats, tell the person who runs the deployment.",
+  })
+}
+
 /** The refusal for an account whose shared Telegram registration this deployment no longer sets. */
 export function noRegistration(alias: string): RefusalError {
   const integration = accountName("telegram", alias)
@@ -417,6 +427,15 @@ export function noRegistration(alias: string): RefusalError {
     code: "NEEDS_SIGN_IN",
     what: `the account "${alias}" was signed in with a shared Telegram registration that this deployment no longer sets (${integration})`,
     next: `Sign in to ${integration} again from OpenCode's sign-in screen.`,
+  })
+}
+
+/** The refusal for an account whose shared Telegram registration could not be read from the deployment. */
+export function registrationUnavailable(alias: string): RefusalError {
+  return refusal({
+    code: "UNAVAILABLE",
+    what: `the shared Telegram registration for the account "${alias}" could not be read from the deployment`,
+    next: "Try again in a moment. The account stays signed in; do not sign in again.",
   })
 }
 
@@ -428,7 +447,6 @@ export function createTelegram(
   const port = createAdapter(connections)
   const real = createRealSignIn({
     ...(options.open === undefined ? {} : { open: options.open }),
-    ...(options.shared === undefined ? {} : { shared: options.shared }),
     dropSession: (session) => connections.closeSession(session),
   })
   let disposal: Promise<void> | undefined
