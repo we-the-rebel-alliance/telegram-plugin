@@ -91651,7 +91651,8 @@ function aborted2(signal) {
   return signal?.aborted === true;
 }
 function keyOf(session, registration) {
-  return `${session}
+  return registration === void 0 ? `${session}
+shared` : `${session}
 ${registration.id}
 ${registration.hash}`;
 }
@@ -91771,6 +91772,11 @@ function createConnections(options) {
         rejectEntry(failure3("UNAVAILABLE", "the account's session changed while it was opening", "Try again."));
         return;
       }
+      if (registration === void 0) {
+        if (openings.get(alias) === record3) openings.delete(alias);
+        rejectEntry(noRegistration(alias));
+        return;
+      }
       let client;
       try {
         client = await open4(registration, session, alias);
@@ -91811,18 +91817,38 @@ function createConnections(options) {
       endedKeys.delete(alias);
       throw needsSignIn(alias);
     }
-    const registration = stored.registration ?? options.shared;
-    if (registration === void 0) {
-      if (entries.has(alias)) await dropAlias(alias);
-      throw noRegistration(alias);
-    }
-    const key = keyOf(stored.session, registration);
+    const own2 = stored.registration;
+    const key = keyOf(stored.session, own2);
     const ended = endedKeys.get(alias);
     if (ended === key) {
       await dropAlias(alias);
       throw needsSignIn(alias);
     }
     if (ended !== void 0) endedKeys.delete(alias);
+    let registration = own2;
+    if (own2 === void 0) {
+      const existing = entries.get(alias);
+      const opening = openings.get(alias);
+      const held = existing !== void 0 && existing.key === key || opening !== void 0 && opening.key === key;
+      if (!held) {
+        const source2 = options.shared;
+        if (source2 === void 0) {
+          if (entries.has(alias)) await dropAlias(alias);
+          throw noRegistration(alias);
+        }
+        const answer = await source2.resolve(signal);
+        if (disposed) throw shuttingDown();
+        if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
+        if (answer.registration !== void 0) {
+          registration = answer.registration;
+        } else if (answer.reason === "unavailable" || answer.reason === "malformed") {
+          throw registrationUnavailable(alias);
+        } else {
+          if (entries.has(alias)) await dropAlias(alias);
+          throw noRegistration(alias);
+        }
+      }
+    }
     let heldClient;
     const failedBefore = loopFailed.get(alias);
     try {
@@ -92162,11 +92188,6 @@ function destroyNow(client) {
 function aborted3(signal) {
   return signal?.aborted === true;
 }
-function registrationKind(options, registration) {
-  const shared = options.shared;
-  if (shared !== void 0 && shared.id === registration.id && shared.hash === registration.hash) return "shared";
-  return "own";
-}
 function deliveryOf(sent) {
   const type = sent.type;
   switch (type) {
@@ -92371,7 +92392,7 @@ function createRealSignIn(options = {}) {
       } catch (error2) {
         throw failureOf2(error2, { signIn: true, ...signal === void 0 ? {} : { signal } });
       }
-      const kind = registrationKind(options, registration);
+      const kind = input.kind ?? "own";
       let client;
       try {
         client = await open4(registration);
@@ -92550,7 +92571,7 @@ function createRealSignIn(options = {}) {
       }
       if (aborted3(signal)) throw stoppedFailure2(signal);
       if (typeof input.session !== "string" || input.session.trim() === "") return;
-      const kind = registrationKind(options, registration);
+      const kind = "own";
       try {
         await options.dropSession?.(input.session);
       } catch {
@@ -92922,6 +92943,13 @@ function signInWait(seconds) {
     retryAfterSec: seconds
   });
 }
+function sharedRegistrationUnavailable() {
+  return refusal2({
+    code: "UNAVAILABLE",
+    what: "the deployment's shared Telegram registration could not be read, and this sign-in carried no own Telegram registration",
+    next: "Start the sign-in again from OpenCode's sign-in screen. If the form now asks for a Telegram registration, enter your own; if this repeats, tell the person who runs the deployment."
+  });
+}
 function noRegistration(alias) {
   const integration = accountName("telegram", alias);
   return refusal2({
@@ -92930,12 +92958,18 @@ function noRegistration(alias) {
     next: `Sign in to ${integration} again from OpenCode's sign-in screen.`
   });
 }
+function registrationUnavailable(alias) {
+  return refusal2({
+    code: "UNAVAILABLE",
+    what: `the shared Telegram registration for the account "${alias}" could not be read from the deployment`,
+    next: "Try again in a moment. The account stays signed in; do not sign in again."
+  });
+}
 function createTelegram(options = { sessions: async () => void 0 }) {
   const connections = createConnections(options);
   const port = createAdapter(connections);
   const real = createRealSignIn({
     ...options.open === void 0 ? {} : { open: options.open },
-    ...options.shared === void 0 ? {} : { shared: options.shared },
     dropSession: (session) => connections.closeSession(session)
   });
   let disposal;
@@ -93444,24 +93478,36 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       if (password !== void 0 && hasControl2(password)) throw badPassword();
       let registration2;
       let own2;
-      if (signIn2.shared === void 0) {
+      const source2 = signIn2.shared;
+      const expectedBefore = source2?.expected() === true;
+      const resolved2 = source2 === void 0 ? void 0 : await source2.resolve();
+      if (resolved2?.registration !== void 0) {
+        registration2 = resolved2.registration;
+        own2 = false;
+      } else {
         const apiId = input.api_id;
         const apiHash = input.api_hash;
+        const absentField = (value) => value === void 0 || value === "";
+        const reason = resolved2 !== void 0 && "reason" in resolved2 ? resolved2.reason : void 0;
+        if (absentField(apiId) && absentField(apiHash) && (expectedBefore || reason === "unavailable" || reason === "malformed")) {
+          throw sharedRegistrationUnavailable();
+        }
         if (typeof apiId !== "string" || !API_ID_PATTERN2.test(apiId) || Number(apiId) <= 0 || typeof apiHash !== "string" || !API_HASH_PATTERN2.test(apiHash)) {
           throw badRegistration("own");
         }
         registration2 = { id: Number(apiId), hash: apiHash.toLowerCase() };
         own2 = true;
-      } else {
-        registration2 = signIn2.shared;
-        own2 = false;
       }
       const generation = nextGeneration + 1;
       nextGeneration = generation;
       generations.set(alias, generation);
       const previous = attempts.get(alias);
       if (previous !== void 0) endAttempt(alias, previous);
-      const beginning = track(Promise.resolve().then(() => signIn2.port.begin({ phone, registration: registration2 })));
+      const beginning = track(
+        Promise.resolve().then(
+          () => signIn2.port.begin({ phone, registration: registration2, kind: own2 ? "own" : "shared" })
+        )
+      );
       const attempt = await beginning;
       if (disposed || generations.get(alias) !== generation) {
         cancelAttempt(attempt);
@@ -93564,7 +93610,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
     try {
       const stored = storedOf(credential);
       if (stored === void 0) return;
-      const registration2 = stored.registration ?? signIn2.shared;
+      const registration2 = stored.registration ?? (await signIn2.shared?.resolve())?.registration;
       if (registration2 === void 0) return;
       const task = track(Promise.resolve().then(() => signIn2.port.signOut({ session: stored.session, registration: registration2 })));
       let timedOut = false;
@@ -93588,14 +93634,18 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       throw refusalFor(error2);
     }
   };
-  const form = signInForm(signIn2.shared !== void 0);
   const registration = await registerAccounts(context, {
     manifest: manifest2,
     options,
     auth: (account, integrationID) => [
       {
         integrationID,
-        method: { id: SIGN_IN_METHOD_ID, type: "oauth", label: SIGN_IN_LABEL, form },
+        method: {
+          id: SIGN_IN_METHOD_ID,
+          type: "oauth",
+          label: SIGN_IN_LABEL,
+          form: signInForm(signIn2.shared?.expected() === true)
+        },
         authorize: authorizeFor(account.alias),
         revoke,
         label: labelOf
@@ -93730,6 +93780,10 @@ var manifest = checked.value;
 // src/registration.ts
 var INCOMPLETE = "the shared Telegram registration in the environment is incomplete: set both TELEGRAM_API_ID and TELEGRAM_API_HASH, or neither";
 var INVALID = "the shared Telegram registration in the environment is not valid: TELEGRAM_API_ID must be a number and TELEGRAM_API_HASH 32 hexadecimal characters";
+var BROKER_MALFORMED = "the shared Telegram registration from the host's connector broker is not valid, so no shared Telegram registration is used";
+var BROKER_WAIT_MS = 5e3;
+var BROKER_MAX_LIFE_MS = 6e5;
+var BROKER_RETRY_MS = 1e4;
 function sharedRegistration(env) {
   const idText = (env["TELEGRAM_API_ID"] ?? "").trim();
   const hashText = (env["TELEGRAM_API_HASH"] ?? "").trim();
@@ -93739,6 +93793,269 @@ function sharedRegistration(env) {
     return { problem: INVALID };
   }
   return { registration: { id: Number(idText), hash: hashText.toLowerCase() } };
+}
+function parseBrokerRegistration(token) {
+  let value;
+  try {
+    value = JSON.parse(token);
+  } catch {
+    return void 0;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return void 0;
+  const record3 = value;
+  if (Object.keys(record3).length !== 2 || !Object.hasOwn(record3, "id") || !Object.hasOwn(record3, "hash")) {
+    return void 0;
+  }
+  const id = record3["id"];
+  const hash2 = record3["hash"];
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) return void 0;
+  if (typeof hash2 !== "string" || !/^[0-9a-f]{32}$/.test(hash2)) return void 0;
+  if (token !== JSON.stringify({ id, hash: hash2 }) && token !== JSON.stringify({ hash: hash2, id })) return void 0;
+  return { id, hash: hash2 };
+}
+function brokerAsk(options, env) {
+  return (signal) => connectorToken("telegram", {
+    plugin: "telegram",
+    options,
+    env,
+    scope: "registration:read",
+    timeoutMs: BROKER_WAIT_MS,
+    signal
+  });
+}
+function defaultLater3(fn, ms) {
+  const timer = setTimeout(fn, ms);
+  timer.unref();
+  return () => {
+    clearTimeout(timer);
+  };
+}
+function isRecord3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function interpret(raw) {
+  if (!isRecord3(raw)) return { kind: "unavailable" };
+  if (raw["ok"] === true) {
+    const value = raw["value"];
+    if (!isRecord3(value)) return { kind: "unavailable" };
+    if (value["source"] !== "host") return { kind: "absent" };
+    const accessToken = value["accessToken"];
+    if (typeof accessToken !== "string") return { kind: "malformed" };
+    const registration = parseBrokerRegistration(accessToken);
+    if (registration === void 0) return { kind: "malformed" };
+    return { kind: "registration", registration, expiresIn: value["expiresIn"] };
+  }
+  if (raw["ok"] === false) {
+    const code = raw["code"];
+    if (typeof code !== "string" || code === "") return { kind: "unavailable" };
+    if (code === "UNAVAILABLE") return { kind: "unavailable" };
+    return { kind: "absent" };
+  }
+  return { kind: "unavailable" };
+}
+function createSharedRegistration(options) {
+  const envResult = sharedRegistration(options.env);
+  const now = options.now ?? Date.now;
+  const later = options.later ?? defaultLater3;
+  const ask = options.ask;
+  let lastExpected = envResult.registration !== void 0;
+  let lastBrokerReason;
+  let held;
+  let failure4;
+  let inflight;
+  let disposed = false;
+  const notifyChanged = () => {
+    if (options.changed === void 0) return;
+    try {
+      void Promise.resolve(options.changed()).catch(() => void 0);
+    } catch {
+    }
+  };
+  const setExpected = (value) => {
+    if (lastExpected === value) return;
+    lastExpected = value;
+    notifyChanged();
+  };
+  const dropHeld = () => {
+    if (held === void 0) return;
+    const entry = held;
+    held = void 0;
+    const cancel = entry.cancel;
+    entry.cancel = void 0;
+    if (cancel !== void 0) cancel();
+  };
+  const freshHeld = () => {
+    if (held === void 0) return void 0;
+    if (now() >= held.expiresAt) {
+      dropHeld();
+      return void 0;
+    }
+    return held.registration;
+  };
+  const freshFailure = () => {
+    if (failure4 === void 0) return void 0;
+    if (now() >= failure4.until) {
+      failure4 = void 0;
+      return void 0;
+    }
+    return failure4.reason;
+  };
+  const hold = (registration, expiresIn) => {
+    dropHeld();
+    if (typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0) return;
+    const life = Math.min(expiresIn * 1e3, BROKER_MAX_LIFE_MS);
+    const entry = { registration, expiresAt: now() + life, cancel: void 0 };
+    held = entry;
+    const cancel = later(() => {
+      if (held === entry) dropHeld();
+    }, life);
+    if (held === entry) entry.cancel = cancel;
+    else cancel();
+  };
+  const completeAsk = (record3, outcome) => {
+    if (record3.done) return;
+    record3.done = true;
+    const cancelTimer = record3.cancelTimer;
+    record3.cancelTimer = void 0;
+    if (cancelTimer !== void 0) cancelTimer();
+    if (inflight === record3) inflight = void 0;
+    let answer;
+    if (outcome.kind === "registration") {
+      hold(outcome.registration, outcome.expiresIn);
+      failure4 = void 0;
+      lastBrokerReason = void 0;
+      answer = { registration: outcome.registration, route: "broker" };
+      setExpected(true);
+    } else {
+      dropHeld();
+      failure4 = { reason: outcome.kind, until: now() + BROKER_RETRY_MS };
+      lastBrokerReason = outcome.kind;
+      answer = { reason: outcome.kind };
+      setExpected(false);
+    }
+    record3.answer = answer;
+    const waiters = [...record3.waiters];
+    record3.waiters.clear();
+    for (const waiter of waiters) waiter.settle(answer);
+  };
+  const abandonAsk = (record3) => {
+    if (record3.done) return;
+    record3.done = true;
+    const cancelTimer = record3.cancelTimer;
+    record3.cancelTimer = void 0;
+    if (cancelTimer !== void 0) cancelTimer();
+    if (inflight === record3) inflight = void 0;
+    record3.controller.abort();
+    record3.waiters.clear();
+  };
+  const startAsk = (askBroker) => {
+    const record3 = {
+      controller: new AbortController(),
+      waiters: /* @__PURE__ */ new Set(),
+      cancelTimer: void 0,
+      done: false,
+      answer: void 0
+    };
+    inflight = record3;
+    const controller = record3.controller;
+    record3.cancelTimer = later(() => {
+      controller.abort();
+      completeAsk(record3, { kind: "unavailable" });
+    }, BROKER_WAIT_MS);
+    let raw;
+    try {
+      raw = Promise.resolve(askBroker(controller.signal));
+    } catch {
+      raw = Promise.reject(new Error("the broker ask threw"));
+    }
+    Promise.resolve(raw).then(
+      (value) => {
+        if (record3.done) return;
+        let outcome;
+        try {
+          outcome = interpret(value);
+        } catch {
+          outcome = { kind: "unavailable" };
+        }
+        completeAsk(record3, outcome);
+      },
+      () => {
+        if (!record3.done) completeAsk(record3, { kind: "unavailable" });
+      }
+    );
+    return record3;
+  };
+  const join3 = (record3, signal) => {
+    if (record3.done) return Promise.resolve(record3.answer ?? { reason: "unavailable" });
+    if (signal?.aborted === true) return Promise.resolve({ reason: "unavailable" });
+    return new Promise((resolve4) => {
+      let waiter;
+      const cleanup = () => {
+        signal?.removeEventListener("abort", onAbort);
+      };
+      const onAbort = () => {
+        if (record3.done) return;
+        record3.waiters.delete(waiter);
+        cleanup();
+        if (record3.waiters.size === 0) abandonAsk(record3);
+        resolve4({ reason: "unavailable" });
+      };
+      waiter = {
+        settle: (answer) => {
+          cleanup();
+          resolve4(answer);
+        }
+      };
+      record3.waiters.add(waiter);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  };
+  const resolve3 = async (signal) => {
+    if (envResult.registration !== void 0) {
+      return { registration: envResult.registration, route: "environment" };
+    }
+    if (envResult.problem !== void 0) return { reason: "absent" };
+    if (ask === void 0) return { reason: "absent" };
+    const heldRegistration = freshHeld();
+    if (heldRegistration !== void 0) return { registration: heldRegistration, route: "broker" };
+    const remembered = freshFailure();
+    if (remembered !== void 0) return { reason: remembered };
+    if (signal?.aborted === true) return { reason: "unavailable" };
+    let record3 = inflight;
+    if (record3 === void 0) record3 = startAsk(ask);
+    return join3(record3, signal);
+  };
+  const expected = () => {
+    if (!disposed && ask !== void 0 && envResult.registration === void 0 && envResult.problem === void 0) {
+      const heldRegistration = freshHeld();
+      const remembered = freshFailure();
+      if (heldRegistration === void 0 && remembered === void 0 && inflight === void 0) {
+        void resolve3().catch(() => void 0);
+      }
+    }
+    return lastExpected;
+  };
+  const problems = () => {
+    if (envResult.problem !== void 0) return [envResult.problem];
+    if (lastBrokerReason === "malformed") return [BROKER_MALFORMED];
+    return [];
+  };
+  const dispose = () => {
+    disposed = true;
+    dropHeld();
+    const record3 = inflight;
+    if (record3 === void 0) return;
+    record3.done = true;
+    const cancelTimer = record3.cancelTimer;
+    record3.cancelTimer = void 0;
+    if (cancelTimer !== void 0) cancelTimer();
+    if (inflight === record3) inflight = void 0;
+    record3.controller.abort();
+    const waiters = [...record3.waiters];
+    record3.waiters.clear();
+    for (const waiter of waiters) waiter.settle({ reason: "unavailable" });
+  };
+  return { resolve: resolve3, expected, problems, dispose };
 }
 
 // src/sessions.ts
@@ -93866,7 +94183,7 @@ var PARTY = {
   required: ["id"],
   additionalProperties: false
 };
-var isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isRecord4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function hasExactKeys(record3, keys) {
   return Object.keys(record3).length === keys.length && keys.every((key) => Object.hasOwn(record3, key));
 }
@@ -94685,9 +95002,9 @@ var DELETE_PLAN_ANSWER = {
 };
 function planned(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_delete answered", "Plan the delete again, then commit the new planId.");
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS)) throw refuse2();
+  if (!isRecord4(output) || !hasExactKeys(output, OUTPUT_KEYS)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const messageId = output["message_id"];
@@ -95209,9 +95526,9 @@ var DRAFT_PLAN_ANSWER = {
 };
 function planned2(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_draft answered", "Plan it again, then commit the new planId.");
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS2)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS2)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS2)) throw refuse2();
+  if (!isRecord4(output) || !hasExactKeys(output, OUTPUT_KEYS2)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const text3 = output["text"];
@@ -95376,9 +95693,9 @@ var EDIT_PLAN_ANSWER = {
 };
 function planned3(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_edit answered", "Plan the edit again, then commit the new planId.");
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS3)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS3)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS3)) throw refuse2();
+  if (!isRecord4(output) || !hasExactKeys(output, OUTPUT_KEYS3)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const messageId = output["message_id"];
@@ -96387,9 +96704,9 @@ var INVITE_PLAN_ANSWER = {
 };
 function planned4(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_invite answered", "Plan the invite again, then commit the new planId.");
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS4)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS4)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS4)) throw refuse2();
+  if (!isRecord4(output) || !hasExactKeys(output, OUTPUT_KEYS4)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const userId = output["user_id"];
@@ -96556,9 +96873,9 @@ var MARK_READ_PLAN_ANSWER = {
 };
 function planned5(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_mark_read answered", "Plan it again, then commit the new planId.");
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS5)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS5)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS5)) throw refuse2();
+  if (!isRecord4(output) || !hasExactKeys(output, OUTPUT_KEYS5)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const upTo = output["up_to"];
@@ -96774,9 +97091,9 @@ var NOTE_PLAN_ANSWER = {
 };
 function planned6(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_note answered", "Plan it again, then commit the new planId.");
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS6)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS6)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS6)) throw refuse2();
+  if (!isRecord4(output) || !hasExactKeys(output, OUTPUT_KEYS6)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const text3 = output["text"];
@@ -97031,9 +97348,9 @@ function booleanOf(value, key, fallback) {
 }
 function planned7(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_poll answered", "Plan the poll again, then commit the new planId.");
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS7)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS7)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS7)) throw refuse2();
+  if (!isRecord4(output) || !hasExactKeys(output, OUTPUT_KEYS7)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const question = output["question"];
@@ -97145,7 +97462,7 @@ function commitPollHandler(runtime) {
         call.signal
       );
       await changedFor(call, plan.chat_id, user.id, "poll");
-      const record3 = isRecord3(sent) ? sent : void 0;
+      const record3 = isRecord4(sent) ? sent : void 0;
       const id = record3?.["id"];
       const messageId = typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= MAX_MESSAGE_ID ? id : void 0;
       const sentAt = isoTextOf(record3?.["date"]);
@@ -97380,9 +97697,9 @@ var REACT_PLAN_ANSWER = {
 };
 function planned8(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_react answered", "Plan it again, then commit the new planId.");
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS8)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS8)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output)) throw refuse2();
+  if (!isRecord4(output)) throw refuse2();
   const hasEmoji = Object.hasOwn(output, "emoji");
   const keys = hasEmoji ? [...BASE_OUTPUT_KEYS, "emoji"] : BASE_OUTPUT_KEYS;
   if (!hasExactKeys(output, keys)) throw refuse2();
@@ -97607,9 +97924,9 @@ var REPLY_PLAN_ANSWER = {
 };
 function planned9(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_reply answered", "Plan the message again, then commit the new planId.");
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS9)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS9)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output)) throw refuse2();
+  if (!isRecord4(output)) throw refuse2();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
@@ -97815,9 +98132,9 @@ function planned10(value, account) {
     "the stored plan is not the preview plan_schedule_cancel answered",
     "Plan the cancellation again, then commit the new planId."
   );
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS10)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS10)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS9)) throw refuse2();
+  if (!isRecord4(output) || !hasExactKeys(output, OUTPUT_KEYS9)) throw refuse2();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const scheduledId = output["scheduled_id"];
@@ -98035,9 +98352,9 @@ function refuseStoredPlan() {
 }
 function planned11(value, account) {
   const refuse2 = refuseStoredPlan;
-  if (!isRecord3(value) || !hasExactKeys(value, PLAN_KEYS11)) throw refuse2();
+  if (!isRecord4(value) || !hasExactKeys(value, PLAN_KEYS11)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output) || !hasExactKeys(output, OUTPUT_KEYS10)) throw refuse2();
+  if (!isRecord4(output) || !hasExactKeys(output, OUTPUT_KEYS10)) throw refuse2();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
@@ -98149,7 +98466,7 @@ function commitScheduleHandler(runtime) {
         call.signal
       );
       await changedFor(call, plan.chat_id, user.id, "schedule");
-      const record3 = isRecord3(sent) ? sent : void 0;
+      const record3 = isRecord4(sent) ? sent : void 0;
       const id = record3?.["id"];
       const scheduledId = typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= MAX_MESSAGE_ID ? id : void 0;
       return {
@@ -98518,7 +98835,7 @@ function plannedFiles(rawFiles, rawOutputFiles) {
   const files = [];
   const seen = /* @__PURE__ */ new Set();
   for (const raw of rawFiles) {
-    if (!isRecord3(raw) || !hasExactKeys(raw, PLAN_FILE_KEYS)) return void 0;
+    if (!isRecord4(raw) || !hasExactKeys(raw, PLAN_FILE_KEYS)) return void 0;
     const relPath = raw["path"];
     const name = raw["name"];
     const size = raw["size"];
@@ -98533,7 +98850,7 @@ function plannedFiles(rawFiles, rawOutputFiles) {
   for (let index = 0; index < files.length; index += 1) {
     const outputFile = rawOutputFiles[index];
     const file3 = files[index];
-    if (file3 === void 0 || !isRecord3(outputFile) || !hasExactKeys(outputFile, ["name", "size"]) || outputFile["name"] !== file3.name || outputFile["size"] !== file3.size) {
+    if (file3 === void 0 || !isRecord4(outputFile) || !hasExactKeys(outputFile, ["name", "size"]) || outputFile["name"] !== file3.name || outputFile["size"] !== file3.size) {
       return void 0;
     }
   }
@@ -98541,11 +98858,11 @@ function plannedFiles(rawFiles, rawOutputFiles) {
 }
 function planned12(value, account) {
   const refuse2 = () => failure3("PLAN_INVALID", "the stored plan is not the preview plan_send answered", "Plan the message again, then commit the new planId.");
-  if (!isRecord3(value)) throw refuse2();
+  if (!isRecord4(value)) throw refuse2();
   const hasFiles = Object.hasOwn(value, "files");
   if (!hasExactKeys(value, hasFiles ? PLAN_KEYS_FILES : PLAN_KEYS12)) throw refuse2();
   const output = value["output"];
-  if (!isRecord3(output) || !hasExactKeys(output, hasFiles ? OUTPUT_KEYS_FILES : OUTPUT_KEYS11)) throw refuse2();
+  if (!isRecord4(output) || !hasExactKeys(output, hasFiles ? OUTPUT_KEYS_FILES : OUTPUT_KEYS11)) throw refuse2();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
@@ -98686,7 +99003,7 @@ function commitSendHandler(runtime) {
       if (!plan.chat_id.startsWith("-")) {
         await call.bus.emit("changed", { capability: DIRECT_CAPABILITY, account: call.account, reason: "send" });
       }
-      const record3 = isRecord3(sent) ? sent : void 0;
+      const record3 = isRecord4(sent) ? sent : void 0;
       const sentAt = isoTextOf(record3?.["date"]);
       if (plan.files === void 0) {
         const messageId = messageIdOf2(record3?.["id"]);
@@ -98753,12 +99070,13 @@ function statusHandler(runtime) {
         traceparent: call.traceparent,
         ...call.tracestate === void 0 ? {} : { tracestate: call.tracestate }
       });
+      const problems = typeof runtime.problems === "function" ? runtime.problems() : runtime.problems;
       return statusAnswer({
         manifest: runtime.manifest,
         version: runtime.version,
         hostVersion: runtime.hostVersion,
         accounts: statuses,
-        problems: runtime.problems,
+        problems,
         unguardedAgents: await call.unguardedAgents()
       });
     }
@@ -99360,7 +99678,17 @@ var src_default = Plugin.define({
     const options = context.options ?? {};
     const plan = accountsOf(manifest, options);
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`);
-    const shared = sharedRegistration(process.env);
+    const shared = createSharedRegistration({
+      env: process.env,
+      ask: brokerAsk(options, process.env),
+      changed: () => {
+        try {
+          return context.integration.reload().catch(() => void 0);
+        } catch {
+          return void 0;
+        }
+      }
+    });
     const sessions = sessionReader(context.integration.connection, manifest.plugin.name);
     const ended = async (alias) => {
       const integrationID = accountName(manifest.plugin.name, alias);
@@ -99377,12 +99705,12 @@ var src_default = Plugin.define({
     };
     const telegram = createTelegram({
       sessions,
-      ...shared.registration === void 0 ? {} : { shared: shared.registration },
+      shared,
       ended
     });
     const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
       port: telegram.signIn,
-      ...shared.registration === void 0 ? {} : { shared: shared.registration }
+      shared
     });
     const wiring = grantWiring(context, packageName);
     const wired = await wireTelegram(
@@ -99393,10 +99721,7 @@ var src_default = Plugin.define({
         hostVersion: context.app.version,
         accounts: plan.value.accounts,
         provider: telegram.port,
-        problems: [
-          ...accountRegistration.problems,
-          ...shared.problem === void 0 ? [] : [shared.problem]
-        ],
+        problems: () => [...accountRegistration.problems, ...shared.problems()],
         accountTelemetry: createAccountTelemetry(manifest, { version: version2 }),
         workingFolder: context.location?.directory
       },
@@ -99416,7 +99741,11 @@ var src_default = Plugin.define({
           try {
             await accountRegistration.dispose();
           } finally {
-            await telegram.dispose();
+            try {
+              await telegram.dispose();
+            } finally {
+              shared.dispose();
+            }
           }
         }
       }

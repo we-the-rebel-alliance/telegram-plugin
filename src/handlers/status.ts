@@ -52,12 +52,13 @@ export function statusHandler(runtime: HandlerRuntime): MethodHandler {
         traceparent: call.traceparent,
         ...(call.tracestate === undefined ? {} : { tracestate: call.tracestate }),
       })
+      const problems = typeof runtime.problems === "function" ? runtime.problems() : runtime.problems
       return statusAnswer({
         manifest: runtime.manifest,
         version: runtime.version,
         hostVersion: runtime.hostVersion,
         accounts: statuses,
-        problems: runtime.problems,
+        problems,
         unguardedAgents: await call.unguardedAgents(),
       })
     },

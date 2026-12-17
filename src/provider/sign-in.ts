@@ -40,7 +40,14 @@ export interface SignInAttempt {
 /** The sign-in side of the Telegram port. */
 export interface TelegramSignIn {
   /** Ask Telegram to send a login code to the person. One call, never retried. */
-  begin(input: { readonly phone: string; readonly registration: TelegramRegistration }, signal?: AbortSignal): Promise<SignInAttempt>
+  begin(
+    input: {
+      readonly phone: string
+      readonly registration: TelegramRegistration
+      readonly kind?: "own" | "shared"
+    },
+    signal?: AbortSignal,
+  ): Promise<SignInAttempt>
   /** Sign a session out at Telegram, so it leaves the person's device list. One call, never retried. */
   signOut(input: { readonly session: string; readonly registration: TelegramRegistration }, signal?: AbortSignal): Promise<void>
 }

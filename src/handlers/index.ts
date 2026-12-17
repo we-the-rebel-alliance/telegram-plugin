@@ -49,8 +49,8 @@ export interface HandlerRuntime {
   /** The accounts the options declare, in their order. */
   readonly accounts: readonly AccountProfile[]
   readonly provider: TelegramPort
-  /** What registering the accounts could not do, for `status.nextStep`. */
-  readonly problems: readonly string[]
+  /** What registering the accounts could not do, for `status.nextStep`, read at each status call when it is a function. */
+  readonly problems: readonly string[] | (() => readonly string[])
   /** The account events, built once in `setup` so a state that repeats writes nothing. */
   readonly accountTelemetry: AccountTelemetry
   /** The clock in milliseconds for feed reads; `Date.now` when absent. */

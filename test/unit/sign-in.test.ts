@@ -1,11 +1,13 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import type { Credential } from "@opencode/plugin"
+import type { ConnectorTokenResult } from "@we-the-rebel-alliance/plugin-contract/credentials"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { DISPOSE_WAIT_MS, defaultLater, registerTelegramAccounts, type TelegramAccountsRegistration } from "../../src/accounts.ts"
 import { RefusalError, failure } from "../../src/errors.ts"
 import { manifest } from "../../src/manifest.ts"
 import { connectionFailure } from "../../src/provider/failures.ts"
+import { createSharedRegistration, type SharedRegistrationSource } from "../../src/registration.ts"
 import {
   ATTEMPT_MS,
   SIGN_IN_HELP_URL,
@@ -34,6 +36,7 @@ import {
   noTelegramAccount,
   passwordNeeded,
   phoneRefused,
+  sharedRegistrationUnavailable,
   signInWait,
   wrongCode,
   wrongPassword,
@@ -52,6 +55,7 @@ import {
   WRONG_TWO_STEP,
   fakeIntegrations,
   fakeSignIn,
+  fixedShared,
   signedInOnly,
   withTwoStep,
   type FakeIntegrations,
@@ -64,6 +68,39 @@ const SHARED = FAKE_REGISTRATION_ONE
 const OTHER_REGISTRATION: TelegramRegistration = { id: 3, hash: "0".repeat(32) }
 const UNKNOWN_PHONE = ["+99966", "99999"].join("")
 const OPTIONS = { accounts: { personal: {}, work: {} } } as const
+const BROKER_MALFORMED =
+  "the shared Telegram registration from the host's connector broker is not valid, so no shared Telegram registration is used"
+const HOST_TEXT = "host-text-must-not-leak"
+
+function seams(timing: ManualTiming) {
+  return {
+    now: timing.now,
+    later: (fn: () => void, ms: number) => {
+      const handle = timing.timing.setTimeout?.(fn, ms)
+      return () => {
+        timing.timing.clearTimeout?.(handle)
+      }
+    },
+  }
+}
+
+function hostToken(registration: TelegramRegistration, expiresIn?: number): ConnectorTokenResult {
+  return {
+    ok: true,
+    value: {
+      accessToken: JSON.stringify({ id: registration.id, hash: registration.hash }),
+      tokenType: "Bearer",
+      kind: "telegram",
+      source: "host",
+      ...(expiresIn === undefined ? {} : { expiresIn }),
+      scope: "registration:read",
+    },
+  }
+}
+
+function hostFailure(code: "NEEDS_SIGN_IN" | "PERMISSION_DENIED" | "INPUT_INVALID" | "UNAVAILABLE"): ConnectorTokenResult {
+  return { ok: false, code, what: HOST_TEXT, next: HOST_TEXT, message: HOST_TEXT }
+}
 
 interface Harness {
   readonly integrations: FakeIntegrations
@@ -73,7 +110,7 @@ interface Harness {
 }
 
 interface HarnessOptions {
-  readonly shared?: TelegramRegistration
+  readonly shared?: SharedRegistrationSource
   readonly signIn?: FakeSignInOptions
   readonly accounts?: Readonly<Record<string, Record<string, unknown>>>
   readonly port?: (service: FakeSignIn) => TelegramSignIn
@@ -219,7 +256,7 @@ function cancellingPort(service: FakeSignIn, cancel: () => Promise<void>): Teleg
 
 async function finishRace(trigger: "dispose" | "timer" | "replace"): Promise<void> {
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     accounts: OPTIONS.accounts,
     signIn: { finish: "hold" },
   })
@@ -325,7 +362,7 @@ test("with no shared registration the form is exactly phone, password, api_id an
 })
 
 test("with a shared registration the form is exactly phone and password, with no registration field", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const expected = [
       {
@@ -361,7 +398,7 @@ test("with a shared registration the form is exactly phone and password, with no
 })
 
 test("sign-in without a two-step password pins the authorization and the whole credential", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     assert.equal(typeof authorization.callback, "function")
@@ -407,7 +444,7 @@ test("the instructions name where the code went for every delivery", async () =>
     other: "Telegram sent a login code. Enter it here.",
   }
   for (const delivery of Object.keys(expected) as CodeDelivery[]) {
-    const h = await harness({ shared: SHARED, signIn: { delivery } })
+    const h = await harness({ shared: fixedShared(SHARED), signIn: { delivery } })
     try {
       const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
       assert.equal(authorization.instructions, expected[delivery])
@@ -418,7 +455,7 @@ test("the instructions name where the code went for every delivery", async () =>
 })
 
 test("sign-in with a two-step password sends it to finish and the plugin never stores it", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const authorization = await start(h, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, TWO_STEP))
     const credential = await h.integrations.complete("telegram-work", authorization, FAKE_CODE)
@@ -439,7 +476,7 @@ test("sign-in with a two-step password sends it to finish and the plugin never s
 })
 
 test("a two-step account with no password in the form is passwordNeeded and the attempt closes", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const authorization = await start(h, "telegram-work", { phone: FAKE_WORK_PHONE })
     await expectRefusal(() => h.integrations.complete("telegram-work", authorization, FAKE_CODE), passwordNeeded())
@@ -454,7 +491,7 @@ test("a two-step account with no password in the form is passwordNeeded and the 
 })
 
 test("a wrong two-step password is wrongPassword and the attempt closes", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const authorization = await start(h, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, WRONG_TWO_STEP))
     await expectRefusal(() => h.integrations.complete("telegram-work", authorization, FAKE_CODE), wrongPassword())
@@ -469,7 +506,7 @@ test("a wrong two-step password is wrongPassword and the attempt closes", async 
 })
 
 test("a two-step value with a control character is refused without asking Telegram", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     for (const separator of ["\u0000", "\n", "\u2028", "\u0085", "\u007f"]) {
       const error = await expectRefusal(
@@ -491,7 +528,7 @@ test("a code or two-step value with a bidi control is refused with no port call"
   for (const char of ["\u200e", "\u200f", "\u202a", "\u202b", "\u202c", "\u202d", "\u202e", "\u2066", "\u2067", "\u2068", "\u2069"]) {
     assert.equal(hasControl(`a${char}b`), true)
   }
-  const twoStep = await harness({ shared: SHARED })
+  const twoStep = await harness({ shared: fixedShared(SHARED) })
   try {
     await expectRefusal(
       () => start(twoStep, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, `bad${control}value`)),
@@ -501,7 +538,7 @@ test("a code or two-step value with a bidi control is refused with no port call"
   } finally {
     await twoStep.registration.dispose()
   }
-  const code = await harness({ shared: SHARED })
+  const code = await harness({ shared: fixedShared(SHARED) })
   try {
     const authorization = await start(code, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const before = code.service.calls.length
@@ -531,7 +568,7 @@ test("a plain SourceError wrong-code refusal is wrapped and ends the attempt", a
     "Try the sign-in again, and tell the person if it repeats.",
   )
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => ({
       async begin(input, signal) {
         const attempt = await service.begin(input, signal)
@@ -565,7 +602,7 @@ test("a plain SourceError wrong-code refusal is wrapped and ends the attempt", a
 })
 
 test("the plugin keeps a wrong-code attempt for a second try the host does not offer", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     await expectRefusal(() => h.integrations.complete("telegram-personal", authorization, FAKE_WRONG_CODE), wrongCode())
@@ -583,7 +620,7 @@ test("the plugin keeps a wrong-code attempt for a second try the host does not o
 
 test("an expired code closes the attempt and stores nothing", async () => {
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     signIn: { finishFailures: { [FAKE_PERSONAL_PHONE]: codeExpired() } },
   })
   try {
@@ -601,7 +638,7 @@ test("an expired code closes the attempt and stores nothing", async () => {
 
 test("a Telegram wait at begin is reported once and never retried", async () => {
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     signIn: { beginFailures: { [FAKE_PERSONAL_PHONE]: signInWait(30) } },
   })
   try {
@@ -623,7 +660,7 @@ test("a Telegram wait at begin is reported once and never retried", async () => 
 
 test("a Telegram wait at finish is reported once and never retried", async () => {
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     signIn: { finishFailures: { [FAKE_PERSONAL_PHONE]: signInWait(30) } },
   })
   try {
@@ -646,7 +683,7 @@ test("a Telegram wait at finish is reported once and never retried", async () =>
 })
 
 test("an attempt that ends with time cancels the port attempt and its callback is attemptExpired", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     assert.equal(h.service.openAttempts(), 1)
@@ -670,7 +707,7 @@ test("a callback at exactly the end time is attemptExpired without waiting for t
     { accounts: { personal: {} } },
     {
       port: service,
-      shared: SHARED,
+      shared: fixedShared(SHARED),
       now: () => current,
       later: (fn) => {
         scheduled = fn
@@ -692,7 +729,7 @@ test("a callback at exactly the end time is attemptExpired without waiting for t
 })
 
 test("a second start for the same alias cancels the first attempt and the second completes", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const first = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const second = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
@@ -711,7 +748,7 @@ test("a second start for the same alias cancels the first attempt and the second
 test("two authorize calls at once leave one open attempt and dispose cancels it", async () => {
   let gate: ReturnType<typeof gatedBegin> | undefined
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => {
       gate = gatedBegin(service, 2)
       return gate.port
@@ -742,7 +779,7 @@ test("two authorize calls at once leave one open attempt and dispose cancels it"
 test("dispose while begin is in flight waits for the gate, cancels the returned attempt and refuses the authorize", async () => {
   let gate: ReturnType<typeof gatedBegin> | undefined
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => {
       gate = gatedBegin(service, 1)
       return gate.port
@@ -779,7 +816,7 @@ test("dispose while begin is in flight waits for the gate, cancels the returned 
 })
 
 test("a refused bad-phone authorize leaves the open attempt working", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const authorization = await start(h, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, TWO_STEP))
     await expectRefusal(() => start(h, "telegram-work", { phone: "hello" }), badPhone())
@@ -834,7 +871,7 @@ test("a refused own registration authorize leaves the open attempt working", asy
 test("a refused bad-phone authorize leaves a begin in flight working", async () => {
   let gate: ReturnType<typeof gatedBegin> | undefined
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => {
       gate = gatedBegin(service, 1)
       return gate.port
@@ -912,7 +949,7 @@ test("an attempt with the default clock and timer finishes and disposes with no 
       integrations.context,
       manifest,
       { accounts: { personal: {} } },
-      { port: service, shared: SHARED },
+      { port: service, shared: fixedShared(SHARED) },
     )
     const authorization = await integrations.start("telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const stored = await integrations.complete("telegram-personal", authorization, FAKE_CODE)
@@ -940,7 +977,7 @@ test("a finish that resolves after the expiry timer signs the fresh session out 
 
 test("dispose resolves after DISPOSE_WAIT_MS when a cancel never settles", async () => {
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => cancellingPort(service, () => new Promise<void>(() => undefined)),
   })
   try {
@@ -968,7 +1005,7 @@ test("dispose resolves without its timer firing when a cancel settles first", as
   })
   let cancelled = 0
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) =>
       cancellingPort(service, async () => {
         cancelled += 1
@@ -997,7 +1034,7 @@ test("dispose resolves without its timer firing when a cancel settles first", as
 
 test("a second authorize does not wait for an earlier cancel that never settles", async () => {
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => cancellingPort(service, () => new Promise<void>(() => undefined)),
   })
   try {
@@ -1016,7 +1053,7 @@ test("a second authorize does not wait for an earlier cancel that never settles"
 test("a finish that resolves after a second authorize signs the fresh session out and rejects", () => finishRace("replace"))
 
 test("dispose waits for a finish in flight after a second authorize replaced its attempt", async () => {
-  const h = await harness({ shared: SHARED, accounts: OPTIONS.accounts, signIn: { finish: "hold" } })
+  const h = await harness({ shared: fixedShared(SHARED), accounts: OPTIONS.accounts, signIn: { finish: "hold" } })
   try {
     const first = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const completion = h.integrations.complete("telegram-personal", first, FAKE_CODE).then(
@@ -1050,7 +1087,7 @@ test("dispose waits for a finish in flight after a second authorize replaced its
 })
 
 test("dispose waits for a finish in flight after the expiry timer ended its attempt", async () => {
-  const h = await harness({ shared: SHARED, accounts: OPTIONS.accounts, signIn: { finish: "hold" } })
+  const h = await harness({ shared: fixedShared(SHARED), accounts: OPTIONS.accounts, signIn: { finish: "hold" } })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const completion = h.integrations.complete("telegram-personal", authorization, FAKE_CODE).then(
@@ -1083,7 +1120,7 @@ test("dispose waits for a finish in flight after the expiry timer ended its atte
 })
 
 test("dispose waits for the second of two callbacks started in the same tick", async () => {
-  const h = await harness({ shared: SHARED, accounts: OPTIONS.accounts, signIn: { finish: "hold" } })
+  const h = await harness({ shared: fixedShared(SHARED), accounts: OPTIONS.accounts, signIn: { finish: "hold" } })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const first = authorization.callback("").then(
@@ -1131,7 +1168,7 @@ test("a wrong-code refusal that arrives after a replace answers attempt expired"
   })
   let arrivedOnce = false
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => ({
       async begin(input, signal) {
         const attempt = await service.begin(input, signal)
@@ -1172,7 +1209,7 @@ test("a wrong-code refusal that arrives after a replace answers attempt expired"
 })
 
 test("dispose answers after DISPOSE_WAIT_MS when a finish never settles", async () => {
-  const h = await harness({ shared: SHARED, signIn: { finish: "hold" } })
+  const h = await harness({ shared: fixedShared(SHARED), signIn: { finish: "hold" } })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const completion = h.integrations.complete("telegram-personal", authorization, FAKE_CODE).then(
@@ -1211,7 +1248,7 @@ test("dispose answers after DISPOSE_WAIT_MS when a finish never settles", async 
 })
 
 test("dispose cancels its wait timer when the callbacks in flight settle first", async () => {
-  const h = await harness({ shared: SHARED, signIn: { finish: "hold" } })
+  const h = await harness({ shared: fixedShared(SHARED), signIn: { finish: "hold" } })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const completion = h.integrations.complete("telegram-personal", authorization, FAKE_CODE).then(
@@ -1273,7 +1310,7 @@ test("a marker and its extra properties on a port error never leave authorize, c
   }
 
   const beginHarness = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: () => ({
       async begin() {
         throw leaky()
@@ -1291,7 +1328,7 @@ test("a marker and its extra properties on a port error never leave authorize, c
   }
 
   const finishHarness = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => ({
       async begin(input, signal) {
         const attempt = await service.begin(input, signal)
@@ -1317,7 +1354,7 @@ test("a marker and its extra properties on a port error never leave authorize, c
   }
 
   const revokeHarness = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => ({
       begin(input, signal) {
         return service.begin(input, signal)
@@ -1349,7 +1386,7 @@ test("a RefusalError from the port passes through authorize, callback and revoke
     { retryAfterSec: 7 },
   )
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => ({
       async begin(input, signal) {
         if (input.phone === FAKE_WORK_PHONE) throw beginRefusal
@@ -1386,7 +1423,7 @@ test("a RefusalError from the port passes through authorize, callback and revoke
 
 test("a signOut rejection while discarding a fresh session is swallowed", async () => {
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     accounts: OPTIONS.accounts,
     signIn: { finish: "hold", signOutFailures: { "fake-session-1": signInWait(30) } },
   })
@@ -1412,7 +1449,7 @@ test("a signOut rejection while discarding a fresh session is swallowed", async 
 })
 
 test("dispose waits for a finish in flight and signs the fresh session out before it resolves", async () => {
-  const h = await harness({ shared: SHARED, accounts: OPTIONS.accounts, signIn: { finish: "hold" } })
+  const h = await harness({ shared: fixedShared(SHARED), accounts: OPTIONS.accounts, signIn: { finish: "hold" } })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const completion = h.integrations.complete("telegram-personal", authorization, FAKE_CODE).then(
@@ -1444,7 +1481,7 @@ test("dispose waits for a finish in flight and signs the fresh session out befor
 })
 
 test("a second callback while finish is in flight is refused without a finish call or ending the attempt", async () => {
-  const h = await harness({ shared: SHARED, signIn: { finish: "gate" } })
+  const h = await harness({ shared: fixedShared(SHARED), signIn: { finish: "gate" } })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const first = h.integrations.complete("telegram-personal", authorization, FAKE_CODE)
@@ -1469,7 +1506,7 @@ test("a second callback while finish is in flight is refused without a finish ca
 })
 
 test("two aliases have independent attempts", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const personal = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const work = await start(h, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, TWO_STEP))
@@ -1488,7 +1525,7 @@ test("two aliases have independent attempts", async () => {
 })
 
 test("dispose cancels every open attempt and a callback afterwards is attemptExpired", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const personal = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const work = await start(h, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, TWO_STEP))
@@ -1613,7 +1650,7 @@ test("a registration the fake does not know is badRegistration own", async () =>
 })
 
 test("a shared registration wins over the answer's api_id and api_hash and stores no registration", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const authorization = await start(h, "telegram-personal", {
       phone: FAKE_PERSONAL_PHONE,
@@ -1643,7 +1680,7 @@ test("a shared registration wins over the answer's api_id and api_hash and store
 })
 
 test("a shared registration the fake refuses is badRegistration shared with UNAVAILABLE", async () => {
-  const h = await harness({ shared: OTHER_REGISTRATION, signIn: { sharedId: OTHER_REGISTRATION.id } })
+  const h = await harness({ shared: fixedShared(OTHER_REGISTRATION), signIn: { sharedId: OTHER_REGISTRATION.id } })
   try {
     const error = await expectRefusal(
       () => start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE }),
@@ -1658,7 +1695,7 @@ test("a shared registration the fake refuses is badRegistration shared with UNAV
 })
 
 test("an unknown phone is noTelegramAccount, a malformed phone is badPhone and phoneRefused passes through", async () => {
-  const unknown = await harness({ shared: SHARED })
+  const unknown = await harness({ shared: fixedShared(SHARED) })
   try {
     await expectRefusal(() => start(unknown, "telegram-personal", { phone: UNKNOWN_PHONE }), noTelegramAccount())
     assert.equal(callsOf(unknown, "begin").length, 1)
@@ -1667,7 +1704,7 @@ test("an unknown phone is noTelegramAccount, a malformed phone is badPhone and p
     await unknown.registration.dispose()
   }
 
-  const malformed = await harness({ shared: SHARED })
+  const malformed = await harness({ shared: fixedShared(SHARED) })
   try {
     await expectRefusal(() => start(malformed, "telegram-personal", { phone: "hello" }), badPhone())
     await expectRefusal(() => start(malformed, "telegram-personal", {}), badPhone())
@@ -1678,7 +1715,7 @@ test("an unknown phone is noTelegramAccount, a malformed phone is badPhone and p
 
   const planted = phoneRefused()
   const refused = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     signIn: { beginFailures: { [FAKE_PERSONAL_PHONE]: planted } },
   })
   try {
@@ -1694,7 +1731,7 @@ test("an unknown phone is noTelegramAccount, a malformed phone is badPhone and p
 })
 
 test("bad codes never reach the port and keep the attempt for a good code", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const badCodes = ["", "   ", "0".repeat(65), "00000\n11111", "000\n00"]
@@ -1713,7 +1750,7 @@ test("bad codes never reach the port and keep the attempt for a good code", asyn
 
 test("a code is trimmed before its length and control checks", async () => {
   for (const code of ["00000\n", "00000\r\n", " 00000 "]) {
-    const h = await harness({ shared: SHARED })
+    const h = await harness({ shared: fixedShared(SHARED) })
     try {
       const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
       const credential = await h.integrations.complete("telegram-personal", authorization, code)
@@ -1730,7 +1767,7 @@ test("a code is trimmed before its length and control checks", async () => {
 
 test("a code or two-step value with a line or paragraph separator is refused", async () => {
   for (const separator of ["\u2028", "\u2029", "\u0085"]) {
-    const h = await harness({ shared: SHARED })
+    const h = await harness({ shared: fixedShared(SHARED) })
     try {
       const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
       await expectRefusal(() => authorization.callback(`000${separator}00`), wrongCode())
@@ -1748,7 +1785,7 @@ test("a code or two-step value with a line or paragraph separator is refused", a
 })
 
 test("label is @username when there is one, else the name, else undefined", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const personalAuthorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const personalCredential = await h.integrations.complete("telegram-personal", personalAuthorization, FAKE_CODE)
@@ -1957,7 +1994,7 @@ test("credentialOf writes only sessions and registrations that storedOf reads ba
 test("a finish that returns an unstorable session signs it out and rejects", async () => {
   const longSession = "s".repeat(16385)
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => ({
       async begin(input, signal) {
         const attempt = await service.begin(input, signal)
@@ -2086,7 +2123,7 @@ test("the phone guard runs after oneLine and the label strips bidi controls", ()
 test("begin that answers something other than an attempt ends the state at once", async () => {
   let cancelled = 0
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => ({
       async begin(input, signal) {
         const attempt = await service.begin(input, signal)
@@ -2115,7 +2152,7 @@ test("begin that answers something other than an attempt ends the state at once"
 })
 
 test("two accounts end to end: status, accounts_list and each alias's own chats", async () => {
-  const h = await harness({ shared: SHARED, accounts: OPTIONS.accounts })
+  const h = await harness({ shared: fixedShared(SHARED), accounts: OPTIONS.accounts })
   try {
     const reader = sessionReader(h.integrations.context.integration.connection, manifest.plugin.name)
     const runtime = runtimeFor(OPTIONS, { provider: signedInOnly(fakeTelegram(), reader, h.service) })
@@ -2200,7 +2237,7 @@ test("two accounts end to end: status, accounts_list and each alias's own chats"
 })
 
 test("disconnect with a shared registration signs out once, removes the store entry and leaves the other alias ready", async () => {
-  const h = await harness({ shared: SHARED, accounts: OPTIONS.accounts })
+  const h = await harness({ shared: fixedShared(SHARED), accounts: OPTIONS.accounts })
   try {
     const personalAuthorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     const personalCredential = await h.integrations.complete("telegram-personal", personalAuthorization, FAKE_CODE)
@@ -2270,7 +2307,7 @@ test("disconnect with an own registration signs out with the stored one", async 
 })
 
 test("revoke prefers a stored own registration to the shared one", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const method = h.integrations.methodOf("telegram-work")
     assert.ok(method?.revoke !== undefined)
@@ -2287,7 +2324,7 @@ test("revoke prefers a stored own registration to the shared one", async () => {
 
 test("a signOut that rejects is answered and the credential is still removed", async () => {
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     accounts: OPTIONS.accounts,
     signIn: { signOutFailures: { "fake-session-1": signInWait(30) } },
   })
@@ -2303,7 +2340,7 @@ test("a signOut that rejects is answered and the credential is still removed", a
 })
 
 test("revoke of an unreadable credential resolves and calls nothing", async () => {
-  const h = await harness({ shared: SHARED })
+  const h = await harness({ shared: fixedShared(SHARED) })
   try {
     const method = h.integrations.methodOf("telegram-work")
     assert.ok(method?.revoke !== undefined)
@@ -2318,7 +2355,7 @@ test("revoke of an unreadable credential resolves and calls nothing", async () =
 test("revoke joins the in-flight signOut set and rejects at DISPOSE_WAIT_MS with the could-not-be-reached refusal when signOut never settles", async () => {
   let signedOut = 0
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => ({
       begin: (input, signal) => service.begin(input, signal),
       signOut: () => {
@@ -2368,7 +2405,7 @@ test("revoke consumes a signOut rejection that arrives after DISPOSE_WAIT_MS wit
   let rejectSignOut: (error: unknown) => void = () => undefined
   let signedOut = 0
   const h = await harness({
-    shared: SHARED,
+    shared: fixedShared(SHARED),
     port: (service) => ({
       begin: (input, signal) => service.begin(input, signal),
       signOut: () => {
@@ -2402,7 +2439,7 @@ test("revoke consumes a signOut rejection that arrives after DISPOSE_WAIT_MS wit
 })
 
 test("a session Telegram ended makes its alias needs_sign_in and leaves the other alias unchanged", async () => {
-  const h = await harness({ shared: SHARED, accounts: OPTIONS.accounts })
+  const h = await harness({ shared: fixedShared(SHARED), accounts: OPTIONS.accounts })
   try {
     const personalAuthorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
     await h.integrations.complete("telegram-personal", personalAuthorization, FAKE_CODE)
@@ -2698,4 +2735,284 @@ test("no secret appears in output, errors, status, accounts_list, metadata or a 
   for (const needle of secrets) {
     assert.equal(carries(label ?? "", needle), false, `the label carried ${needle}`)
   }
+})
+
+test("the broker route supplies the shared registration and rebuilds the form when the answer lands", async () => {
+  const integrations = fakeIntegrations()
+  const service = fakeSignIn()
+  const timing = manualTiming()
+  const kinds: Array<"own" | "shared" | undefined> = []
+  const port: TelegramSignIn = {
+    async begin(input, signal) {
+      kinds.push(input.kind)
+      return service.begin(input, signal)
+    },
+    signOut: (input, signal) => service.signOut(input, signal),
+  }
+  let changedCalls = 0
+  let asks = 0
+  let releaseAsk: ((result: ConnectorTokenResult) => void) | undefined
+  const source = createSharedRegistration({
+    env: {},
+    ask: () => {
+      asks += 1
+      return new Promise<ConnectorTokenResult>((resolve) => {
+        releaseAsk = resolve
+      })
+    },
+    changed: () => {
+      changedCalls += 1
+    },
+    ...seams(timing),
+  })
+  const registration = await registerTelegramAccounts(
+    integrations.context,
+    manifest,
+    { accounts: { personal: {}, work: {} } },
+    { port, shared: source, now: timing.now, later: seams(timing).later },
+  )
+  try {
+    for (let turn = 0; turn < 20 && releaseAsk === undefined; turn += 1) await Promise.resolve()
+    assert.equal(asks, 1)
+    assert.equal(changedCalls, 0)
+    for (const integrationID of ["telegram-personal", "telegram-work"]) {
+      assert.deepEqual(integrations.methodOf(integrationID)?.method.form, signInForm(false))
+    }
+    const release = releaseAsk
+    assert.ok(release !== undefined)
+    release(hostToken(FAKE_REGISTRATION_ONE, 600))
+    for (let turn = 0; turn < 20 && changedCalls === 0; turn += 1) await Promise.resolve()
+    assert.equal(changedCalls, 1)
+    await integrations.reload()
+    for (const integrationID of ["telegram-personal", "telegram-work"]) {
+      assert.deepEqual(integrations.methodOf(integrationID)?.method.form, signInForm(true))
+    }
+    const authorization = await integrations.start("telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    const credential = await integrations.complete("telegram-personal", authorization, FAKE_CODE)
+    assert.deepEqual(credential.metadata, {
+      registration: "shared",
+      userId: PERSONAL_USER.id,
+      name: PERSONAL_USER.name,
+      username: PERSONAL_USER.username,
+    })
+    assert.deepEqual(storedOf(credential), { session: "fake-session-1", user: PERSONAL_USER })
+    assert.equal(Object.hasOwn(JSON.parse(credential.access) as object, "registration"), false)
+    assert.deepEqual(kinds, ["shared"])
+  } finally {
+    source.dispose()
+    await registration.dispose()
+  }
+})
+
+test("with no route the form asks for an own registration and stores it", async () => {
+  const integrations = fakeIntegrations()
+  const service = fakeSignIn()
+  const timing = manualTiming()
+  let asks = 0
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return hostFailure("NEEDS_SIGN_IN")
+    },
+    ...seams(timing),
+  })
+  const registration = await registerTelegramAccounts(
+    integrations.context,
+    manifest,
+    { accounts: { personal: {} } },
+    { port: service, shared: source, now: timing.now, later: seams(timing).later },
+  )
+  try {
+    for (let turn = 0; turn < 20 && asks === 0; turn += 1) await Promise.resolve()
+    assert.equal(asks, 1)
+    await integrations.reload()
+    assert.deepEqual(integrations.methodOf("telegram-personal")?.method.form, signInForm(false))
+    const authorization = await integrations.start("telegram-personal", {
+      phone: FAKE_PERSONAL_PHONE,
+      api_id: String(FAKE_REGISTRATION_ONE.id),
+      api_hash: FAKE_REGISTRATION_ONE.hash,
+    })
+    const credential = await integrations.complete("telegram-personal", authorization, FAKE_CODE)
+    assert.deepEqual(storedOf(credential), {
+      session: "fake-session-1",
+      registration: FAKE_REGISTRATION_ONE,
+      user: PERSONAL_USER,
+    })
+    assert.equal(credential.metadata?.["registration"], "own")
+  } finally {
+    source.dispose()
+    await registration.dispose()
+  }
+})
+
+test("a form shown without registration fields refuses a phone-only sign-in when the broker becomes unavailable", async () => {
+  const integrations = fakeIntegrations()
+  const service = fakeSignIn()
+  const timing = manualTiming()
+  let answer: ConnectorTokenResult = hostToken(FAKE_REGISTRATION_ONE, 5)
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => answer,
+    ...seams(timing),
+  })
+  const registration = await registerTelegramAccounts(
+    integrations.context,
+    manifest,
+    { accounts: { personal: {} } },
+    { port: service, shared: source, now: timing.now, later: seams(timing).later },
+  )
+  try {
+    for (let turn = 0; turn < 20 && source.expected() !== true; turn += 1) await Promise.resolve()
+    assert.equal(source.expected(), true)
+    await integrations.reload()
+    assert.deepEqual(integrations.methodOf("telegram-personal")?.method.form, signInForm(true))
+    timing.tick(5 * 1000)
+    answer = hostFailure("UNAVAILABLE")
+    let refusal: unknown
+    try {
+      await integrations.start("telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    } catch (error) {
+      refusal = error
+    }
+    assertRefusal(refusal, sharedRegistrationUnavailable())
+    assert.equal(service.calls.filter((call) => call.method === "begin").length, 0)
+    const text = String((refusal as Error).message)
+    assert.equal(text.includes(FAKE_REGISTRATION_ONE.hash), false)
+    assert.equal(text.includes(String(FAKE_REGISTRATION_ONE.id)), false)
+    assert.equal(text.includes(HOST_TEXT), false)
+  } finally {
+    source.dispose()
+    await registration.dispose()
+  }
+})
+
+test("a shared registration from the broker ignores api_id and api_hash in the sign-in answer", async () => {
+  const integrations = fakeIntegrations()
+  const service = fakeSignIn()
+  const timing = manualTiming()
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => hostToken(FAKE_REGISTRATION_ONE, 600),
+    ...seams(timing),
+  })
+  const registration = await registerTelegramAccounts(
+    integrations.context,
+    manifest,
+    { accounts: { personal: {} } },
+    { port: service, shared: source, now: timing.now, later: seams(timing).later },
+  )
+  try {
+    assert.deepEqual(await source.resolve(), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
+    const authorization = await integrations.start("telegram-personal", {
+      phone: FAKE_PERSONAL_PHONE,
+      api_id: String(FAKE_REGISTRATION_TWO.id),
+      api_hash: FAKE_REGISTRATION_TWO.hash,
+    })
+    const credential = await integrations.complete("telegram-personal", authorization, FAKE_CODE)
+    assert.deepEqual(service.calls.filter((call) => call.method === "begin"), [
+      { method: "begin", phone: FAKE_PERSONAL_PHONE, registrationId: FAKE_REGISTRATION_ONE.id },
+    ])
+    assert.equal(Object.hasOwn(JSON.parse(credential.access) as object, "registration"), false)
+    assert.deepEqual(storedOf(credential), { session: "fake-session-1", user: PERSONAL_USER })
+    assert.equal(credential.metadata?.["registration"], "shared")
+  } finally {
+    source.dispose()
+    await registration.dispose()
+  }
+})
+
+test("a malformed broker answer asks for an own registration, lets it work and reports the fixed problem", async () => {
+  const integrations = fakeIntegrations()
+  const service = fakeSignIn()
+  const timing = manualTiming()
+  let asks = 0
+  const source = createSharedRegistration({
+    env: {},
+    ask: async () => {
+      asks += 1
+      return {
+        ok: true,
+        value: {
+          accessToken: "not-a-registration",
+          tokenType: "Bearer",
+          kind: "telegram",
+          source: "host",
+          expiresIn: 600,
+          scope: "registration:read",
+        },
+      }
+    },
+    ...seams(timing),
+  })
+  const registration = await registerTelegramAccounts(
+    integrations.context,
+    manifest,
+    { accounts: { personal: {} } },
+    { port: service, shared: source, now: timing.now, later: seams(timing).later },
+  )
+  try {
+    assert.deepEqual(await source.resolve(), { reason: "malformed" })
+    assert.equal(asks, 1)
+    await integrations.reload()
+    assert.deepEqual(integrations.methodOf("telegram-personal")?.method.form, signInForm(false))
+    assert.deepEqual(source.problems(), [BROKER_MALFORMED])
+    const authorization = await integrations.start("telegram-personal", {
+      phone: FAKE_PERSONAL_PHONE,
+      api_id: String(FAKE_REGISTRATION_ONE.id),
+      api_hash: FAKE_REGISTRATION_ONE.hash,
+    })
+    const credential = await integrations.complete("telegram-personal", authorization, FAKE_CODE)
+    assert.deepEqual(storedOf(credential), {
+      session: "fake-session-1",
+      registration: FAKE_REGISTRATION_ONE,
+      user: PERSONAL_USER,
+    })
+    assert.deepEqual(service.calls.filter((call) => call.method === "begin"), [
+      { method: "begin", phone: FAKE_PERSONAL_PHONE, registrationId: FAKE_REGISTRATION_ONE.id },
+    ])
+  } finally {
+    source.dispose()
+    await registration.dispose()
+  }
+})
+
+test("begin receives kind shared for the shared route and kind own for an own registration", async () => {
+  const run = async (
+    shared: SharedRegistrationSource | undefined,
+    answer: Readonly<Record<string, unknown>>,
+  ): Promise<Array<"own" | "shared" | undefined>> => {
+    const integrations = fakeIntegrations()
+    const service = fakeSignIn()
+    const kinds: Array<"own" | "shared" | undefined> = []
+    const port: TelegramSignIn = {
+      async begin(input, signal) {
+        kinds.push(input.kind)
+        return service.begin(input, signal)
+      },
+      signOut: (input, signal) => service.signOut(input, signal),
+    }
+    const registration = await registerTelegramAccounts(
+      integrations.context,
+      manifest,
+      { accounts: { personal: {} } },
+      { port, ...(shared === undefined ? {} : { shared }) },
+    )
+    try {
+      const authorization = await integrations.start("telegram-personal", answer as never)
+      await integrations.complete("telegram-personal", authorization, FAKE_CODE)
+      return kinds
+    } finally {
+      await registration.dispose()
+    }
+  }
+  assert.deepEqual(await run(fixedShared(FAKE_REGISTRATION_ONE), { phone: FAKE_PERSONAL_PHONE }), ["shared"])
+  assert.deepEqual(
+    await run(undefined, {
+      phone: FAKE_PERSONAL_PHONE,
+      api_id: String(FAKE_REGISTRATION_ONE.id),
+      api_hash: FAKE_REGISTRATION_ONE.hash,
+    }),
+    ["own"],
+  )
 })

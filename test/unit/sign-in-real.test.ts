@@ -278,10 +278,10 @@ test("real begin refuses an already signed-in answer and maps library errors wit
         throw failure
       },
     })
-    const made = realWith(stub, kind === "shared" ? { shared: FAKE_REGISTRATION_ONE } : {})
+    const made = realWith(stub)
     try {
       const error = await refusalOf(() =>
-        made.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE }),
+        made.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE, kind }),
       )
       assertRefusal(error, expected)
       assert.equal(stub.callsOf("destroy").length, 1)

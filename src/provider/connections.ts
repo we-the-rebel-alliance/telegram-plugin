@@ -8,15 +8,16 @@
  */
 import type { Message } from "@mtcute/core"
 import { failure } from "../errors.ts"
+import type { SharedRegistrationSource } from "../registration.ts"
 import { failureOf, isSessionGone } from "./failures.ts"
 import { openClient, type ClientOpener, type LibraryClient } from "./client.ts"
 import type { StoredSession, TelegramRegistration } from "./sign-in.ts"
-import { needsSignIn, noRegistration, shuttingDown } from "./telegram.ts"
+import { needsSignIn, noRegistration, registrationUnavailable, shuttingDown } from "./telegram.ts"
 
 /** The options that build the per-alias connection manager. */
 export interface ConnectionsOptions {
   readonly sessions: (alias: string) => Promise<StoredSession | undefined>
-  readonly shared?: TelegramRegistration
+  readonly shared?: SharedRegistrationSource
   readonly ended?: (alias: string) => void | Promise<void>
   readonly open?: ClientOpener
 }
@@ -57,8 +58,8 @@ function aborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true
 }
 
-function keyOf(session: string, registration: TelegramRegistration): string {
-  return `${session}\n${registration.id}\n${registration.hash}`
+function keyOf(session: string, registration: TelegramRegistration | undefined): string {
+  return registration === undefined ? `${session}\nshared` : `${session}\n${registration.id}\n${registration.hash}`
 }
 
 async function destroyClient(client: LibraryClient): Promise<void> {
@@ -169,7 +170,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
   const ensureEntry = (
     alias: string,
     session: string,
-    registration: TelegramRegistration,
+    registration: TelegramRegistration | undefined,
     key: string,
   ): Promise<Entry> => {
     const existing = entries.get(alias)
@@ -193,6 +194,11 @@ export function createConnections(options: ConnectionsOptions): Connections {
       }
       if (openings.get(alias) !== record) {
         rejectEntry(failure("UNAVAILABLE", "the account's session changed while it was opening", "Try again."))
+        return
+      }
+      if (registration === undefined) {
+        if (openings.get(alias) === record) openings.delete(alias)
+        rejectEntry(noRegistration(alias))
         return
       }
       let client: LibraryClient
@@ -236,18 +242,39 @@ export function createConnections(options: ConnectionsOptions): Connections {
       endedKeys.delete(alias)
       throw needsSignIn(alias)
     }
-    const registration = stored.registration ?? options.shared
-    if (registration === undefined) {
-      if (entries.has(alias)) await dropAlias(alias)
-      throw noRegistration(alias)
-    }
-    const key = keyOf(stored.session, registration)
+    const own = stored.registration
+    const key = keyOf(stored.session, own)
     const ended = endedKeys.get(alias)
     if (ended === key) {
       await dropAlias(alias)
       throw needsSignIn(alias)
     }
     if (ended !== undefined) endedKeys.delete(alias)
+    let registration: TelegramRegistration | undefined = own
+    if (own === undefined) {
+      const existing = entries.get(alias)
+      const opening = openings.get(alias)
+      const held =
+        (existing !== undefined && existing.key === key) || (opening !== undefined && opening.key === key)
+      if (!held) {
+        const source = options.shared
+        if (source === undefined) {
+          if (entries.has(alias)) await dropAlias(alias)
+          throw noRegistration(alias)
+        }
+        const answer = await source.resolve(signal)
+        if (disposed) throw shuttingDown()
+        if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
+        if (answer.registration !== undefined) {
+          registration = answer.registration
+        } else if (answer.reason === "unavailable" || answer.reason === "malformed") {
+          throw registrationUnavailable(alias)
+        } else {
+          if (entries.has(alias)) await dropAlias(alias)
+          throw noRegistration(alias)
+        }
+      }
+    }
     let heldClient: LibraryClient | undefined
     const failedBefore = loopFailed.get(alias)
     try {

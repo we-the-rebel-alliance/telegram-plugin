@@ -13,13 +13,25 @@ The plugin moves to contract v0.7.0 and the reply action input names the account
   refusal event of the local telemetry spool (`events.jsonl` under OpenCode's data folder for the plugin), and records
   no values; a secret typed as a key name would be recorded. Sign-in values never pass through a tool, because the
   phone number, login code and two-step password are typed into OpenCode's sign-in screen. The plugin does not use
-  `connectorToken` or `intent` yet. The contract move changes no method, source, event or manifest field of the
+  `intent` yet. The contract move changes no method, source, event or manifest field of the
   plugin, the supported OpenCode range is unchanged, and the generated docs are unchanged.
 - **Reply names the account:** the `telegram.reply` action input declares an optional `account`, so a consumer can
   fill it from an event's `account` and the input is no longer refused for carrying it. Through the contract's `act`
   the granted account is always the one used, and an `account` in the input never replaces it; a direct `plan_reply`
   call uses the `account` it is given. `plan_reply` already took it, and the other eleven action inputs are unchanged.
   The conformance fixture is rerecorded for the new manifest hash.
+- **Shared registration through the connector broker:** the deployment's shared Telegram registration can come from
+  the host's connector broker as well as from `TELEGRAM_API_ID` and `TELEGRAM_API_HASH`. The environment comes first as
+  the explicit local override, and a half-set or malformed environment pair still switches the broker route off and is
+  reported as before. The broker is asked lazily, never in `setup`, with a five-second bound and the
+  `registration:read` scope, and only a host-sourced answer counts: a credential from OpenCode's store is never a
+  registration, and the access token must parse strictly as the exact compact pair with nothing else. The plugin holds
+  the pair in memory only, for at most its stated life and never more than ten minutes, then asks again, and remembers a
+  failure for ten seconds. A live client and a sign-in attempt in progress keep the registration they were built with.
+  An account with an own registration always uses its own. Two new `UNAVAILABLE` refusals cover a sign-in without an
+  own registration whose shared registration cannot be read and a client whose shared registration cannot be read,
+  which leaves the account signed in. `status` adds one fixed sentence for a malformed broker answer only; an
+  unavailable broker is not a `status` problem. The broker route is provisional until the two upstream changes settle.
 
 ## 0.0.0 (2026-12-16)
 

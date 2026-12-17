@@ -12,7 +12,7 @@ import { assertHost } from "@we-the-rebel-alliance/plugin-contract/register"
 import { registerTelegramAccounts } from "./accounts.ts"
 import { grantWiring } from "./grants.ts"
 import { manifest, packageName, version } from "./manifest.ts"
-import { sharedRegistration } from "./registration.ts"
+import { brokerAsk, createSharedRegistration } from "./registration.ts"
 import { sessionReader } from "./sessions.ts"
 import { createTelegram } from "./provider/telegram.ts"
 import { readSkills, registerSkills } from "./skills.ts"
@@ -30,7 +30,17 @@ export default Plugin.define({
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`)
 
     // The plugin holds each account's credential: one integration per alias, named <plugin> or <plugin>-<alias>.
-    const shared = sharedRegistration(process.env)
+    const shared = createSharedRegistration({
+      env: process.env,
+      ask: brokerAsk(options, process.env),
+      changed: () => {
+        try {
+          return context.integration.reload().catch(() => undefined)
+        } catch {
+          return undefined
+        }
+      },
+    })
     const sessions = sessionReader(context.integration.connection, manifest.plugin.name)
     const ended = async (alias: string): Promise<void> => {
       const integrationID = accountName(manifest.plugin.name, alias)
@@ -48,12 +58,12 @@ export default Plugin.define({
     }
     const telegram = createTelegram({
       sessions,
-      ...(shared.registration === undefined ? {} : { shared: shared.registration }),
+      shared,
       ended,
     })
     const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
       port: telegram.signIn,
-      ...(shared.registration === undefined ? {} : { shared: shared.registration }),
+      shared,
     })
 
     // A host that publishes its action key and keeps durable storage gets a grant verifier, so a commit can run with
@@ -68,10 +78,7 @@ export default Plugin.define({
         hostVersion: context.app.version,
         accounts: plan.value.accounts,
         provider: telegram.port,
-        problems: [
-          ...accountRegistration.problems,
-          ...(shared.problem === undefined ? [] : [shared.problem]),
-        ],
+        problems: () => [...accountRegistration.problems, ...shared.problems()],
         accountTelemetry: createAccountTelemetry(manifest, { version }),
         workingFolder: context.location?.directory,
       },
@@ -91,7 +98,11 @@ export default Plugin.define({
           try {
             await accountRegistration.dispose()
           } finally {
-            await telegram.dispose()
+            try {
+              await telegram.dispose()
+            } finally {
+              shared.dispose()
+            }
           }
         }
       }

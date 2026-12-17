@@ -92,7 +92,16 @@ the password at once when the sign-in succeeds, when that attempt ends on any re
 ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so after a
 wrong code or when the person never enters a code the password can stay in memory for up to ten minutes. The status,
 answers and fixtures never carry a session, phone
-number, login code, two-step password or Telegram registration value. When the sign-in is removed in OpenCode, OpenCode
+number, login code, two-step password or Telegram registration value.
+
+A shared Telegram registration from the host's connector broker is a secret that enters the plugin process. It is held
+in memory only, never stored or logged, and never put in an answer, `status`, an error or telemetry. The plugin accepts
+it only from the host's connector broker and never from a stored credential: only a host-sourced answer counts, and
+its access token must parse strictly as the exact compact pair with a numeric id and a 32 character lower-case hash,
+with no extra keys, whitespace or numeric forms. Any other answer is malformed and no shared Telegram registration is
+used.
+
+When the sign-in is removed in OpenCode, OpenCode
 calls the integration's `revoke`, which the plugin implements; it signs the session out at Telegram, and OpenCode then
 removes the stored credential. `revoke` only signs out; OpenCode removes the credential. The sign-out attempt is
 bounded at `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within that bound, `revoke`

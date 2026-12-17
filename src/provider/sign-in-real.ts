@@ -31,7 +31,6 @@ export const CANCEL_GRACE_MS = 30 * 1000
 /** Options for the real sign-in adapter. */
 export interface RealSignInOptions {
   readonly open?: ClientOpener
-  readonly shared?: TelegramRegistration
   readonly dropSession?: (session: string) => void | Promise<void>
   readonly later?: (fn: () => void, ms: number) => () => void
 }
@@ -63,12 +62,6 @@ function destroyNow(client: LibraryClient): Promise<void> {
 
 function aborted(signal: AbortSignal | undefined): boolean {
   return signal?.aborted === true
-}
-
-function registrationKind(options: RealSignInOptions, registration: TelegramRegistration): "own" | "shared" {
-  const shared = options.shared
-  if (shared !== undefined && shared.id === registration.id && shared.hash === registration.hash) return "shared"
-  return "own"
 }
 
 function deliveryOf(sent: SentCode): CodeDelivery {
@@ -315,7 +308,7 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
       } catch (error) {
         throw failureOf(error, { signIn: true, ...(signal === undefined ? {} : { signal }) })
       }
-      const kind = registrationKind(options, registration)
+      const kind = input.kind ?? "own"
       let client: LibraryClient
       try {
         client = await open(registration)
@@ -500,7 +493,7 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
       }
       if (aborted(signal)) throw stoppedFailure(signal)
       if (typeof input.session !== "string" || input.session.trim() === "") return
-      const kind = registrationKind(options, registration)
+      const kind: "own" | "shared" = "own"
       try {
         await options.dropSession?.(input.session)
       } catch {
