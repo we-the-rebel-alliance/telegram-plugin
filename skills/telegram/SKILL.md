@@ -18,7 +18,9 @@ This is the main skill. The `telegram-search` skill is the workflow for finding 
 
 ## Exact names and arguments
 
-Call only the methods in this table, as `tools.telegram.<method>`, plus the shared `account` selector under Pick an account where that section allows it. Pass only the arguments in the table, spelled exactly; no other method or argument exists, and an unknown argument is refused.
+Call only the methods in this table, as `tools.telegram.<method>`. Pass only the arguments in the table, spelled
+exactly. No other method or argument exists, and an unknown argument is refused. Every method except `status`,
+`accounts_list` and the commits also takes the optional `account`.
 
 | Method | Required | Optional |
 |:--|:--|:--|
@@ -29,10 +31,10 @@ Call only the methods in this table, as `tools.telegram.<method>`, plus the shar
 | `folders_list` | none | `source` |
 | `chat_read` | `chat` | `limit`, `cursor`, `since`, `until`, `from` |
 | `search` | `query` | `chat`, `from`, `since`, `until`, `limit`, `cursor` |
-| `thread_read` | none | `chat`, `message`, `fields.thread`, `scope.chats`, `scope.folders`, `source` |
-| `events_list` | none | `scope.chats`, `scope.folders`, `source`, `cursor`, `since`, `limit` |
-| `direct_list` | none | `source`, `cursor`, `since`, `limit`, `scope` (refused, it takes no scope) |
-| `mentions_list` | none | `source`, `cursor`, `since`, `limit`, `scope` (refused, it takes no scope) |
+| `thread_read` | `chat` with `message`, or `fields.thread` | `scope.chats`, `scope.folders`, `source` |
+| `events_list` | `scope.chats` or `scope.folders` (or both) | `source`, `cursor`, `since`, `limit` |
+| `direct_list` | none | `source`, `cursor`, `since`, `limit` |
+| `mentions_list` | none | `source`, `cursor`, `since`, `limit` |
 | `scheduled_list` | `chat` | none |
 | `poll_read` | `chat`, `message` | none |
 | `file_read` | `chat`, `message` | `file` |
@@ -43,15 +45,19 @@ Call only the methods in this table, as `tools.telegram.<method>`, plus the shar
 | `plan_mark_read` | `chat` | none |
 | `plan_draft` | `chat`, `text` | none |
 | `plan_note` | `text` | none |
-| `plan_react` | `chat`, `message` | `emoji`, `remove` |
+| `plan_react` | `chat`, `message`, and exactly one of `emoji` or `remove` | none |
 | `plan_schedule` | `to`, `text`, `at` | none |
 | `plan_schedule_cancel` | `chat`, `scheduled` | none |
 | `plan_poll` | `to`, `question`, `options` | `multiple`, `anonymous` |
 | `plan_invite` | `chat`, `user` | none |
 | every `commit_<x>` (all twelve) | `planId` | none |
 
-- `plan_send`, `plan_schedule` and `plan_poll` take `to`, never `chat`; `plan_reply` takes `chat` with `message` in its second form, and `plan_edit`, `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_react`, `plan_schedule_cancel` and `plan_invite` take `chat`; `plan_note` takes neither.
-- A file send is `plan_send` with `files`; without `files` the message goes out as text only, so check the preview's `output.files` before the commit.
+- `direct_list` and `mentions_list` take no `scope`.
+- `plan_send`, `plan_schedule` and `plan_poll` take `to`, never `chat`; `plan_reply`, `plan_edit`,
+  `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_react`, `plan_schedule_cancel` and `plan_invite` take `chat`;
+  `plan_note` takes neither.
+- A file send is `plan_send` with `files`; without `files` the message goes out as text only, so check the
+  preview's `output.files` before the commit.
 - A commit takes only `planId` from the preview.
 - Do not invent a method name.
 

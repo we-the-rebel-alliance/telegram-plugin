@@ -70,11 +70,12 @@ and invite actions, plus the fixed terms, the decision record, the two skills, t
   unproven; a send with two or more files; a folder scope; `probe`; a message link opened in a Telegram client; the
   device list in Telegram's own settings after the disconnect; a shared Telegram registration; and a second account.
   Every test still uses fakes and stub clients, and no test opens a connection. No conformance fixture has been
-  recorded from a real account. `messageOf` now gives a direct reply in a private supergroup that is not a forum the
+  recorded from a real account. `messageOf` now gives a direct reply in a supergroup that is not a forum the
   replied message's id as `threadId` when the reply is to a message of the same chat and Telegram leaves
   `reply_to_top_id` out, a rule from the one real run and Telegram's documented `reply_to_top_id` that has not itself
-  run against Telegram. The bundled packages and their licences are in `NOTICE`, and there are no runtime
-  dependencies. `withLoginCodeGuard` drops the service
+  run against Telegram. `thread_read` entered by such a reply now reads the parent's thread, and what Telegram answers
+  when that parent was deleted is unproven. The bundled packages and their licences are in `NOTICE`, and there are no
+  runtime dependencies. `withLoginCodeGuard` drops the service
   chat from every answer, poll and schedule queue and refuses every write, download, file send, poll creation, schedule
   queue call and invite in it or with a non-canonical chat id, and an invite of the service user. The fake in
   `test/support/fake.ts` holds two synthetic accounts, `personal` and `work`, records every call, changes per-instance

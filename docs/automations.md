@@ -55,8 +55,9 @@ carry no new label. The existing `chat:<chat id>`, thread, mention and `file:<ki
 A feed event's `external_id` is `<chat id>:<message id>`, and `plan_reply` takes it as it is in place of `chat` and
 `message`. Marking a row done in a Decisions queue does not mark the message read in Telegram: the plugin's reads
 never mark anything read, and only `commit_mark_read` marks a chat read. Decisions today keeps only `http` and `https`
-links, so a `tg://` link is dropped there until Decisions changes. None of this has been run against a real Telegram
-client or a running Decisions service.
+links, so a `tg://` link is dropped there until Decisions changes. `direct_list`, `mentions_list` and a reply ran
+once in [the one real run](development/testing.md#the-first-real-run). No link was opened in a Telegram client, no
+reply was made by `external_id` in that run, and nothing has run against a running Decisions service.
 
 The plugin declares thirty-eight methods: fourteen reads, the twelve plans `plan_send`, `plan_reply`, `plan_edit`,
 `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note`, `plan_react`, `plan_schedule`, `plan_schedule_cancel`,

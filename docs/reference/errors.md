@@ -93,6 +93,7 @@ Sign-in uses the same contract codes, with these next steps:
 ## Port refusals
 
 The port helpers answer these refusals for reads and writes:
+
 - `INPUT_INVALID` from `noChat(chat)` has what `no chat has the id <id>` and next step "Run chats_list and pass a chat
   id from it."; the no-argument fallback has what `the chat cannot be read` and the same next step. `noUser(user)` has
   what `no person has the id <id>` and next step "Run chat_read and pass a sender id from a message."; the fallback

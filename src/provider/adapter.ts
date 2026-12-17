@@ -423,9 +423,10 @@ function filesOf(message: Message): readonly TelegramFile[] {
 
 /**
  * Map one library message to plain data; files are metadata only and unknown media has no file. A direct reply in a
- * private supergroup that is not a forum takes the replied message's id as `threadId` when the reply is to a message
- * of the same chat, a rule from the one real run and Telegram's documented `reply_to_top_id` that has not itself run
- * against Telegram.
+ * supergroup that is not a forum takes the replied message's id as `threadId` when the reply is to a message of the
+ * same chat, a rule from the one real run and Telegram's documented `reply_to_top_id` that has not itself run against
+ * Telegram. `thread_read` entered by such a reply now reads the parent's thread, and what Telegram answers when that
+ * parent was deleted is unproven.
  */
 export function messageOf(message: Message): TelegramMessage {
   const date = unixOf(message.date) ?? 0
