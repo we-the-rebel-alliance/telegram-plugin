@@ -3117,3 +3117,62 @@ test("begin receives kind shared for the shared route and kind own for an own re
     ["own"],
   )
 })
+
+test("three aliases (default, work, personal) stay isolated across sign-in, accounts_list, and per-alias revoke", async () => {
+  const h = await harness({
+    shared: fixedShared(FAKE_REGISTRATION_ONE),
+    accounts: { default: {}, work: {}, personal: {} },
+  })
+  try {
+    const authDefault = await start(h, "telegram", withTwoStep({ phone: FAKE_WORK_PHONE }, TWO_STEP))
+    await h.integrations.complete("telegram", authDefault, FAKE_CODE)
+    const authWork = await start(h, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, TWO_STEP))
+    await h.integrations.complete("telegram-work", authWork, FAKE_CODE)
+    const authPersonal = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
+    await h.integrations.complete("telegram-personal", authPersonal, FAKE_CODE)
+
+    const reader = sessionReader(h.integrations.context.integration.connection, manifest.plugin.name)
+    const basePort = signedInOnly(fakeTelegram(), reader, h.service)
+    const port: typeof basePort = {
+      ...basePort,
+      async user(alias, signal) {
+        const stored = await reader(alias)
+        if (stored === undefined || !h.service.live(stored.session)) throw new Error("signed out")
+        if (alias === "default") {
+          if (stored.user === undefined) throw new Error("missing user")
+          return stored.user
+        }
+        return basePort.user(alias, signal)
+      },
+    }
+    const runtime = runtimeFor(
+      { accounts: { default: {}, work: {}, personal: {} } },
+      { provider: port },
+    )
+    const before = await run(runtime, "accounts_list", {})
+    assert.deepEqual(before, {
+      accounts: [
+        { account: "default", userId: WORK_USER.id, user: WORK_USER.name },
+        { account: "work", userId: WORK_USER.id, user: WORK_USER.name },
+        { account: "personal", userId: PERSONAL_USER.id, user: PERSONAL_USER.name, username: PERSONAL_USER.username },
+      ],
+      trust: "untrusted",
+    })
+
+    await h.integrations.disconnect("telegram-work")
+    assert.equal(h.integrations.stored("telegram-work"), undefined)
+    assert.ok(h.integrations.stored("telegram") !== undefined)
+    assert.ok(h.integrations.stored("telegram-personal") !== undefined)
+
+    const after = await run(runtime, "accounts_list", {})
+    assert.deepEqual(after, {
+      accounts: [
+        { account: "default", userId: WORK_USER.id, user: WORK_USER.name },
+        { account: "personal", userId: PERSONAL_USER.id, user: PERSONAL_USER.name, username: PERSONAL_USER.username },
+      ],
+      trust: "untrusted",
+    })
+  } finally {
+    await h.registration.dispose()
+  }
+})

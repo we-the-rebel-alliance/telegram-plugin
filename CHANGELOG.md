@@ -42,6 +42,10 @@ The plugin moves to contract v0.7.0 and the reply action input names the account
   without any legacy action-key symbol; `scripts/brand-guard.mjs` extends its checks to cover all retired product and
   host names; `src/accounts.ts` closes the sign-in attempt and clears `state.password` at once on a wrong code; and
   `src/index.ts` disposes created registrations and the Telegram provider in reverse order if `setup` throws.
+- **Contract `v0.8.0` and `tg://` event links (`urlSchemes`):** moves the `@we-the-rebel-alliance/plugin-contract` pin
+  to `v0.8.0` (commit `97fdf34a7deb0aebacf364b94174312a9ed41eff`), declares `urlSchemes: ["tg"]` on
+  `telegram.chats`, `telegram.direct`, and `telegram.mentions`, and passes `urlSchemes: ["tg"]` to `makeEvent` so
+  `tg://user?id=...` links are preserved in feed events rather than coerced to `null`.
 
 ## 0.0.0 (2026-12-16)
 

@@ -523,6 +523,9 @@
         ],
         "urlHosts": [
           "t.me"
+        ],
+        "urlSchemes": [
+          "tg"
         ]
       },
       {
@@ -555,6 +558,9 @@
         "maxBytes": 65536,
         "urlHosts": [
           "t.me"
+        ],
+        "urlSchemes": [
+          "tg"
         ]
       },
       {
@@ -586,6 +592,9 @@
         "maxBytes": 65536,
         "urlHosts": [
           "t.me"
+        ],
+        "urlSchemes": [
+          "tg"
         ]
       }
     ],
@@ -1808,7 +1817,7 @@
     "@opencode/plugin": "2.5.1",
     "@opencode/sdk": "2.5.1",
     "@types/node": "24.19.2",
-    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.7.0",
+    "@we-the-rebel-alliance/plugin-contract": "git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.0",
     "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "yaml": "2.9.1"
