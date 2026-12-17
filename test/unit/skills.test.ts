@@ -293,7 +293,7 @@ test("the main skill's exact names table matches the real input schemas", () => 
   }
   const planInputs = new Map<string, JsonSchema>()
   for (const action of manifest.actions) planInputs.set(action.preview, action.input)
-  // The reply action input names the optional account; the tool and this table do not.
+  // The skill table lists the handler's own input names. The register adds the account to every tool, and the reply action input declares it, so compare with the handler's input.
   planInputs.set("plan_reply", REPLY_INPUT)
   const schemaOf = (method: string): JsonSchema | undefined =>
     method.startsWith("commit_") ? COMMIT_INPUT : (readInputs[method] ?? planInputs.get(method))

@@ -65,7 +65,10 @@ export const REPLY_INPUT: JsonSchema = {
   additionalProperties: false,
 }
 
-/** The input the manifest's action declares: the tool's input plus the account the register adds to the tool. */
+/**
+ * The input the manifest's action declares: the tool's input plus the account the register adds to the tool. The
+ * contract's `act` sends the granted account, whatever this field holds.
+ */
 export const REPLY_ACTION_INPUT: JsonSchema = {
   ...REPLY_INPUT,
   properties: {

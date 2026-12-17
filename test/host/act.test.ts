@@ -394,6 +394,22 @@ test("plan_reply takes every field the reply action input declares, the account 
     assert.equal(committed["account"], "work")
     assert.equal(committed["reply_to"], 2)
     assert.equal(sends(fake).length, 1)
+    const byFields: Record<string, unknown> = {
+      account: "work",
+      chat: WORK_GROUP,
+      message: 2,
+      text: TEXT,
+    }
+    for (const name of Object.keys(byFields)) {
+      assert.equal(Object.hasOwn(properties, name), true, `${name} is a declared property of the reply action input`)
+    }
+    const secondPreview = answerOf(await plugin.call("plan_reply", byFields))
+    assert.equal(typeof secondPreview["planId"], "string")
+    assert.deepEqual(
+      [...new Set([...Object.keys(input), ...Object.keys(byFields)])].sort(),
+      Object.keys(properties).sort(),
+    )
+    assert.equal(sends(fake).length, 1)
   } finally {
     await plugin.dispose()
   }

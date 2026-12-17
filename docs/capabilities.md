@@ -230,7 +230,9 @@ Every method, source, action and bus event the manifest declares.
   named by a chat id or an `@username`, never a title. `plan_reply` reads the message it answers, sets `topic` only in
   a forum topic other than General or the message's own top message, copies none of the replied message's text into
   the plan, and takes either `chat` and `message` or a feed event's `external_id` as it is. The `telegram.reply` action
-  input declares an optional `account`, so a caller that replies from an event can name the account. `plan_edit` and
+  input declares an optional `account`, so a consumer can fill it from an event's `account` and the input is no longer
+  refused for carrying it. Through the contract's `act` the granted account is always the one used, and an `account`
+  in the input never replaces it; a direct `plan_reply` call uses the `account` it is given. `plan_edit` and
   `plan_delete` read the message and accept it only when `out` is true and the sender is the
   signed-in user; someone else's message is refused with `PERMISSION_DENIED`, even where Telegram would allow it.
   `plan_edit` refuses a message carrying a file and a new text equal to the current one. `plan_mark_read` pins the

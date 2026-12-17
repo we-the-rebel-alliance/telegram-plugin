@@ -6,13 +6,20 @@ The plugin moves to contract v0.7.0 and the reply action input names the account
 
 - **Contract v0.7.0:** the pin of `@we-the-rebel-alliance/plugin-contract` moves from `v0.6.0` to `v0.7.0`
   (commit `5d923a0523b0aed03313f5882d7735cef458f382`) in `package.json`, the lockfile, `NOTICE` and the docs, and
-  `dist/index.js` is rebuilt. The contract's register now records richer refusal telemetry and adds a `Next step`
-  nudge after a second consecutive `INPUT_INVALID`; the plugin does not use `connectorToken` or `intent` yet. The
-  contract move changes no method, source, event or manifest field of the plugin, the supported OpenCode range is
-  unchanged, and the generated docs are unchanged.
-- **Reply names the account:** the `telegram.reply` action input declares an optional `account`, so a caller that
-  replies from an event can name the account; `plan_reply` already took it, and the other eleven action inputs are
-  unchanged. The conformance fixture is rerecorded for the new manifest hash.
+  `dist/index.js` is rebuilt. After a second consecutive `INPUT_INVALID` for the same method in one session, the
+  contract's register adds `If the schema or docs are unclear, you may call report_friction.` to the refusal's next
+  step. The plugin has no `report_friction` tool, and whether a host supplies one is not known. When a call is refused
+  for keys the method does not declare, the contract's register records the names of those keys, as typed, in the
+  refusal event of the local telemetry spool (`events.jsonl` under OpenCode's data folder for the plugin), and records
+  no values; a secret typed as a key name would be recorded. Sign-in values never pass through a tool, because the
+  phone number, login code and two-step password are typed into OpenCode's sign-in screen. The plugin does not use
+  `connectorToken` or `intent` yet. The contract move changes no method, source, event or manifest field of the
+  plugin, the supported OpenCode range is unchanged, and the generated docs are unchanged.
+- **Reply names the account:** the `telegram.reply` action input declares an optional `account`, so a consumer can
+  fill it from an event's `account` and the input is no longer refused for carrying it. Through the contract's `act`
+  the granted account is always the one used, and an `account` in the input never replaces it; a direct `plan_reply`
+  call uses the `account` it is given. `plan_reply` already took it, and the other eleven action inputs are unchanged.
+  The conformance fixture is rerecorded for the new manifest hash.
 
 ## 0.0.0 (2026-12-16)
 
