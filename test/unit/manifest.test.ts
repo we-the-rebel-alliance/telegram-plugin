@@ -13,7 +13,7 @@ import { MARK_READ_INPUT, MARK_READ_OUTPUT } from "../../src/handlers/mark-read.
 import { NOTE_INPUT, NOTE_OUTPUT } from "../../src/handlers/note.ts"
 import { POLL_INPUT, POLL_OUTPUT } from "../../src/handlers/poll.ts"
 import { REACT_INPUT, REACT_OUTPUT } from "../../src/handlers/react.ts"
-import { REPLY_INPUT, REPLY_OUTPUT } from "../../src/handlers/reply.ts"
+import { REPLY_ACTION_INPUT, REPLY_INPUT, REPLY_OUTPUT } from "../../src/handlers/reply.ts"
 import { SCHEDULE_CANCEL_INPUT, SCHEDULE_CANCEL_OUTPUT } from "../../src/handlers/schedule-cancel.ts"
 import { SCHEDULE_INPUT, SCHEDULE_OUTPUT } from "../../src/handlers/schedule.ts"
 import { SEND_INPUT, SEND_OUTPUT } from "../../src/handlers/send.ts"
@@ -286,7 +286,7 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
   assert.equal(send.effect, "notify")
   assert.equal(send.preview, "plan_send")
   assert.equal(send.commit, "commit_send")
-  assert.deepEqual(reply.input, REPLY_INPUT, "the reply action's input is the preview's own schema")
+  assert.deepEqual(reply.input, REPLY_ACTION_INPUT, "the reply action's input is the preview's own schema with the account")
   assert.deepEqual(reply.output, REPLY_OUTPUT, "the reply action's output is the commit's own schema")
   assert.deepEqual(REPLY_INPUT["required"], ["text"], "the reply input requires only text")
   const replyProperties = REPLY_INPUT["properties"] as Record<string, unknown>

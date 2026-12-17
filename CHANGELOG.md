@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.0.1 (unreleased)
+
+The plugin moves to contract v0.7.0 and the reply action input names the account.
+
+- **Contract v0.7.0:** the pin of `@we-the-rebel-alliance/plugin-contract` moves from `v0.6.0` to `v0.7.0`
+  (commit `5d923a0523b0aed03313f5882d7735cef458f382`) in `package.json`, the lockfile, `NOTICE` and the docs, and
+  `dist/index.js` is rebuilt. The contract's register now records richer refusal telemetry and adds a `Next step`
+  nudge after a second consecutive `INPUT_INVALID`; the plugin does not use `connectorToken` or `intent` yet. The
+  contract move changes no method, source, event or manifest field of the plugin, the supported OpenCode range is
+  unchanged, and the generated docs are unchanged.
+- **Reply names the account:** the `telegram.reply` action input declares an optional `account`, so a caller that
+  replies from an event can name the account; `plan_reply` already took it, and the other eleven action inputs are
+  unchanged. The conformance fixture is rerecorded for the new manifest hash.
+
 ## 0.0.0 (2026-12-16)
 
 The repository becomes the Telegram plugin with integration accounts and sign-in and disconnect through OpenCode
