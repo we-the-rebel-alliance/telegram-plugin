@@ -288,6 +288,8 @@ Every method, source, action and bus event the manifest declares.
   unreadable, shares one in-flight chat-list refill per client and stamps its 60 second throttle only after success,
   ends a caller's wait on a shared refill at once when its signal aborts, resolves `fromId` and invite users the same
   way, refuses a missing user with `noUser`, and ends a session only on the explicit session-gone Telegram answers.
-  The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to
-  Telegram: every test uses fakes and stub clients and no test opens a connection. The conformance fixture uses the
-  fake port with two synthetic accounts; see [architecture](architecture.md).
+  The real adapter is built on one bundled client library, kept inside `src/provider/`. It has talked to Telegram in
+  one run by a person, on 16 December 2026, with one personal account, its own Telegram registration and one private
+  supergroup; the rest is unproven. Every test uses fakes and stub clients and no test opens a connection; see
+  [The first real run](development/testing.md#the-first-real-run). The conformance fixture uses the fake port with two
+  synthetic accounts; see [architecture](architecture.md).

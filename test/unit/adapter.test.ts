@@ -497,6 +497,58 @@ test("adapter conversions keep plain data and never build a name from a phone nu
   )
 })
 
+test("adapter gives a direct reply in a non-forum supergroup the replied message's thread id", () => {
+  const supergroup = chatPeer({ chatType: "supergroup", isForum: false })
+  const direct = messageOf(
+    messageOfStub({
+      chat: supergroup,
+      replyToMessage: { id: 3, threadId: null, origin: "same_chat" },
+    }) as never,
+  )
+  assert.equal(direct.replyToId, 3)
+  assert.equal(direct.threadId, 3)
+
+  const nested = messageOf(
+    messageOfStub({
+      chat: supergroup,
+      replyToMessage: { id: 5, threadId: 3, origin: "same_chat" },
+    }) as never,
+  )
+  assert.equal(nested.replyToId, 5)
+  assert.equal(nested.threadId, 3)
+
+  const cases: readonly (readonly [string, Record<string, unknown>, string])[] = [
+    ["a basic group", chatPeer({ chatType: "group" }), "same_chat"],
+    ["a private chat", userPeer({ id: 2000101 }), "same_chat"],
+    ["a channel", chatPeer({ chatType: "channel" }), "same_chat"],
+    ["a gigagroup", chatPeer({ chatType: "gigagroup" }), "same_chat"],
+    ["a forum supergroup", chatPeer({ chatType: "supergroup", isForum: true }), "same_chat"],
+    ["another chat", chatPeer({ chatType: "supergroup", isForum: false }), "other_chat"],
+  ]
+  for (const [name, chat, origin] of cases) {
+    const held = messageOf(
+      messageOfStub({
+        chat,
+        replyToMessage: { id: 3, threadId: null, origin },
+      }) as never,
+    )
+    assert.equal(held.replyToId, 3, name)
+    assert.equal(held.threadId, undefined, name)
+  }
+
+  const throwingChat = messageOfStub({
+    replyToMessage: { id: 3, threadId: null, origin: "same_chat" },
+  })
+  Object.defineProperty(throwingChat, "chat", {
+    get(): never {
+      throw new Error("no chat")
+    },
+  })
+  const thrown = messageOf(throwingChat as never)
+  assert.equal(thrown.replyToId, 3)
+  assert.equal(thrown.threadId, undefined)
+})
+
 test("adapter maps a missing session, stopped signals, ended sessions and hidden library errors", async () => {
   const stub = stubClient()
   await withPort(

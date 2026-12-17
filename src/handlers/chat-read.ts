@@ -27,6 +27,8 @@ const INPUT: JsonSchema = {
   additionalProperties: false,
 }
 
+export { INPUT as CHAT_READ_INPUT }
+
 /** The strict answer schema for `chat_read`. */
 export const CHAT_READ_SCHEMA: JsonSchema = {
   type: "object",

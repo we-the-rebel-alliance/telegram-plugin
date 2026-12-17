@@ -48,11 +48,12 @@ react, schedule, cancel a scheduled message, create a poll and invite a person t
 `commit_note`, `plan_react` and `commit_react`, `plan_schedule` and `commit_schedule`, `plan_schedule_cancel` and
 `commit_schedule_cancel`, `plan_poll` and `commit_poll`, and `plan_invite` and `commit_invite`. Every handler asks the
 plain-data Telegram port in `src/provider/`, wrapped by the login-code guard. The real adapter is built on one bundled
-client library, kept inside `src/provider/`, and it has never talked to Telegram: every test uses fakes and stub
-clients and no test opens a connection. The tests and the conformance fixture use a deterministic fake port with two
-synthetic accounts, so they make no network call. The plugin declares three private events sources, `telegram.chats`,
-`telegram.direct` and `telegram.mentions`, the `changed` event and the twelve actions. `events_list` reads confirmed
-chats or folders at each call, the watch emits content-free `changed` nudges, and `direct_list`, `mentions_list` and
+client library, kept inside `src/provider/`. It has talked to Telegram in one run by a person, on 16 December 2026,
+with one personal account, its own Telegram registration and one private supergroup; the rest is unproven. Every test
+uses fakes and stub clients and no test opens a connection. The tests and the conformance fixture use a deterministic
+fake port with two synthetic accounts, so they make no network call. The plugin declares three private events sources,
+`telegram.chats`, `telegram.direct` and `telegram.mentions`, the `changed` event and the twelve actions. `events_list`
+reads confirmed chats or folders at each call, the watch emits content-free `changed` nudges, and `direct_list`, `mentions_list` and
 `file_read` declare `effect: "deny"` until a rule allows them.
 
 The plugin serves personal accounts only. It has no bot accounts and it is not for talking to an agent from Telegram;

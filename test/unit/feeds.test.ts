@@ -442,6 +442,23 @@ test("mentions_list labels a positive chat with direct and dm and has a user lin
   assert.deepEqual(page.events[0]?.["labels"], [`chat:${PERSON}`, "mention", "direct", "dm", `channel:${PERSON}`])
 })
 
+test("thread_read gives a supergroup reply with threadId equal to its replyToId the parent thread and thread-reply label", async () => {
+  const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+  const data = personalWith({
+    messages: {
+      ...PERSONAL.messages,
+      [DESIGN]: [
+        messageOf(DESIGN, 6, T0, KAI_SENDER, "Parent message.", { replies: 1 }),
+        messageOf(DESIGN, 7, T0 + 1, LEE_SENDER, "Direct reply.", { replyToId: 6, threadId: 6 }),
+      ],
+    },
+  })
+  const page = await pageOf(runtimeWith(providerWith(data)), "thread_read", { chat: DESIGN, message: 6 }, "personal")
+  assert.deepEqual(externalIdsOf(page), [`${DESIGN}:6`, `${DESIGN}:7`])
+  assert.equal(page.events[1]?.["thread"], `telegram-thread:${DESIGN}:6`)
+  assert.deepEqual(page.events[1]?.["labels"], [`chat:${DESIGN}`, "thread-reply"])
+})
+
 test("thread_read answers a supergroup reply thread the same from a reply and its top message", async () => {
   const runtime = runtimeWith()
   const fromTop = await pageOf(runtime, "thread_read", { chat: DESIGN, message: 1 }, "personal")

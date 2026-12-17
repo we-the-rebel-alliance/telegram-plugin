@@ -1,10 +1,12 @@
 # Changelog
 
-## 0.0.0 (unreleased)
+## 0.0.0 (2026-12-16)
 
-The repository becomes the Telegram plugin with sign-in and disconnect through OpenCode integrations, reads, file
-download and send with files, and confirmed send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a
-scheduled message, create a poll and invite actions.
+The repository becomes the Telegram plugin with integration accounts and sign-in and disconnect through OpenCode
+integrations, the Telegram port, real adapter and login-code guard, reads, file download and send with files, the three
+events sources and content-free `changed` nudges, message links with Decisions labels and a reply by event id, and
+confirmed send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll
+and invite actions, plus the fixed terms, the decision record, the two skills, tests, the fixture, docs and packaging.
 
 - **Integration accounts:** `accounts.via` is `integration`, with one OpenCode integration per alias named `telegram`
   for `default` and `telegram-<alias>` for others. Each integration holds one sign-in method, `Phone number and login
@@ -55,9 +57,25 @@ scheduled message, create a poll and invite actions.
   none, a caller's abort ends its wait on a shared refill at once, and it resolves `fromId` and invite users too, with a
   missing user refused as a person; failed updates loop state is cleared when an alias is dropped, closed or disposed;
   and a session ends only on the explicit session-gone Telegram answers. The real adapter is built on one bundled
-  client library, kept inside `src/provider/`, and it has
-  never talked to Telegram: every test uses fakes and stub clients and no test opens a connection. The bundled packages
-  and their licences are in `NOTICE`, and there are no runtime dependencies. `withLoginCodeGuard` drops the service
+  client library, kept inside `src/provider/`. On 16 December 2026 the plugin ran against Telegram once, driven by a
+  person, on an isolated OpenCode host, with one personal account with its own Telegram registration and one chat, a
+  private supergroup. These passed: sign-in with phone number and login code on an account with a two-step password;
+  `status`, `accounts_list`, `chats_list`, `folders_list`, `chat_read`, `search` in one chat and across chats,
+  `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`; the
+  actions send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message and create a
+  poll; a send with one file, whose fetched copy was byte for byte the same; the login-code service chat stayed hidden;
+  a replayed commit answered the first result and sent nothing more; and disconnect removed the stored credential on
+  the host. These were not exercised and stay unproven: basic groups, private chats, channels and forum topics; the
+  invite action; rate limits; a new message arriving while the plugin watches, so the `changed` nudge from Telegram is
+  unproven; a send with two or more files; a folder scope; `probe`; a message link opened in a Telegram client; the
+  device list in Telegram's own settings after the disconnect; a shared Telegram registration; and a second account.
+  Every test still uses fakes and stub clients, and no test opens a connection. No conformance fixture has been
+  recorded from a real account. `messageOf` now gives a direct reply in a supergroup that is not a forum the
+  replied message's id as `threadId` when the reply is to a message of the same chat and Telegram leaves
+  `reply_to_top_id` out, a rule from the one real run and Telegram's documented `reply_to_top_id` that has not itself
+  run against Telegram. `thread_read` entered by such a reply now reads the parent's thread, and what Telegram answers
+  when that parent was deleted is unproven. The bundled packages and their licences are in `NOTICE`, and there are no
+  runtime dependencies. `withLoginCodeGuard` drops the service
   chat from every answer, poll and schedule queue and refuses every write, download, file send, poll creation, schedule
   queue call and invite in it or with a non-canonical chat id, and an invite of the service user. The fake in
   `test/support/fake.ts` holds two synthetic accounts, `personal` and `work`, records every call, changes per-instance
@@ -88,6 +106,17 @@ scheduled message, create a poll and invite actions.
   port call while watchers exist, and a start that settles after replacement or dispose stops the loop on the old
   client. `scope.suggest` lists chats, and folder ids come from `folders_list`.
   `probe` accepts a declared source name and refuses any other with `SOURCE_UNKNOWN`.
+- **Links, Decisions labels and a reply by event id:** each feed and thread event carries the message's Telegram link in
+  `url` when one can be built and `null` otherwise: `https://t.me/<username>/<message id>` for a message in a public
+  supergroup or channel, `https://t.me/c/<channel>/<message id>` for a message in a private supergroup or channel, and
+  `https://t.me/<username>` for a private chat with a username, which opens the chat and not the message. A person
+  with no username has the documented `tg://user?id=<user id>` form, but the pinned contract keeps only `https` links
+  in an event's `url`, so the `tg://` form does not reach an event; a private chat with no username, a basic group and
+  Saved Messages get none. Events of the `direct` source add `self` or `self-reply` for the person's own message,
+  `direct` for any other message, then `dm` and `channel:<chat id>`; events of the `mentions` source add `mention`,
+  then `direct` and `dm` for a positive chat id or `group` for a negative one, then `channel:<chat id>`. `plan_reply`
+  takes an event's `external_id`, `"<chat id>:<message id>"`, in place of `chat` and `message`, and exactly one of the
+  two forms. No link has been opened in a Telegram client.
 - **Send, reply, edit and delete actions:** `telegram.send`, `telegram.reply`, `telegram.edit` and `telegram.delete`
   each pair a read-only plan with a commit. A preview resolves a recipient by chat id or `@username` from `chats_list`,
   never a title, and writes nothing. `plan_send` also takes up to ten files from the session's working folder, with

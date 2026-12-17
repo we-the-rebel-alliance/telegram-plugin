@@ -85,6 +85,8 @@ const INPUT: JsonSchema = {
   additionalProperties: false,
 }
 
+export { INPUT as THREAD_READ_INPUT }
+
 function scopeRefusal(): SourceError {
   return new SourceError({
     code: "PERMISSION_DENIED",

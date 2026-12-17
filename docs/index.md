@@ -19,9 +19,12 @@ twelve actions, `telegram.send`, `telegram.reply`, `telegram.edit`, `telegram.de
 and `telegram.invite`, and the content-free `changed` nudge. It never votes in a poll and never creates, joins or
 leaves a group.
 
-The provider is a plain-data port in `src/provider/` with a real adapter built on one bundled client library. Each
-account signs in from OpenCode's sign-in screen with the method `Phone number and login code`; there is no QR sign-in.
-The real adapter has never talked to Telegram: every test uses fakes and stub clients and no test opens a connection.
+The provider is a plain-data port in `src/provider/`. Each account signs in from OpenCode's sign-in screen with the
+method `Phone number and login code`; there is no QR sign-in.
+The real adapter is built on one bundled client library, kept inside `src/provider/`. It has talked to Telegram in one
+run by a person, on 16 December 2026, with one personal account, its own Telegram registration and one private
+supergroup; the rest is unproven. Every test uses fakes and stub clients and no test opens a connection;
+see [The first real run](development/testing.md#the-first-real-run).
 The tests and the recorded conformance fixture use a deterministic fake port with two synthetic accounts, so they make
 no network call and carry no phone number.
 

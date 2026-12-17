@@ -16,6 +16,51 @@ from Telegram, and it has no bot accounts.
 
 This is the main skill. The `telegram-search` skill is the workflow for finding and reading Telegram content.
 
+## Exact names and arguments
+
+Call only the methods in this table, as `tools.telegram.<method>`. Pass only the arguments in the table, spelled
+exactly. No other method or argument exists, and an unknown argument is refused. Every method except `status`,
+`accounts_list` and the commits also takes the optional `account`.
+
+| Method | Required | Optional |
+|:--|:--|:--|
+| `status` | none | none |
+| `accounts_list` | none | none |
+| `probe` | none | `source` |
+| `chats_list` | none | `limit`, `cursor`, `source` |
+| `folders_list` | none | `source` |
+| `chat_read` | `chat` | `limit`, `cursor`, `since`, `until`, `from` |
+| `search` | `query` | `chat`, `from`, `since`, `until`, `limit`, `cursor` |
+| `thread_read` | `chat` with `message`, or `fields.thread` | `scope.chats`, `scope.folders`, `source` |
+| `events_list` | `scope.chats` or `scope.folders` (or both) | `source`, `cursor`, `since`, `limit` |
+| `direct_list` | none | `source`, `cursor`, `since`, `limit` |
+| `mentions_list` | none | `source`, `cursor`, `since`, `limit` |
+| `scheduled_list` | `chat` | none |
+| `poll_read` | `chat`, `message` | none |
+| `file_read` | `chat`, `message` | `file` |
+| `plan_send` | `to`, `text` | `files` |
+| `plan_reply` | `text` with `external_id`, or `text` with `chat` and `message` | none |
+| `plan_edit` | `chat`, `message`, `text` | none |
+| `plan_delete` | `chat`, `message` | none |
+| `plan_mark_read` | `chat` | none |
+| `plan_draft` | `chat`, `text` | none |
+| `plan_note` | `text` | none |
+| `plan_react` | `chat`, `message`, and exactly one of `emoji` or `remove` | none |
+| `plan_schedule` | `to`, `text`, `at` | none |
+| `plan_schedule_cancel` | `chat`, `scheduled` | none |
+| `plan_poll` | `to`, `question`, `options` | `multiple`, `anonymous` |
+| `plan_invite` | `chat`, `user` | none |
+| every `commit_<x>` (all twelve) | `planId` | none |
+
+- `direct_list` and `mentions_list` take no `scope`.
+- `plan_send`, `plan_schedule` and `plan_poll` take `to`, never `chat`; `plan_reply`, `plan_edit`,
+  `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_react`, `plan_schedule_cancel` and `plan_invite` take `chat`;
+  `plan_note` takes neither.
+- A file send is `plan_send` with `files`; without `files` the message goes out as text only, so check the
+  preview's `output.files` before the commit.
+- A commit takes only `planId` from the preview.
+- Do not invent a method name.
+
 The plugin has thirty-eight methods: `status`, `accounts_list`, `probe`, eleven more reads (`chats_list`,
 `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`,
 `poll_read` and `file_read`), and the twelve action pairs

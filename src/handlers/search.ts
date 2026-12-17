@@ -28,6 +28,8 @@ const INPUT: JsonSchema = {
   additionalProperties: false,
 }
 
+export { INPUT as SEARCH_INPUT }
+
 /** The strict answer schema for `search`. */
 export const SEARCH_SCHEMA: JsonSchema = {
   type: "object",

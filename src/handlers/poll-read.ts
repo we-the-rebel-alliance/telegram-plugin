@@ -32,6 +32,8 @@ const INPUT: JsonSchema = {
   additionalProperties: false,
 }
 
+export { INPUT as POLL_READ_INPUT }
+
 const CHAT_SCHEMA: JsonSchema = {
   type: "object",
   properties: {

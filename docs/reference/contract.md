@@ -18,9 +18,11 @@ asks every repository to state the same five lines; this page is the full versio
   by `events_list`, `direct_list` and `mentions_list`. The plugin never votes in a poll and never creates, joins or
   leaves a group.
   The plugin declares the `changed` bus event and the three sources are bound to their methods. The real adapter is
-  built on one bundled client library, kept inside `src/provider/`, and it has never talked to Telegram: every test
-  uses fakes and stub clients and no test opens a connection. Every answer is deterministic in the tests and the tests
-  make no network call.
+  built on one bundled client library, kept inside `src/provider/`. It has talked to Telegram in one run by a person,
+  on 16 December 2026, with one personal account, its own Telegram registration and one private supergroup; the rest is
+  unproven. Every test uses fakes and stub clients and no test opens a connection;
+  see [The first real run](../development/testing.md#the-first-real-run). Every answer is deterministic in the tests
+  and the tests make no network call.
 
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; the [decision record](../decisions/0001-personal-accounts-only.md) records that rule. A plugin of another

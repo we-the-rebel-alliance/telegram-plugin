@@ -8,6 +8,7 @@ description: "The Telegram find and read workflow: list chats and folders, read 
 Use this skill to find and read Telegram content. The `telegram` skill covers accounts, sign-in, access levels,
 every write and every error's next step. Every read here takes an optional `account`; with two or more accounts and
 none named, the call is refused with `ACCOUNT_REQUIRED`, and the next step lists the aliases.
+The exact arguments of every method are in the `telegram` skill's Exact names and arguments table.
 
 ## Find a chat
 

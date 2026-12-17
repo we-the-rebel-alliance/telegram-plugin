@@ -4,7 +4,21 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { Plugin } from "@opencode/plugin"
+import { EVENTS_LIST_INPUT_SCHEMA } from "@we-the-rebel-alliance/plugin-contract/events"
+import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
 import { fileURLToPath } from "node:url"
+import { CHAT_READ_INPUT } from "../../src/handlers/chat-read.ts"
+import { CHATS_LIST_INPUT } from "../../src/handlers/chats-list.ts"
+import { FILE_READ_INPUT } from "../../src/handlers/file-read.ts"
+import { FOLDERS_LIST_INPUT } from "../../src/handlers/folders-list.ts"
+import { POLL_READ_INPUT } from "../../src/handlers/poll-read.ts"
+import { PROBE_INPUT } from "../../src/handlers/probe.ts"
+import { SCHEDULED_LIST_INPUT } from "../../src/handlers/scheduled-list.ts"
+import { SCOPE_KEYS } from "../../src/handlers/scope.ts"
+import { SEARCH_INPUT } from "../../src/handlers/search.ts"
+import { EMPTY } from "../../src/handlers/shared.ts"
+import { THREAD_READ_INPUT } from "../../src/handlers/thread-read.ts"
 import { manifest } from "../../src/manifest.ts"
 import { readSkills, registerSkills } from "../../src/skills.ts"
 
@@ -66,6 +80,79 @@ function deniedFeeds(content: string): boolean {
 
 const CONTRACTION =
   /\b\w+n['\u2019]t\b|\b(it|that|there|let|what|who|here|he|she|where|how|when)['\u2019]s\b|\bi['\u2019]m\b|\b\w+['\u2019](re|ve|ll|d)\b/i
+
+interface ExactNamesRow {
+  readonly method: string
+  readonly required: string
+  readonly optional: string
+}
+
+/** The rows of the Exact names and arguments table in the main skill. */
+function exactNamesRows(content: string): ExactNamesRow[] {
+  const heading = "## Exact names and arguments"
+  const start = content.indexOf(heading)
+  assert.ok(start >= 0, "the telegram skill has no Exact names and arguments section")
+  const lines = content.slice(start + heading.length).split("\n")
+  const header = lines.findIndex((line) => /^\|\s*Method\s*\|\s*Required\s*\|\s*Optional\s*\|\s*$/.test(line.trim()))
+  assert.ok(header >= 0, "the Exact names and arguments section has no Method, Required, Optional table")
+  const rows: ExactNamesRow[] = []
+  for (const line of lines.slice(header + 2)) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith("|")) break
+    const cells = trimmed.split("|").slice(1, -1).map((cell) => cell.trim())
+    assert.equal(cells.length, 3, `malformed Exact names row: ${trimmed}`)
+    rows.push({ method: cells[0] ?? "", required: cells[1] ?? "", optional: cells[2] ?? "" })
+  }
+  return rows
+}
+
+/** The bullet items under the Exact names and arguments table, with wrapped lines joined. */
+function exactNamesBullets(content: string): string[] {
+  const heading = "## Exact names and arguments"
+  const start = content.indexOf(heading)
+  assert.ok(start >= 0, "the telegram skill has no Exact names and arguments section")
+  const lines = content.slice(start + heading.length).split("\n")
+  const header = lines.findIndex((line) => /^\|\s*Method\s*\|\s*Required\s*\|\s*Optional\s*\|\s*$/.test(line.trim()))
+  assert.ok(header >= 0, "the Exact names and arguments section has no Method, Required, Optional table")
+  let index = header + 2
+  while (index < lines.length && (lines[index] ?? "").trim().startsWith("|")) index += 1
+  const bullets: string[] = []
+  let current: string[] | undefined
+  const finish = (): void => {
+    if (current !== undefined) {
+      bullets.push(current.join(" "))
+      current = undefined
+    }
+  }
+  for (; index < lines.length; index += 1) {
+    const line = lines[index] ?? ""
+    if (line.startsWith("- ")) {
+      finish()
+      current = [line.slice(2).trim()]
+      continue
+    }
+    if (current !== undefined && /^\s+\S/.test(line)) {
+      current.push(line.trim())
+      continue
+    }
+    if (current !== undefined) {
+      finish()
+      break
+    }
+  }
+  finish()
+  return bullets
+}
+
+/** Backticked names in one table cell. */
+function backtickedNames(cell: string): string[] {
+  return [...cell.matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? "")
+}
+
+/** The top-level part of every backticked name in one table cell, so scope.chats counts as scope. */
+function topLevelBacktickedNames(cell: string): string[] {
+  return backtickedNames(cell).map((name) => name.split(".")[0] ?? name)
+}
 
 test("the Telegram skills are checked, with their frontmatter names, descriptions and bodies", () => {
   const skills = readSkills()
@@ -178,6 +265,188 @@ test("every tools.telegram name and every backticked name shaped like a method i
   assert.ok(main !== undefined)
   for (const method of Object.keys(manifest.methods)) {
     assert.ok(main.content.includes(`\`${method}\``), `the telegram skill does not name ${method} in backticks`)
+  }
+})
+
+test("the main skill's exact names table matches the real input schemas", () => {
+  const skills = readSkills()
+  const main = skills.find((skill) => skill.id === "telegram")
+  assert.ok(main !== undefined)
+  const rows = exactNamesRows(main.content)
+  const bullets = exactNamesBullets(main.content)
+  const readInputs: Readonly<Record<string, JsonSchema>> = {
+    status: EMPTY,
+    accounts_list: EMPTY,
+    probe: PROBE_INPUT,
+    chats_list: CHATS_LIST_INPUT,
+    folders_list: FOLDERS_LIST_INPUT,
+    chat_read: CHAT_READ_INPUT,
+    search: SEARCH_INPUT,
+    thread_read: THREAD_READ_INPUT,
+    events_list: EVENTS_LIST_INPUT_SCHEMA,
+    direct_list: EVENTS_LIST_INPUT_SCHEMA,
+    mentions_list: EVENTS_LIST_INPUT_SCHEMA,
+    scheduled_list: SCHEDULED_LIST_INPUT,
+    poll_read: POLL_READ_INPUT,
+    file_read: FILE_READ_INPUT,
+  }
+  const planInputs = new Map<string, JsonSchema>()
+  for (const action of manifest.actions) planInputs.set(action.preview, action.input)
+  const schemaOf = (method: string): JsonSchema | undefined =>
+    method.startsWith("commit_") ? COMMIT_INPUT : (readInputs[method] ?? planInputs.get(method))
+  const rowMatches = (row: ExactNamesRow, method: string): boolean => {
+    const names = backtickedNames(row.method)
+    if (method.startsWith("commit_")) return names.includes("commit_<x>") || names.includes(method)
+    return names.includes(method)
+  }
+
+  // Every method has exactly one row, and no row names a method the manifest does not declare.
+  for (const method of Object.keys(manifest.methods)) {
+    const matches = rows.filter((row) => rowMatches(row, method))
+    assert.equal(matches.length, 1, `${method} must have exactly one row in the exact names table`)
+  }
+  for (const row of rows) {
+    for (const name of backtickedNames(row.method)) {
+      if (name === "commit_<x>") {
+        assert.ok(Object.keys(manifest.methods).some((method) => method.startsWith("commit_")), "no commit method exists")
+        continue
+      }
+      assert.ok(Object.hasOwn(manifest.methods, name), `the exact names table names unknown method ${name}`)
+    }
+  }
+
+  for (const method of Object.keys(manifest.methods)) {
+    const row = rows.find((candidate) => rowMatches(candidate, method))
+    assert.ok(row !== undefined, `the exact names table has no row for ${method}`)
+    const schema = schemaOf(method)
+    assert.ok(schema !== undefined, `no input schema found for ${method}`)
+    const properties = schema["properties"]
+    const propertyMap =
+      typeof properties === "object" && properties !== null ? (properties as Record<string, unknown>) : {}
+    const names = Object.keys(propertyMap).sort()
+
+    // Every dotted name a.b matches the schema: a is a property and b is a key of its properties.
+    for (const cell of [row.required, row.optional]) {
+      for (const name of backtickedNames(cell).filter((value) => value.includes("."))) {
+        const [top, key] = name.split(".") as [string, string | undefined]
+        assert.ok(Object.hasOwn(propertyMap, top), `${method} dotted name ${name} uses a property the schema does not declare`)
+        const property = propertyMap[top]
+        const nested =
+          typeof property === "object" && property !== null
+            ? (property as Record<string, unknown>)["properties"]
+            : undefined
+        // The shared events schema for events_list leaves scope generic; the handler names its keys in SCOPE_KEYS.
+        const nestedKeys =
+          typeof nested === "object" && nested !== null
+            ? Object.keys(nested)
+            : method === "events_list" && top === "scope"
+              ? [...SCOPE_KEYS]
+              : []
+        assert.ok(
+          key !== undefined && key !== "" && nestedKeys.includes(key),
+          `${method} dotted name ${name} does not match a nested schema key`,
+        )
+      }
+    }
+
+    if (method === "plan_reply") {
+      // Pinned by hand: plan_reply takes text with external_id, or text with chat and message.
+      assert.equal(
+        row.required,
+        "`text` with `external_id`, or `text` with `chat` and `message`",
+        "plan_reply must show both forms",
+      )
+      assert.deepEqual(schema["required"], ["text"], "plan_reply schema requires only text")
+    } else if (method === "thread_read") {
+      // Pinned by hand: thread_read takes chat with message, or fields.thread, never both.
+      assert.equal(row.required, "`chat` with `message`, or `fields.thread`", "thread_read must show both forms")
+      assert.equal(row.optional, "`scope.chats`, `scope.folders`, `source`", "thread_read optional names")
+    } else if (method === "events_list") {
+      // Pinned by hand: events_list needs scope.chats or scope.folders (or both), and the schema has no required list.
+      assert.equal(row.required, "`scope.chats` or `scope.folders` (or both)", "events_list required names")
+      assert.equal(row.optional, "`source`, `cursor`, `since`, `limit`", "events_list optional names")
+    } else if (method === "plan_react") {
+      // Pinned by hand: plan_react takes exactly one of emoji and remove, and the schema requires only chat and message.
+      assert.equal(
+        row.required,
+        "`chat`, `message`, and exactly one of `emoji` or `remove`",
+        "plan_react required names",
+      )
+      assert.equal(row.optional, "none", "plan_react optional names")
+    } else if (method === "direct_list" || method === "mentions_list") {
+      // Pinned by hand: the shared events schema has a scope property, but the handler refuses it, so the row leaves it
+      // out on purpose and the bullet under the table says these two methods take no scope.
+      assert.equal(row.required, "none", `${method} required names`)
+      assert.equal(row.optional, "`source`, `cursor`, `since`, `limit`", `${method} optional names`)
+      const named = [...new Set([...topLevelBacktickedNames(row.required), ...topLevelBacktickedNames(row.optional)])].sort()
+      assert.deepEqual(named, names.filter((name) => name !== "scope"), `${method} leaves scope out of its row`)
+      assert.equal(named.includes("scope"), false, `${method} row must not name scope`)
+      assert.ok(
+        bullets.includes("`direct_list` and `mentions_list` take no `scope`."),
+        "the mistakes list must say direct_list and mentions_list take no scope",
+      )
+    } else {
+      const required = Array.isArray(schema["required"]) ? schema["required"].map(String).sort() : []
+      assert.deepEqual(backtickedNames(row.required).sort(), required, `${method} Required names`)
+    }
+
+    if (method !== "direct_list" && method !== "mentions_list") {
+      const named = [...new Set([...topLevelBacktickedNames(row.required), ...topLevelBacktickedNames(row.optional)])].sort()
+      assert.deepEqual(named, names, `${method} names the schema's input properties`)
+    }
+  }
+
+  const planSchemas = [...planInputs.entries()].filter(([method]) => method.startsWith("plan_"))
+  assert.ok(planSchemas.length > 0, "the manifest declares no plans")
+  const hasProperty = (schema: JsonSchema, key: string): boolean => {
+    const properties = schema["properties"]
+    return typeof properties === "object" && properties !== null && Object.hasOwn(properties, key)
+  }
+  const toPlans = planSchemas
+    .filter(([, schema]) => hasProperty(schema, "to"))
+    .map(([method]) => method)
+    .sort()
+  const chatPlans = planSchemas
+    .filter(([, schema]) => hasProperty(schema, "chat"))
+    .map(([method]) => method)
+    .sort()
+  assert.ok(toPlans.length > 0 && chatPlans.length > 0, "the plan schemas declare no to or chat plans")
+  const planBullet = bullets.find((bullet) => bullet.includes("take `to`"))
+  assert.ok(planBullet !== undefined, "the mistakes list has no bullet naming the plans that take `to`")
+  const namedPlans = [...new Set(backtickedNames(planBullet).filter((name) => name.startsWith("plan_")))].sort()
+  assert.deepEqual(
+    namedPlans,
+    planSchemas.map(([method]) => method).sort(),
+    "the mistakes bullet must name every plan",
+  )
+  const clauses = planBullet.split(";").map((clause) => clause.trim())
+  const toClause = clauses.find((clause) => clause.includes("take `to`"))
+  const chatClause = clauses.find((clause) => clause.includes("take `chat`"))
+  assert.ok(toClause !== undefined, "the mistakes list has no clause for plans that take `to`")
+  assert.ok(chatClause !== undefined, "the mistakes list has no clause for plans that take `chat`")
+  const toIndex = toClause.indexOf("take `to`")
+  assert.ok(toIndex >= 0)
+  const toNames = backtickedNames(toClause.slice(0, toIndex))
+    .filter((name) => name.startsWith("plan_"))
+    .sort()
+  assert.deepEqual(toNames, toPlans, "the mistakes list must name exactly the plans whose schemas take `to`")
+  assert.match(
+    toClause.slice(toIndex),
+    /^take `to`, never `chat`/,
+    "the plans that take `to` must be said to never take `chat`",
+  )
+  const chatIndex = chatClause.indexOf("take `chat`")
+  assert.ok(chatIndex >= 0)
+  const chatNames = backtickedNames(chatClause.slice(0, chatIndex))
+    .filter((name) => name.startsWith("plan_"))
+    .sort()
+  assert.deepEqual(
+    chatNames,
+    chatPlans,
+    "the mistakes list must name exactly the plans whose schemas take `chat` as taking `chat`",
+  )
+  for (const plan of chatPlans) {
+    assert.ok(chatNames.includes(plan), `${plan} must be named as taking chat`)
   }
 })
 

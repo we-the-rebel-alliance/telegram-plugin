@@ -99,8 +99,20 @@ signal, so a caller abort during the send can still answer stopped. Ordinary cal
 through a flood wait. Only the explicit session-gone
 Telegram answers end a session, any other 401 or 406 answer goes through the ordinary table, and a late session-gone
 answer from an old client leaves the replacement client alone.
-The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to
-Telegram: every test uses fakes and stub clients and no test opens a connection.
+The real adapter is built on one bundled client library, kept inside `src/provider/`. On 16 December 2026 the plugin
+ran against Telegram once, driven by a person, on an isolated OpenCode host, with one personal account with its own
+Telegram registration and one chat, a private supergroup. These passed: sign-in with phone number and login code on an
+account with a two-step password; `status`, `accounts_list`, `chats_list`, `folders_list`, `chat_read`, `search` in one
+chat and across chats, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and
+`file_read`; the actions send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message
+and create a poll; a send with one file, whose fetched copy was byte for byte the same; the login-code service chat
+stayed hidden; a replayed commit answered the first result and sent nothing more; and disconnect removed the stored
+credential on the host. These were not exercised and stay unproven: basic groups, private chats, channels and forum
+topics; the invite action; rate limits; a new message arriving while the plugin watches, so the `changed` nudge from
+Telegram is unproven; a send with two or more files; a folder scope; `probe`; a message link opened in a Telegram
+client; the device list in Telegram's own settings after the disconnect; a shared Telegram registration; and a second
+account. Every test still uses fakes and stub clients, and no test opens a connection. No conformance fixture has been
+recorded from a real account.
 
 `src/provider/guard.ts` exports `withLoginCodeGuard`, which wraps any port and drops Telegram's service chat from every
 list, read, search, mention, folder, poll and schedule queue path and from folder membership, drops watch notes whose

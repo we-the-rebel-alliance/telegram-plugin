@@ -18,6 +18,8 @@ const INPUT: JsonSchema = {
   additionalProperties: false,
 }
 
+export { INPUT as PROBE_INPUT }
+
 /** `probe`: the owner of the account the register resolved. */
 export function probeHandler(runtime: HandlerRuntime): MethodHandler {
   return {
