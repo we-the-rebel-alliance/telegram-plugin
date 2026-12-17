@@ -103,6 +103,12 @@ sign-in port's `signOut` rejects with the fixed could-not-be-reached refusal at 
 session may still be signed in at Telegram; `revoke` consumes that late rejection. After a disconnect, check the
 device list in Telegram's own settings and end the session there if it is still listed.
 
+When a call is refused for keys the method does not declare, the contract's register records the names of those keys,
+as typed, in the refusal event of the local telemetry spool (`events.jsonl` under OpenCode's data folder for the
+plugin), and records no values. A secret typed as a key name would be recorded. Sign-in values never pass through a
+tool, because the phone number, login code and two-step password are typed into OpenCode's sign-in screen; never put a
+secret in a tool call, as a value or as a key name.
+
 ## Scopes
 
 The plugin requests no OpenCode scope of its own. Thirteen reads and the twelve plans are class `read`, and `file_read`

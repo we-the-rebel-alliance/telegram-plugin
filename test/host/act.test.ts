@@ -10,6 +10,7 @@ import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { mock, test } from "node:test"
 import { AGENT_LINE } from "../../src/handlers/attribution.ts"
+import { manifest } from "../../src/manifest.ts"
 import { mustWait } from "../../src/provider/telegram.ts"
 import { cancels, drafts, edits, fakeTelegram, fileSends, inviteCalls, memberIdsOf, markReads, pollCalls, reactionCalls, removals, schedules, sends, WORK, WORK_USER, type FakeAccountData, type FakeTelegram, type TelegramCall } from "../support/fake.ts"
 import { runtimeFor } from "../support/handlers.ts"
@@ -366,6 +367,48 @@ test("plan_reply answers a planId and commit_reply, and commit_reply takes only 
     assert.equal(committed["account"], "work")
     assert.equal(committed["chat_id"], WORK_GROUP)
     assert.equal(committed["reply_to"], 2)
+    assert.equal(sends(fake).length, 1)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("plan_reply takes every field the reply action input declares, the account included", async () => {
+  const action = manifest.actions.find((entry) => entry.id === "telegram.reply")
+  assert.ok(action !== undefined, "telegram.reply is declared")
+  const properties = action.input["properties"] as Record<string, unknown>
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "all" })
+  try {
+    const input: Record<string, unknown> = {
+      account: "work",
+      external_id: `${WORK_GROUP}:2`,
+      text: TEXT,
+    }
+    for (const name of Object.keys(input)) {
+      assert.equal(Object.hasOwn(properties, name), true, `${name} is a declared property of the reply action input`)
+    }
+    const preview = answerOf(await plugin.call("plan_reply", input))
+    assert.equal(typeof preview["planId"], "string")
+    const committed = answerOf(await plugin.call("commit_reply", { planId: String(preview["planId"]) }))
+    assert.equal(committed["account"], "work")
+    assert.equal(committed["reply_to"], 2)
+    assert.equal(sends(fake).length, 1)
+    const byFields: Record<string, unknown> = {
+      account: "work",
+      chat: WORK_GROUP,
+      message: 2,
+      text: TEXT,
+    }
+    for (const name of Object.keys(byFields)) {
+      assert.equal(Object.hasOwn(properties, name), true, `${name} is a declared property of the reply action input`)
+    }
+    const secondPreview = answerOf(await plugin.call("plan_reply", byFields))
+    assert.equal(typeof secondPreview["planId"], "string")
+    assert.deepEqual(
+      [...new Set([...Object.keys(input), ...Object.keys(byFields)])].sort(),
+      Object.keys(properties).sort(),
+    )
     assert.equal(sends(fake).length, 1)
   } finally {
     await plugin.dispose()

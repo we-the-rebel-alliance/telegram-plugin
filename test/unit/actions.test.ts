@@ -62,3 +62,11 @@ test("every action pairs a read-only plan with a write named plan_<x> and commit
     assert.deepEqual(untitled(action.input), [], `${action.id}'s input has a title and description on every property`)
   }
 })
+
+test("only the reply action input names the account", () => {
+  for (const action of manifest.actions) {
+    const properties = action.input["properties"] as Record<string, unknown> | undefined
+    const hasAccount = properties !== undefined && Object.hasOwn(properties, "account")
+    assert.equal(hasAccount, action.id === "telegram.reply", `${action.id}'s input`)
+  }
+})

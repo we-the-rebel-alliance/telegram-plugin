@@ -7,7 +7,7 @@ import { RefusalError } from "../../src/errors.ts"
 import { AGENT_LINE } from "../../src/handlers/attribution.ts"
 import { CHAT_READ_SCHEMA } from "../../src/handlers/chat-read.ts"
 import { CHATS_LIST_SCHEMA } from "../../src/handlers/chats-list.ts"
-import { REPLY_INPUT, REPLY_OUTPUT, REPLY_PLAN_ANSWER } from "../../src/handlers/reply.ts"
+import { REPLY_ACTION_INPUT, REPLY_INPUT, REPLY_OUTPUT, REPLY_PLAN_ANSWER } from "../../src/handlers/reply.ts"
 import { MAX_MESSAGE_ID } from "../../src/handlers/shared.ts"
 import { manifest } from "../../src/manifest.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
@@ -226,13 +226,28 @@ const KAI_SENDER: TelegramSender = { id: "2000101", name: "Kai Example", usernam
 test("the reply action's manifest schemas are the handler's schemas", () => {
   const action = manifest.actions.find((entry) => entry.id === "telegram.reply")
   assert.ok(action !== undefined, "telegram.reply is declared")
-  assert.deepEqual(action.input, REPLY_INPUT)
+  assert.deepEqual(action.input, REPLY_ACTION_INPUT)
   assert.deepEqual(action.output, REPLY_OUTPUT)
   assert.equal(action.effect, "notify")
   assert.equal(action.reversible, false)
   assert.equal(action.preview, "plan_reply")
   assert.equal(action.commit, "commit_reply")
+  const actionProperties = REPLY_ACTION_INPUT["properties"] as Record<string, Record<string, unknown>>
+  assert.deepEqual(actionProperties["account"], {
+    type: "string",
+    title: "Account",
+    description: "The account alias, such as work; omit it when the plugin has one account.",
+  })
+  assert.equal(Object.keys(actionProperties)[0], "account")
+  assert.deepEqual(REPLY_ACTION_INPUT["required"], ["text"])
+  assert.equal((REPLY_ACTION_INPUT["required"] as readonly string[]).includes("account"), false)
+  assert.equal(REPLY_ACTION_INPUT["additionalProperties"], false)
+  const rest: Record<string, Record<string, unknown>> = {}
+  for (const [key, value] of Object.entries(actionProperties)) if (key !== "account") rest[key] = value
   const input = REPLY_INPUT["properties"] as Record<string, Record<string, unknown>>
+  assert.deepEqual(rest, input)
+  assert.deepEqual(Object.keys(rest), Object.keys(input))
+  assert.equal(Object.hasOwn(input, "account"), false)
   const output = REPLY_OUTPUT["properties"] as Record<string, Record<string, unknown>>
   assert.equal(input["message"]?.["minimum"], 1)
   assert.equal(input["message"]?.["maximum"], 2147483647)
@@ -732,7 +747,11 @@ test("a direct_list event grounds the telegram.reply action input by property na
     const value = groundedValue(event, name, property, draft)
     if (value !== undefined) input[name] = value
   }
-  const expectedInput: Record<string, unknown> = { external_id: event["external_id"], text: draft }
+  const expectedInput: Record<string, unknown> = {
+    account: event["account"],
+    external_id: event["external_id"],
+    text: draft,
+  }
   assert.deepEqual(input, expectedInput)
   for (const name of schema.required ?? []) {
     assert.equal(input[name] !== undefined, true, `required property ${name} is filled`)
@@ -750,7 +769,8 @@ test("a direct_list event grounds the telegram.reply action input by property na
       assert.ok(value.length <= maxLength, `${name} is at most ${maxLength} characters`)
     }
   }
-  const plan = await previewReply(runtime, input, "personal")
+  const { account, ...handlerInput } = input
+  const plan = await previewReply(runtime, handlerInput, String(account))
   const output = plan["output"] as Answer
   assert.equal(output["chat_id"], KAI)
   assert.equal(output["reply_to"], 10)

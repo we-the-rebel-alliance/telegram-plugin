@@ -341,7 +341,7 @@ There are no runtime dependencies. `dist/index.js` inlines these packages, and `
 
 | Package | Version | Licence |
 |---|---|---|
-| `@we-the-rebel-alliance/plugin-contract` | 0.6.0 | MIT |
+| `@we-the-rebel-alliance/plugin-contract` | 0.7.0 | MIT |
 | `yaml` | 2.9.1 | ISC |
 | `zod` | 4.6.7 | MIT |
 | `@fuman/io` | 0.0.24 | MIT |

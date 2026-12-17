@@ -28,7 +28,7 @@ const ACTION = "telegram.reply"
 const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const OUTPUT_KEYS = ["account", "chat_id", "chat", "text", "reply_to", "trust"]
 
-/** The input the action, its preview and its tool all take. Every property carries a title and a description. */
+/** The input the preview and its tool take. Every property carries a title and a description. */
 export const REPLY_INPUT: JsonSchema = {
   type: "object",
   properties: {
@@ -63,6 +63,18 @@ export const REPLY_INPUT: JsonSchema = {
   },
   required: ["text"],
   additionalProperties: false,
+}
+
+/**
+ * The input the manifest's action declares: the tool's input plus the account the register adds to the tool. The
+ * contract's `act` sends the granted account, whatever this field holds.
+ */
+export const REPLY_ACTION_INPUT: JsonSchema = {
+  ...REPLY_INPUT,
+  properties: {
+    account: { type: "string", title: "Account", description: "The account alias, such as work; omit it when the plugin has one account." },
+    ...(REPLY_INPUT["properties"] as Record<string, JsonSchema>),
+  },
 }
 
 /** The answer shared by the action, the preview's output and the commit. */
