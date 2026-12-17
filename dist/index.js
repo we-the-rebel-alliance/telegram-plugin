@@ -79960,7 +79960,17 @@ function messageOf(message3) {
   const editDate = unixOf(message3.editDate);
   const reply = message3.replyToMessage;
   const replyId = numberOrUndefined(reply?.id);
-  const threadId = numberOrUndefined(reply?.threadId);
+  let threadId = numberOrUndefined(reply?.threadId);
+  if (threadId === void 0 && replyId !== void 0 && reply?.origin === "same_chat") {
+    let directInSupergroup = false;
+    try {
+      const chat = message3.chat;
+      directInSupergroup = chat.type === "chat" && chat.chatType === "supergroup" && chat.isForum !== true;
+    } catch {
+      directInSupergroup = false;
+    }
+    if (directInSupergroup) threadId = replyId;
+  }
   const replies = numberOrUndefined(message3.replies?.count);
   const from = senderOf(message3);
   const out = message3.isOutgoing === true;

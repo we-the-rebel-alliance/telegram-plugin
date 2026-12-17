@@ -2,8 +2,41 @@
 
 The tests are the plugin's evidence: every answer, every refusal and the host gate. They need no network and no
 credential, because the Telegram port is a fake in tests and the adapter and sign-in tests use stub clients. The real
-adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to Telegram: every
-test uses fakes and stub clients and no test opens a connection.
+adapter is built on one bundled client library, kept inside `src/provider/`. Every test uses fakes and stub clients and
+no test opens a connection; [the first real run](#the-first-real-run) records the one run against Telegram.
+
+## The first real run
+
+The real adapter is built on one bundled client library, kept inside `src/provider/`. On 16 December 2026 the plugin
+ran against Telegram once, driven by a person, on an isolated OpenCode host. It used one personal account with its own
+Telegram registration, and one chat: a private supergroup.
+
+These passed:
+- Sign-in with phone number and login code on an account with a two-step password.
+- `status`, `accounts_list`, `chats_list`, `folders_list`, `chat_read`, `search` in one chat and across chats,
+  `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read`.
+- The actions send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message and create
+  a poll.
+- A send with one file, whose fetched copy was byte for byte the same.
+- The login-code service chat stayed hidden.
+- A replayed commit answered the first result and sent nothing more.
+- Disconnect removed the stored credential on the host.
+
+These were not exercised and stay unproven:
+- Basic groups, private chats, channels and forum topics.
+- The invite action.
+- Rate limits.
+- A new message arriving while the plugin watches, so the `changed` nudge from Telegram is unproven.
+- A send with two or more files.
+- A folder scope.
+- `probe`.
+- A message link opened in a Telegram client.
+- The device list in Telegram's own settings after the disconnect.
+- A shared Telegram registration.
+- A second account.
+
+Every test still uses fakes and stub clients, and no test opens a connection. No conformance fixture has been recorded
+from a real account.
 
 ## Run them
 

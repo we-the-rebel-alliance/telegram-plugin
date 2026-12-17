@@ -4,7 +4,20 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { Plugin } from "@opencode/plugin"
+import { EVENTS_LIST_INPUT_SCHEMA } from "@we-the-rebel-alliance/plugin-contract/events"
+import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
 import { fileURLToPath } from "node:url"
+import { CHAT_READ_INPUT } from "../../src/handlers/chat-read.ts"
+import { CHATS_LIST_INPUT } from "../../src/handlers/chats-list.ts"
+import { FILE_READ_INPUT } from "../../src/handlers/file-read.ts"
+import { FOLDERS_LIST_INPUT } from "../../src/handlers/folders-list.ts"
+import { POLL_READ_INPUT } from "../../src/handlers/poll-read.ts"
+import { PROBE_INPUT } from "../../src/handlers/probe.ts"
+import { SCHEDULED_LIST_INPUT } from "../../src/handlers/scheduled-list.ts"
+import { SEARCH_INPUT } from "../../src/handlers/search.ts"
+import { EMPTY } from "../../src/handlers/shared.ts"
+import { THREAD_READ_INPUT } from "../../src/handlers/thread-read.ts"
 import { manifest } from "../../src/manifest.ts"
 import { readSkills, registerSkills } from "../../src/skills.ts"
 
@@ -66,6 +79,41 @@ function deniedFeeds(content: string): boolean {
 
 const CONTRACTION =
   /\b\w+n['\u2019]t\b|\b(it|that|there|let|what|who|here|he|she|where|how|when)['\u2019]s\b|\bi['\u2019]m\b|\b\w+['\u2019](re|ve|ll|d)\b/i
+
+interface ExactNamesRow {
+  readonly method: string
+  readonly required: string
+  readonly optional: string
+}
+
+/** The rows of the Exact names and arguments table in the main skill. */
+function exactNamesRows(content: string): ExactNamesRow[] {
+  const heading = "## Exact names and arguments"
+  const start = content.indexOf(heading)
+  assert.ok(start >= 0, "the telegram skill has no Exact names and arguments section")
+  const lines = content.slice(start + heading.length).split("\n")
+  const header = lines.findIndex((line) => /^\|\s*Method\s*\|\s*Required\s*\|\s*Optional\s*\|\s*$/.test(line.trim()))
+  assert.ok(header >= 0, "the Exact names and arguments section has no Method, Required, Optional table")
+  const rows: ExactNamesRow[] = []
+  for (const line of lines.slice(header + 2)) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith("|")) break
+    const cells = trimmed.split("|").slice(1, -1).map((cell) => cell.trim())
+    assert.equal(cells.length, 3, `malformed Exact names row: ${trimmed}`)
+    rows.push({ method: cells[0] ?? "", required: cells[1] ?? "", optional: cells[2] ?? "" })
+  }
+  return rows
+}
+
+/** Backticked names in one table cell. */
+function backtickedNames(cell: string): string[] {
+  return [...cell.matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? "")
+}
+
+/** The top-level part of every backticked name in one table cell, so scope.chats counts as scope. */
+function topLevelBacktickedNames(cell: string): string[] {
+  return backtickedNames(cell).map((name) => name.split(".")[0] ?? name)
+}
 
 test("the Telegram skills are checked, with their frontmatter names, descriptions and bodies", () => {
   const skills = readSkills()
@@ -178,6 +226,68 @@ test("every tools.telegram name and every backticked name shaped like a method i
   assert.ok(main !== undefined)
   for (const method of Object.keys(manifest.methods)) {
     assert.ok(main.content.includes(`\`${method}\``), `the telegram skill does not name ${method} in backticks`)
+  }
+})
+
+test("the main skill's exact names table matches the real input schemas", () => {
+  const skills = readSkills()
+  const main = skills.find((skill) => skill.id === "telegram")
+  assert.ok(main !== undefined)
+  const rows = exactNamesRows(main.content)
+  const readInputs: Readonly<Record<string, JsonSchema>> = {
+    status: EMPTY,
+    accounts_list: EMPTY,
+    probe: PROBE_INPUT,
+    chats_list: CHATS_LIST_INPUT,
+    folders_list: FOLDERS_LIST_INPUT,
+    chat_read: CHAT_READ_INPUT,
+    search: SEARCH_INPUT,
+    thread_read: THREAD_READ_INPUT,
+    events_list: EVENTS_LIST_INPUT_SCHEMA,
+    direct_list: EVENTS_LIST_INPUT_SCHEMA,
+    mentions_list: EVENTS_LIST_INPUT_SCHEMA,
+    scheduled_list: SCHEDULED_LIST_INPUT,
+    poll_read: POLL_READ_INPUT,
+    file_read: FILE_READ_INPUT,
+  }
+  const planInputs = new Map<string, JsonSchema>()
+  for (const action of manifest.actions) planInputs.set(action.preview, action.input)
+  for (const method of Object.keys(manifest.methods)) {
+    const sharedCommit = method.startsWith("commit_")
+    const row = sharedCommit
+      ? rows.find((candidate) =>
+          backtickedNames(candidate.method).some((name) => name === "commit_<x>" || name === method),
+        )
+      : rows.find((candidate) => backtickedNames(candidate.method).includes(method))
+    assert.ok(row !== undefined, `the exact names table has no row for ${method}`)
+    const schema = sharedCommit ? COMMIT_INPUT : (readInputs[method] ?? planInputs.get(method))
+    assert.ok(schema !== undefined, `no input schema found for ${method}`)
+    const properties = schema["properties"]
+    const names = typeof properties === "object" && properties !== null ? Object.keys(properties).sort() : []
+    if (method === "plan_reply") {
+      assert.equal(
+        row.required,
+        "`text` with `external_id`, or `text` with `chat` and `message`",
+        "plan_reply must show both forms",
+      )
+      const named = [...new Set([...topLevelBacktickedNames(row.required), ...topLevelBacktickedNames(row.optional)])].sort()
+      assert.deepEqual(named, names, "plan_reply names every input property")
+      assert.deepEqual(schema["required"], ["text"], "plan_reply schema requires only text")
+      continue
+    }
+    const required = Array.isArray(schema["required"]) ? schema["required"].map(String).sort() : []
+    assert.deepEqual(backtickedNames(row.required).sort(), required, `${method} Required names`)
+    const named = [...new Set([...topLevelBacktickedNames(row.required), ...topLevelBacktickedNames(row.optional)])].sort()
+    assert.deepEqual(named, names, `${method} names the schema's input properties`)
+  }
+  for (const row of rows) {
+    for (const name of backtickedNames(row.method)) {
+      if (name === "commit_<x>") {
+        assert.ok(Object.keys(manifest.methods).some((method) => method.startsWith("commit_")), "no commit method exists")
+        continue
+      }
+      assert.ok(Object.hasOwn(manifest.methods, name), `the exact names table names unknown method ${name}`)
+    }
   }
 })
 

@@ -1,8 +1,10 @@
 # Quick start
 
 This page starts once the plugin is installed; [installation](installation.md) has the command. The real adapter is
-built to work with Telegram through the bundled client library and has never talked to Telegram: every test uses fakes
-and stub clients and no test opens a connection.
+built on one bundled client library, kept inside `src/provider/`. It has talked to Telegram in one run by a person, on
+16 December 2026, with one personal account, its own Telegram registration and one private supergroup; the rest is
+unproven. Every test uses fakes and stub clients and no test opens a connection;
+see [The first real run](../development/testing.md#the-first-real-run).
 
 ## 1. Add accounts
 

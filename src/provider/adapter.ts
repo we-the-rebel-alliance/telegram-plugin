@@ -5,35 +5,36 @@
  *
  * | Port method | Library calls | Status |
  * |---|---|---|
- * | `user` | `getMe` | unverified |
- * | `chats` | `iterDialogs` | unverified |
- * | `chat` | `findDialogs` | unverified |
- * | `history` | `getHistory` with a fixed page of 100, starting at `until`, capped at `MAX_PAGES`, stopping once a page is older than `since` or shorter than 100; refuses with `historyTooWide` only when capped with more to read | unverified |
- * | `newer` | `getHistory` with `reverse: true`; page ordering is unverified | unverified |
- * | `message` | `getMessages` | unverified |
- * | `download` | `getMessages`, then `downloadAsBuffer` | unverified |
- * | `search` | `resolvePeer` for `fromId`, then `searchMessages` inside one chat, `searchGlobal` across chats | unverified |
- * | `thread` | `getDiscussionMessage`, then `searchMessages` with `threadId` | unverified |
- * | `mentions` | `iterDialogs` with pinned chats excluded by recency and pinned-only passes over the main and archive lists, then `searchMessages` per group with `SearchFilters.MyMention` in pages of 100; global search does not support the my-mentions filter | unverified |
- * | `folders` | `getFolders` | unverified |
+ * | `user` | `getMe` | ran once |
+ * | `chats` | `iterDialogs` | ran once |
+ * | `chat` | `findDialogs` | ran once |
+ * | `history` | `getHistory` with a fixed page of 100, starting at `until`, capped at `MAX_PAGES`, stopping once a page is older than `since` or shorter than 100; refuses with `historyTooWide` only when capped with more to read | ran once |
+ * | `newer` | `getHistory` with `reverse: true`; page ordering was not checked across pages | ran once |
+ * | `message` | `getMessages` | ran once |
+ * | `download` | `getMessages`, then `downloadAsBuffer` | ran once |
+ * | `search` | `resolvePeer` for `fromId` (the `fromId` path did not run), then `searchMessages` inside one chat, `searchGlobal` across chats | ran once |
+ * | `thread` | `getDiscussionMessage`, then `searchMessages` with `threadId` | ran once |
+ * | `mentions` | `iterDialogs` with pinned chats excluded by recency and pinned-only passes over the main and archive lists, then `searchMessages` per group with `SearchFilters.MyMention` in pages of 100; global search does not support the my-mentions filter | ran once |
+ * | `folders` | `getFolders` | ran once |
  * | `folderChats` | `getFolders`, then `iterDialogs` with the folder | unverified |
  * | `watch` | `onNewMessage` and the updates loop through the connection manager; live delivery is unverified | unverified |
- * | `send` | `sendText` with `replyTo` and `threadId` | unverified |
- * | `sendFiles` | `sendMedia` for one file, `sendMediaGroup` for two or more, with document inputs | unverified |
- * | `edit` | `editMessage`, then `getMessages` when Telegram answers `MESSAGE_NOT_MODIFIED` | unverified |
- * | `remove` | `deleteMessagesById` with `revoke: true` | unverified |
- * | `markRead` | `readHistory` | unverified |
- * | `saveDraft` | `saveDraft` | unverified |
- * | `react` | `sendReaction` | unverified |
- * | `schedule` | `sendText` with `schedule` | unverified |
- * | `scheduled` | `getAllScheduledMessages` | unverified |
- * | `cancelScheduled` | `deleteScheduledMessages` | unverified |
- * | `createPoll` | `sendMedia` with `InputMedia.poll` | unverified |
- * | `poll` | `getMessages`, then `getPollResults` | unverified |
+ * | `send` | `sendText` with `replyTo` and `threadId` | ran once |
+ * | `sendFiles` | `sendMedia` for one file, `sendMediaGroup` for two or more, with document inputs; only the one-file path ran | ran once |
+ * | `edit` | `editMessage`, then `getMessages` when Telegram answers `MESSAGE_NOT_MODIFIED` | ran once |
+ * | `remove` | `deleteMessagesById` with `revoke: true` | ran once |
+ * | `markRead` | `readHistory` | ran once |
+ * | `saveDraft` | `saveDraft` | ran once |
+ * | `react` | `sendReaction` | ran once |
+ * | `schedule` | `sendText` with `schedule` | ran once |
+ * | `scheduled` | `getAllScheduledMessages` | ran once |
+ * | `cancelScheduled` | `deleteScheduledMessages` | ran once |
+ * | `createPoll` | `sendMedia` with `InputMedia.poll` | ran once |
+ * | `poll` | `getMessages`, then `getPollResults` | ran once |
  * | `invite` | `resolvePeer` for the chat and user, then `addChatMembers` with `forwardCount: 0` | unverified |
  *
- * Every row is unverified because no test opens a connection; in particular, live delivery through `watch` and the
- * ordering of `newer` pages are unverified. Reads never mark anything read. Every caught library error goes through
+ * `ran once` means the call answered correctly in the one run of 16 December 2026 by a person, with one personal
+ * account in one private supergroup; it is not a test, and no test opens a connection. Live delivery through `watch`,
+ * `folderChats`, `invite`, other chat kinds and rate limits are unverified. Reads never mark anything read. Every caught library error goes through
  * `failureOf`. Signals are checked before every library call and passed to every library call that accepts one. The
  * library reads a bare string given as a file as a Telegram file id rather than a local path, so `sendFiles` uploads
  * each file's bytes as a buffer with `fileName` set to the port's name. Each file upload and each download is bounded
@@ -420,13 +421,28 @@ function filesOf(message: Message): readonly TelegramFile[] {
   return file === undefined ? [] : [file]
 }
 
-/** Map one library message to plain data; files are metadata only and unknown media has no file. */
+/**
+ * Map one library message to plain data; files are metadata only and unknown media has no file. A direct reply in a
+ * private supergroup that is not a forum takes the replied message's id as `threadId` when the reply is to a message
+ * of the same chat, a rule from the one real run and Telegram's documented `reply_to_top_id` that has not itself run
+ * against Telegram.
+ */
 export function messageOf(message: Message): TelegramMessage {
   const date = unixOf(message.date) ?? 0
   const editDate = unixOf(message.editDate)
   const reply = message.replyToMessage
   const replyId = numberOrUndefined(reply?.id)
-  const threadId = numberOrUndefined(reply?.threadId)
+  let threadId = numberOrUndefined(reply?.threadId)
+  if (threadId === undefined && replyId !== undefined && reply?.origin === "same_chat") {
+    let directInSupergroup = false
+    try {
+      const chat = message.chat
+      directInSupergroup = chat.type === "chat" && chat.chatType === "supergroup" && chat.isForum !== true
+    } catch {
+      directInSupergroup = false
+    }
+    if (directInSupergroup) threadId = replyId
+  }
   const replies = numberOrUndefined(message.replies?.count)
   const from = senderOf(message)
   const out = message.isOutgoing === true

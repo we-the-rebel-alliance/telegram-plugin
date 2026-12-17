@@ -14,8 +14,10 @@ folder; at most 20 MB, and only `photo`, `document`, `audio` and `sticker` kinds
 carry a `url` that is a Telegram link built from the chat id or username when one can be built, never a file URL, and
 they never carry a file name or size. The port fetches a file through `download`,
 sends files through `sendFiles`, and has no member that votes in a poll, creates a chat, joins a chat or leaves a chat.
-The real adapter is built on one bundled client library, kept inside `src/provider/`, and it has never talked to
-Telegram: every test uses fakes and stub clients and no test opens a connection.
+The real adapter is built on one bundled client library, kept inside `src/provider/`. It has talked to Telegram in one
+run by a person, on 16 December 2026, with one personal account, its own Telegram registration and one private
+supergroup; the rest is unproven. Every test uses fakes and stub clients and no test opens a connection;
+see [The first real run](development/testing.md#the-first-real-run).
 
 ## Login-code guard
 

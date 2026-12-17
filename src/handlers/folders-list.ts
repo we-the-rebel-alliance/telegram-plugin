@@ -17,6 +17,8 @@ const INPUT: JsonSchema = {
   additionalProperties: false,
 }
 
+export { INPUT as FOLDERS_LIST_INPUT }
+
 /** The strict answer schema for `folders_list`. */
 export const FOLDERS_LIST_SCHEMA: JsonSchema = {
   type: "object",

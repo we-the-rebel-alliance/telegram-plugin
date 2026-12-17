@@ -24,6 +24,8 @@ const INPUT: JsonSchema = {
   additionalProperties: false,
 }
 
+export { INPUT as SCHEDULED_LIST_INPUT }
+
 const CHAT_SCHEMA: JsonSchema = {
   type: "object",
   properties: {
