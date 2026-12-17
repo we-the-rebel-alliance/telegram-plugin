@@ -3,9 +3,9 @@
  * public user, bot, group or channel by username, a message in a public supergroup or channel by username and message
  * id, a message in a private supergroup or channel by bare channel and message id, and the user form for a person with
  * no username, which normal clients may ignore. The plugin never builds a phone link and never uses a username that is
- * not a plain username. A private chat link opens the chat and not the message. The pinned contract keeps only
- * `https` links in an event's `url`, so the `tg://` form does not reach an event. None of this has been checked
- * against a real Telegram client.
+ * not a plain username. A private chat link opens the chat and not the message. The sources declare `urlSchemes: ["tg"]`,
+ * so both `https` and `tg://user?id=...` links reach events. None of this has been checked against a real
+ * Telegram client.
  */
 import { SERVICE_CHAT_ID } from "../provider/guard.ts"
 import type { ChatKind, TelegramChat } from "../provider/port.ts"

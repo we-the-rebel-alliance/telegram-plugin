@@ -36,12 +36,14 @@ function cut(value: string, max: number): string {
   return `${value.slice(0, end)}…`
 }
 
+/** The extra link schemes the three Telegram event sources declare in the manifest (`urlSchemes`). */
+export const EVENT_URL_SCHEMES = ["tg"] as const
+
 /**
  * One contract event for one Telegram message. Files appear only as `file:<kind>` labels, never by name, size, path
- * or URL. The url is the message's Telegram link when one can be built, and null otherwise. The pinned contract keeps
- * only `https` links in an event's `url`, so the `tg://` form does not reach an event. When `self` is allowed and the
- * message is the person's own, its actor carries `self: true`. The direct and mentions sources add the labels
- * Decisions keys on after the existing labels.
+ * or URL. The url is the message's Telegram link (`https` or `tg://user?id=...`) when one can be built, and
+ * null otherwise. When `self` is allowed and the message is the person's own, its actor carries `self: true`. The
+ * direct and mentions sources add the labels Decisions keys on after the existing labels.
  */
 export function messageEvent(
   source: string,
@@ -83,29 +85,32 @@ export function messageEvent(
       add(`channel:${message.chatId}`)
     }
   }
-  return makeEvent({
-    source,
-    account,
-    external_id: `${message.chatId}:${message.id}`,
-    kind: "message",
-    occurred_at: message.date * 1000,
-    thread: threadRef === undefined ? null : threadKey(message.chatId, threadRef),
-    actors:
-      message.from === undefined
-        ? []
-        : [
-            {
-              role: "from",
-              id: `telegram:${message.from.id}`,
-              ...(name === "" ? {} : { name: cut(name, EVENT_LIMITS.actorName) }),
-              ...(self && message.out ? { self: true } : {}),
-            },
-          ],
-    title: first === "" ? `Message in ${message.chatId}` : cut(first, 120),
-    text: cut(message.text, EVENT_LIMITS.text),
-    url: messageLink(message, chat),
-    labels,
-  })
+  return makeEvent(
+    {
+      source,
+      account,
+      external_id: `${message.chatId}:${message.id}`,
+      kind: "message",
+      occurred_at: message.date * 1000,
+      thread: threadRef === undefined ? null : threadKey(message.chatId, threadRef),
+      actors:
+        message.from === undefined
+          ? []
+          : [
+              {
+                role: "from",
+                id: `telegram:${message.from.id}`,
+                ...(name === "" ? {} : { name: cut(name, EVENT_LIMITS.actorName) }),
+                ...(self && message.out ? { self: true } : {}),
+              },
+            ],
+      title: first === "" ? `Message in ${message.chatId}` : cut(first, 120),
+      text: cut(message.text, EVENT_LIMITS.text),
+      url: messageLink(message, chat),
+      labels,
+    },
+    { urlSchemes: EVENT_URL_SCHEMES },
+  )
 }
 
 /** Check the optional source input of a feed method against the method's own source name. */

@@ -357,8 +357,7 @@ test("direct_list labels another person's message, an own message and an own thr
   )
 })
 
-// The pinned contract keeps only `https` links in an event's `url`. This test must change when the contract carries other schemes.
-test("a direct_list event for a person with no username has no url while messageLink answers the user form", async () => {
+test("a direct_list event for a person with no username keeps its tg://user?id= url matching messageLink", async () => {
   const PERSON = "2000196"
   const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
   const chat = chatOf(PERSON, "user", "Plain Person", T0)
@@ -374,7 +373,7 @@ test("a direct_list event for a person with no username has no url while message
     "personal",
   )
   assert.deepEqual(externalIdsOf(page), [`${PERSON}:1`])
-  assert.equal(page.events[0]?.["url"], null)
+  assert.equal(page.events[0]?.["url"], `tg://user?id=${PERSON}`)
   assert.equal(messageLink(message, chat), `tg://user?id=${PERSON}`)
 })
 
@@ -424,7 +423,7 @@ test("mentions_list labels a basic group with group and channel and has no link"
   assert.deepEqual(page.events[0]?.["labels"], [`chat:${GROUP}`, "mention", "group", `channel:${GROUP}`])
 })
 
-test("mentions_list labels a positive chat with direct and dm and has a user link only when it can build one", async () => {
+test("mentions_list labels a positive chat with direct and dm and keeps its tg://user?id= link", async () => {
   const PERSON = "2000198"
   const T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
   const data = personalWith({
@@ -438,7 +437,7 @@ test("mentions_list labels a positive chat with direct and dm and has a user lin
     "personal",
   )
   assert.deepEqual(externalIdsOf(page), [`${PERSON}:6`])
-  assert.equal(page.events[0]?.["url"], null)
+  assert.equal(page.events[0]?.["url"], `tg://user?id=${PERSON}`)
   assert.deepEqual(page.events[0]?.["labels"], [`chat:${PERSON}`, "mention", "direct", "dm", `channel:${PERSON}`])
 })
 
@@ -585,7 +584,7 @@ test("thread_read answers a reply chain in a private chat oldest first, ending w
     actors: [{ role: "from", id: "telegram:1000001", name: "Ana Example", self: true }],
     title: "Chain reply two",
     text: "Chain reply two",
-    url: null,
+    url: `tg://user?id=${CHAIN_CHAT}`,
     labels: [`chat:${CHAIN_CHAT}`],
   }))
   const dangling = await pageOf(runtime, "thread_read", { chat: CHAIN_CHAT, message: 4 }, "personal")
@@ -1285,7 +1284,7 @@ test("feed events carry document files as a label only, with no file name, size,
   }
 })
 
-test("every non-null feed event url has the t.me host", async () => {
+test("every non-null feed event url uses either t.me or the declared tg scheme", async () => {
   const runtime = runtimeWith()
   const pages = [
     await pageOf(runtime, "events_list", { scope: { chats: [KAI] }, since: "2026-11-18T00:00:00Z", limit: 100 }, "personal"),
@@ -1301,7 +1300,9 @@ test("every non-null feed event url has the t.me host", async () => {
       if (url === null) continue
       assert.ok(typeof url === "string")
       links += 1
-      assert.equal(new URL(url).host, "t.me")
+      const parsed = new URL(url)
+      if (parsed.protocol === "tg:") assert.match(url, /^tg:\/\/user\?id=\d+$/)
+      else assert.equal(parsed.host, "t.me")
     }
   }
   assert.ok(links > 0)

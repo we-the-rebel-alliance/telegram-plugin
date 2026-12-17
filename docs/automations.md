@@ -43,9 +43,9 @@ opens by `https://t.me/<username>/<message id>` and a message in a private super
 bot with a username opens by `https://t.me/<username>`, which opens the chat and not the message. A user or bot with
 no username has the documented `tg://user?id=<user id>` form. A basic group and Saved Messages have `url: null`, and
 the plugin never builds a phone link. `mentions_list` holds no chat, so its events carry
-`https://t.me/c/<channel>/<message id>` only for a supergroup or channel, with or without a username, and `url: null`
-for everything else. The plugin contract accepts only an `https` link in an event's `url`, so the `tg://` form is
-null in an event today.
+`https://t.me/c/<channel>/<message id>` for a supergroup or channel, `tg://user?id=<user id>` for a positive user chat
+id, and `url: null` for a basic group or Saved Messages. All three event sources declare `urlSchemes: ["tg"]`, so
+`tg://user?id=<user id>` links are preserved in events.
 
 The `direct` source labels its events `self` or `self-reply` for an own message, `direct` for any other message, then
 `dm` and `channel:<chat id>`. The `mentions` source labels its events `mention`, then `direct` and `dm` for a positive

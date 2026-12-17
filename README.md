@@ -36,7 +36,7 @@ plugin-contract · personal accounts · integration accounts · plain-data port
 <!-- header:end -->
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
-v0.7.0. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
+v0.8.0. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
 and answers fourteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
 `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and
 `file_read`. Each account signs in from OpenCode's sign-in screen with the method `Phone number and login code`; there
@@ -172,15 +172,15 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
   version 1, on plugin-contract v0), its `conformance.json` and `SHA256SUMS`; nothing to npm.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.7.0, pinned in `package-lock.json` at commit
-  `5d923a0523b0aed03313f5882d7735cef458f382`; OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.5.1, pinned exactly
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.8.0, pinned in `package-lock.json` at commit
+  `97fdf34a7deb0aebacf364b94174312a9ed41eff`; OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.5.1, pinned exactly
   in `devDependencies`. It has no runtime dependency: the contract modules and the bundled client library packages are
   inlined into `dist/index.js`.
 - **Run by:** the OpenCode hosts that install it; `deploy` does not run it.
 
 ## Highlights
 
-- **No runtime dependency.** The committed `dist/index.js` inlines `@we-the-rebel-alliance/plugin-contract` 0.7.0,
+- **No runtime dependency.** The committed `dist/index.js` inlines `@we-the-rebel-alliance/plugin-contract` 0.8.0,
   `yaml` 2.9.1, `zod` 4.6.7, `@fuman/io` 0.0.24, `@fuman/net` 0.0.24, `@fuman/node` 0.0.24, `@fuman/utils` 0.0.24,
   `@mtcute/core` 0.32.9, `@mtcute/file-id` 0.32.9, `@mtcute/tl-runtime` 0.32.9 and `long` 5.3.2 under MIT, ISC and
   Apache-2.0 licences; `NOTICE` carries each licence text. An install builds nothing.
@@ -380,7 +380,7 @@ python3 -m venv .venv
 ```
 
 `package.json` pins the contract to
-`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.7.0`: move the pin to the contract's next release
+`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.0`: move the pin to the contract's next release
 tag, and never follow a branch. [CONTRIBUTING.md](CONTRIBUTING.md) has the layout, the conventions and the pull request
 rules, and [AGENTS.md](AGENTS.md) is the working guide.
 

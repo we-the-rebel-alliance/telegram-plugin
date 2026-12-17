@@ -7374,7 +7374,7 @@ var require_dist = __commonJS({
 // src/index.ts
 import { Plugin } from "@opencode/plugin";
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7HAVKPVU.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-NMTC6OIW.js
 import { randomBytes } from "node:crypto";
 var SUBJECT_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device"];
 var PSEUDONYM_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device", "ip", "ref"];
@@ -7424,14 +7424,14 @@ function traceHeaders(trace) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-D23LRXLZ.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-EGQGHQDH.js
 var __defProp2 = Object.defineProperty;
 var __export2 = (target, all) => {
   for (var name in all)
     __defProp2(target, name, { get: all[name], enumerable: true });
 };
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-AGMGUBPS.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-L672GPZW.js
 var schemas_exports2 = {};
 __export2(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -16810,7 +16810,7 @@ function fromJSONSchema(schema, params) {
   return convertSchema(normalized2, ctx);
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-PTAHQI42.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-XNY2LZI4.js
 function pathText(path4) {
   if (path4.length === 0) return "the value";
   return path4.map((part, index) => typeof part === "number" ? `[${part}]` : index === 0 ? String(part) : `.${String(part)}`).join("");
@@ -16840,7 +16840,7 @@ function validator(name, schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-56ZQCDWT.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-IPBRF5BA.js
 var PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
 var SHAPED = Object.freeze([
   // At a word start, with a key-like tail: 20 or more key characters, letters and digits.
@@ -16957,7 +16957,7 @@ function secretKinds(text3) {
   return [...new Set(secretFindings(text3).map((finding) => finding.kind))];
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-7T2FEMVK.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-WN5LZLD4.js
 import { createHash } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -18372,7 +18372,7 @@ function createEventLog(options) {
 }
 var SUBJECT_SET = new Set(SUBJECT_KINDS);
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JJZRLYWT.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-XKBZ4F6P.js
 var MANIFEST_VERSION = 1;
 var OPENCODE_RANGE = ">=2.4.5 <2.6.0";
 var TESTED_OPENCODE = "2.5.1";
@@ -18394,6 +18394,19 @@ function isSharePreview(method) {
   return /^share_(?:[a-z0-9_]*_)?preview$/.test(bare);
 }
 var ACCOUNT_MECHANISMS = ["integration", "mcp", "local"];
+var SOURCE_CATEGORIES = [
+  "email",
+  "chat",
+  "meeting",
+  "calendar",
+  "session",
+  "document",
+  "file",
+  "web",
+  "work",
+  "code",
+  "social"
+];
 var SOURCE_SIGNALS = ["bus", "mcp-events", "webhook"];
 var COST_CLASSES = ["free", "metered", "billed"];
 var ACTION_EFFECTS = ["local", "notify", "spend", "irreversible"];
@@ -18408,7 +18421,7 @@ var OWNER_ORGS_LIMIT = 5;
 var THUMBNAIL_URL_MAX = 2048;
 var DETAIL_FIELDS = ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"];
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-RT5K33KH.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-UZ5MXFNL.js
 import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { resolve as resolve2 } from "node:path";
@@ -18430,7 +18443,6 @@ function accountLabel(title, alias) {
   return alias === DEFAULT_ALIAS ? title : `${title} (${alias})`;
 }
 var DEFAULT_RESOURCE_TOKEN_SYMBOL = "opencode.plugin.resourceToken";
-var LEGACY_IDENTITY_ACCESSOR_SYMBOL = "metal.identity";
 var RESOURCE_TOKEN_URL_ENV = "OPENCODE_RESOURCE_TOKEN_URL";
 var RESOURCE_TOKEN_AUTH_ENV = "OPENCODE_RESOURCE_TOKEN_AUTH";
 var DEFAULT_CONNECTOR_TOKEN_SYMBOL = "opencode.plugin.connectorToken";
@@ -18472,7 +18484,7 @@ function optionValue(options, account, key) {
   }
   return nonEmptyString(options[key]);
 }
-function parseTokenPayload(payload, audience, source2, nowMs, deprecated) {
+function parseTokenPayload(payload, audience, source2, nowMs) {
   if (typeof payload === "string") {
     const token = payload.trim();
     if (token === "") return void 0;
@@ -18482,8 +18494,7 @@ function parseTokenPayload(payload, audience, source2, nowMs, deprecated) {
         accessToken: token,
         tokenType: "Bearer",
         audience,
-        source: source2,
-        ...deprecated === true ? { deprecated: true } : {}
+        source: source2
       }
     };
   }
@@ -18505,8 +18516,7 @@ function parseTokenPayload(payload, audience, source2, nowMs, deprecated) {
       tokenType: "Bearer",
       audience,
       source: source2,
-      ...expiresAt === void 0 ? {} : { expiresAt },
-      ...deprecated === true ? { deprecated: true } : {}
+      ...expiresAt === void 0 ? {} : { expiresAt }
     }
   };
 }
@@ -18520,7 +18530,7 @@ function readSymbolBridge(name) {
     return void 0;
   }
 }
-async function resolveFromEndpoint(endpoint, audience, account, options) {
+async function resolveFromEndpoint(endpoint, audience, account, options, isExplicitOverride = false) {
   let url2;
   try {
     url2 = new URL(endpoint);
@@ -18536,7 +18546,17 @@ async function resolveFromEndpoint(endpoint, audience, account, options) {
   const timer = setTimeout(() => timeoutController.abort(new Error("timeout")), timeoutMs);
   const signal = options.signal === void 0 ? timeoutController.signal : AbortSignal.any([options.signal, timeoutController.signal]);
   const env = options.env ?? process.env;
-  const brokerToken = options.brokerToken ?? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV]);
+  const envEndpoint = nonEmptyString(env[RESOURCE_TOKEN_URL_ENV]);
+  const sameEnvOrigin = (() => {
+    if (!isExplicitOverride) return true;
+    if (envEndpoint === void 0) return false;
+    try {
+      return new URL(envEndpoint).origin === url2.origin;
+    } catch {
+      return false;
+    }
+  })();
+  const brokerToken = nonEmptyString(options.brokerToken) ?? (sameEnvOrigin ? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV]) : void 0);
   const headers = {
     "content-type": "application/json",
     accept: "application/json",
@@ -18552,6 +18572,7 @@ async function resolveFromEndpoint(endpoint, audience, account, options) {
         account,
         ...options.sessionID === void 0 ? {} : { sessionID: options.sessionID }
       }),
+      redirect: "error",
       signal
     });
     const text3 = await response.text().catch(() => "");
@@ -18596,7 +18617,7 @@ async function resolveFromEndpoint(endpoint, audience, account, options) {
     clearTimeout(timer);
   }
 }
-async function resolveFromBridge(bridge, audience, account, options, source2, deprecated) {
+async function resolveFromBridge(bridge, audience, account, options, source2) {
   try {
     let raw;
     if (typeof bridge.resourceToken === "function") {
@@ -18615,7 +18636,7 @@ async function resolveFromBridge(bridge, audience, account, options, source2, de
         tracestate: options.tracestate
       });
     }
-    const parsed = parseTokenPayload(raw, audience, source2, Date.now(), deprecated);
+    const parsed = parseTokenPayload(raw, audience, source2, Date.now());
     if (parsed !== void 0) return parsed;
     return fail(
       "NEEDS_SIGN_IN",
@@ -18705,12 +18726,18 @@ async function resourceToken(audience, options = {}) {
   }
   const account = nonEmptyString(options.account) ?? DEFAULT_ALIAS;
   const env = options.env ?? process.env;
-  const endpoint = nonEmptyString(options.endpoint) ?? optionValue(options.options, account, "resourceTokenEndpoint") ?? nonEmptyString(env[RESOURCE_TOKEN_URL_ENV]);
-  if (endpoint !== void 0) {
-    return resolveFromEndpoint(endpoint, audience, account, options);
-  }
   const configuredNeutralSymbol = nonEmptyString(options.accessorSymbol) ?? optionValue(options.options, account, "resourceTokenAccessor");
-  if (configuredNeutralSymbol !== void 0 && configuredNeutralSymbol !== LEGACY_IDENTITY_ACCESSOR_SYMBOL) {
+  const hasConfiguredNeutralBridge = configuredNeutralSymbol !== void 0 && readSymbolBridge(configuredNeutralSymbol) !== void 0;
+  const hasDefaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL) !== void 0;
+  const hasNeutralBridge = configuredNeutralSymbol !== void 0 ? hasConfiguredNeutralBridge : hasDefaultNeutralBridge;
+  const explicitEndpoint = nonEmptyString(options.endpoint) ?? optionValue(options.options, account, "resourceTokenEndpoint");
+  const envEndpoint = nonEmptyString(env[RESOURCE_TOKEN_URL_ENV]);
+  const brokerToken = nonEmptyString(options.brokerToken) ?? nonEmptyString(env[RESOURCE_TOKEN_AUTH_ENV]);
+  const endpoint = explicitEndpoint ?? (envEndpoint !== void 0 && (brokerToken !== void 0 || !hasNeutralBridge) ? envEndpoint : void 0);
+  if (endpoint !== void 0) {
+    return resolveFromEndpoint(endpoint, audience, account, options, explicitEndpoint !== void 0);
+  }
+  if (configuredNeutralSymbol !== void 0) {
     const bridge = readSymbolBridge(configuredNeutralSymbol);
     if (bridge === void 0) {
       return fail(
@@ -18724,13 +18751,6 @@ async function resourceToken(audience, options = {}) {
   const defaultNeutralBridge = readSymbolBridge(DEFAULT_RESOURCE_TOKEN_SYMBOL);
   if (defaultNeutralBridge !== void 0) {
     return resolveFromBridge(defaultNeutralBridge, audience, account, options, "host");
-  }
-  if (options.allowLegacyAlias !== false) {
-    const legacyName = optionValue(options.options, account, "identityAccessor") ?? LEGACY_IDENTITY_ACCESSOR_SYMBOL;
-    const legacyBridge = readSymbolBridge(legacyName);
-    if (legacyBridge !== void 0) {
-      return resolveFromBridge(legacyBridge, audience, account, options, "legacy-alias", true);
-    }
   }
   const pluginName = options.manifest?.plugin.name ?? nonEmptyString(options.plugin) ?? audience;
   if (options.integration !== void 0) {
@@ -19104,7 +19124,7 @@ function resolveCredential(profile, env = process.env) {
   return { ok: false, problems: [`options.accounts.${profile.alias}.credential.kind: must be "env" or "pasted"`] };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-6AT7UVVH.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-MEVCA257.js
 import { hostname as hostname3, userInfo } from "node:os";
 import { homedir as homedir2 } from "node:os";
 import { join } from "node:path";
@@ -19472,7 +19492,7 @@ function createAccountTelemetry(manifest2, wiring) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-I67Y6BBQ.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-OKVQPGNL.js
 var BUS_EVENTS = ["changed", "status", "account"];
 var BUS_STATES = ["ready", "needs_sign_in", "error"];
 var REASON_MAX2 = 160;
@@ -19549,7 +19569,7 @@ function checkBusData(name, event, value) {
   return checked2.ok ? { ok: true, value: checked2.value } : checked2;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4LS6CVNO.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-ZMSVFAT4.js
 import { createHash as createHash2 } from "node:crypto";
 var GRANT_TYP = "plugin-contract-act+jwt";
 var GRANT_ALG = "Ed25519";
@@ -19740,7 +19760,7 @@ function canonicalScope(scope2) {
   return out;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-2LQDGQ5H.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-CDZ5NW4D.js
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { TextDecoder as TextDecoder2 } from "node:util";
 import { verify as verifySignature } from "node:crypto";
@@ -20163,7 +20183,7 @@ async function verifyGrant(request) {
   return { ok: true, kid, claims: verified };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-E7FAJ3J3.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-DGEYPFKF.js
 var plain3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function shortfallOf(value) {
   if (!plain3(value)) return void 0;
@@ -20175,7 +20195,7 @@ function shortfallOf(value) {
   return { what: redactReason(what), fix, ...signIn2 === void 0 ? {} : { signIn: signIn2 } };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-M3JD2FFA.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-M3HM2FID.js
 var plain4 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function paramSchemaOf(spec) {
   if (!plain4(spec)) return void 0;
@@ -20195,7 +20215,7 @@ function paramSchemaProblems(spec, what) {
   return [];
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4ZX45D2O.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-ATKTTBRQ.js
 import { createHash as createHash3 } from "node:crypto";
 var MAX_CURSOR_LENGTH = 1024;
 var CURSOR_VERSION = 2;
@@ -20242,8 +20262,95 @@ function decodeBoundCursor(binding, cursor) {
   return { ok: true, state };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KQFKHUSQ.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JFAOWJG7.js
 import { createHash as createHash4 } from "node:crypto";
+var URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
+var URL_SCHEMES_MAX = 8;
+var FORBIDDEN_URL_SCHEMES = Object.freeze([
+  "about",
+  "afp",
+  "applescript",
+  "blob",
+  "chrome",
+  "chrome-devtools",
+  "chrome-extension",
+  "chrome-search",
+  "chrome-untrusted",
+  "cifs",
+  "content",
+  "data",
+  "dav",
+  "davs",
+  "devtools",
+  "dict",
+  "edge",
+  "file",
+  "filesystem",
+  "ftp",
+  "ftps",
+  "gopher",
+  "hcp",
+  "http",
+  "intent",
+  "itms-services",
+  "jar",
+  "javascript",
+  "jnlp",
+  "ldap",
+  "ldaps",
+  "livescript",
+  "mhtml",
+  "microsoft-edge",
+  "mk",
+  "moz-extension",
+  "ms-appinstaller",
+  "ms-browser-extension",
+  "ms-its",
+  "ms-msdt",
+  "ms-officecmd",
+  "ms-search",
+  "nfs",
+  "rdp",
+  "res",
+  "resource",
+  "rlogin",
+  "safari-extension",
+  "safari-web-extension",
+  "search",
+  "search-ms",
+  "sftp",
+  "shell",
+  "shortcuts",
+  "smb",
+  "ssh",
+  "telnet",
+  "vbscript",
+  "view-source",
+  "vnc",
+  "vscode",
+  "ws",
+  "wss"
+]);
+function urlSchemeProblem(scheme) {
+  if (typeof scheme !== "string" || !URL_SCHEME_PATTERN.test(scheme)) {
+    return "is not a lowercase scheme name such as tg, with no colon and no slashes";
+  }
+  if (scheme === "https") return "is https, which is always allowed and is not declared";
+  if (FORBIDDEN_URL_SCHEMES.includes(scheme)) return "is forbidden and can never be declared";
+  return null;
+}
+function eventUrlAllowed(url2, urlSchemes = [], maxLength = 2048) {
+  if (typeof url2 !== "string" || url2.length > maxLength) return false;
+  if (/^https:\/\/\S+$/.test(url2)) return true;
+  if (!/^[\x21-\x7e]+$/.test(url2)) return false;
+  if (!Array.isArray(urlSchemes)) return false;
+  for (const declared of urlSchemes) {
+    if (typeof declared !== "string") continue;
+    if (!url2.startsWith(`${declared}:`) || url2.length <= declared.length + 1) continue;
+    if (urlSchemeProblem(declared) === null) return true;
+  }
+  return false;
+}
 var EVENT_KINDS = ["message", "meeting", "session", "bookmark", "issue", "pr", "commit", "doc", "event", "task", "file"];
 var EXTENSION_SEGMENT_MAX = 32;
 var EXTENSION_NAME = new RegExp(`^x-[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}/[a-z][a-z0-9-]{0,${EXTENSION_SEGMENT_MAX - 1}}$`);
@@ -20310,6 +20417,8 @@ var FACT_TYPES = ["commitment", "person.attribute", "meeting.attended"];
 var REFUSAL_REASONS = ["instruction", "secret", "owner"];
 var REMOVAL_REASONS = ["deleted", "withheld", "expired"];
 var GAP_REASONS = ["expired", "window-truncated"];
+var FORBIDDEN_SCHEME_PATTERN = [...FORBIDDEN_URL_SCHEMES, "https"].map((scheme) => scheme.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+var EVENT_URL_PATTERN = `^(?:https:\\/\\/\\S+|(?!(?:${FORBIDDEN_SCHEME_PATTERN}):)[a-z][a-z0-9+.-]{0,31}:[\\x21-\\x7e]+)$`;
 var EVENT_SCHEMA = {
   type: "object",
   properties: {
@@ -20354,7 +20463,8 @@ var EVENT_SCHEMA = {
     },
     title: { type: "string", maxLength: EVENT_LIMITS.title },
     text: { type: "string", maxLength: EVENT_LIMITS.text },
-    url: { type: ["string", "null"], maxLength: EVENT_LIMITS.url, pattern: "^https:\\/\\/\\S+$" },
+    // A JSON Schema cannot know a source's `urlSchemes`; `eventProblems` with the source's declaration is the real check.
+    url: { type: ["string", "null"], maxLength: EVENT_LIMITS.url, pattern: EVENT_URL_PATTERN },
     labels: { type: "array", maxItems: EVENT_LIMITS.labels, uniqueItems: true, items: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.label, pattern: "^\\S+$" } },
     hash: { type: "string", pattern: "^sha256:[0-9a-f]{64}$" },
     reply_to: { type: "string", minLength: 1, maxLength: EVENT_LIMITS.replyTo },
@@ -20690,7 +20800,7 @@ function eventHash(event) {
 }
 var clean = (text22) => text22.replaceAll("\0", "");
 var oneLine = (text22) => clean(text22).replace(/\s+/g, " ").trim();
-function makeEvent(draft) {
+function makeEvent(draft, options = {}) {
   const time3 = draft.occurred_at instanceof Date ? draft.occurred_at.getTime() : typeof draft.occurred_at === "number" ? draft.occurred_at : Date.parse(draft.occurred_at);
   if (!Number.isFinite(time3)) throw new Error("events-list: an event's occurred_at is not a time");
   const seen = /* @__PURE__ */ new Set();
@@ -20713,7 +20823,7 @@ function makeEvent(draft) {
     });
   }
   const labels = [...new Set((draft.labels ?? []).map((label) => oneLine(label).replace(/\s/g, "-")).filter((label) => label.length > 0 && label.length <= EVENT_LIMITS.label))].slice(0, EVENT_LIMITS.labels);
-  const url2 = draft.url && /^https:\/\/\S+$/.test(draft.url) && draft.url.length <= EVENT_LIMITS.url ? draft.url : null;
+  const url2 = typeof draft.url === "string" && eventUrlAllowed(draft.url, options.urlSchemes) ? draft.url : null;
   const thread2 = draft.thread ? oneLine(draft.thread) || null : null;
   const replyTo = draft.reply_to ? cut(oneLine(draft.reply_to), EVENT_LIMITS.replyTo) : void 0;
   const domains = draft.domains === void 0 ? void 0 : [...new Set(draft.domains.map((domain2) => oneLine(domain2).toLowerCase()))].filter((domain2) => domain2.length > 0);
@@ -20826,7 +20936,7 @@ function eventsListResult(identity, events2, cursor, more, extras = {}) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-XEQ6VQW4.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-ZTQQTJUP.js
 var text2 = (max3) => string2().max(max3);
 var httpsUrl = string2().max(2048).refine((value) => {
   try {
@@ -20984,7 +21094,7 @@ function inlineOutputSchema(schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-CTEWSFEV.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-SGQLQ7S5.js
 import { createHash as createHash5 } from "node:crypto";
 function canonicalJson3(value) {
   return write3(value, /* @__PURE__ */ new Set());
@@ -21026,6 +21136,28 @@ function write3(value, seen) {
 function manifestHash(value) {
   return `sha256:${createHash5("sha256").update(canonicalJson3(value)).digest("hex")}`;
 }
+var SOURCE_CATEGORY_TOKENS = {
+  email: ["email", "emails", "mail", "mails", "mailbox", "mailboxes", "imap", "smtp"],
+  chat: ["chat", "chats", "channel", "channels", "dm", "dms", "messaging"],
+  meeting: ["meeting", "meetings", "interview", "interviews", "recording", "recordings", "call", "calls", "transcript", "transcripts"],
+  calendar: ["calendar", "calendars", "agenda", "agendas", "schedule", "schedules"],
+  session: ["session", "sessions"],
+  document: ["doc", "docs", "document", "documents", "page", "pages", "note", "notes", "wiki", "wikis", "envelope", "envelopes"],
+  file: ["file", "files", "drive", "drives", "folder", "folders", "attachment", "attachments"],
+  web: ["url", "urls", "web", "webpage", "webpages", "site", "sites", "link", "links", "bookmark", "bookmarks"],
+  work: ["issue", "issues", "ticket", "tickets", "task", "tasks", "todo", "todos", "crm", "deal", "deals", "pipeline", "pipelines"],
+  code: ["code", "repo", "repos", "repository", "repositories", "commit", "commits", "pr", "prs"],
+  social: ["social", "post", "posts", "timeline", "timelines"]
+};
+var TOKEN_TO_CATEGORY = (() => {
+  const map2 = /* @__PURE__ */ new Map();
+  for (const category of SOURCE_CATEGORIES) {
+    for (const token of SOURCE_CATEGORY_TOKENS[category]) {
+      map2.set(token, category);
+    }
+  }
+  return map2;
+})();
 var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var METHOD_NAME = /^[a-z][a-z0-9_]*$/;
 var MCP_METHOD_NAME = /^mcp:(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|\*)$/;
@@ -21191,6 +21323,7 @@ var detail = strictObject({
 }).describe("One follow-up read of an event's detail.");
 var sourceBase = {
   id: string2().regex(SOURCE_ID, { error: "must be a dotted, lowercase source id such as gws.gmail" }),
+  category: _enum(SOURCE_CATEGORIES).optional().describe("The semantic category of what the source reads, such as email, chat or document."),
   method: methodName.describe("The declared method that reads this source."),
   input: record(string2(), unknown()).optional().describe("The fixed input that selects this source."),
   service: service.optional(),
@@ -21210,11 +21343,19 @@ var eventsSource = strictObject({
   ...sourceBase,
   kind: literal("events"),
   reads: string2().describe("A core event kind, or x-<name>/<kind>."),
-  thumbnails: literal(true).optional().describe("The source can answer an event's thumbnail (#42). Requires urlHosts.")
+  thumbnails: literal(true).optional().describe("The source can answer an event's thumbnail (#42). Requires urlHosts."),
+  urlSchemes: array(string2()).min(1).max(URL_SCHEMES_MAX).optional().describe("The schemes besides https that an event's url may use, such as tg.")
 }).superRefine((value, context) => {
   if (value.thumbnails === true && value.urlHosts === void 0) context.addIssue({ code: "custom", path: ["thumbnails"], message: "a source that declares thumbnails must declare urlHosts" });
   if (value.signals !== void 0 && new Set(value.signals).size !== value.signals.length) context.addIssue({ code: "custom", path: ["signals"], message: "must not repeat a signal" });
   if (value.details !== void 0 && new Set(value.details.map((entry) => entry.id)).size !== value.details.length) context.addIssue({ code: "custom", path: ["details"], message: "must not repeat a detail id" });
+  if (value.urlSchemes !== void 0) {
+    for (const [index, scheme] of value.urlSchemes.entries()) {
+      const problem = urlSchemeProblem(scheme);
+      if (problem !== null) context.addIssue({ code: "custom", path: ["urlSchemes", index], message: problem });
+    }
+    if (new Set(value.urlSchemes).size !== value.urlSchemes.length) context.addIssue({ code: "custom", path: ["urlSchemes"], message: "must not repeat a scheme" });
+  }
 }).describe("An events source: append-only items read with a cursor.");
 var paramSpec = looseObject({
   relative: boolean2().optional().describe("The param resolves a relative time or a window at read time."),
@@ -21576,7 +21717,7 @@ function checkManifest(value, options = {}) {
   return problems.length === 0 ? { ok: true, value: parsed } : { ok: false, problems };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-5PFVZVZS.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JTUAJSWK.js
 var ACCESS_LEVELS = ["all", "ask-changes", "read-only"];
 var DEFAULT_ACCESS = "all";
 function accessLevel(options = {}) {
@@ -95242,6 +95383,7 @@ function cut2(value, max3) {
   if (end > 0 && code >= 55296 && code <= 56319) end -= 1;
   return `${value.slice(0, end)}\u2026`;
 }
+var EVENT_URL_SCHEMES = ["tg"];
 function messageEvent(source2, account, message3, self = true, chat) {
   const reply = message3.threadId !== void 0 && message3.threadId !== message3.id;
   const parent = message3.replies !== void 0 && message3.replies > 0;
@@ -95276,26 +95418,29 @@ function messageEvent(source2, account, message3, self = true, chat) {
       add2(`channel:${message3.chatId}`);
     }
   }
-  return makeEvent({
-    source: source2,
-    account,
-    external_id: `${message3.chatId}:${message3.id}`,
-    kind: "message",
-    occurred_at: message3.date * 1e3,
-    thread: threadRef === void 0 ? null : threadKey(message3.chatId, threadRef),
-    actors: message3.from === void 0 ? [] : [
-      {
-        role: "from",
-        id: `telegram:${message3.from.id}`,
-        ...name === "" ? {} : { name: cut2(name, EVENT_LIMITS.actorName) },
-        ...self && message3.out ? { self: true } : {}
-      }
-    ],
-    title: first === "" ? `Message in ${message3.chatId}` : cut2(first, 120),
-    text: cut2(message3.text, EVENT_LIMITS.text),
-    url: messageLink(message3, chat),
-    labels
-  });
+  return makeEvent(
+    {
+      source: source2,
+      account,
+      external_id: `${message3.chatId}:${message3.id}`,
+      kind: "message",
+      occurred_at: message3.date * 1e3,
+      thread: threadRef === void 0 ? null : threadKey(message3.chatId, threadRef),
+      actors: message3.from === void 0 ? [] : [
+        {
+          role: "from",
+          id: `telegram:${message3.from.id}`,
+          ...name === "" ? {} : { name: cut2(name, EVENT_LIMITS.actorName) },
+          ...self && message3.out ? { self: true } : {}
+        }
+      ],
+      title: first === "" ? `Message in ${message3.chatId}` : cut2(first, 120),
+      text: cut2(message3.text, EVENT_LIMITS.text),
+      url: messageLink(message3, chat),
+      labels
+    },
+    { urlSchemes: EVENT_URL_SCHEMES }
+  );
 }
 function checkSource(value, method, source2) {
   if (value === void 0 || value === source2) return;
