@@ -191,8 +191,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   my.telegram.org. The credential store holds the session and any own registration; the plugin never
   stores or logs the phone number, login code or two-step password, and never puts them in an answer. The plugin holds
   the two-step password in memory only for its own sign-in attempt, clearing it on success, on any attempt-ending
-  refusal other than a wrong code, at ten minutes, on the next sign-in for the same account or on dispose; it can stay
-  for up to ten minutes after a wrong code or when no code is entered. When the sign-in
+  refusal including a wrong code, at ten minutes, on the next sign-in for the same account or on dispose; it can stay
+  for up to ten minutes only when no code is entered. When the sign-in
   is removed, OpenCode calls the integration's `revoke`, which the plugin implements; it signs the session out at
   Telegram, and OpenCode then removes the stored credential. `revoke` only signs out and is bounded at
   `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within that bound, `revoke` rejects

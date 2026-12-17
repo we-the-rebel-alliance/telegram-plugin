@@ -93559,14 +93559,11 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
           });
         } catch (error2) {
           state.finishing = false;
-          if (isWrongCode(error2)) {
-            if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
-              endAttempt(alias, state);
-              throw attemptExpired();
-            }
-            throw error2;
-          }
+          const stale = state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed;
           endAttempt(alias, state);
+          if (isWrongCode(error2) && stale) {
+            throw attemptExpired();
+          }
           throw error2;
         }
         state.finishing = false;
@@ -93712,8 +93709,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
 
 // src/grants.ts
 import { createPublicKey as createPublicKey2 } from "node:crypto";
-var ACTION_KEY = /* @__PURE__ */ Symbol.for("metal.action-key");
-var LEGACY_ACTION_KEY = /* @__PURE__ */ Symbol.for("opencode.action-key");
+var ACTION_KEY = /* @__PURE__ */ Symbol.for("opencode.action-key");
 var RECEIPT_PREFIX = "grant:jti:";
 var KID2 = /^[A-Za-z0-9._:-]{1,64}$/;
 var PRIVATE_PEM2 = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----/;
@@ -93750,7 +93746,7 @@ function keysOf(value) {
 }
 function hostKeys(scope2 = globalThis) {
   const globals = scope2;
-  return keysOf(globals[ACTION_KEY] ?? globals[LEGACY_ACTION_KEY]);
+  return keysOf(globals[ACTION_KEY]);
 }
 function grantStore(storage) {
   const inFlight = /* @__PURE__ */ new Set();
@@ -99766,6 +99762,17 @@ var src_default = Plugin.define({
       ask: brokerAsk(options, process.env),
       changed: () => reloadGate.changed()
     });
+    let telegram;
+    let accountRegistration;
+    let wired;
+    let skillRegistration;
+    const safeDispose = async (disposeFn) => {
+      if (disposeFn === void 0) return;
+      try {
+        await disposeFn();
+      } catch {
+      }
+    };
     try {
       const sessions = sessionReader(context.integration.connection, manifest.plugin.name);
       const ended = async (alias) => {
@@ -99781,17 +99788,17 @@ var src_default = Plugin.define({
         } catch {
         }
       };
-      const telegram = createTelegram({
+      telegram = createTelegram({
         sessions,
         shared,
         ended
       });
-      const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
+      accountRegistration = await registerTelegramAccounts(context, manifest, options, {
         port: telegram.signIn,
         shared
       });
       const wiring = grantWiring(context, packageName);
-      const wired = await wireTelegram(
+      wired = await wireTelegram(
         context,
         {
           manifest,
@@ -99799,7 +99806,7 @@ var src_default = Plugin.define({
           hostVersion: context.app.version,
           accounts: plan.value.accounts,
           provider: telegram.port,
-          problems: () => [...accountRegistration.problems, ...shared.problems()],
+          problems: () => [...accountRegistration?.problems ?? [], ...shared.problems()],
           accountTelemetry: createAccountTelemetry(manifest, { version: version2 }),
           workingFolder: context.location?.directory
         },
@@ -99808,21 +99815,25 @@ var src_default = Plugin.define({
           telemetry: { version: version2 }
         }
       );
-      const skillRegistration = await registerSkills(context, skills);
+      skillRegistration = await registerSkills(context, skills);
       reloadGate.ready();
+      const registeredSkills = skillRegistration;
+      const registeredWired = wired;
+      const registeredAccounts = accountRegistration;
+      const createdTelegram = telegram;
       return async () => {
         reloadGate.close();
         try {
-          await skillRegistration.dispose();
+          await registeredSkills.dispose();
         } finally {
           try {
-            await wired.dispose();
+            await registeredWired.dispose();
           } finally {
             try {
-              await accountRegistration.dispose();
+              await registeredAccounts.dispose();
             } finally {
               try {
-                await telegram.dispose();
+                await createdTelegram.dispose();
               } finally {
                 shared.dispose();
               }
@@ -99832,6 +99843,10 @@ var src_default = Plugin.define({
       };
     } catch (error2) {
       reloadGate.close();
+      await safeDispose(() => skillRegistration?.dispose());
+      await safeDispose(() => wired?.dispose());
+      await safeDispose(() => accountRegistration?.dispose());
+      await safeDispose(() => telegram?.dispose());
       shared.dispose();
       throw error2;
     }

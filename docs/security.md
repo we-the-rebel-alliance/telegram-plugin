@@ -88,9 +88,9 @@ auth method, `Phone number and login code`. The credential store holds the sessi
 registration, the two values the person typed. The plugin keeps no credential file. The plugin never stores or logs the
 phone number, login code or two-step password in a file or credential store, and never puts them in an answer. The
 plugin holds the two-step password in memory only for its own sign-in attempt, and never stores or logs it. It clears
-the password at once when the sign-in succeeds, when that attempt ends on any refusal other than a wrong code, when the
-ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so after a
-wrong code or when the person never enters a code the password can stay in memory for up to ten minutes. The status,
+the password at once when the sign-in succeeds, when that attempt ends on any refusal including a wrong code, when the
+ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so only when
+the person never enters a code can the password stay in memory for up to ten minutes. The status,
 answers and fixtures never carry a session, phone
 number, login code, two-step password or Telegram registration value.
 

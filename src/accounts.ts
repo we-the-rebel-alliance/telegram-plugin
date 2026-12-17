@@ -301,14 +301,12 @@ export async function registerTelegramAccounts(
           })
         } catch (error) {
           state.finishing = false
-          if (isWrongCode(error)) {
-            if (state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed) {
-              endAttempt(alias, state)
-              throw attemptExpired()
-            }
-            throw error
-          }
+          const stale =
+            state.closed || attempts.get(alias) !== state || generations.get(alias) !== state.generation || disposed
           endAttempt(alias, state)
+          if (isWrongCode(error) && stale) {
+            throw attemptExpired()
+          }
           throw error
         }
         state.finishing = false

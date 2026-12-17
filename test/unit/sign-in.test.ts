@@ -606,18 +606,16 @@ test("a plain SourceError wrong-code refusal is wrapped and ends the attempt", a
   }
 })
 
-test("the plugin keeps a wrong-code attempt for a second try the host does not offer", async () => {
+test("a wrong-code refusal closes the attempt immediately, clears the two-step password, and refuses a second try", async () => {
   const h = await harness({ shared: fixedShared(SHARED) })
   try {
-    const authorization = await start(h, "telegram-personal", { phone: FAKE_PERSONAL_PHONE })
-    await expectRefusal(() => h.integrations.complete("telegram-personal", authorization, FAKE_WRONG_CODE), wrongCode())
+    const authorization = await start(h, "telegram-work", withTwoStep({ phone: FAKE_WORK_PHONE }, TWO_STEP))
+    await expectRefusal(() => h.integrations.complete("telegram-work", authorization, FAKE_WRONG_CODE), wrongCode())
     assert.equal(callsOf(h, "finish").length, 1)
-    assert.equal(h.integrations.stored("telegram-personal"), undefined)
-    assert.equal(h.service.openAttempts(), 1)
-    const credential = await h.integrations.complete("telegram-personal", authorization, FAKE_CODE)
-    assert.equal(callsOf(h, "finish").length, 2)
-    assert.equal(h.integrations.stored("telegram-personal"), credential)
+    assert.equal(h.integrations.stored("telegram-work"), undefined)
     assert.equal(h.service.openAttempts(), 0)
+    await expectRefusal(() => authorization.callback(FAKE_CODE), attemptExpired())
+    assert.equal(callsOf(h, "finish").length, 1)
   } finally {
     await h.registration.dispose()
   }
@@ -2619,7 +2617,19 @@ test("no secret appears in output, errors, status, accounts_list, metadata or a 
     } catch (error) {
       errors.push(error)
     }
-    storedSession = await h.integrations.complete("telegram-work", started, FAKE_CODE)
+    const second = await start(
+      h,
+      "telegram-work",
+      withTwoStep(
+        {
+          phone: FAKE_WORK_PHONE,
+          api_id: String(FAKE_REGISTRATION_ONE.id),
+          api_hash: FAKE_REGISTRATION_ONE.hash,
+        },
+        TWO_STEP,
+      ),
+    )
+    storedSession = await h.integrations.complete("telegram-work", second, FAKE_CODE)
     const method = h.integrations.methodOf("telegram-work")
     label = method?.label?.(storedSession)
     const reader = sessionReader(h.integrations.context.integration.connection, manifest.plugin.name)

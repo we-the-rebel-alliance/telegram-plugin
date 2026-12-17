@@ -36,7 +36,12 @@ The plugin moves to contract v0.7.0 and the reply action input names the account
   whose shared registration cannot be read and a client whose shared registration cannot be read, which leaves the
   account signed in. A disconnect whose shared registration cannot be read is refused with the could-not-be-reached
   refusal so the host logs it. `status` adds one fixed sentence for a malformed broker answer only; an unavailable
-  broker is not a `status` problem. The broker route is provisional until the two upstream changes settle.
+  broker is not a `status` problem. The broker route follows the provisional registration connector class in
+  `plugin-contract` (#204) until `principles#238` and the wire shape settle.
+- **Host neutrality and lifecycle hardening:** `src/grants.ts` reads the host-neutral `Symbol.for("opencode.action-key")`
+  without any legacy action-key symbol; `scripts/brand-guard.mjs` extends its checks to cover all retired product and
+  host names; `src/accounts.ts` closes the sign-in attempt and clears `state.password` at once on a wrong code; and
+  `src/index.ts` disposes created registrations and the Telegram provider in reverse order if `setup` throws.
 
 ## 0.0.0 (2026-12-16)
 

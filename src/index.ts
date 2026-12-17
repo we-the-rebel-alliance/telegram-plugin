@@ -36,6 +36,18 @@ export default Plugin.define({
       ask: brokerAsk(options, process.env),
       changed: () => reloadGate.changed(),
     })
+    let telegram: ReturnType<typeof createTelegram> | undefined
+    let accountRegistration: Awaited<ReturnType<typeof registerTelegramAccounts>> | undefined
+    let wired: Awaited<ReturnType<typeof wireTelegram>> | undefined
+    let skillRegistration: Awaited<ReturnType<typeof registerSkills>> | undefined
+    const safeDispose = async (disposeFn: (() => Promise<void> | void) | undefined): Promise<void> => {
+      if (disposeFn === undefined) return
+      try {
+        await disposeFn()
+      } catch {
+        // Best-effort cleanup on setup failure.
+      }
+    }
     try {
       const sessions = sessionReader(context.integration.connection, manifest.plugin.name)
       const ended = async (alias: string): Promise<void> => {
@@ -52,12 +64,12 @@ export default Plugin.define({
           // Reporting an ended session to the host is best effort.
         }
       }
-      const telegram = createTelegram({
+      telegram = createTelegram({
         sessions,
         shared,
         ended,
       })
-      const accountRegistration = await registerTelegramAccounts(context, manifest, options, {
+      accountRegistration = await registerTelegramAccounts(context, manifest, options, {
         port: telegram.signIn,
         shared,
       })
@@ -66,7 +78,7 @@ export default Plugin.define({
       // the grant a person's confirmation signs. A host that publishes neither gets no verifier: the plugin starts, and
       // every non-read method stays behind a permission ask.
       const wiring = grantWiring(context, packageName)
-      const wired = await wireTelegram(
+      wired = await wireTelegram(
         context,
         {
           manifest,
@@ -74,7 +86,7 @@ export default Plugin.define({
           hostVersion: context.app.version,
           accounts: plan.value.accounts,
           provider: telegram.port,
-          problems: () => [...accountRegistration.problems, ...shared.problems()],
+          problems: () => [...(accountRegistration?.problems ?? []), ...shared.problems()],
           accountTelemetry: createAccountTelemetry(manifest, { version }),
           workingFolder: context.location?.directory,
         },
@@ -83,21 +95,25 @@ export default Plugin.define({
           telemetry: { version },
         },
       )
-      const skillRegistration = await registerSkills(context, skills)
+      skillRegistration = await registerSkills(context, skills)
       reloadGate.ready()
+      const registeredSkills = skillRegistration
+      const registeredWired = wired
+      const registeredAccounts = accountRegistration
+      const createdTelegram = telegram
       return async () => {
         reloadGate.close()
         try {
-          await skillRegistration.dispose()
+          await registeredSkills.dispose()
         } finally {
           try {
-            await wired.dispose()
+            await registeredWired.dispose()
           } finally {
             try {
-              await accountRegistration.dispose()
+              await registeredAccounts.dispose()
             } finally {
               try {
-                await telegram.dispose()
+                await createdTelegram.dispose()
               } finally {
                 shared.dispose()
               }
@@ -107,6 +123,10 @@ export default Plugin.define({
       }
     } catch (error) {
       reloadGate.close()
+      await safeDispose(() => skillRegistration?.dispose())
+      await safeDispose(() => wired?.dispose())
+      await safeDispose(() => accountRegistration?.dispose())
+      await safeDispose(() => telegram?.dispose())
       shared.dispose()
       throw error
     }

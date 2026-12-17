@@ -80,5 +80,5 @@ valid, so no shared Telegram registration is used", and a later good, absent or 
 sentence; an unavailable broker is not a `status` problem.
 
 A shared registration is never stored; it is used only. An own registration is stored with the session in OpenCode's
-credential store, and an upper-case hash is stored in lower case. The broker route is provisional until the two
-upstream changes settle.
+credential store, and an upper-case hash is stored in lower case. The broker route follows the provisional registration
+connector class in `plugin-contract` until its wire shape settles.

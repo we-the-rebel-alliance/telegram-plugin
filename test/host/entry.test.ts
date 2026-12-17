@@ -394,6 +394,52 @@ test("a broker answer during setup reloads the integration once after setup and 
   }
 })
 
+test("setup disposes wired registration, account registration, telegram provider, and shared registration if a later setup step throws", async () => {
+  const host = doors()
+  const registeredAuthorize: Array<(answer: unknown) => Promise<unknown>> = []
+  const integration = host.ctx["integration"] as {
+    transform: (callback: (editor: { update(id: string, change: (integration: { id: string; name: string }) => void): void; method: { update(registration: { authorize?: (answer: unknown) => Promise<unknown> }): void } }) => void) => Promise<unknown>
+  }
+  const originalIntegration = integration.transform
+  integration.transform = async (callback) =>
+    originalIntegration((editor) =>
+      callback({
+        update: editor.update,
+        method: {
+          update(registration) {
+            if (registration.authorize !== undefined) registeredAuthorize.push(registration.authorize)
+            editor.method.update(registration)
+          },
+        },
+      }),
+    )
+  let rpcDisposed = false
+  const rpc = host.ctx["rpc"] as {
+    register: (definition: unknown, handlers: unknown) => Promise<{ events: unknown; dispose: () => Promise<void> }>
+  }
+  const originalRpcRegister = rpc.register
+  rpc.register = async (definition, handlers) => {
+    const reg = await originalRpcRegister(definition, handlers)
+    return {
+      events: reg.events,
+      async dispose() {
+        rpcDisposed = true
+        await reg.dispose()
+      },
+    }
+  }
+  const skill = host.ctx["skill"] as {
+    transform: (callback: (editor: { add(skill: unknown): void }) => void) => Promise<unknown>
+  }
+  skill.transform = async () => {
+    throw new Error("boom in skill registration")
+  }
+  await assert.rejects(() => setup(host.ctx), /boom in skill registration/)
+  assert.equal(rpcDisposed, true)
+  assert.ok(registeredAuthorize.length > 0)
+  await assert.rejects(() => registeredAuthorize[0]!({ phone: "+12025550100" }), /this sign-in attempt has ended/)
+})
+
 test("a fake arrival through the shared wiring emits rpc.telegram.changed and dispose stops the watch", async () => {
   const host = doors()
   const fake = fakeTelegram()

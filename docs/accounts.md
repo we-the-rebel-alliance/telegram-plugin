@@ -38,9 +38,9 @@ and its username when it has one; the phone number is not among them. A shared r
 stored. The plugin keeps no credential file. The plugin never stores the phone number, login code or two-step password
 in a file or credential store, and never logs them or puts them in an answer. The plugin holds the two-step password in
 memory only for its own sign-in attempt, and never stores or logs it. It clears the password at once when the sign-in
-succeeds, when that attempt ends on any refusal other than a wrong code, when the ten minute limit passes, when the
-next sign-in for the same account starts and when the plugin is disposed, so after a wrong code or when the person
-never enters a code the password can stay in memory for up to ten minutes.
+succeeds, when that attempt ends on any refusal including a wrong code, when the ten minute limit passes, when the
+next sign-in for the same account starts and when the plugin is disposed, so only when the person
+never enters a code can the password stay in memory for up to ten minutes.
 
 An account signed in with the shared registration keeps working after a restart because the plugin reads the
 registration again when it builds the client; a live client and a sign-in attempt in progress keep the registration
@@ -54,9 +54,9 @@ registration for the account "<alias>" could not be read from the deployment`, w
 moment. The account stays signed in; do not sign in again.` The account is not signed out.
 
 Known limits: the host form has no masked field, so the two-step password shows in clear as it is typed. A sign-in
-attempt lasts ten minutes. A wrong code is refused, OpenCode ends the attempt, and the person starts the sign-in again,
-which makes Telegram send a new code. The plugin keeps its own attempt after a wrong code, but OpenCode does not offer
-another try. A wrong two-step password is refused, OpenCode ends the attempt, and the plugin closes its own attempt too;
+attempt lasts ten minutes. A wrong code is refused, both OpenCode and the plugin close the attempt and clear the
+two-step password at once, and the person starts the sign-in again, which makes Telegram send a new code. A wrong
+two-step password is refused, OpenCode ends the attempt, and the plugin closes its own attempt too;
 the person starts the sign-in again, which makes Telegram send a new code. Switching an account from a shared
 registration to an own one is not offered while a shared registration is set.
 
