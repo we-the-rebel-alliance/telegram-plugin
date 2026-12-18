@@ -2,9 +2,10 @@
 
 ## 0.0.1 (2026-12-18)
 
-The plugin moves to contract v0.7.0 and the reply action input names the account.
+The plugin moves to contract v0.8.0, declares `tg://` event links, and the reply action input names the account.
 
-- **Contract v0.7.0:** the pin of `@we-the-rebel-alliance/plugin-contract` moves from `v0.6.0` to `v0.7.0`
+- **Contract v0.7.0:** the first of this release's two contract moves takes the pin of
+  `@we-the-rebel-alliance/plugin-contract` from `v0.6.0` to `v0.7.0`
   (commit `5d923a0523b0aed03313f5882d7735cef458f382`) in `package.json`, the lockfile, `NOTICE` and the docs, and
   `dist/index.js` is rebuilt. After a second consecutive `INPUT_INVALID` for the same method in one session, the
   contract's register adds `If the schema or docs are unclear, you may call report_friction.` to the refusal's next
@@ -43,7 +44,8 @@ The plugin moves to contract v0.7.0 and the reply action input names the account
   host names; `src/accounts.ts` closes the sign-in attempt and clears `state.password` at once on a wrong code; and
   `src/index.ts` disposes created registrations and the Telegram provider in reverse order if `setup` throws.
 - **Contract `v0.8.0` and `tg://` event links (`urlSchemes`):** moves the `@we-the-rebel-alliance/plugin-contract` pin
-  to `v0.8.0` (commit `97fdf34a7deb0aebacf364b94174312a9ed41eff`), declares `urlSchemes: ["tg"]` on
+  the second time in this release, from `v0.7.0` to `v0.8.0` (commit `97fdf34a7deb0aebacf364b94174312a9ed41eff`),
+  declares `urlSchemes: ["tg"]` on
   `telegram.chats`, `telegram.direct`, and `telegram.mentions`, and passes `urlSchemes: ["tg"]` to `makeEvent` so
   `tg://user?id=...` links are preserved in feed events rather than coerced to `null`.
 

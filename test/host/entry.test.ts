@@ -6,6 +6,7 @@
  * call the way the RPC door does. The providers, handlers, manifest, grant wires and entry point are real.
  */
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { readInstalledManifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { fileURLToPath } from "node:url"
@@ -170,6 +171,15 @@ const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.ur
 assert.equal(read.ok, true, read.ok ? "" : read.problems.join("; "))
 if (!read.ok) throw new Error("fixtures")
 const installed = read.value
+
+/** `package.json` as this checkout has it: the one thing the manifest version has to agree with. */
+const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { readonly version: string }
+
+test("the manifest version is a semver release that matches package.json", () => {
+  assert.match(installed.version, /^\d+\.\d+\.\d+$/, "the version must be a plain semver release, with no pre-release tag")
+  assert.equal(installed.version, pkg.version)
+  assert.equal(installed.version, version)
+})
 
 test("setup registers the integration accounts, starts the plugin and answers status with no session", async () => {
   const host = doors()
