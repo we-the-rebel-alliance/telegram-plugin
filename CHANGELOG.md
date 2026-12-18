@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.0.1 (unreleased)
+## 0.0.1 (2026-12-18)
 
 The plugin moves to contract v0.7.0 and the reply action input names the account.
 

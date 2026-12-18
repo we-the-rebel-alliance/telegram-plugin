@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url"
 import type { PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
 import type { AgentLike } from "@we-the-rebel-alliance/plugin-contract/access"
 import plugin from "../../src/index.ts"
+import { version } from "../../src/manifest.ts"
 import { wireTelegram } from "../../src/wiring.ts"
 import { fakeTelegram } from "../support/fake.ts"
 import { runtimeFor } from "../support/handlers.ts"
@@ -165,7 +166,7 @@ async function setup(context: Record<string, unknown>): Promise<() => Promise<vo
   return dispose as () => Promise<void>
 }
 
-const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version: "0.0.0" })
+const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version })
 assert.equal(read.ok, true, read.ok ? "" : read.problems.join("; "))
 if (!read.ok) throw new Error("fixtures")
 const installed = read.value
