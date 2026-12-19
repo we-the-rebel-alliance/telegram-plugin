@@ -41,11 +41,11 @@ asks every repository to state the same five lines; this page is the full versio
 
 - **Consumes:** from other repositories:
 
-  - `@we-the-rebel-alliance/plugin-contract` v0.8.0, pinned in `package-lock.json` to commit
-    `97fdf34a7deb0aebacf364b94174312a9ed41eff`. It is a development dependency; the modules the plugin uses are
+  - `@we-the-rebel-alliance/plugin-contract` v0.9.0, pinned in `package-lock.json` to commit
+    `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a`. It is a development dependency; the modules the plugin uses are
     bundled into `dist/index.js`, so an install needs no package from npm.
   - OpenCode's `@opencode/plugin` 2.5.1 host API and `@opencode/sdk` 2.5.1 for the host tests, pinned exactly in
-    `devDependencies`; the plugin accepts hosts in `>=2.4.5 <2.6.0` and is tested on 2.5.1.
+    `devDependencies`; the plugin accepts hosts in `>=2.5.1 <2.7.0` and is tested on 2.5.1.
   - the bundled client library packages, pinned in `package-lock.json` and inlined into `dist/index.js`; there are no
     runtime dependencies, and `NOTICE` carries each bundled package's licence text.
   - the rest of the build and test toolchain, pinned in `package-lock.json`.

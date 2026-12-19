@@ -5,8 +5,22 @@
  * connector token helper lazily, holds the pair in memory only for at most its stated life and never more than ten
  * minutes, and remembers a failure briefly. A problem sentence names no value and logs nothing.
  */
+import { AsyncLocalStorage } from "node:async_hooks"
 import { connectorToken, type ConnectorTokenResult } from "@we-the-rebel-alliance/plugin-contract/credentials"
 import type { TelegramRegistration } from "./provider/sign-in.ts"
+
+const sessionStorage = new AsyncLocalStorage<string | undefined>()
+
+/** Run `fn` with `sessionID` bound for downstream `SharedRegistrationSource.resolve()` calls. */
+export function runWithSessionID<T>(sessionID: string | undefined, fn: () => T): T {
+  const clean = typeof sessionID === "string" && sessionID !== "" ? sessionID : undefined
+  return sessionStorage.run(clean, fn)
+}
+
+/** Active OpenCode session id for the current handler invocation, when inside `runWithSessionID`. */
+export function currentSessionID(): string | undefined {
+  return sessionStorage.getStore()
+}
 
 const INCOMPLETE =
   "the shared Telegram registration in the environment is incomplete: set both TELEGRAM_API_ID and TELEGRAM_API_HASH, or neither"
@@ -63,16 +77,19 @@ export function parseBrokerRegistration(token: string): TelegramRegistration | u
 export function brokerAsk(
   options: Readonly<Record<string, unknown>>,
   env: Readonly<Record<string, string | undefined>>,
-): (signal: AbortSignal) => Promise<ConnectorTokenResult> {
-  return (signal) =>
-    connectorToken("telegram", {
+): (signal: AbortSignal, sessionID?: string) => Promise<ConnectorTokenResult> {
+  return (signal, sessionID) => {
+    const clean = typeof sessionID === "string" && sessionID !== "" ? sessionID : currentSessionID()
+    return connectorToken("telegram", {
       plugin: "telegram",
       options,
       env,
+      ...(clean === undefined ? {} : { sessionID: clean }),
       scope: "registration:read",
       timeoutMs: BROKER_WAIT_MS,
       signal,
     })
+  }
 }
 
 /** What one shared registration resolve answers. */
@@ -83,7 +100,7 @@ export type SharedRegistrationAnswer =
 /** The shared registration resolver the accounts, the sign-in and the connections ask. */
 export interface SharedRegistrationSource {
   /** The shared registration now: the environment's, else the broker's, asked again when the held one has run out. Never throws. */
-  resolve(signal?: AbortSignal): Promise<SharedRegistrationAnswer>
+  resolve(signal?: AbortSignal, sessionID?: string): Promise<SharedRegistrationAnswer>
   /** Whether a shared registration was available at the last answer. Synchronous, no I/O, and it starts a background resolve when nothing fresh is known. */
   expected(): boolean
   /** The problem sentences for `status`, value free: the environment's problem, or the malformed broker answer. */
@@ -139,7 +156,7 @@ export function createReloadGate(reload: () => void | Promise<void>): ReloadGate
 export interface SharedRegistrationOptions {
   readonly env: Readonly<Record<string, string | undefined>>
   /** Asks the broker. Absent means no broker route at all. */
-  readonly ask?: (signal: AbortSignal) => Promise<ConnectorTokenResult>
+  readonly ask?: (signal: AbortSignal, sessionID?: string) => Promise<ConnectorTokenResult>
   /** Called, with no argument, when `expected()` changes after a resolve. Errors from it are swallowed. */
   readonly changed?: () => void | Promise<void>
   readonly now?: () => number
@@ -211,9 +228,9 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
   const ask = options.ask
   let lastExpected = envResult.registration !== undefined
   let lastBrokerReason: BrokerReason | undefined
-  let held: Held | undefined
-  let failure: { readonly reason: BrokerReason; readonly until: number } | undefined
-  let inflight: InFlight | undefined
+  const heldBySession = new Map<string, Held>()
+  const failureBySession = new Map<string, { readonly reason: BrokerReason; readonly until: number }>()
+  const inflightBySession = new Map<string, InFlight>()
   let disposed = false
   let retryCancel: (() => void) | undefined
   let retryIndex = 0
@@ -241,65 +258,76 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
     cancel()
   }
 
-  const dropHeld = (): void => {
-    if (held === undefined) return
-    const entry = held
-    held = undefined
-    const cancel = entry.cancel
-    entry.cancel = undefined
-    if (cancel !== undefined) cancel()
+  const dropHeld = (key?: string): void => {
+    if (key !== undefined) {
+      const entry = heldBySession.get(key)
+      if (entry === undefined) return
+      heldBySession.delete(key)
+      const cancel = entry.cancel
+      entry.cancel = undefined
+      if (cancel !== undefined) cancel()
+      return
+    }
+    for (const entry of heldBySession.values()) {
+      const cancel = entry.cancel
+      entry.cancel = undefined
+      if (cancel !== undefined) cancel()
+    }
+    heldBySession.clear()
   }
 
-  const freshHeld = (): TelegramRegistration | undefined => {
-    if (held === undefined) return undefined
-    if (now() >= held.expiresAt) {
-      dropHeld()
+  const freshHeld = (key: string): TelegramRegistration | undefined => {
+    const entry = heldBySession.get(key)
+    if (entry === undefined) return undefined
+    if (now() >= entry.expiresAt) {
+      dropHeld(key)
       return undefined
     }
-    return held.registration
+    return entry.registration
   }
 
-  const freshFailure = (): BrokerReason | undefined => {
+  const freshFailure = (key: string): BrokerReason | undefined => {
+    const failure = failureBySession.get(key)
     if (failure === undefined) return undefined
     if (now() >= failure.until) {
-      failure = undefined
+      failureBySession.delete(key)
       return undefined
     }
     return failure.reason
   }
 
-  const hold = (registration: TelegramRegistration, expiresIn: unknown): void => {
-    dropHeld()
+  const hold = (key: string, registration: TelegramRegistration, expiresIn: unknown): void => {
+    dropHeld(key)
     if (typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0) return
     const life = Math.min(expiresIn * 1000, BROKER_MAX_LIFE_MS)
     const entry: Held = { registration, expiresAt: now() + life, cancel: undefined }
-    held = entry
+    heldBySession.set(key, entry)
     const cancel = later(() => {
-      if (held === entry) dropHeld()
+      if (heldBySession.get(key) === entry) dropHeld(key)
     }, life)
-    if (held === entry) entry.cancel = cancel
+    if (heldBySession.get(key) === entry) entry.cancel = cancel
     else cancel()
   }
 
-  const completeAsk = (record: InFlight, outcome: AskOutcome): void => {
+  const completeAsk = (key: string, record: InFlight, outcome: AskOutcome): void => {
     if (record.done) return
     record.done = true
     const cancelTimer = record.cancelTimer
     record.cancelTimer = undefined
     if (cancelTimer !== undefined) cancelTimer()
-    if (inflight === record) inflight = undefined
+    if (inflightBySession.get(key) === record) inflightBySession.delete(key)
     let answer: SharedRegistrationAnswer
     if (outcome.kind === "registration") {
       cancelRetry()
       retryIndex = 0
-      hold(outcome.registration, outcome.expiresIn)
-      failure = undefined
+      hold(key, outcome.registration, outcome.expiresIn)
+      failureBySession.delete(key)
       lastBrokerReason = undefined
       answer = { registration: outcome.registration, route: "broker" }
       setExpected(true)
     } else {
-      dropHeld()
-      failure = { reason: outcome.kind, until: now() + BROKER_RETRY_MS }
+      dropHeld(key)
+      failureBySession.set(key, { reason: outcome.kind, until: now() + BROKER_RETRY_MS })
       lastBrokerReason = outcome.kind
       answer = { reason: outcome.kind }
       setExpected(false)
@@ -311,18 +339,22 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
     for (const waiter of waiters) waiter.settle(answer)
   }
 
-  const abandonAsk = (record: InFlight): void => {
+  const abandonAsk = (key: string, record: InFlight): void => {
     if (record.done) return
     record.done = true
     const cancelTimer = record.cancelTimer
     record.cancelTimer = undefined
     if (cancelTimer !== undefined) cancelTimer()
-    if (inflight === record) inflight = undefined
+    if (inflightBySession.get(key) === record) inflightBySession.delete(key)
     record.controller.abort()
     record.waiters.clear()
   }
 
-  const startAsk = (askBroker: (signal: AbortSignal) => Promise<ConnectorTokenResult>): InFlight => {
+  const startAsk = (
+    key: string,
+    sessionID: string | undefined,
+    askBroker: (signal: AbortSignal, sessionID?: string) => Promise<ConnectorTokenResult>,
+  ): InFlight => {
     const record: InFlight = {
       controller: new AbortController(),
       waiters: new Set(),
@@ -330,15 +362,15 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
       done: false,
       answer: undefined,
     }
-    inflight = record
+    inflightBySession.set(key, record)
     const controller = record.controller
     record.cancelTimer = later(() => {
       controller.abort()
-      completeAsk(record, { kind: "unavailable" })
+      completeAsk(key, record, { kind: "unavailable" })
     }, BROKER_WAIT_MS)
     let raw: Promise<ConnectorTokenResult>
     try {
-      raw = Promise.resolve(askBroker(controller.signal))
+      raw = Promise.resolve(askBroker(controller.signal, sessionID))
     } catch {
       raw = Promise.reject(new Error("the broker ask threw"))
     }
@@ -351,16 +383,16 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
         } catch {
           outcome = { kind: "unavailable" }
         }
-        completeAsk(record, outcome)
+        completeAsk(key, record, outcome)
       },
       () => {
-        if (!record.done) completeAsk(record, { kind: "unavailable" })
+        if (!record.done) completeAsk(key, record, { kind: "unavailable" })
       },
     )
     return record
   }
 
-  const join = (record: InFlight, signal: AbortSignal | undefined): Promise<SharedRegistrationAnswer> => {
+  const join = (key: string, record: InFlight, signal: AbortSignal | undefined): Promise<SharedRegistrationAnswer> => {
     if (record.done) return Promise.resolve(record.answer ?? { reason: "unavailable" })
     if (signal?.aborted === true) return Promise.resolve({ reason: "unavailable" })
     return new Promise<SharedRegistrationAnswer>((resolve) => {
@@ -372,7 +404,7 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
         if (record.done) return
         record.waiters.delete(waiter)
         cleanup()
-        if (record.waiters.size === 0) abandonAsk(record)
+        if (record.waiters.size === 0) abandonAsk(key, record)
         resolve({ reason: "unavailable" })
       }
       waiter = {
@@ -386,21 +418,23 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
     })
   }
 
-  const resolve: SharedRegistrationSource["resolve"] = async (signal) => {
+  const resolve: SharedRegistrationSource["resolve"] = async (signal, sessionID) => {
     if (disposed) return { reason: "unavailable" }
     if (envResult.registration !== undefined) {
       return { registration: envResult.registration, route: "environment" }
     }
     if (envResult.problem !== undefined) return { reason: "absent" }
     if (ask === undefined) return { reason: "absent" }
-    const heldRegistration = freshHeld()
+    const activeSessionID = typeof sessionID === "string" && sessionID !== "" ? sessionID : currentSessionID()
+    const key = activeSessionID ?? ""
+    const heldRegistration = freshHeld(key)
     if (heldRegistration !== undefined) return { registration: heldRegistration, route: "broker" }
-    const remembered = freshFailure()
+    const remembered = freshFailure(key)
     if (remembered !== undefined) return { reason: remembered }
     if (signal?.aborted === true) return { reason: "unavailable" }
-    let record = inflight
-    if (record === undefined) record = startAsk(ask)
-    return join(record, signal)
+    let record = inflightBySession.get(key)
+    if (record === undefined) record = startAsk(key, activeSessionID, ask)
+    return join(key, record, signal)
   }
 
   scheduleRetry = (): void => {
@@ -413,7 +447,7 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
     retryCancel = later(() => {
       retryCancel = undefined
       if (disposed) return
-      failure = undefined
+      failureBySession.delete("")
       void resolve().catch(() => undefined)
     }, delay)
   }
@@ -425,9 +459,9 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
       envResult.registration === undefined &&
       envResult.problem === undefined
     ) {
-      const heldRegistration = freshHeld()
-      const remembered = freshFailure()
-      if (heldRegistration === undefined && remembered === undefined && inflight === undefined) {
+      const heldRegistration = freshHeld("")
+      const remembered = freshFailure("")
+      if (heldRegistration === undefined && remembered === undefined && inflightBySession.get("") === undefined) {
         void resolve().catch(() => undefined)
       }
     }
@@ -445,17 +479,19 @@ export function createSharedRegistration(options: SharedRegistrationOptions): Sh
     cancelRetry()
     retryIndex = 0
     dropHeld()
-    const record = inflight
-    if (record === undefined) return
-    record.done = true
-    const cancelTimer = record.cancelTimer
-    record.cancelTimer = undefined
-    if (cancelTimer !== undefined) cancelTimer()
-    if (inflight === record) inflight = undefined
-    record.controller.abort()
-    const waiters = [...record.waiters]
-    record.waiters.clear()
-    for (const waiter of waiters) waiter.settle({ reason: "unavailable" })
+    failureBySession.clear()
+    const records = [...inflightBySession.values()]
+    inflightBySession.clear()
+    for (const record of records) {
+      record.done = true
+      const cancelTimer = record.cancelTimer
+      record.cancelTimer = undefined
+      if (cancelTimer !== undefined) cancelTimer()
+      record.controller.abort()
+      const waiters = [...record.waiters]
+      record.waiters.clear()
+      for (const waiter of waiters) waiter.settle({ reason: "unavailable" })
+    }
   }
 
   return { resolve, expected, problems, dispose }

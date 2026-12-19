@@ -966,3 +966,35 @@ test("with no bridge and an empty environment the broker route is absent and fet
     delete holder[symbol]
   }
 })
+
+test("sessionID is forwarded to connectorToken and isolates cached broker registrations per session", async () => {
+  const symbol = Symbol.for("opencode.plugin.connectorToken")
+  const holder = globalThis as unknown as Record<symbol, unknown>
+  const seen: Array<string | undefined> = []
+  holder[symbol] = async (_kind: string, opts?: Record<string, unknown>) => {
+    const sid = typeof opts?.["sessionID"] === "string" ? opts["sessionID"] : undefined
+    seen.push(sid)
+    if (sid === "ses_denied") {
+      return { ok: false, code: "PERMISSION_DENIED", what: "denied", next: "ask owner" }
+    }
+    return {
+      accessToken: JSON.stringify({ id: FAKE_REGISTRATION_ONE.id, hash: FAKE_REGISTRATION_ONE.hash }),
+      tokenType: "registration",
+      expiresIn: 600,
+      scope: "registration:read",
+    }
+  }
+  try {
+    const source = createSharedRegistration({ env: {}, ask: brokerAsk({}, {}) })
+    try {
+      assert.deepEqual(await source.resolve(undefined, "ses_ok"), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
+      assert.deepEqual(await source.resolve(undefined, "ses_ok"), { registration: FAKE_REGISTRATION_ONE, route: "broker" })
+      assert.deepEqual(await source.resolve(undefined, "ses_denied"), { reason: "absent" })
+      assert.deepEqual(seen, ["ses_ok", "ses_denied"])
+    } finally {
+      source.dispose()
+    }
+  } finally {
+    delete holder[symbol]
+  }
+})

@@ -8,7 +8,7 @@ waits for approval before it runs there.
 | Job | Does |
 |---|---|
 | `check` | `npm ci --ignore-scripts`, then lint, typecheck, the bundle diff, the tests, the pack check, `npx --no-install plugin-kit check` and the docs check |
-| `install` | installs OpenCode 2.5.1 in an isolated `HOME` and the pushed commit as a plugin, then proves the package carries `dist/index.js` |
+| `install` | installs OpenCode 2.6.4 in an isolated `HOME` and the pushed commit as a plugin, then proves the package carries `dist/index.js` |
 | `docs` | calls `reusable-docs.yml@master` to build the site with `mkdocs build --strict` |
 | `actionlint` | calls `reusable-actionlint.yml@master` to check every workflow |
 | `repo-check` | calls `reusable-repository-check.yml@master` (`kind: plugin`) for repository standards |

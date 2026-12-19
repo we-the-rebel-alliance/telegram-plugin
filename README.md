@@ -172,8 +172,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
   version 1, on plugin-contract v0), its `conformance.json` and `SHA256SUMS`; nothing to npm.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.8.0, pinned in `package-lock.json` at commit
-  `97fdf34a7deb0aebacf364b94174312a9ed41eff`; OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.5.1, pinned exactly
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.9.0, pinned in `package-lock.json` at commit
+  `d4a0d0db5b48e06d883555ab9fb39ba94e6c692a`; OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.5.1, pinned exactly
   in `devDependencies`. It has no runtime dependency: the contract modules and the bundled client library packages are
   inlined into `dist/index.js`.
 - **Run by:** the OpenCode hosts that install it; `deploy` does not run it.
@@ -214,7 +214,7 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   react plan never copy the target message's text, feed events screen secrets into `refused`, the `changed` nudge
   carries no content, and the login-code service chat is dropped from every answer and watch note and refused for every
   write.
-- **A tested host range.** `>=2.4.5 <2.6.0`, tested on 2.5.1 and checked before anything registers, with
+- **A tested host range.** `>=2.5.1 <2.7.0`, tested on 2.5.1 and checked before anything registers, with
   `HOST_UNTESTED` outside it.
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
 - **One recorded fixture.** The conformance answers, the three sources' pages, probes, detail and suggest answers,
@@ -380,7 +380,7 @@ python3 -m venv .venv
 ```
 
 `package.json` pins the contract to
-`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.0`: move the pin to the contract's next release
+`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.9.0`: move the pin to the contract's next release
 tag, and never follow a branch. [CONTRIBUTING.md](CONTRIBUTING.md) has the layout, the conventions and the pull request
 rules, and [AGENTS.md](AGENTS.md) is the working guide.
 

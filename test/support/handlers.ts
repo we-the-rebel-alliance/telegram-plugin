@@ -24,7 +24,7 @@ export function runtimeFor(options: Readonly<Record<string, unknown>> = OPTIONS,
   return {
     manifest,
     version,
-    hostVersion: "2.5.1",
+    hostVersion: "2.6.4",
     accounts: plan.value.accounts,
     provider: fakeTelegram(),
     problems: [],

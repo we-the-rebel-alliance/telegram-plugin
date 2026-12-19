@@ -20,7 +20,7 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
 ## The call path
 
 1. OpenCode loads `dist/index.js` through the package's `./server` export and calls `setup(ctx)`.
-2. `assertHost` refuses an OpenCode release outside `>=2.4.5 <2.6.0`, unless `allowUntestedHost` is set.
+2. `assertHost` refuses an OpenCode release outside `>=2.5.1 <2.7.0`, unless `allowUntestedHost` is set.
 3. The account wiring in `src/accounts.ts` adds one integration per alias through `ctx.integration.transform`, named
    `telegram` or `telegram-<alias>`, with one auth method, `Phone number and login code`, whose form asks for the phone
    number, the two-step password when the account has one and the person's own Telegram registration when neither

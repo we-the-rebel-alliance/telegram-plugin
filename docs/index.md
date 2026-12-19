@@ -41,7 +41,7 @@ The [decision record](decisions/0001-personal-accounts-only.md) records that rul
 
 ## Requirements
 
-- OpenCode `>=2.4.5 <2.6.0`, tested on `2.5.1`.
+- OpenCode `>=2.5.1 <2.7.0`, tested on `2.5.1`.
 - Node 24 to build it. An install needs no build, because `dist/index.js` is committed.
 
 ## What it is not
