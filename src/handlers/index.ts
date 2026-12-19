@@ -7,8 +7,9 @@
  */
 import type { AccountProfile, AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import type { HandlerTable } from "@we-the-rebel-alliance/plugin-contract/register"
+import type { HandlerTable, MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { Nudges } from "../nudges.ts"
+import { runWithSessionID } from "../registration.ts"
 import type { TelegramPort } from "../provider/port.ts"
 import { withLoginCodeGuard } from "../provider/guard.ts"
 import { accountsHandler } from "./accounts.ts"
@@ -59,12 +60,26 @@ export interface HandlerRuntime {
   readonly workingFolder?: string
 }
 
+function withSessionScope(table: HandlerTable): HandlerTable {
+  return Object.fromEntries(
+    Object.entries(table).map(([name, handler]) => [
+      name,
+      {
+        ...handler,
+        run(input, call) {
+          return runWithSessionID(call.sessionID, () => handler.run(input, call))
+        },
+      } satisfies MethodHandler,
+    ]),
+  ) as HandlerTable
+}
+
 /** Every method's handler, with the guarded port observed by the message watch when nudges are given. */
 export function handlersFor(runtime: HandlerRuntime, nudges?: Nudges): HandlerTable {
   const guardedPort = withLoginCodeGuard(runtime.provider)
   const provider = nudges === undefined ? guardedPort : nudges.observe(guardedPort)
   const guarded = { ...runtime, provider }
-  return {
+  return withSessionScope({
     status: statusHandler(guarded),
     accounts_list: accountsHandler(guarded),
     probe: probeHandler(guarded),
@@ -103,5 +118,5 @@ export function handlersFor(runtime: HandlerRuntime, nudges?: Nudges): HandlerTa
     file_read: fileReadHandler(guarded),
     plan_invite: planInviteHandler(guarded),
     commit_invite: commitInviteHandler(guarded),
-  }
+  })
 }

@@ -41,7 +41,7 @@ function doors(): Doors {
   let methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
 
   const context = {
-    app: { version: "2.5.1" },
+    app: { version: "2.6.4" },
     options: { accounts: { work: {}, personal: {} }, access: "all" },
     integration: {
       async reload() {

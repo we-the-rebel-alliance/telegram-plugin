@@ -38,7 +38,7 @@ The options and their defaults, generated from `capabilities.options`.
   characters. Line breaks and repeated spaces in a question or an option become one space. A draft and a note never carry
   the line. The other account keeps its own profile. Each alias signs in separately through OpenCode with the method
   `Phone number and login code`; see [accounts](accounts.md).
-- `allowUntestedHost` starts the plugin outside `>=2.4.5 <2.6.0`. Leave it `false`: the plugin refuses an untested host
+- `allowUntestedHost` starts the plugin outside `>=2.5.1 <2.7.0`. Leave it `false`: the plugin refuses an untested host
   with `HOST_UNTESTED` and a next step.
 
 ## Environment variables

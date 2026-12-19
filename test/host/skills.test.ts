@@ -29,7 +29,7 @@ interface Host {
   close(): Promise<void>
 }
 
-test("the real OpenCode 2.5.1 host registers every skills/<name>/SKILL.md after load", async () => {
+test("the real OpenCode 2.6.4 host registers every skills/<name>/SKILL.md after load", async () => {
   const entry = resolve({ directory: root }).server
   assert.ok(entry !== undefined, "the package has no server entry")
   const module = (await load(entry)) as { readonly default?: Plugin.Plugin }
@@ -50,7 +50,7 @@ test("the real OpenCode 2.5.1 host registers every skills/<name>/SKILL.md after 
     const host = (await OpenCode.create({
       plugins: [definition],
       config: { directory: project },
-      app: { name: "opencode", version: "2.5.1" },
+      app: { name: "opencode", version: "2.6.4" },
       log: { level: "error", emit: () => undefined },
     })) as unknown as Host
 

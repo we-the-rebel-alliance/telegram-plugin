@@ -47,7 +47,7 @@ test("status reports both signed-in accounts with their own owners and integrati
   assert.equal(answer.version, pkg.version)
   assert.equal(answer.state, "ready")
   assert.equal(answer.nextStep, null)
-  assert.deepEqual(answer.host, { version: "2.5.1", range: ">=2.4.5 <2.6.0", tested: ["2.5.1"] })
+  assert.deepEqual(answer.host, { version: "2.6.4", range: ">=2.5.1 <2.7.0", tested: ["2.6.4", "2.5.1"] })
   assert.deepEqual(answer.accounts, [
     { alias: "work", state: "ready", integrationID: "telegram-work", owner: workOwner },
     { alias: "personal", state: "ready", integrationID: "telegram-personal", owner: personalOwner },
