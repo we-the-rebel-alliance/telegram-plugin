@@ -1,4 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Telegram plugin icon">
-  <rect width="128" height="128" rx="28" fill="#1f2937"/>
-  <path d="M36 40h56v10H36zM36 60h56v10H36zM36 80h36v10H36z" fill="#f9fafb"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48" role="img" aria-label="Telegram plugin">
+  <rect width="48" height="48" rx="11" fill="#075F85"/>
+  <path d="M21 19h15a5 5 0 0 1 5 5v8a5 5 0 0 1-4 5v5l-8-5h-8a5 5 0 0 1-5-5v-8a5 5 0 0 1 5-5Z" fill="#65D2F5"/>
+  <path d="M12 9h15a5 5 0 0 1 5 5v9a5 5 0 0 1-5 5h-8l-8 5v-5a5 5 0 0 1-4-5v-9a5 5 0 0 1 5-5Z" fill="#FFFFFF"/>
+  <g fill="#075F85">
+    <circle cx="14" cy="18.5" r="1.8"/>
+    <circle cx="19.5" cy="18.5" r="1.8"/>
+    <circle cx="25" cy="18.5" r="1.8"/>
+  </g>
 </svg>
