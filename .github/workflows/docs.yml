@@ -12,8 +12,10 @@ permissions:
 jobs:
   pages:
     permissions:
+      # Job permissions replace the workflow defaults. The shared checkout reads the repository.
+      contents: read
       pages: write
       id-token: write
-    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-docs-publish.yml@master
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-docs-publish.yml@bcccecf38127f76971f4c2bb7e63c4547f6cc558
     with:
       runner: boxd-public
