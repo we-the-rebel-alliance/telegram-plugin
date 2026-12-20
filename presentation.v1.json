@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "provider": {
+    "id": "telegram",
+    "label": "Telegram"
+  },
+  "artwork": [
+    {
+      "iconIndex": 0,
+      "purpose": "plugin",
+      "background": "either"
+    },
+    {
+      "iconIndex": 1,
+      "purpose": "plugin",
+      "background": "either",
+      "size": 128
+    },
+    {
+      "iconIndex": 2,
+      "purpose": "plugin",
+      "background": "either",
+      "size": 256
+    }
+  ],
+  "connection": {
+    "accountLabel": "Personal Telegram account",
+    "instructions": "Sign in with your phone number and the login code Telegram sends. You may also need your two-step password and your own Telegram registration."
+  }
+}
