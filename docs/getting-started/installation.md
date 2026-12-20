@@ -8,7 +8,7 @@ bundled client library packages, so an install builds nothing and needs no packa
 This plugin installs from its own release tag:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.2
+opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.3
 ```
 
 The plugin accepts OpenCode `>=2.5.1 <2.7.0` and was tested on `2.5.1`. Another release is refused with `HOST_UNTESTED`
