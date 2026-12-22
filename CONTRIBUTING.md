@@ -64,7 +64,7 @@ is not inlined, or when a licence text is not verbatim. Add the block when you a
 ## The contract pin
 
 `package.json` pins the contract to
-`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.10.0`. Move the pin to the contract's next release
+`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta`. Move the pin to the contract's next release
 tag; never follow a branch. Never copy a contract module into this repository.
 
 The committed `package-lock.json` records the contract's repository over `git+https`, so a fresh `npm ci` needs no SSH
