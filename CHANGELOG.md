@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Move the `plugin-contract` pin from `v0.10.0` to `v0.0.0-beta`, at commit
+  `06404083bb6a9f201e05c95410afefcbee0ca570`, in `package.json`, the lockfile, `NOTICE` and the docs, and rebuild
+  `dist/index.js`. The pin assertions in `test/unit/docs-drift.test.ts` now accept a prerelease tag, so a pin to a
+  prerelease tag passes the same check as a final release. The plugin declares no new method, source, event or
+  manifest field, and the supported OpenCode range is unchanged.
+
 ## 0.0.3 (2026-12-20)
 
 - Export `presentation.v1.json` and the SVG and PNG icons for neutral and branded hosts.

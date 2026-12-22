@@ -67,10 +67,10 @@ test("every page names the contract release and commit the lockfile resolves", (
   assert.ok(commit !== undefined, `the lockfile's contract resolution ${contract.resolved} names no commit`)
   assert.match(String(manifest.devDependencies?.["@we-the-rebel-alliance/plugin-contract"]), new RegExp(`#v${contract.version.replace(/\./g, "\\.")}$`))
   for (const { page, text } of pages().map((page) => ({ page, text: read(page) }))) {
-    for (const match of text.matchAll(/plugin-contract` v(\d+\.\d+\.\d+)/g)) {
+    for (const match of text.matchAll(/plugin-contract` v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/g)) {
       assert.equal(match[1], contract.version, `${page} names plugin-contract v${match[1]}, and the lockfile resolves ${contract.version}`)
     }
-    for (const match of text.matchAll(/plugin-contract\.git#v(\d+\.\d+\.\d+)/g)) {
+    for (const match of text.matchAll(/plugin-contract\.git#v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/g)) {
       assert.equal(match[1], contract.version, `${page} pins plugin-contract #v${match[1]}, and the lockfile resolves ${contract.version}`)
     }
     for (const match of text.matchAll(/`([0-9a-f]{40})`/g)) {
