@@ -36,7 +36,7 @@ plugin-contract · personal accounts · integration accounts · plain-data port
 <!-- header:end -->
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
-v0.8.0. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
+v0.0.0-beta. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
 and answers fourteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
 `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and
 `file_read`. Each account signs in from OpenCode's sign-in screen with the method `Phone number and login code`; there
