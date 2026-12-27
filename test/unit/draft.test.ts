@@ -94,7 +94,7 @@ test("the draft action's manifest schemas are the handler's schemas", () => {
   assert.deepEqual(action.input, DRAFT_INPUT)
   assert.deepEqual(action.output, DRAFT_OUTPUT)
   assert.equal(action.title, "Save a draft")
-  assert.equal(action.effect, "local")
+  assert.deepEqual(action.effects, ["local"])
   assert.equal(action.reversible, false)
   assert.equal(action.preview, "plan_draft")
   assert.equal(action.commit, "commit_draft")

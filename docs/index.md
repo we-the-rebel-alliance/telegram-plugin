@@ -4,10 +4,10 @@
 A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, fourteen reads, three events sources and twelve previewed actions.
 </p>
 
-Telegram is an OpenCode plugin on plugin-contract v0. It works with a person's own Telegram account through one OpenCode
+Telegram is an OpenCode plugin on plugin-contract v0.0.0-beta.1. It works with a person's own Telegram account through one OpenCode
 integration per account alias. It declares thirty-eight methods: fourteen reads (`status`, `accounts_list`, `probe`, and
 eleven content reads: `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`,
-`mentions_list`, `scheduled_list`, `poll_read` and `file_read`, with `file_read` class `export` and `effect: "deny"`) and
+`mentions_list`, `scheduled_list`, `poll_read` and `file_read`, with `file_read` class `export` and `effect: "ask"`) and
 the twelve action pairs (`plan_send`, `commit_send`,
 `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`, `plan_delete`, `commit_delete`, `plan_mark_read`,
 `commit_mark_read`, `plan_draft`, `commit_draft`, `plan_note`, `commit_note`, `plan_react`, `commit_react`,
@@ -41,7 +41,7 @@ The [decision record](decisions/0001-personal-accounts-only.md) records that rul
 
 ## Requirements
 
-- OpenCode `>=2.5.1 <2.7.0`, tested on `2.5.1`.
+- OpenCode 2.6.7. Another version starts, and `status` reports it as untested. `tested` is empty pending stock binary evidence.
 - Node 24 to build it. An install needs no build, because `dist/index.js` is committed.
 
 ## What it is not

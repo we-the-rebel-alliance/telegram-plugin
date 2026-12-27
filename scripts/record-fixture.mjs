@@ -14,6 +14,7 @@ import { manifestHash } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { manifest, packageName } from "../src/manifest.ts"
 import { fakeTelegram, WORK, WORK_USER } from "../test/support/fake.ts"
 import { FIXTURE_NOW, run, runtimeFor } from "../test/support/handlers.ts"
+import { registered } from "../test/support/register.ts"
 
 const runtime = runtimeFor()
 const aliases = ["work", "personal"]
@@ -297,6 +298,7 @@ const reactInput = { chat: "2100101", message: 2, emoji: "👍" }
 const reactPlanned = await run(reactRuntime, "plan_react", reactInput, account)
 const reactPreview = {
   output: reactPlanned.output,
+  reaches: reactPlanned.reaches,
   changes: reactPlanned.changes,
   cost: reactPlanned.cost,
   trust: reactPlanned.trust,
@@ -321,6 +323,7 @@ const schedulePreview = {
   cost: schedulePlanned.cost,
   trust: schedulePlanned.trust,
 }
+const scheduleBefore = await run(scheduleRuntime, "scheduled_list", { chat: workSupergroup }, account)
 const scheduleCommit = await run(
   scheduleRuntime,
   "commit_schedule",
@@ -329,6 +332,18 @@ const scheduleCommit = await run(
   { ok: true, agents: [] },
   { plan: schedulePlanned },
 )
+const scheduleAfter = await run(scheduleRuntime, "scheduled_list", { chat: workSupergroup }, account)
+const undoInput = { chat: workSupergroup, scheduled: scheduleCommit.scheduled_id }
+const undoPlanned = await run(scheduleRuntime, "plan_schedule_cancel", undoInput, account)
+await run(
+  scheduleRuntime,
+  "commit_schedule_cancel",
+  { planId: String(undoPlanned.planId) },
+  account,
+  { ok: true, agents: [] },
+  { plan: undoPlanned },
+)
+const scheduleRestored = await run(scheduleRuntime, "scheduled_list", { chat: workSupergroup }, account)
 
 // The schedule cancel action records on a seeded copy of the work account holding one own scheduled message.
 const seededWork = {
@@ -458,6 +473,44 @@ const inviteCommit = await run(
   { plan: invitePlanned },
 )
 
+// The RPC confirmation: every commit refuses a valid synthetic plan when its ask is denied.
+const confirmationCases = [
+  { plan: "plan_send", commit: "commit_send", input: sendInput },
+  { plan: "plan_reply", commit: "commit_reply", input: replyInput },
+  { plan: "plan_edit", commit: "commit_edit", input: editInput },
+  { plan: "plan_delete", commit: "commit_delete", input: deleteInput },
+  { plan: "plan_mark_read", commit: "commit_mark_read", input: markReadInput },
+  { plan: "plan_draft", commit: "commit_draft", input: draftInput },
+  { plan: "plan_note", commit: "commit_note", input: noteInput },
+  { plan: "plan_react", commit: "commit_react", input: reactInput },
+  { plan: "plan_schedule", commit: "commit_schedule", input: scheduleInput, seeded: true },
+  { plan: "plan_schedule_cancel", commit: "commit_schedule_cancel", input: cancelInput, seeded: true },
+  { plan: "plan_poll", commit: "commit_poll", input: pollInput },
+  { plan: "plan_invite", commit: "commit_invite", input: inviteInput },
+]
+const rpcCalls = []
+for (const entry of confirmationCases) {
+  const fake = fakeTelegram(entry.seeded === true ? { data: { work: seededWork } } : {})
+  const plugin = await registered(runtimeFor(undefined, { provider: fake, now: () => FIXTURE_NOW }), { access: "all", answer: "allow" })
+  try {
+    const preview = await plugin.call(entry.plan, { account, ...entry.input })
+    const planId = String(preview.planId)
+    plugin.setAnswer("deny")
+    let code = "UNKNOWN"
+    try {
+      await plugin.rpc(entry.commit, { planId })
+    } catch (error) {
+      const held = error
+      code = String(
+        held?.data?.code ?? /^([A-Z][A-Z0-9_]+):/.exec(held instanceof Error ? held.message : String(held))?.[1] ?? "UNAVAILABLE",
+      )
+    }
+    rpcCalls.push({ method: entry.commit, ask: "denied", expect: { code } })
+  } finally {
+    await plugin.dispose()
+  }
+}
+
 // The grants the action's host signs: one that verifies, and the four refusals #40 asks every adopter to prove.
 // The key comes from a fixed seed so recording twice gives the same fixture bytes.
 const seed = createHash("sha256").update("telegram-plugin conformance fixture host key").digest()
@@ -487,6 +540,8 @@ const pollAct = "telegram.poll"
 const pollCapability = "telegram.commit_poll"
 const inviteAct = "telegram.invite"
 const inviteCapability = "telegram.commit_invite"
+const reactAct = "telegram.react"
+const reactCapability = "telegram.commit_react"
 const manifestDigest = manifestHash(manifest)
 const commitInput = { planId: "plan_fixture_send_1" }
 const replyCommitInput = { planId: "plan_fixture_reply_1" }
@@ -495,6 +550,7 @@ const deleteCommitInput = { planId: "plan_fixture_delete_1" }
 const scheduleCommitInput = { planId: "plan_fixture_schedule_1" }
 const pollCommitInput = { planId: "plan_fixture_poll_1" }
 const inviteCommitInput = { planId: "plan_fixture_invite_1" }
+const reactCommitInput = { planId: "plan_fixture_react_1" }
 let minted = 0
 
 /** One signer for an action, over the fixture's own host key. */
@@ -553,6 +609,7 @@ const deleteRequest = { act: deleteAct, actions: { [deleteAct]: "required" }, au
 const scheduleRequest = { act: scheduleAct, actions: { [scheduleAct]: "required" }, audience, consumer, capability: scheduleCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const pollRequest = { act: pollAct, actions: { [pollAct]: "required" }, audience, consumer, capability: pollCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const inviteRequest = { act: inviteAct, actions: { [inviteAct]: "required" }, audience, consumer, capability: inviteCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
+const reactRequest = { act: reactAct, actions: { [reactAct]: "required" }, audience, consumer, capability: reactCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const signSend = signer({ act, capability, input: commitInput })
 const signReply = signer({ act: replyAct, capability: replyCapability, input: replyCommitInput })
 const signEdit = signer({ act: editAct, capability: editCapability, input: editCommitInput })
@@ -560,6 +617,7 @@ const signDelete = signer({ act: deleteAct, capability: deleteCapability, input:
 const signSchedule = signer({ act: scheduleAct, capability: scheduleCapability, input: scheduleCommitInput })
 const signPoll = signer({ act: pollAct, capability: pollCapability, input: pollCommitInput })
 const signInvite = signer({ act: inviteAct, capability: inviteCapability, input: inviteCommitInput })
+const signReact = signer({ act: reactAct, capability: reactCapability, input: reactCommitInput })
 
 const grants = {
   publicKey,
@@ -571,6 +629,7 @@ const grants = {
     ...grantCases("schedule-", signSchedule, scheduleCommitInput, scheduleRequest),
     ...grantCases("poll-", signPoll, pollCommitInput, pollRequest),
     ...grantCases("invite-", signInvite, inviteCommitInput, inviteRequest),
+    ...grantCases("react-", signReact, reactCommitInput, reactRequest),
   ],
 }
 
@@ -636,6 +695,14 @@ const fixture = {
       id: "telegram.schedule",
       preview: { answer: schedulePreview },
       commit: { answer: scheduleCommit },
+      undo: {
+        action: "telegram.schedule-cancel",
+        observer: "scheduled_list",
+        input: { chat: workSupergroup, account },
+        before: scheduleBefore,
+        after: scheduleAfter,
+        restored: scheduleRestored,
+      },
     },
     {
       id: "telegram.schedule-cancel",
@@ -670,6 +737,7 @@ const fixture = {
       plan_invite: inviteInput,
       file_read: fileReadInput,
     },
+    calls: rpcCalls,
   },
   namespace: manifest.plugin.summary,
 }

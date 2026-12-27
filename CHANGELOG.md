@@ -1,12 +1,38 @@
 # Changelog
 
-## Unreleased
+## 0.0.0-beta (2026-12-27)
 
+- **Contract:** moves to `plugin-contract` v0.0.0-beta.1, commit `db6f0b6c3d407022e0ec8527df9063589a33fc10`.
+- **OpenCode 2.6.7 baseline:** sets the supported host to OpenCode `2.6.7`, with `@opencode/plugin` and `@opencode/sdk`
+  pinned exactly to `2.6.7` and `tested` empty.
+- **Release cleanup:** tightened the namespace and every tool description to the contract limits, removed dead exports
+  and unreachable branches, corrected event-link, sign-in and skill documentation, and refreshed the generated
+  conformance fixture and bundle.
+- **Feed and write fixes:** `direct_list` now orders by effective date, numeric chat id and message id and pages overlapping
+  per-chat ids from that position instead of applying one chat's message id globally; every private chat with a newest
+  message is a candidate and the chat list is paged to the end within its bounds, so nonmonotone dates no longer drop
+  a later chat or the cursor's own chat on a later page; each `direct_list` page counts refused messages toward its
+  limit, so it does not consume past that limit or overtake a lower chat id while it has unfetched same-date messages;
+  `thread_read` refuses an empty scope object or mis-scoped
+  thread before any provider call and `docs/reference/errors.md` says the empty thread scope is `INPUT_INVALID`; `plan_react` names the chat party it reaches and says in
+  Saved Messages that only the account sees the reaction and nobody is notified; ambiguous write failures answer a
+  redacted uncertain `UNAVAILABLE` refusal without retry advice; every RPC call, including uploads and downloads, is
+  clamped to one attempt and no flood sleep; the connection fixtures cover verified granted scopes distinct from
+  requested scopes and every target mismatch; and security docs cover verified scopes, host integration
+  boundaries, and that user configuration cannot supply a grant or grant verifier. Tests exercise host-signed
+  single-use grants through the real register over RPC and prove configuration grants nothing.
+- **v2 beta contract (#38):** sets the package version to `0.0.0-beta` and `capabilities.version` to 2. Every source
+  now declares category `chat` and keeps `private: true`; actions use `effects` lists and explicit reversibility, with
+  `telegram.schedule` reversible through the tested `telegram.schedule-cancel` undo, `note` and `react` not reversible,
+  `react` marked `notify`, and `delete` marked `notify` and `irreversible`. The host target is OpenCode `2.6.6` exactly
+  with `tested` empty, and `@opencode/plugin` and `@opencode/sdk` are pinned to `2.6.6`. Skills, generated docs, the
+  conformance fixture, the connection-screen fixtures and the tests cover personal sources, exact target consent,
+  decline and approval, schedule cancellation, account switching, no automatic retry and all twelve confirmation paths.
 - Move the `plugin-contract` pin from `v0.10.0` to `v0.0.0-beta`, at commit
-  `06404083bb6a9f201e05c95410afefcbee0ca570`, in `package.json`, the lockfile, `NOTICE` and the docs, and rebuild
+  `78e3b630da527a181959529001963477ddd046ba`, in `package.json`, the lockfile, `NOTICE` and the docs, and rebuild
   `dist/index.js`. The pin assertions in `test/unit/docs-drift.test.ts` now accept a prerelease tag, so a pin to a
-  prerelease tag passes the same check as a final release. The plugin declares no new method, source, event or
-  manifest field, and the supported OpenCode range is unchanged.
+  prerelease tag passes the same check as a final release. That dependency move alone changed no method, source, event
+  or manifest field; the v2 work above sets the manifest fields and the 2.6.6 host target.
 
 ## 0.0.3 (2026-12-20)
 
@@ -60,7 +86,8 @@ The plugin moves to contract v0.8.0, declares `tg://` event links, and the reply
   `plugin-contract` (#204) until `principles#238` and the wire shape settle.
 - **Host neutrality and lifecycle hardening:** `src/grants.ts` reads the host-neutral `Symbol.for("opencode.action-key")`
   without any legacy action-key symbol; `scripts/brand-guard.mjs` extends its checks to cover all retired product and
-  host names; `src/accounts.ts` closes the sign-in attempt and clears `state.password` at once on a wrong code; and
+  host names; `src/accounts.ts` closes the sign-in attempt and clears `state.password` at once on a Telegram
+  wrong-code refusal, while a locally malformed code keeps the attempt for a corrected code; and
   `src/index.ts` disposes created registrations and the Telegram provider in reverse order if `setup` throws.
 - **Contract `v0.8.0` and `tg://` event links (`urlSchemes`):** moves the `@we-the-rebel-alliance/plugin-contract` pin
   the second time in this release, from `v0.7.0` to `v0.8.0` (commit `97fdf34a7deb0aebacf364b94174312a9ed41eff`),
@@ -89,13 +116,17 @@ and invite actions, plus the fixed terms, the decision record, the two skills, t
   holds the session and any own registration; the plugin keeps no credential file. The plugin never stores or logs the
   phone number, login code or two-step password in a file or credential store, and never puts them in an answer. The
   plugin holds the two-step password in memory only for its own sign-in attempt, and never stores or logs it. It clears
-  the password at once when the sign-in succeeds, when that attempt ends on any refusal other than a wrong code, when
-  the ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so
-  after a wrong code or when the person never enters a code the password can stay in memory for up to ten minutes. An
+  the password at once when the sign-in succeeds, when that attempt ends on any refusal from Telegram including a wrong
+  code, when the ten minute limit passes, when the next sign-in for the same account starts and when the plugin is
+  disposed. A locally malformed code (empty after trimming, longer than 64 characters or with a control character) is
+  refused without calling Telegram and keeps the plugin's own attempt and password live for a corrected code until the
+  next sign-in, the ten minute limit, dispose or a refusal from Telegram ends it, so the password can stay in memory
+  for up to ten minutes when the person never enters a code or tries only a locally malformed one. An
   attempt lasts ten minutes. The host form has no masked
-  field; a wrong code is refused, OpenCode ends its attempt, and the person starts the sign-in again, which makes
-  Telegram send a new code. The plugin keeps its own attempt after a wrong code, but OpenCode does not offer another
-  try. A wrong two-step password is refused, OpenCode ends the
+  field; a code Telegram rejects is refused, OpenCode ends its attempt, the plugin closes its own attempt at once, and
+  the person starts the sign-in again, which makes Telegram send a new code. A locally malformed code is refused with
+  the same wrong-code refusal, OpenCode ends its attempt, and the plugin keeps its own attempt for a corrected code. A
+  wrong two-step password is refused, OpenCode ends the
   attempt, and the plugin closes its own attempt too; the person starts the sign-in again, which makes Telegram send a
   new code. Switching from shared to own registration is not offered while a shared one is set. When the sign-in is
   removed, OpenCode calls the integration's `revoke`, which the plugin implements; it signs the session out at
@@ -177,8 +208,8 @@ and invite actions, plus the fixed terms, the decision record, the two skills, t
 - **Links, Decisions labels and a reply by event id:** each feed and thread event carries the message's Telegram link in
   `url` when one can be built and `null` otherwise: `https://t.me/<username>/<message id>` for a message in a public
   supergroup or channel, `https://t.me/c/<channel>/<message id>` for a message in a private supergroup or channel, and
-  `https://t.me/<username>` for a private chat with a username, which opens the chat and not the message. A person
-  with no username has the documented `tg://user?id=<user id>` form, but the pinned contract keeps only `https` links
+  `https://t.me/<username>` for a private chat with a username, which opens the chat and not the message. A user or
+  bot with no username has the documented `tg://user?id=<chat id>` form, but the pinned contract keeps only `https` links
   in an event's `url`, so the `tg://` form does not reach an event; a private chat with no username, a basic group and
   Saved Messages get none. Events of the `direct` source add `self` or `self-reply` for the person's own message,
   `direct` for any other message, then `dm` and `channel:<chat id>`; events of the `mentions` source add `mention`,

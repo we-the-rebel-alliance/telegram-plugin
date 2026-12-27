@@ -21,7 +21,7 @@ const CODE_PATTERN = /^[A-Z][A-Z0-9_]{2,39}$/
 /** `status`: name, version, host, state, one entry per alias, unguarded agents and a next step. */
 export function statusHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "Read the Telegram plugin's version, OpenCode host, account status and any next step.",
+    description: "Read the Telegram plugin's version, OpenCode host, account status and next step. Takes no input. Use for Telegram, not Slack, Messaging or GWS.",
     input: EMPTY,
     output: STATUS_SCHEMA,
     async run(input, call) {

@@ -30,12 +30,14 @@ interface Manifest {
 
 const manifest = JSON.parse(read("package.json")) as Manifest
 
-test("every page names the tested OpenCode release the manifest lists, and no older one as the tested host", () => {
-  const tested = manifest.capabilities?.plugin?.host?.tested ?? []
-  assert.ok(tested.length > 0, "package.json capabilities.plugin.host.tested is empty")
-  // The pinned host packages are the tested release: a bump that moves one and not the other is drift.
+test("every page names the supported OpenCode release the manifest lists, and no older one", () => {
+  const host = manifest.capabilities?.plugin?.host
+  assert.equal(host?.opencode, "2.6.7", "the beta supports OpenCode 2.6.7 exactly")
+  const tested = host?.tested ?? []
+  assert.ok(tested.every((release) => release === "2.6.7"), "tested lists only verified stock 2.6.7 releases")
+  // The pinned host packages are the supported release: a bump that moves one and not the other is drift.
   for (const name of ["@opencode/plugin", "@opencode/sdk"]) {
-    assert.ok(tested.includes(String(manifest.devDependencies?.[name])), `package.json pins ${name} ${String(manifest.devDependencies?.[name])}, and the manifest tests ${tested.join(", ")}`)
+    assert.equal(String(manifest.devDependencies?.[name]), "2.6.7", `package.json pins ${name} to 2.6.7`)
   }
   const pagesText = pages().map((page) => ({ page, text: read(page) }))
   // Every shape a page names one release in: what it was tested on, the two host packages, the install smoke test and
@@ -50,7 +52,10 @@ test("every page names the tested OpenCode release the manifest lists, and no ol
     for (const shape of shapes) {
       for (const match of text.matchAll(shape)) {
         const release = match[1] ?? ""
-        assert.ok(tested.includes(release), `${page} names OpenCode ${release}, and the manifest tests ${tested.join(", ")}`)
+        assert.ok(
+          release === "2.6.7" || tested.some((entry) => String(entry) === release),
+          `${page} names OpenCode ${release}, and the manifest supports 2.6.7 with tested ${tested.join(", ") || "empty"}`,
+        )
       }
     }
   }

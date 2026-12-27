@@ -18,7 +18,7 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
 import { partyOf, resolveTarget } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, ownerOf, refuseInput, USER_ID } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, ownerOf, refuseInput, USER_ID, writeRefusal } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.mark-read"
@@ -121,10 +121,7 @@ function planned(
 /** `plan_mark_read`: resolve one chat and preview marking it read up to its newest message. */
 export function planMarkReadHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview marking a Telegram chat read up to its newest message: the chat, the newest message id, the chat's " +
-      "unread count and what changes, with nothing changed. Pass a chat id from chats_list or an @username, never a " +
-      "title. It answers the planId commit_mark_read commits.",
+    description: "Preview marking one Telegram chat read up to its newest message, writing nothing. Inputs: chat (id or @username, never a title); optional account. Commit with commit_mark_read. Not Slack, Messaging or GWS.",
     input: MARK_READ_INPUT,
     output: MARK_READ_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -173,9 +170,7 @@ export function planMarkReadHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_mark_read`: mark exactly the planned chat read up to the pinned message id, once. */
 export function commitMarkReadHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_mark_read: mark the chat it previewed read up to the pinned newest message id, as the account's " +
-      "own Telegram user. It takes only the planId plan_mark_read answered and answers whether the chat was marked read.",
+    description: "Commit a plan_mark_read with planId only: mark the previewed Telegram chat read up to the pinned newest message id once. Answers marked_read. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: MARK_READ_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -193,7 +188,11 @@ export function commitMarkReadHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan it again from the account that should do it.",
         )
       }
-      await port.markRead(call.account, { chat: plan.chat_id, maxId: plan.up_to }, call.signal)
+      try {
+        await port.markRead(call.account, { chat: plan.chat_id, maxId: plan.up_to }, call.signal)
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await changedFor(call, plan.chat_id, user.id, "mark_read")
       return {
         account: call.account,

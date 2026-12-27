@@ -26,7 +26,23 @@ import { fileInFolder, plannedFile, validFileName, workingFolderOf, type Planned
 import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { partyOf, resolveRecipient } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, isoTextOf, MAX_MESSAGE_ID, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
+import {
+  CHAT_ID,
+  LINK_PREVIEW_LINE,
+  MAX_MESSAGE_ID,
+  PARTY,
+  TEXT_LIMIT,
+  USER_ID,
+  hasExactKeys,
+  hasLink,
+  isRecord,
+  isoTextOf,
+  messageChangeLines,
+  ownerOf,
+  refuseInput,
+  wordsOf,
+  writeRefusal,
+} from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.send"
@@ -292,11 +308,7 @@ function messageIdOf(value: unknown): number | undefined {
 /** `plan_send`: resolve one recipient and preview the exact message and files, with nothing sent. */
 export function planSendHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview a Telegram message to one recipient: who it reaches, the account, the exact text and any files attached, with nothing sent. " +
-      "Files, up to ten, come from the session's working folder and are sent as documents; the text is then the caption of the first file, at most 1024 UTF-8 bytes with the line that says an agent sent it. " +
-      "The text ends with the line that says an agent sent it unless the account turned that line off. " +
-      "Pass a chat id from chats_list or an @username, never a title. It answers the planId commit_send commits.",
+    description: "Preview sending one Telegram message with up to ten working-folder files as documents. Inputs: to (chat id or @username, never a title), text; optional files, account; with files text is a 1024-byte caption. Commit with commit_send. Not Slack, Messaging or GWS.",
     input: SEND_INPUT,
     output: PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -350,13 +362,16 @@ export function planSendHandler(runtime: HandlerRuntime): MethodHandler {
       if (files !== undefined && chat.canSendFiles === false) throw cannotSendFiles(chat.id)
       const party = partyOf(chat)
       const owner = oneLine(ownerOf(user).label, 60)
-      const firstLine =
+      const textLines = messageChangeLines(
         files === undefined
-          ? `Send the message to ${party.label}, as the account's own Telegram user ${owner}.`
-          : `Send the message with ${files.length === 1 ? "1 file" : `${files.length} files`} to ${party.label}, as the account's own Telegram user ${owner}.`
+          ? `Send to ${party.label}`
+          : `Send with ${files.length === 1 ? "1 file" : `${files.length} files`} to ${party.label}`,
+        text,
+      )
       const changes = [
-        cutText(firstLine, 500),
-        cutText("Everyone in the chat can read it and is notified. It cannot be unsent from here.", 500),
+        ...textLines,
+        cutText(`As the account's own Telegram user ${owner}. Everyone in the chat can read it and is notified. It cannot be unsent from here.`, 500),
+        ...(hasLink(text) ? [LINK_PREVIEW_LINE] : []),
         ...(files === undefined
           ? []
           : files.map((file) => attachLine(file.name, file.size))),
@@ -387,9 +402,7 @@ export function planSendHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_send`: send exactly the planned text and files to exactly the planned chat, once. */
 export function commitSendHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_send: send the message it previewed, with any files it attached, to the chat it resolved, as the account's own Telegram user. " +
-      "It takes only the planId plan_send answered and answers the message's id, or its ids with files, and sent time.",
+    description: "Commit a plan_send with planId only: send the previewed Telegram message and files once to the resolved chat. Answers message_id and sent_at, plus message_ids with files. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: SEND_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -408,20 +421,24 @@ export function commitSendHandler(runtime: HandlerRuntime): MethodHandler {
         )
       }
       let sent: unknown
-      if (plan.files === undefined) {
-        sent = await port.send(call.account, { chat: plan.chat_id, text: plan.text }, call.signal)
-      } else {
-        const root = await workingFolderOf(runtime)
-        const files: { readonly name: string; readonly bytes: Uint8Array }[] = []
-        for (const entry of plan.files) {
-          const bytes = await plannedFile(root, entry)
-          files.push({ name: entry.name, bytes })
+      try {
+        if (plan.files === undefined) {
+          sent = await port.send(call.account, { chat: plan.chat_id, text: plan.text }, call.signal)
+        } else {
+          const root = await workingFolderOf(runtime)
+          const files: { readonly name: string; readonly bytes: Uint8Array }[] = []
+          for (const entry of plan.files) {
+            const bytes = await plannedFile(root, entry)
+            files.push({ name: entry.name, bytes })
+          }
+          sent = await port.sendFiles(
+            call.account,
+            { chat: plan.chat_id, caption: plan.text, files },
+            call.signal,
+          )
         }
-        sent = await port.sendFiles(
-          call.account,
-          { chat: plan.chat_id, caption: plan.text, files },
-          call.signal,
-        )
+      } catch (error) {
+        throw writeRefusal(error)
       }
       await call.bus.emit("changed", { capability: CHATS_CAPABILITY, account: call.account, reason: "send" })
       if (!plan.chat_id.startsWith("-")) {

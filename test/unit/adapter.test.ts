@@ -13,7 +13,7 @@ import {
   pollOf,
   userOf,
 } from "../../src/provider/adapter.ts"
-import type { LibraryClient } from "../../src/provider/client.ts"
+import { requestMiddlewares, type LibraryClient } from "../../src/provider/client.ts"
 import { createConnections, type Connections } from "../../src/provider/connections.ts"
 import type { TelegramNote, TelegramPort } from "../../src/provider/port.ts"
 import {
@@ -2520,7 +2520,7 @@ test("each file upload gets its own FILE_DEADLINE_MS budget and the send call is
   }
 })
 
-test("a caller abort during the send call answers stopped", async () => {
+test("a caller abort during the send call answers the redacted uncertain outcome", async () => {
   const controller = new AbortController()
   let sendSignal: AbortSignal | undefined
   const stub = stubClient({
@@ -2552,8 +2552,54 @@ test("a caller abort during the send call answers stopped", async () => {
     controller.abort()
     const error = await refusalOf(() => pending)
     assert.equal(error.code, "UNAVAILABLE")
-    assert.equal(error.what, "the call was stopped")
+    assert.equal(error.what, "Telegram did not confirm the change, so its outcome is uncertain")
+    assert.equal(error.next, "Check the chat in Telegram before planning another attempt. The plugin made one attempt and will not retry it.")
   })
+})
+
+test("every RPC call clamps per-call retry and flood-sleep parameters to one attempt", async () => {
+  const stack = requestMiddlewares()
+  let seen: Record<string, unknown> | undefined
+  const first = stack[0]
+  assert.ok(first !== undefined)
+  await first(
+    {
+      request: { _: "upload.getFile", location: {}, offset: 0, limit: 4096 } as never,
+      manager: {} as never,
+      params: { maxRetryCount: Infinity, floodSleepThreshold: Infinity },
+    },
+    async (ctx) => {
+      seen = ctx.params as Record<string, unknown>
+      return "ok"
+    },
+  )
+  assert.equal(seen?.["maxRetryCount"], 0)
+  assert.equal(seen?.["floodSleepThreshold"], 0)
+
+  let calls = 0
+  const floodError = { _: "mt_rpc_error", errorCode: 420, errorMessage: "FLOOD_WAIT_30" }
+  type MidCtx = Parameters<(typeof stack)[number]>[0]
+  let run = async (_ctx: MidCtx): Promise<unknown> => {
+    calls += 1
+    return floodError
+  }
+  for (let index = stack.length - 1; index >= 0; index -= 1) {
+    const middleware = stack[index]
+    if (middleware === undefined) continue
+    const next = run
+    run = (ctx) => middleware(ctx, next)
+  }
+  const result = await run({
+    request: { _: "messages.sendMessage", peer: {}, message: "x", randomId: {} } as never,
+    manager: {
+      teardownSignal: new AbortController().signal,
+      _log: { warn: () => undefined, debug: () => undefined, info: () => undefined },
+      params: { isPremium: false },
+    } as never,
+    params: { maxRetryCount: Infinity, floodSleepThreshold: Infinity },
+  })
+  assert.deepEqual(result, floodError)
+  assert.equal(calls, 1, "a flood wait is answered after one attempt, without sleeping or retrying")
 })
 
 test("download calls abort at FILE_DEADLINE_MS and answer the reached refusal", async () => {

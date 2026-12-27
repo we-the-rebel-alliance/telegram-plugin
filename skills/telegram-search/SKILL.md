@@ -1,6 +1,6 @@
 ---
 name: telegram-search
-description: "The Telegram find and read workflow: list chats and folders, read one chat, search messages, read a thread, and follow the chats, private-chats or mentions feed with a cursor. For accounts, sign-in, access levels, writes and errors, read the telegram skill."
+description: "The Telegram find and read workflow: list chats and folders, read one chat, search, read a thread, and follow the chats, private-chats or mentions feed with a cursor. Use for Telegram only, not Slack, Messaging or GWS; for accounts, sign-in, access, writes and errors, read the telegram skill."
 ---
 
 # Telegram find and read
@@ -47,7 +47,8 @@ listed event: `telegram-thread:<chat id>:<top message id>`. It has no pages and 
 65,536 bytes or over 500 replies, whichever comes first, is refused whole with `TOO_LARGE`.
 
 A call with `scope.chats` or `scope.folders` must hold every chat of the messages the thread would answer, or it is
-refused with `PERMISSION_DENIED`. A folder's chats are read at each call, and an empty scope list is `INPUT_INVALID`.
+refused with `PERMISSION_DENIED` before any provider call when the scope cannot hold it. A folder's chats are read at
+each call, and an empty scope object or list is `INPUT_INVALID`.
 Comments on a channel post live in the linked discussion group, so confirming a channel does not confirm its
 comments; include that group in scope or the read is refused with `PERMISSION_DENIED`.
 
@@ -57,22 +58,26 @@ comments; include that group in scope or the read is refused with `PERMISSION_DE
 `scope.chats` with 1 to 16 chat ids from `chats_list`, `scope.folders` with 1 to 16 folder ids from `folders_list`,
 or both; a folder means the chats in it at each read. Page with `limit` and the page's `cursor`; without a cursor it
 starts at `since`, or 24 hours before now. `source` is `chats`.
+It runs without a question, so it leaves out private chats, private groups and the direct messages of a channel, and counts them in `refused`; the person names the ones it may read in the plugin options `eventsChats` and `eventsFolders`.
+Never change those options for the person.
 
-An `events_list` or `thread_read` event carries `https://t.me/<username>/<message id>` for a supergroup or channel
-with a username, `https://t.me/c/<channel>/<message id>` for a supergroup or channel with no username, and
+An `events_list`, `direct_list` or `thread_read` event carries `https://t.me/<username>/<message id>` for a supergroup
+or channel with a username, `https://t.me/c/<channel>/<message id>` for a supergroup or channel with no username,
 `https://t.me/<username>` for a private chat whose other person or bot has a username, which opens the chat and not the
-message; it carries `url: null` for a private chat whose other person or bot has no username, a basic group and Saved
-Messages. A `direct_list` event carries a link only when the other person or bot has a username. A
-`mentions_list` event carries a link only for a supergroup or channel, in the `https://t.me/c/<channel>/<message id>`
-form; the read holds no chat, so every mention outside a supergroup or channel has `url: null`, with or without a
-username. A feed event's `external_id` is what `plan_reply` takes in place of `chat` and `message`.
+message, and `tg://user?id=<chat id>` for a user or bot with no username; it carries `url: null` for a basic group and
+Saved Messages. A `mentions_list` event carries `https://t.me/c/<channel>/<message id>` for a supergroup or channel,
+`tg://user?id=<chat id>` for a positive user or bot chat id, and `url: null` for a basic group; the read holds no chat,
+so it never builds a username link. A feed event's `external_id` is what `plan_reply` takes in place of `chat` and
+`message`.
 
 `direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest first; an own
-message's first actor carries `self: true` (`actors[0].self`). `mentions_list` lists messages that mention the
+message's first actor carries `self: true` (`actors[0].self`). Its cursor orders by effective date, numeric chat id and
+message id, so overlapping per-chat ids page once and in order. `mentions_list` lists messages that mention the
 signed-in user across chats, oldest first; own messages are not mentions. Neither takes a scope; both take `limit`,
-`cursor` and `since`, and their `source` is `direct` or `mentions`. `direct_list` and `mentions_list` are
-`effect: deny`, so they are denied at every access level until a later allow rule names them; do not widen access to
-make a read run, and tell the person instead.
+`cursor` and `since`, and their `source` is `direct` or `mentions`. `chat_read`, `search`,
+`thread_read`, `direct_list`, `mentions_list`, `scheduled_list` and `poll_read` are
+`effect: ask`, so they ask freshly every time at every access level with `metadata.required: true` and no saved answer;
+if the person declines, stop.
 
 Keep one cursor per source, account and scope. A cursor from another account or scope is refused with
 `CURSOR_INVALID`; read again without a cursor and pass `since` to start again. `refused` entries on a page name what
@@ -81,7 +86,9 @@ was left out, such as a message holding a secret, and the cursor moves past them
 ## Files, polls and scheduled messages
 
 Files appear as metadata only in message reads, and as `file:<kind>` labels only in feed and thread events; `file_read`
-alone fetches one file's bytes, is `effect: deny` until a rule allows it, and the `telegram` skill gives its limits.
+alone fetches one file's bytes, is `effect: ask`, so it asks freshly every time under `all` and `ask-changes` with
+`metadata.required: true` and no saved answer, while `read-only` refuses it as a change; the `telegram` skill gives its
+limits.
 `poll_read` takes `chat` and `message` and answers one poll's question, each option with its `voters` when Telegram
 gives them, `total_voters` when given, and the `closed`, `multiple`, `anonymous` and `quiz` flags, leaving voter
 counts out when Telegram hides them; it never votes. `scheduled_list` takes one `chat` and lists its whole schedule
@@ -98,4 +105,5 @@ a recipient.
 
 Every change is a `plan_<x>` then a `commit_<x>` by `planId` alone. A write recipient is a numeric chat id or an
 `@username` from `chats_list`, never a title; one send reaches one recipient, and the preview names who it reaches.
-Read the `telegram` skill before any write.
+Only schedule is reversible, through `plan_schedule_cancel` and `commit_schedule_cancel`; every other action is not
+reversible, and a failed commit is not retried automatically. Read the `telegram` skill before any write.

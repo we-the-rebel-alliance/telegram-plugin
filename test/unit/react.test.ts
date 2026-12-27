@@ -59,7 +59,7 @@ async function previewReact(
   const answer = answerOf(await run(runtime, "plan_react", input, account))
   validates(REACT_PLAN_ANSWER, answer)
   validates(REACT_OUTPUT, answer["output"])
-  assert.equal("reaches" in answer, false, "a local preview carries no reaches")
+  assert.equal(Array.isArray(answer["reaches"]), true, "a reaction preview names the chat it reaches")
   return answer
 }
 
@@ -103,8 +103,8 @@ test("the react action's manifest schemas are the handler's schemas", () => {
   assert.deepEqual(action.input, REACT_INPUT)
   assert.deepEqual(action.output, REACT_OUTPUT)
   assert.equal(action.title, "Add or remove a reaction")
-  assert.equal(action.effect, "local")
-  assert.equal(action.reversible, true)
+  assert.deepEqual(action.effects, ["notify"])
+  assert.equal(action.reversible, false)
   assert.equal(action.preview, "plan_react")
   assert.equal(action.commit, "commit_react")
 })
@@ -123,6 +123,7 @@ test("plan_react answers the whole preview for a private chat by id and @usernam
       remove: false,
       trust: "untrusted",
     },
+    reaches: [{ id: `telegram:${KAI}`, label: "Kai Example (@kaiexample)" }],
     changes: [
       `Set the account's own reaction on message 10 from Kai Example in Kai Example (@kaiexample) to ${EMOJI}, as the account's own Telegram user Ana Example.`,
       "It replaces any reaction this account already put on that message. People in the chat can see it, and the sender may be notified.",
@@ -146,6 +147,7 @@ test("plan_react answers the whole preview for a private chat by id and @usernam
       remove: false,
       trust: "untrusted",
     },
+    reaches: [{ id: `telegram:${ALPHA_GROUP}`, label: "Project Alpha (group, 3 members)" }],
     changes: [
       `Set the account's own reaction on message 9 from Kai Example in Project Alpha (group, 3 members) to ${EMOJI}, as the account's own Telegram user Ana Example.`,
       "It replaces any reaction this account already put on that message. People in the chat can see it, and the sender may be notified.",
@@ -165,6 +167,7 @@ test("plan_react answers the whole preview for a private chat by id and @usernam
       remove: false,
       trust: "untrusted",
     },
+    reaches: [{ id: `telegram:${DESIGN}`, label: "Project Alpha Design (group, 12 members)" }],
     changes: [
       `Set the account's own reaction on message 2 from Lee Example in Project Alpha Design (group, 12 members) to ${EMOJI}, as the account's own Telegram user Ana Example.`,
       "It replaces any reaction this account already put on that message. People in the chat can see it, and the sender may be notified.",
@@ -184,9 +187,10 @@ test("plan_react answers the whole preview for a private chat by id and @usernam
       remove: false,
       trust: "untrusted",
     },
+    reaches: [{ id: `telegram:${SAVED}`, label: "Saved Messages" }],
     changes: [
       `Set the account's own reaction on message 1 from Ana Example in Saved Messages to ${EMOJI}, as the account's own Telegram user Ana Example.`,
-      "It replaces any reaction this account already put on that message. People in the chat can see it, and the sender may be notified.",
+      "It replaces any reaction this account already put on that message. Only this account can see it in Saved Messages, and nobody is notified.",
     ],
     cost: "Reacting is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -203,9 +207,10 @@ test("plan_react answers the whole preview for a private chat by id and @usernam
       remove: false,
       trust: "untrusted",
     },
+    reaches: [{ id: `telegram:${WORK_SAVED}`, label: "Saved Messages" }],
     changes: [
       `Set the account's own reaction on message 1 from Bo Example in Saved Messages to ${EMOJI}, as the account's own Telegram user Bo Example.`,
-      "It replaces any reaction this account already put on that message. People in the chat can see it, and the sender may be notified.",
+      "It replaces any reaction this account already put on that message. Only this account can see it in Saved Messages, and nobody is notified.",
     ],
     cost: "Reacting is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -222,6 +227,7 @@ test("plan_react answers the whole preview for a private chat by id and @usernam
       remove: true,
       trust: "untrusted",
     },
+    reaches: [{ id: `telegram:${KAI}`, label: "Kai Example (@kaiexample)" }],
     changes: [
       "Remove the account's own reaction from message 10 from Kai Example in Kai Example (@kaiexample), as the account's own Telegram user Ana Example.",
       "Other people's reactions stay.",

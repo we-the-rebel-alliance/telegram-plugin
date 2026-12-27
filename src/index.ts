@@ -8,9 +8,10 @@
  */
 import { Plugin } from "@opencode/plugin"
 import { accountName, accountsOf, createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
-import { assertHost } from "@we-the-rebel-alliance/plugin-contract/register"
+import { assertHost, register } from "@we-the-rebel-alliance/plugin-contract/register"
 import { registerTelegramAccounts } from "./accounts.ts"
 import { grantWiring } from "./grants.ts"
+import { eventsOptionsOf } from "./handlers/shared.ts"
 import { manifest, packageName, version } from "./manifest.ts"
 import { brokerAsk, createReloadGate, createSharedRegistration } from "./registration.ts"
 import { sessionReader } from "./sessions.ts"
@@ -20,7 +21,7 @@ import { wireTelegram } from "./wiring.ts"
 
 export default Plugin.define({
   id: manifest.plugin.name,
-  async setup(context) {
+  async setup(context, hostRegister?: typeof register) {
     assertHost(context, manifest)
     // Check every skill before anything registers, so a malformed file fails setup with one clear error.
     const skills = readSkills()
@@ -28,6 +29,7 @@ export default Plugin.define({
     const options = context.options ?? {}
     const plan = accountsOf(manifest, options)
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`)
+    const eventsOptions = eventsOptionsOf(options)
 
     // The plugin holds each account's credential: one integration per alias, named <plugin> or <plugin>-<alias>.
     const reloadGate = createReloadGate(() => context.integration.reload())
@@ -89,11 +91,15 @@ export default Plugin.define({
           problems: () => [...(accountRegistration?.problems ?? []), ...shared.problems()],
           accountTelemetry: createAccountTelemetry(manifest, { version }),
           workingFolder: context.location?.directory,
+          eventsChats: eventsOptions.eventsChats,
+          eventsFolders: eventsOptions.eventsFolders,
         },
         {
           ...(wiring === undefined ? {} : { grant: wiring }),
           telemetry: { version },
         },
+        {},
+        hostRegister,
       )
       skillRegistration = await registerSkills(context, skills)
       reloadGate.ready()

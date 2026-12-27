@@ -58,6 +58,10 @@ export interface HandlerRuntime {
   readonly now?: () => number
   /** The session's working folder: the folder OpenCode loaded the plugin for. File methods read and write only inside it. */
   readonly workingFolder?: string
+  /** Chat ids the person explicitly allowed `events_list` to read without asking. */
+  readonly eventsChats?: readonly string[]
+  /** Folder ids the person explicitly allowed `events_list` to read without asking. */
+  readonly eventsFolders?: readonly string[]
 }
 
 function withSessionScope(table: HandlerTable): HandlerTable {

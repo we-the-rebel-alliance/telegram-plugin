@@ -7,7 +7,9 @@ The options and their defaults, generated from `capabilities.options`.
 |---|---|---|---|
 | `access` | `all` \| `ask-changes` \| `read-only` | `"all"` | How much the plugin's methods may do. |
 | `accounts` | object | none | One profile per account alias. |
-| `allowUntestedHost` | boolean | `false` | Start outside the tested OpenCode range. |
+| `allowUntestedHost` | boolean | `false` | Accepted and has no effect; another OpenCode version starts and is reported as untested by status. |
+| `eventsChats` | array | `[]` | Private chats and private groups that events_list may read without asking, each as <alias>/<chat id>, such as work/2100101; the id alone is enough with one account. |
+| `eventsFolders` | array | `[]` | Folders whose private chats and private groups events_list may read without asking, each as <alias>/<folder id>, such as work/2; the id alone is enough with one account. |
 <!-- /generated:configuration -->
 
 ## Configure two accounts
@@ -24,11 +26,12 @@ The options and their defaults, generated from `capabilities.options`.
 ```
 
 - `access` is the ceiling. `all` runs every method, `ask-changes` asks before a non-read and `read-only` refuses one.
-  Thirteen reads and the twelve plans are class `read`, so every level runs them; `file_read` is class `export` and
-  declares `effect: "deny"` until a rule allows it. `commit_send`, `commit_reply`,
+  Thirteen reads and the twelve plans are class `read`, and `file_read` is class `export`; `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare `effect: "ask"`, so they ask freshly every time while `read-only` refuses
+  `file_read` as a change.
+  `commit_send`, `commit_reply`,
   `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class `delete`, and
-  `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule_cancel` and `commit_invite` are
-  class `write`, all with `effect: "ask"`, so every commit asks at every access level, even a local action: under `all`
+  `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and
+`commit_schedule_cancel` are class `write` and `commit_invite` is class `share`, all with `effect: "ask"`, so every commit asks at every access level, even a local action: under `all`
   and `ask-changes` it asks first, and under `read-only` the plugin refuses it.
 - `accounts` is one profile per alias. A profile has `access` (`read` or `write`, default `write`) and `attribution`
   (default `true`). A `read` account is Read-only and refuses every plan and commit with `SCOPE_MISSING`; `status`
@@ -38,8 +41,12 @@ The options and their defaults, generated from `capabilities.options`.
   characters. Line breaks and repeated spaces in a question or an option become one space. A draft and a note never carry
   the line. The other account keeps its own profile. Each alias signs in separately through OpenCode with the method
   `Phone number and login code`; see [accounts](accounts.md).
-- `allowUntestedHost` starts the plugin outside `>=2.5.1 <2.7.0`. Leave it `false`: the plugin refuses an untested host
-  with `HOST_UNTESTED` and a next step.
+- `eventsChats` and `eventsFolders` name the private chats, private groups and folders that `events_list` may read
+  without a question, each as `<alias>/<id>`, such as `work/2100101` or `work/2`. The id alone is enough with one
+  account. Both are empty by default, and `events_list` then leaves out private chats, private groups and the direct
+  messages of a channel, and counts them in `refused`. Channels and groups with a public username are read as before.
+- Another OpenCode version starts, and `status` reports it as untested; only a missing required host API is refused
+  by name. `allowUntestedHost` is accepted and has no effect.
 
 ## Environment variables
 
@@ -57,8 +64,8 @@ When only one variable is set, `status` reports "the shared Telegram registratio
 set both TELEGRAM_API_ID and TELEGRAM_API_HASH, or neither". When a value is malformed, `status` reports "the shared
 Telegram registration in the environment is not valid: TELEGRAM_API_ID must be a number and TELEGRAM_API_HASH 32
 hexadecimal characters". Neither sentence echoes a value. A half-set or malformed environment pair still switches the
-broker route off: no shared registration is used and the form asks for an own registration. The trimmed values, the
-positive id and the lower-case hash rules are unchanged.
+broker route off: no shared registration is used and the form asks for an own registration. The plugin trims both
+values, requires a positive id and stores the hash in lower case.
 
 The contract helper finds the host's connector broker through the host's bridge, the environment variable
 `OPENCODE_CONNECTOR_TOKEN_URL` (with `OPENCODE_CONNECTOR_TOKEN_AUTH`), or the plugin options `connectorTokenEndpoint`

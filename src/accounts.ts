@@ -92,7 +92,7 @@ const INSTRUCTIONS: Readonly<Record<CodeDelivery, string>> = {
 }
 
 /** The cancel function `defaultLater` returns, with its timer handle for tests. */
-export interface LaterTimerCancel {
+interface LaterTimerCancel {
   (): void
   readonly handle: ReturnType<typeof setTimeout>
 }
@@ -363,16 +363,13 @@ export async function registerTelegramAccounts(
       if (registration === undefined) {
         const resolved = await signIn.shared?.resolve()
         if (resolved === undefined) return
-        if (resolved.registration !== undefined) {
-          registration = resolved.registration
-          kind = "shared"
-        } else if (resolved.reason === "unavailable" || resolved.reason === "malformed") {
-          throw connectionFailure()
-        } else {
+        if (resolved.registration === undefined) {
+          if (resolved.reason === "unavailable" || resolved.reason === "malformed") throw connectionFailure()
           return
         }
+        registration = resolved.registration
+        kind = "shared"
       }
-      if (registration === undefined) return
       const task = track(
         Promise.resolve().then(() => signIn.port.signOut({ session: stored.session, registration, kind })),
       )
@@ -432,7 +429,6 @@ export async function registerTelegramAccounts(
     try {
       while (!timedOut && inFlight.size > 0) {
         const pending = [...inFlight]
-        if (pending.length === 0) break
         await Promise.race([
           Promise.all(pending.map((promise) => promise.catch(() => undefined))).then(() => undefined),
           timeout,

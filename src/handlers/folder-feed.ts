@@ -27,7 +27,8 @@ import {
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { MethodCall } from "@we-the-rebel-alliance/plugin-contract/register"
 import { packageName } from "../manifest.ts"
-import type { TelegramMessage } from "../provider/port.ts"
+import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
+import { noChat } from "../provider/telegram.ts"
 import {
   CHATS_SOURCE,
   compareChat,
@@ -42,8 +43,8 @@ import {
   type Position,
 } from "./events.ts"
 import type { HandlerRuntime } from "./index.ts"
-import { resolveScopeChats, type ParsedScope } from "./scope.ts"
-import { ownerOf } from "./shared.ts"
+import type { ParsedScope } from "./scope.ts"
+import { isPublicOrChannel, namedForEvents, ownerOf, privateChatsRefusal } from "./shared.ts"
 
 const MAX_CANDIDATES = 100
 /** Seconds of late-visible messages a drained cursor keeps in its window, tolerating delivery lag or a fast local clock. */
@@ -72,12 +73,41 @@ export async function folderEventsList(
       : parsePosition(state, "events_list")
 
   const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
-  const resolved = await resolveScopeChats(runtime.provider, call.account, parsed, {
-    verifyChats: true,
-    signal: call.signal,
-  })
+  const chatNamed = (id: string): boolean => namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, id)
+  const allChats = new Map<string, TelegramChat>()
+  const explicitlyAllowed = new Set<string>()
+  for (const chatId of parsed.chats) {
+    const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal)
+    if (found === undefined) throw noChat(chatId)
+    if (!allChats.has(found.id)) allChats.set(found.id, found)
+    if (chatNamed(found.id)) explicitlyAllowed.add(found.id)
+  }
+  for (const folderId of parsed.folders) {
+    const found = await runtime.provider.folderChats(call.account, { folder: Number(folderId) }, call.signal)
+    if (found === undefined) {
+      throw new SourceError({
+        code: "INPUT_INVALID",
+        what: `the account has no folder ${folderId}`,
+        next: "List the folders with folders_list and confirm the scope again.",
+      })
+    }
+    const folderAllowed = namedForEvents(runtime.eventsFolders, runtime.accounts.length, call.account, folderId)
+    for (const chat of found) {
+      if (!allChats.has(chat.id)) allChats.set(chat.id, chat)
+      if (folderAllowed || chatNamed(chat.id)) explicitlyAllowed.add(chat.id)
+    }
+  }
+  const readable: TelegramChat[] = []
+  let skippedPrivate = 0
+  for (const chat of allChats.values()) {
+    if (isPublicOrChannel(chat) || explicitlyAllowed.has(chat.id)) {
+      readable.push(chat)
+    } else {
+      skippedPrivate += 1
+    }
+  }
   const ownCursorChat = position.c !== undefined && position.i !== undefined ? position.c : undefined
-  const candidates = [...(resolved?.chats.values() ?? [])].filter(
+  const candidates = readable.filter(
     (chat) =>
       chat.id === ownCursorChat || chat.lastMessageAt === undefined || chat.lastMessageAt >= position.t,
   )
@@ -158,6 +188,7 @@ export async function folderEventsList(
     const floor = currentSecond - LATE_MESSAGE_GRACE_SECONDS
     nextPosition = base.t < floor ? { t: floor } : base
   }
+  if (skippedPrivate > 0) refused.push(privateChatsRefusal(skippedPrivate))
   const cursor = encodeCursor(binding, positionState(nextPosition), "events_list")
   const extras = pageExtras(packageName, now, scope, refused)
   return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, events, cursor, more, extras)

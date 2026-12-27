@@ -21,7 +21,7 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
 import { partyOf, resolveRecipient } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, isoTextOf, MAX_MESSAGE_ID, ownerOf, PARTY, refuseInput, USER_ID } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, isoTextOf, MAX_MESSAGE_ID, ownerOf, PARTY, refuseInput, USER_ID, writeRefusal } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.poll"
@@ -42,7 +42,7 @@ const MAX_OPTIONS = 10
  * removed. It decides only whether a question or option is blank, whether a question is only the agent line, and
  * whether two options duplicate each other; the text that is previewed and posted stays unchanged.
  */
-export function visibleText(text: string): string {
+function visibleText(text: string): string {
   return text.replace(INVISIBLE_TEXT, "")
 }
 
@@ -52,7 +52,7 @@ function keptInKey(character: string): boolean {
 }
 
 /** The comparison key for one poll option: no hidden characters, NFC, one space per whitespace run, trimmed. */
-export function pollOptionKey(value: string): string {
+function pollOptionKey(value: string): string {
   const withoutHidden = value.replace(HIDDEN_TEXT, (character) => (keptInKey(character) ? character : ""))
   return withoutHidden.normalize("NFC").replace(WHITESPACE_RUN, " ").trim()
 }
@@ -62,7 +62,7 @@ export function pollOptionKey(value: string): string {
  * each run of whitespace into one ordinary space, then trim. The question and the agent line share one line, so
  * nothing invisible may sit between them and no line break may push the line apart.
  */
-export function cleanQuestion(value: string): string {
+function cleanQuestion(value: string): string {
   return value.replace(POLL_INVISIBLE, "").replace(WHITESPACE_RUN, " ").trim()
 }
 
@@ -298,11 +298,7 @@ function planned(
 /** `plan_poll`: resolve one recipient and preview the exact poll, with nothing created and no vote cast. */
 export function planPollHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview creating one Telegram poll in one chat: who it reaches, the account, the question, the options and " +
-      "whether it is anonymous or allows several answers, with nothing created. Pass a chat id from chats_list or an " +
-      "@username, never a title. The question ends with the line that says an agent sent it unless the account turned " +
-      "that line off, and the whole must fit 255 characters. It answers the planId commit_poll commits and never votes.",
+    description: "Preview creating one Telegram poll, writing nothing. Inputs: to (chat id or @username, never a title), question, options (2 to 10), optional multiple, anonymous, account. Question plus agent line must fit 255 characters. Commit with commit_poll; never votes. Not Slack, Messaging or GWS.",
     input: POLL_INPUT,
     output: POLL_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -361,9 +357,7 @@ export function planPollHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_poll`: create exactly the planned poll in exactly the planned chat, once, and never vote. */
 export function commitPollHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_poll: create the poll it previewed in the chat it resolved, as the account's own Telegram user. " +
-      "It takes only the planId plan_poll answered and answers the poll message's id and sent time. It never votes.",
+    description: "Commit a plan_poll with planId only: create the previewed Telegram poll once in the resolved chat. Answers message_id and sent_at; never votes. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: POLL_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -381,17 +375,22 @@ export function commitPollHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan the poll again from the account that should send it.",
         )
       }
-      const sent: unknown = await port.createPoll(
-        call.account,
-        {
-          chat: plan.chat_id,
-          question: plan.question,
-          options: plan.options,
-          multiple: plan.multiple,
-          anonymous: plan.anonymous,
-        },
-        call.signal,
-      )
+      let sent: unknown
+      try {
+        sent = await port.createPoll(
+          call.account,
+          {
+            chat: plan.chat_id,
+            question: plan.question,
+            options: plan.options,
+            multiple: plan.multiple,
+            anonymous: plan.anonymous,
+          },
+          call.signal,
+        )
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await changedFor(call, plan.chat_id, user.id, "poll")
       const record = isRecord(sent) ? sent : undefined
       const id = record?.["id"]

@@ -32,6 +32,7 @@ import {
   scheduledIdOf,
   STORED_TEXT_LIMIT,
   USER_ID,
+  writeRefusal,
 } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
@@ -155,10 +156,7 @@ function planned(
 /** `plan_schedule_cancel`: resolve the chat and the account's own scheduled message, then preview the cancellation. */
 export function planScheduleCancelHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview cancelling one of the account's own scheduled Telegram messages: the chat, the scheduled id, its text, " +
-      "its files and when Telegram would send it, with nothing cancelled. Pass a chat id or an @username, never a " +
-      "title. It answers the planId commit_schedule_cancel commits.",
+    description: "Preview cancelling one of the account's own scheduled Telegram messages, writing nothing. Inputs: chat (id or @username, never a title), scheduled (scheduled id, not message id); optional account. Commit with commit_schedule_cancel. Not Slack, Messaging or GWS.",
     input: SCHEDULE_CANCEL_INPUT,
     output: SCHEDULE_CANCEL_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -211,10 +209,7 @@ export function planScheduleCancelHandler(runtime: HandlerRuntime): MethodHandle
 /** `commit_schedule_cancel`: cancel exactly the planned scheduled message, once. */
 export function commitScheduleCancelHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_schedule_cancel: cancel the scheduled message it previewed in the chat it resolved, as the " +
-      "account's own Telegram user. It takes only the planId plan_schedule_cancel answered and answers whether it was " +
-      "cancelled.",
+    description: "Commit a plan_schedule_cancel with planId only: cancel the previewed scheduled Telegram message once in the resolved chat. Answers cancelled. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: SCHEDULE_CANCEL_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -250,7 +245,11 @@ export function commitScheduleCancelHandler(runtime: HandlerRuntime): MethodHand
           "Plan the cancellation again, then commit the new planId.",
         )
       }
-      await port.cancelScheduled(call.account, { chat: plan.chat_id, id: plan.scheduled_id }, call.signal)
+      try {
+        await port.cancelScheduled(call.account, { chat: plan.chat_id, id: plan.scheduled_id }, call.signal)
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await changedFor(call, plan.chat_id, user.id, "schedule_cancel")
       return {
         account: call.account,

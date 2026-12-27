@@ -27,8 +27,9 @@ refused with `ACCOUNT_REQUIRED`.
 ## 2. Sign in
 
 Before OpenCode starts, set the deployment's shared Telegram registration in `TELEGRAM_API_ID` and
-`TELEGRAM_API_HASH` when it has one; the plugin reads both once when it starts. When neither is set, the form asks
-for the person's own `api_id` and `api_hash` from my.telegram.org. See [configuration](../configuration.md) and
+`TELEGRAM_API_HASH` when it has one; the plugin reads both once when it starts. When neither is set, the plugin asks
+the host's connector broker for a shared registration lazily, and when no route supplies one the form asks for the
+person's own `api_id` and `api_hash` from my.telegram.org. See [configuration](../configuration.md) and
 [accounts](../accounts.md) for the shared and own registration rules and the known limits.
 
 Start OpenCode. Sign in each account from OpenCode's sign-in screen for its integration: `telegram` for `default`, or
@@ -39,8 +40,11 @@ and the Telegram registration values when the deployment sets no shared registra
 code Telegram sends; the attempt's instructions say where the code went.
 
 The attempt lasts ten minutes. The host form has no masked field, so the two-step password shows in clear as it is
-typed. A wrong code or a wrong two-step password is refused, OpenCode ends the attempt, and the person starts the
-sign-in again, which makes Telegram send a new code. When the sign-in for an alias is removed in OpenCode, OpenCode
+typed. A code Telegram rejects or a wrong two-step password is refused, OpenCode ends the attempt, and the person
+starts the sign-in again, which makes Telegram send a new code. A locally malformed code (empty after trimming, longer
+than 64 characters or with a control character) is refused without calling Telegram; OpenCode ends its attempt, while
+the plugin keeps its own attempt and two-step password live for a corrected code. When the sign-in for an alias is
+removed in OpenCode, OpenCode
 calls the integration's `revoke`, which the plugin implements; it signs the session out at Telegram, and OpenCode then
 removes the stored credential. `revoke` only signs out. The sign-out attempt is bounded at `DISPOSE_WAIT_MS` (5000 ms).
 If Telegram cannot be reached or does not answer within that bound, `revoke` rejects with the fixed could-not-be-reached
@@ -83,8 +87,8 @@ reply chain whole, oldest first. `events_list` lists the messages of `scope.chat
 confirming a channel does not confirm its linked discussion group. `direct_list` lists the private chats both ways
 with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in user. The three list
 feeds page with `limit` and `cursor`; `thread_read` has no pages and refuses a thread whole when it is over 65,536 bytes
-or over 500 replies, whichever comes first. `direct_list`, `mentions_list` and `file_read` stay denied until a rule
-allows them. A
+or over 500 replies, whichever comes first. `direct_list` and `mentions_list` ask freshly every time; `file_read` asks freshly under `all` and `ask-changes` and is
+refused under `read-only` as a change. A
 folder scope reads each chat in ascending message id order and merges by effective date, the running maximum of the
 dates so far in that chat's read, while events keep their real dates. It reads at most 100 active chats since the
 cursor, holds back messages whose effective date is in the current second with every later message of that chat, and
@@ -98,12 +102,13 @@ and carries no content; the watch opens after the first successful port call for
 login-code service chat is never listed, read, searched, mentioned, fed or watched, and every write in it is refused.
 Reads never mark anything read. Message reads and feeds carry files as metadata only, as `file:<kind>` labels in feed
 and thread events. A feed or thread event carries an `https://t.me` link for a supergroup or channel message and for a
-private chat whose other person or bot has a username, and `url: null` otherwise. `mentions_list` is the exception: it
-links only a supergroup or channel, in the `https://t.me/c/<channel>/<message id>` form, and has `url: null` for every
-other mention. The `direct` and `mentions` sources
+private chat whose other person or bot has a username, a `tg://user?id=<chat id>` link for a user or bot with no
+username, and `url: null` for a basic group and Saved Messages. `mentions_list` holds no chat, so it carries
+`https://t.me/c/<channel>/<message id>` for a supergroup or channel and `tg://user?id=<chat id>` for a positive user or
+bot chat id, with `url: null` for a basic group. The `direct` and `mentions` sources
 add the Decisions labels `self`, `self-reply`, `direct`, `dm`, `group` and `channel:<chat id>` as they apply.
-`file_read` alone fetches one file's bytes into `telegram-files` inside the working folder, is off
-until a rule allows it, and answers a path inside the working folder.
+`file_read` alone fetches one file's bytes into `telegram-files` inside the working folder, asks freshly every time
+under `all` and `ask-changes`, is refused under `read-only` as a change, and answers a path inside the working folder.
 
 ## 7. Send, reply and change messages
 

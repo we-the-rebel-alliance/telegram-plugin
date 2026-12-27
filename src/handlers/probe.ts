@@ -23,7 +23,7 @@ export { INPUT as PROBE_INPUT }
 /** `probe`: the owner of the account the register resolved. */
 export function probeHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "Read the Telegram user and owner an account is signed in as. Pass account when the plugin serves several aliases. It reads no content.",
+    description: "Read the Telegram user and owner an account is signed in as, reading no content. Optional: account, source (chats, direct or mentions). Use for Telegram, not Slack, Messaging or GWS.",
     input: INPUT,
     output: PROBE_SCHEMA,
     async run(input, call) {

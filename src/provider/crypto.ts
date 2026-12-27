@@ -108,10 +108,5 @@ export class NodeCryptoProvider extends BaseCryptoProvider implements ICryptoPro
   }
 }
 
-/** A fresh crypto provider for one Telegram client. */
-export function createCrypto(): NodeCryptoProvider {
-  return new NodeCryptoProvider()
-}
-
 /** The AES-IGE routine, exposed for its unit tests. */
 export const aesIge = ige

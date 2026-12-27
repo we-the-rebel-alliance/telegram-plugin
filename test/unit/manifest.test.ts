@@ -188,7 +188,6 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     ["commit_note", "plan_note", ["account.read", "messages.send"]],
     ["commit_react", "plan_react", ["account.read", "messages.react"]],
     ["commit_schedule_cancel", "plan_schedule_cancel", ["account.read", "scheduled.read", "scheduled.cancel"]],
-    ["commit_invite", "plan_invite", ["account.read", "chats.list", "members.invite"]],
   ] as const) {
     assert.equal(manifest.methods[method]?.class, "write", method)
     assert.equal(manifest.methods[method]?.accounts, "optional", method)
@@ -196,11 +195,18 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     assert.equal(manifest.methods[method]?.effect, "ask", method)
     assert.deepEqual(manifest.methods[method]?.operations, operations, method)
   }
-  assert.equal(manifest.methods.direct_list?.effect, "deny")
-  assert.equal(manifest.methods.mentions_list?.effect, "deny")
+  assert.equal(manifest.methods.commit_invite?.class, "share")
+  assert.equal(manifest.methods.commit_invite?.accounts, "optional")
+  assert.equal(manifest.methods.commit_invite?.commits, "plan_invite")
+  assert.equal(manifest.methods.commit_invite?.effect, "ask")
+  assert.deepEqual(manifest.methods.commit_invite?.operations, ["account.read", "chats.list", "members.invite"])
+  for (const name of ["chat_read", "search", "thread_read", "scheduled_list", "poll_read", "direct_list", "mentions_list"] as const) {
+    assert.equal(manifest.methods[name]?.effect, "ask", name)
+  }
+  assert.equal(manifest.methods.events_list?.effect, undefined)
   assert.equal(manifest.methods.file_read?.class, "export")
   assert.equal(manifest.methods.file_read?.accounts, "optional")
-  assert.equal(manifest.methods.file_read?.effect, "deny")
+  assert.equal(manifest.methods.file_read?.effect, "ask")
   assert.deepEqual(manifest.methods.file_read?.operations, ["account.read", "chats.list", "messages.read", "files.read"])
   for (const name of [
     "status",
@@ -208,9 +214,6 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     "probe",
     "chats_list",
     "folders_list",
-    "chat_read",
-    "search",
-    "thread_read",
     "events_list",
     "plan_send",
     "plan_reply",
@@ -222,9 +225,7 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     "plan_react",
     "plan_schedule",
     "plan_schedule_cancel",
-    "scheduled_list",
     "plan_poll",
-    "poll_read",
     "plan_invite",
   ] as const) {
     assert.equal(manifest.methods[name]?.effect, undefined, name)
@@ -283,7 +284,7 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
   assert.deepEqual(send.output, SEND_OUTPUT, "the send action's output is the commit's own schema")
   assert.equal(send.title, "Send a message")
   assert.equal(send.reversible, false)
-  assert.equal(send.effect, "notify")
+  assert.deepEqual(send.effects, ["notify"])
   assert.equal(send.preview, "plan_send")
   assert.equal(send.commit, "commit_send")
   assert.deepEqual(reply.input, REPLY_ACTION_INPUT, "the reply action's input is the preview's own schema with the account")
@@ -293,77 +294,78 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
   assert.equal(Object.hasOwn(replyProperties, "external_id"), true, "the reply input has external_id")
   assert.equal(reply.title, "Reply to a message")
   assert.equal(reply.reversible, false)
-  assert.equal(reply.effect, "notify")
+  assert.deepEqual(reply.effects, ["notify"])
   assert.equal(reply.preview, "plan_reply")
   assert.equal(reply.commit, "commit_reply")
   assert.deepEqual(edit.input, EDIT_INPUT, "the edit action's input is the preview's own schema")
   assert.deepEqual(edit.output, EDIT_OUTPUT, "the edit action's output is the commit's own schema")
   assert.equal(edit.title, "Edit a message")
   assert.equal(edit.reversible, false)
-  assert.equal(edit.effect, "notify")
+  assert.deepEqual(edit.effects, ["notify"])
   assert.equal(edit.preview, "plan_edit")
   assert.equal(edit.commit, "commit_edit")
   assert.deepEqual(del.input, DELETE_INPUT, "the delete action's input is the preview's own schema")
   assert.deepEqual(del.output, DELETE_OUTPUT, "the delete action's output is the commit's own schema")
   assert.equal(del.title, "Delete a message")
   assert.equal(del.reversible, false)
-  assert.equal(del.effect, "irreversible")
+  assert.deepEqual(del.effects, ["notify","irreversible"])
   assert.equal(del.preview, "plan_delete")
   assert.equal(del.commit, "commit_delete")
   assert.deepEqual(markRead.input, MARK_READ_INPUT, "the mark_read action's input is the preview's own schema")
   assert.deepEqual(markRead.output, MARK_READ_OUTPUT, "the mark_read action's output is the commit's own schema")
   assert.equal(markRead.title, "Mark a chat read")
   assert.equal(markRead.reversible, false)
-  assert.equal(markRead.effect, "local")
+  assert.deepEqual(markRead.effects, ["local"])
   assert.equal(markRead.preview, "plan_mark_read")
   assert.equal(markRead.commit, "commit_mark_read")
   assert.deepEqual(draft.input, DRAFT_INPUT, "the draft action's input is the preview's own schema")
   assert.deepEqual(draft.output, DRAFT_OUTPUT, "the draft action's output is the commit's own schema")
   assert.equal(draft.title, "Save a draft")
   assert.equal(draft.reversible, false)
-  assert.equal(draft.effect, "local")
+  assert.deepEqual(draft.effects, ["local"])
   assert.equal(draft.preview, "plan_draft")
   assert.equal(draft.commit, "commit_draft")
   assert.deepEqual(note.input, NOTE_INPUT, "the note action's input is the preview's own schema")
   assert.deepEqual(note.output, NOTE_OUTPUT, "the note action's output is the commit's own schema")
   assert.equal(note.title, "Write a note to Saved Messages")
-  assert.equal(note.reversible, true)
-  assert.equal(note.effect, "local")
+  assert.equal(note.reversible, false)
+  assert.deepEqual(note.effects, ["local"])
   assert.equal(note.preview, "plan_note")
   assert.equal(note.commit, "commit_note")
   assert.deepEqual(react.input, REACT_INPUT, "the react action's input is the preview's own schema")
   assert.deepEqual(react.output, REACT_OUTPUT, "the react action's output is the commit's own schema")
   assert.equal(react.title, "Add or remove a reaction")
-  assert.equal(react.reversible, true)
-  assert.equal(react.effect, "local")
+  assert.equal(react.reversible, false)
+  assert.deepEqual(react.effects, ["notify"])
   assert.equal(react.preview, "plan_react")
   assert.equal(react.commit, "commit_react")
   assert.deepEqual(schedule.input, SCHEDULE_INPUT, "the schedule action's input is the preview's own schema")
   assert.deepEqual(schedule.output, SCHEDULE_OUTPUT, "the schedule action's output is the commit's own schema")
   assert.equal(schedule.title, "Schedule a message")
   assert.equal(schedule.reversible, true)
-  assert.equal(schedule.effect, "notify")
+  assert.equal(schedule.undo, "telegram.schedule-cancel")
+  assert.deepEqual(schedule.effects, ["notify"])
   assert.equal(schedule.preview, "plan_schedule")
   assert.equal(schedule.commit, "commit_schedule")
   assert.deepEqual(scheduleCancel.input, SCHEDULE_CANCEL_INPUT, "the schedule cancel action's input is the preview's own schema")
   assert.deepEqual(scheduleCancel.output, SCHEDULE_CANCEL_OUTPUT, "the schedule cancel action's output is the commit's own schema")
   assert.equal(scheduleCancel.title, "Cancel a scheduled message")
   assert.equal(scheduleCancel.reversible, false)
-  assert.equal(scheduleCancel.effect, "local")
+  assert.deepEqual(scheduleCancel.effects, ["local"])
   assert.equal(scheduleCancel.preview, "plan_schedule_cancel")
   assert.equal(scheduleCancel.commit, "commit_schedule_cancel")
   assert.deepEqual(poll.input, POLL_INPUT, "the poll action's input is the preview's own schema")
   assert.deepEqual(poll.output, POLL_OUTPUT, "the poll action's output is the commit's own schema")
   assert.equal(poll.title, "Create a poll")
   assert.equal(poll.reversible, false)
-  assert.equal(poll.effect, "notify")
+  assert.deepEqual(poll.effects, ["notify"])
   assert.equal(poll.preview, "plan_poll")
   assert.equal(poll.commit, "commit_poll")
   assert.deepEqual(invite.input, INVITE_INPUT, "the invite action's input is the preview's own schema")
   assert.deepEqual(invite.output, INVITE_OUTPUT, "the invite action's output is the commit's own schema")
   assert.equal(invite.title, "Invite a person to a group")
   assert.equal(invite.reversible, false)
-  assert.equal(invite.effect, "notify")
+  assert.deepEqual(invite.effects, ["notify"])
   assert.equal(invite.preview, "plan_invite")
   assert.equal(invite.commit, "commit_invite")
   assert.deepEqual(manifest.events, { changed: {} })

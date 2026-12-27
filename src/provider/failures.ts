@@ -17,7 +17,7 @@ import {
   TransportError,
 } from "@mtcute/core"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
-import { failure } from "../errors.ts"
+import { failure, uncertainOutcome } from "../errors.ts"
 import {
   alreadyMember,
   attemptExpired,
@@ -81,6 +81,25 @@ export type FailureOperation =
   | "folderChats"
   | "chats"
   | "user"
+
+/** The non-idempotent port operations whose outcome is uncertain after a transport or unknown failure. */
+const WRITE_OPERATIONS: ReadonlySet<FailureOperation> = new Set([
+  "send",
+  "sendFiles",
+  "edit",
+  "remove",
+  "markRead",
+  "saveDraft",
+  "react",
+  "schedule",
+  "cancelScheduled",
+  "createPoll",
+  "invite",
+])
+
+function isWriteOperation(context: FailureContext): boolean {
+  return context.op !== undefined && WRITE_OPERATIONS.has(context.op)
+}
 
 /** Everything a port or sign-in refusal needs to choose the right helper. */
 export interface FailureContext {
@@ -516,7 +535,9 @@ export function failureOf(
 ): SourceError {
   if (error instanceof SourceError) return error
   const held = contextOf(context, signInFlag)
-  if (held.signal?.aborted === true || isAbortError(error)) return stoppedFailure()
+  if (held.signal?.aborted === true || isAbortError(error)) {
+    return isWriteOperation(held) ? uncertainOutcome() : stoppedFailure()
+  }
 
   const name = rpcNameOf(error)
   if (name !== undefined) {
@@ -550,7 +571,8 @@ export function failureOf(
   }
   if (error instanceof MtArgumentError) return schemaFailure()
   if (error instanceof MtUnsupportedError) return held.signIn === true ? noTelegramAccount() : unsupportedFailure()
-  if (isConnectionFailure(error)) return connectionFailure()
+  if (isConnectionFailure(error)) return isWriteOperation(held) ? uncertainOutcome() : connectionFailure()
+  if (isWriteOperation(held)) return uncertainOutcome()
   return failure(
     "UNAVAILABLE",
     "Telegram answered an error this plugin cannot read",

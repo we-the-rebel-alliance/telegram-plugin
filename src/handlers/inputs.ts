@@ -8,7 +8,7 @@ import { refuseInput } from "./shared.ts"
 export { cutText }
 
 /** An input object with keys this module has already checked. */
-export type Input = Readonly<Record<string, unknown>>
+type Input = Readonly<Record<string, unknown>>
 
 /** Check that an input is a JSON object. */
 export function inputObject(input: unknown, method: string): Input {

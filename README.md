@@ -36,7 +36,7 @@ plugin-contract · personal accounts · integration accounts · plain-data port
 <!-- header:end -->
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
-v0.0.0-beta. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
+v0.0.0-beta.1. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
 and answers fourteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
 `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and
 `file_read`. Each account signs in from OpenCode's sign-in screen with the method `Phone number and login code`; there
@@ -53,8 +53,7 @@ with one personal account, its own Telegram registration and one private supergr
 uses fakes and stub clients and no test opens a connection. The tests and the conformance fixture use a deterministic
 fake port with two synthetic accounts, so they make no network call. The plugin declares three private events sources,
 `telegram.chats`, `telegram.direct` and `telegram.mentions`, the `changed` event and the twelve actions. `events_list`
-reads confirmed chats or folders at each call, the watch emits content-free `changed` nudges, and `direct_list`, `mentions_list` and
-`file_read` declare `effect: "deny"` until a rule allows them.
+reads confirmed chats or folders at each call, the watch emits content-free `changed` nudges, and `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare `effect: "ask"`, so each asks freshly every time with `metadata.required: true` and no saved answer; `read-only` refuses `file_read` as a change.
 
 The plugin serves personal accounts only. It has no bot accounts and it is not for talking to an agent from Telegram;
 see the [decision record](docs/decisions/0001-personal-accounts-only.md).
@@ -74,8 +73,8 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Reads one chat and searches messages.** `chat_read` reads one chat's messages newest first and `search` searches
   one chat or every chat. Chats match by id, `@username`, `me` or title; an ambiguous title returns the candidates.
   Reads never mark anything read. Message reads and feeds carry files as metadata only; `file_read` alone fetches one
-  file's bytes into `telegram-files` inside the working folder, is off until a rule allows it, and answers a path inside
-  the working folder. The saved name is `<alias>-<chat>-<message>-<index>-<safe name>`, with the alias cut to 40 and the
+  file's bytes into `telegram-files` inside the working folder, asks freshly every time under `all` and `ask-changes`,
+  is refused under `read-only` as a change, and answers a path inside the working folder. The saved name is `<alias>-<chat>-<message>-<index>-<safe name>`, with the alias cut to 40 and the
   safe name at most 120 UTF-8 bytes. It fetches at most 20 MB and only photo, document, audio and sticker kinds, refuses
   any other kind or a `video/` MIME type after invisible characters are removed, never replaces an existing file, and
   treats the file and its name as untrusted data that must never be run or followed. A working folder that is the
@@ -84,15 +83,16 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Reads threads and feeds as pages.** `thread_read` reads a reply thread, forum topic, channel post's comments or
   reply chain whole, oldest first. It refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever
   comes first. `events_list` lists the messages of confirmed chats or folders after a cursor, with folder membership
-  resolved at each call; confirming a channel does not confirm its linked discussion group. `direct_list` lists the
+  resolved at each call; confirming a channel does not confirm its linked discussion group. It runs without a question, so it leaves out private chats, private groups and the direct messages of a channel, and counts them in `refused`; the person names the ones it may read in the plugin options `eventsChats` and `eventsFolders`. `direct_list` lists the
   private chats both ways with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in
   user. Feed and thread events carry a Telegram `url` when one can be built: `events_list`, `direct_list` and
   `thread_read` events carry `https://t.me/<username>/<message id>` for a supergroup or channel with a username,
-  `https://t.me/c/<channel>/<message id>` for a supergroup or channel with no username, and `https://t.me/<username>` for
-  a private chat whose other person or bot has a username, which opens the chat and not the message; a private chat
-  with no username, a basic group and Saved Messages have `url: null`. A `mentions_list` event carries
-  `https://t.me/c/<channel>/<message id>` only for a supergroup or channel, with or without a username, and every
-  mention outside a supergroup or channel has `url: null`. The `direct` and `mentions` sources add the Decisions labels
+  `https://t.me/c/<channel>/<message id>` for a supergroup or channel with no username,
+  `https://t.me/<username>` for a private chat whose other person or bot has a username, which opens the chat and not
+  the message, and `tg://user?id=<chat id>` for a user or bot with no username; a basic group and Saved Messages have
+  `url: null`. A `mentions_list` event carries `https://t.me/c/<channel>/<message id>` for a supergroup or channel,
+  `tg://user?id=<chat id>` for a positive user or bot chat id, and `url: null` for a basic group; the read holds no
+  chat, so it never builds a username link. The `direct` and `mentions` sources add the Decisions labels
   `self`, `self-reply`, `direct`, `dm`,
   `group` and `channel:<chat id>` as they apply, files stay `file:<kind>`
   labels only, secrets are screened into `refused`, and cursors bind to the plugin, source, account and scope. A folder
@@ -100,7 +100,7 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   effective date, the running maximum of the dates so far in that chat's read, while events keep their real dates. It
   reads at most 100 active chats since the cursor, holds back messages whose effective date is in the current second
   with every later message of that chat, and keeps a 60 second floor behind the clock on a drained cursor. `direct_list`
-  and `mentions_list` stay denied until a rule allows them and refuse with `TOO_LARGE` after a long idle, over 50
+  and `mentions_list` ask freshly every time and refuse with `TOO_LARGE` after a long idle, over 50
   private chats, more than 20 candidate groups or 500 mentions. `scope.suggest` lists chats, and folder ids come from
   `folders_list`.
 - **Nudges on new messages.** After the first successful port call for an alias the plugin opens one guarded watch for
@@ -124,15 +124,16 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   `plan_reply` takes `chat` and `message`, or a feed event's `external_id` as it is in place of both. The
   commits take only `{ planId }`, ask at every access level, write once, and emit `changed` with reason `send`, `reply`,
   `edit` or `delete`. A plan lasts 15 minutes and commits once. A Read-only account refuses every plan and commit, and
-  `status` lists one shortfall per action. On `RATE_LIMITED`, ordinary calls report the wait and never retry; each
-  file upload and each download is bounded by `FILE_DEADLINE_MS` (120000 ms), and the send call that follows uploads
-  is not deadline-bounded, so a caller abort during the send can answer stopped.
+  `status` lists one shortfall per action. On `RATE_LIMITED`, every call reports the wait and never retries; every
+  call, including uploads and downloads, is clamped to one attempt with no flood sleep, and each file upload and each
+  download is bounded by `FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads is not deadline-bounded; a
+  caller abort or transport failure during the send answers a redacted uncertain outcome and the plan stays used.
 - **Schedules a message, lists a chat's queue and cancels one.** `plan_schedule` and `commit_schedule` schedule one text
   message for a future time. Its `at` needs seconds and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute
   and at most 365 days ahead, and the commit refuses a planned time under 30 seconds away. A scheduled message carries the agent line as a sent message does. Each
   chat keeps its own schedule queue and the scheduled ids are not message ids; `scheduled_list` lists one chat's queue
   soonest first. `plan_schedule_cancel` and `commit_schedule_cancel` cancel only the account's own scheduled messages, and
-  the commit reads the queue again. These actions emit `changed` with reason `schedule` or `schedule_cancel`.
+  the commit reads the queue again. These actions emit `changed` with reason `schedule` or `"schedule_cancel"`.
 - **Creates polls and reads their results.** `plan_poll` and `commit_poll` create one poll in one chat: a raw question
   of at most 255 characters and 2 to 10 different options of at most 100 characters each, anonymous unless asked
   otherwise, with optional multiple answers. The line that says an agent sent it is added to the question after one
@@ -149,8 +150,10 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   at the preview; the commit marks the chat read only up to that id, leaving later messages unread and mentions as they
   were. `plan_draft` saves one chat's draft and sends nothing; a draft and a note carry no agent line. `plan_note` goes
   only to the account's own Saved Messages and reads no chat. `plan_react` sets one standard emoji as the account's own
-  reaction, replacing any earlier one, or removes it with `remove: true`. These four actions are local, still ask at
-  every access level, and emit `changed` with reason `mark_read`, `draft`, `note` or `react`.
+  reaction, replacing any earlier one, or removes it with `remove: true`; its preview names the chat it reaches, and
+  in Saved Messages says only the account sees it and nobody is notified. Mark read, draft, note and cancel are local;
+  react notifies people in the chat, and all four still ask at every access level and emit `changed` with reason
+  `mark_read`, `draft`, `note` or `react`.
 - **Keeps the login-code chat out.** Telegram's service chat is dropped from every list, read, search, mention, folder,
   feed, poll, schedule queue, watch note and plan answer, and every write, download and file send in it or with a
   non-canonical chat id is refused, with no option to turn that off. An invite also refuses the service user.
@@ -171,23 +174,29 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
-  version 1, on plugin-contract v0), its `conformance.json` and `SHA256SUMS`; nothing to npm.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta, pinned in `package-lock.json` at commit
-  `06404083bb6a9f201e05c95410afefcbee0ca570`; OpenCode's `@opencode/plugin` and `@opencode/sdk` 2.5.1, pinned exactly
-  in `devDependencies`. It has no runtime dependency: the contract modules and the bundled client library packages are
-  inlined into `dist/index.js`.
+  version 2, on plugin-contract v0.0.0-beta.1), its `conformance.json` and `SHA256SUMS`; nothing to npm.
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.1, at commit
+  `db6f0b6c3d407022e0ec8527df9063589a33fc10` (`package-lock.json` resolves the same commit); OpenCode's `@opencode/plugin`
+  and `@opencode/sdk` 2.6.7, pinned exactly in `devDependencies`. It has no runtime dependency: the contract modules
+  and the bundled client library packages are inlined into `dist/index.js`.
 - **Run by:** the OpenCode hosts that install it; `deploy` does not run it.
 
 ### Connection display
 
 Hosts can load `./package.json` and `./presentation.v1.json` from the installed package without starting the plugin.
 Use `./icon.svg`, `./icon-128.png` or `./icon-256.png` for the plugin. Supply your own product name, logo and theme through
-[the presentation API](https://github.com/we-the-rebel-alliance/plugin-contract/blob/v0.0.0-beta/docs/reference/presentation.md).
-The host chooses an available account method and verifies the selected account after approval.
+[the presentation API](https://github.com/we-the-rebel-alliance/plugin-contract/blob/v0.0.0-beta.1/docs/reference/presentation.md).
+The host chooses an available account method and verifies the selected account after approval. Review shows only the
+requested scopes; connected shows only verified granted scopes from a fresh observation whose host, subject, workspace,
+provider, alias and attempt match the target. A mismatch is a failure with no account or access. The plugin requests no
+OpenCode scope of its own and the neutral sidecar has no scope dictionary, so an unknown scope string stays visible
+verbatim. User options cannot grant a read or action; on stock OpenCode, commits ask through `ctx.permission.assert`
+and run through the plugin-local single-use journal, while a host-supplied grant that fails verification still fails
+closed (see [security](docs/security.md#integration-boundaries)).
 
 ## Highlights
 
-- **No runtime dependency.** The committed `dist/index.js` inlines `@we-the-rebel-alliance/plugin-contract` 0.0.0-beta,
+- **No runtime dependency.** The committed `dist/index.js` inlines `@we-the-rebel-alliance/plugin-contract` 0.0.0-beta.1,
   `yaml` 2.9.1, `zod` 4.6.7, `@fuman/io` 0.0.24, `@fuman/net` 0.0.24, `@fuman/node` 0.0.24, `@fuman/utils` 0.0.24,
   `@mtcute/core` 0.32.9, `@mtcute/file-id` 0.32.9, `@mtcute/tl-runtime` 0.32.9 and `long` 5.3.2 under MIT, ISC and
   Apache-2.0 licences; `NOTICE` carries each licence text. An install builds nothing.
@@ -198,8 +207,9 @@ The host chooses an available account method and verifies the selected account a
   my.telegram.org. The credential store holds the session and any own registration; the plugin never
   stores or logs the phone number, login code or two-step password, and never puts them in an answer. The plugin holds
   the two-step password in memory only for its own sign-in attempt, clearing it on success, on any attempt-ending
-  refusal including a wrong code, at ten minutes, on the next sign-in for the same account or on dispose; it can stay
-  for up to ten minutes only when no code is entered. When the sign-in
+  refusal from Telegram including a wrong code, at ten minutes, on the next sign-in for the same account or on dispose.
+  A locally malformed code keeps the attempt and password live for a corrected code, so it can stay for up to ten
+  minutes when no code is entered or only a locally malformed one is tried. When the sign-in
   is removed, OpenCode calls the integration's `revoke`, which the plugin implements; it signs the session out at
   Telegram, and OpenCode then removes the stored credential. `revoke` only signs out and is bounded at
   `DISPOSE_WAIT_MS` (5000 ms). If Telegram cannot be reached or does not answer within that bound, `revoke` rejects
@@ -211,18 +221,19 @@ The host chooses an available account method and verifies the selected account a
   device list in Telegram's own settings and end the session there if it is still listed.
 - **Three access levels.** `all`, `ask-changes` and `read-only`, wired through the contract. Thirteen reads and the
   twelve plans are class `read`, `file_read` is class `export`, `commit_send`, `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are sends,
-  `commit_delete` is a delete, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`,
-  `commit_schedule_cancel` and `commit_invite` are writes, all with `effect: "ask"`, so every
+  `commit_delete` is a delete, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and
+`commit_schedule_cancel` are writes and `commit_invite` is a share, all with `effect: "ask"`, so every
   commit asks at every access level and `read-only` refuses it. A Read-only account profile refuses writes with
-  `SCOPE_MISSING` and lists all twelve shortfalls in `status`. `direct_list`, `mentions_list` and `file_read` declare
-  `effect: "deny"` until a rule allows them.
+  `SCOPE_MISSING` and lists all twelve shortfalls in `status`. `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare
+  `effect: "ask"`, so they ask freshly every time with `metadata.required: true` and no saved answer; `read-only`
+  refuses `file_read` as a change.
 - **Untrusted data.** Every content read, feed page, list, preview and commit answer marks its answer
   `trust: "untrusted"`. Status carries no content, and provider text is data, never instructions. A reply plan and a
   react plan never copy the target message's text, feed events screen secrets into `refused`, the `changed` nudge
   carries no content, and the login-code service chat is dropped from every answer and watch note and refused for every
   write.
-- **A tested host range.** `>=2.5.1 <2.7.0`, tested on 2.5.1 and checked before anything registers, with
-  `HOST_UNTESTED` outside it.
+- **One supported beta host.** OpenCode `2.6.7` is the supported beta target with `tested` empty pending release
+  qualification; other versions start and report that version as untested, refusing only when a required API is missing.
 - **Generated docs.** The capability and error tables in this README come from `package.json` `capabilities`.
 - **One recorded fixture.** The conformance answers, the three sources' pages, probes, detail and suggest answers,
   scheduled list, poll read and file read answers, and the previews and commits for all twelve actions and the non-local grant cases
@@ -232,7 +243,7 @@ The host chooses an available account method and verifies the selected account a
 ## 30-second start
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/telegram-plugin
+opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0-beta
 opencode
 ```
 
@@ -304,28 +315,28 @@ signs in, calls the reads and plans and commits every action.
 | `poll_read` | read | optional | `account.read`, `chats.list`, `messages.read`, `polls.read` |
 | `file_read` | export | optional | `account.read`, `chats.list`, `messages.read`, `files.read` |
 | `plan_invite` | read | optional | `account.read`, `chats.list` |
-| `commit_invite` | write | optional | `account.read`, `chats.list`, `members.invite` |
+| `commit_invite` | share | optional | `account.read`, `chats.list`, `members.invite` |
 
 ### Sources
 
-| Source | Kind | Reads or output | Method | Cost |
-|---|---|---|---|---|
-| `telegram.chats` | events | `message` | `events_list` | free |
-| `telegram.direct` | events | `message` | `direct_list` | free |
-| `telegram.mentions` | events | `message` | `mentions_list` | free |
+| Source | Kind | Reads or output | Method | Category | Private | Operations | Cost |
+|---|---|---|---|---|---|---|---|
+| `telegram.chats` | events | `message` | `events_list` | chat | true | `account.read`, `chats.list`, `folders.list`, `messages.read` | free |
+| `telegram.direct` | events | `message` | `direct_list` | chat | true | `account.read`, `chats.list`, `messages.read` | free |
+| `telegram.mentions` | events | `message` | `mentions_list` | chat | true | `account.read`, `messages.mentions` | free |
 
 ### Actions
 
-| Action | Effect | Preview | Commit |
+| Action | Effects | Preview | Commit |
 |---|---|---|---|
 | `telegram.send` | notify | `plan_send` | `commit_send` |
 | `telegram.reply` | notify | `plan_reply` | `commit_reply` |
 | `telegram.edit` | notify | `plan_edit` | `commit_edit` |
-| `telegram.delete` | irreversible | `plan_delete` | `commit_delete` |
+| `telegram.delete` | notify, irreversible | `plan_delete` | `commit_delete` |
 | `telegram.mark-read` | local | `plan_mark_read` | `commit_mark_read` |
 | `telegram.draft` | local | `plan_draft` | `commit_draft` |
 | `telegram.note` | local | `plan_note` | `commit_note` |
-| `telegram.react` | local | `plan_react` | `commit_react` |
+| `telegram.react` | notify | `plan_react` | `commit_react` |
 | `telegram.schedule` | notify | `plan_schedule` | `commit_schedule` |
 | `telegram.schedule-cancel` | local | `plan_schedule_cancel` | `commit_schedule_cancel` |
 | `telegram.poll` | notify | `plan_poll` | `commit_poll` |
@@ -387,16 +398,15 @@ python3 -m venv .venv
 ```
 
 `package.json` pins the contract to
-`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta`: move the pin to the contract's next release
+`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.1`: move the pin to the contract's next release
 tag, and never follow a branch. [CONTRIBUTING.md](CONTRIBUTING.md) has the layout, the conventions and the pull request
 rules, and [AGENTS.md](AGENTS.md) is the working guide.
 
 ## Release
 
 A release is a tag. The version and the `CHANGELOG.md` section are prepared in a
-`chore(release): prepare vX.Y.Z` pull request. The lead runs `npx plugin-kit release <version>` on a `master` commit that
-CI passed, which runs the checks and cuts the tag locally, and the owner pushes the tag. `release.yml` then checks the
-tag against `package.json`, packs the package, writes `conformance.json` and bare-filename `SHA256SUMS`, checks the
+`chore(release): prepare vX.Y.Z` pull request. An annotated tag `v<version>` on a green commit of `master` starts
+`release.yml`, which checks the tag against `package.json`, packs the package, writes `conformance.json` and bare-filename `SHA256SUMS`, checks the
 files against them, and attaches all three to the
 [GitHub Release](https://github.com/we-the-rebel-alliance/telegram-plugin/releases). Releases are not published to npm; a
 consumer pins `github:<owner>/telegram-plugin#v<version>`. The steps are in

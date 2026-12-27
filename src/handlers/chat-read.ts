@@ -55,7 +55,7 @@ export const CHAT_READ_SCHEMA: JsonSchema = {
 /** `chat_read`: one chat's messages, newest first, with a cursor for older pages. It never marks the chat read. */
 export function chatReadHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "Read one Telegram chat's messages, newest first, with a cursor for older pages. Pass a chat id, @username, title or me. It never marks the chat read.",
+    description: "Read one Telegram chat's messages newest first without marking it read. Inputs: chat (id, @username, title or me); optional account, limit, cursor, since, until, from. Use for Telegram, not Slack, Messaging or GWS.",
     input: INPUT,
     output: CHAT_READ_SCHEMA,
     async run(input, call) {

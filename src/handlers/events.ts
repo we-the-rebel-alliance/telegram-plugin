@@ -37,7 +37,7 @@ function cut(value: string, max: number): string {
 }
 
 /** The extra link schemes the three Telegram event sources declare in the manifest (`urlSchemes`). */
-export const EVENT_URL_SCHEMES = ["tg"] as const
+const EVENT_URL_SCHEMES = ["tg"] as const
 
 /**
  * One contract event for one Telegram message. Files appear only as `file:<kind>` labels, never by name, size, path
@@ -91,6 +91,13 @@ export function messageEvent(
       account,
       external_id: `${message.chatId}:${message.id}`,
       kind: "message",
+      ids: {
+        chatId: message.chatId,
+        messageId: message.id,
+        peerId: message.chatId,
+        ...(message.from === undefined ? {} : { senderId: message.from.id }),
+        ...(threadRef === undefined ? {} : { threadId: threadRef }),
+      },
       occurred_at: message.date * 1000,
       thread: threadRef === undefined ? null : threadKey(message.chatId, threadRef),
       actors:
@@ -202,7 +209,7 @@ export function compareChat(left: string, right: string): number {
 }
 
 /** One message with the effective date its chat's run gives it. */
-export interface EffectiveMessage {
+interface EffectiveMessage {
   readonly message: TelegramMessage
   readonly at: number
 }

@@ -5,22 +5,21 @@ import { manifest } from "../../src/manifest.ts"
 
 const context = (version: string, options: Readonly<Record<string, unknown>> = {}) => ({ app: { version }, options })
 
-test("a tested host starts, and so does the floor release", () => {
-  assert.doesNotThrow(() => assertHost(context("2.6.4"), manifest))
-  assert.doesNotThrow(() => assertHost(context("2.5.1"), manifest))
+test("the exact supported host starts, and tested stays empty pending binary proof", () => {
+  assert.doesNotThrow(() => assertHost(context("2.6.7"), manifest))
+  assert.deepEqual(manifest.plugin.host, { opencode: "2.6.7", tested: [] })
 })
 
-test("an untested host gets the contract's clean refusal", () => {
-  const refusal = `HOST_UNTESTED: ${manifest.plugin.name} supports ${manifest.plugin.host.opencode}, and OpenCode 2.7.0 is outside it. Next step: install OpenCode 2.6.4, or set allowUntestedHost.`
+test("an untested host starts and reports untested status, and only a missing required API is refused by name", () => {
+  for (const version of ["2.7.0", "2.6.6", "2.6.4", "2.5.1", "2.4.5", "3.0.0", "not a version"]) {
+    const status = assertHost(context(version, { allowUntestedHost: true }), manifest)
+    assert.equal(status.tested, false, version)
+    assert.equal(status.range, "2.6.7", version)
+    assert.match(status.note ?? "", /is untested with telegram/, version)
+  }
+  const incomplete = { app: { version: "2.6.7" }, options: {}, agent: {} }
   assert.throws(
-    () => assertHost(context("2.7.0"), manifest),
-    (error: unknown) => error instanceof Error && error.message === refusal,
+    () => assertHost(incomplete, manifest),
+    (error: unknown) => error instanceof Error && error.message.includes("ctx.agent.list"),
   )
-  assert.throws(() => assertHost(context("2.4.5"), manifest), /^Error: HOST_UNTESTED: /)
-  assert.throws(() => assertHost(context("3.0.0"), manifest), /^Error: HOST_UNTESTED: /)
-  assert.throws(() => assertHost(context("not a version"), manifest), /^Error: HOST_UNTESTED: /)
-})
-
-test("allowUntestedHost starts the plugin outside the range", () => {
-  assert.doesNotThrow(() => assertHost(context("2.7.0", { allowUntestedHost: true }), manifest))
 })

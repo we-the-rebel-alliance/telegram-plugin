@@ -18,7 +18,7 @@ import { refuseReadOnly } from "./access.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject } from "./inputs.ts"
 import { changedFor } from "./own.ts"
-import { CHAT_ID, hasExactKeys, isRecord, ownerOf, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, ownerOf, refuseInput, TEXT_LIMIT, USER_ID, wordsOf, writeRefusal } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.note"
@@ -116,9 +116,7 @@ function planned(
 /** `plan_note`: preview one note to the account's own Saved Messages, with nothing sent. */
 export function planNoteHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview a note to the account's own Telegram Saved Messages: the account and the exact text, with nothing " +
-      "sent. It reads no chat and answers the planId commit_note commits.",
+    description: "Preview writing one note to the account's own Telegram Saved Messages, writing nothing. Inputs: text; optional account. Reads no chat. Commit with commit_note. Not Slack, Messaging or GWS.",
     input: NOTE_INPUT,
     output: NOTE_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -156,9 +154,7 @@ export function planNoteHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_note`: send exactly the planned note to the account's own Saved Messages, once. */
 export function commitNoteHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_note: send the note it previewed to the account's own Telegram Saved Messages. It takes only " +
-      "the planId plan_note answered and answers the message's id and sent time.",
+    description: "Commit a plan_note with planId only: send the previewed note once to the account's own Telegram Saved Messages. Answers message_id and sent_at. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: NOTE_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -176,7 +172,12 @@ export function commitNoteHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan it again from the account that should do it.",
         )
       }
-      const sent = await port.send(call.account, { chat: user.id, text: plan.text }, call.signal)
+      let sent: Awaited<ReturnType<typeof port.send>>
+      try {
+        sent = await port.send(call.account, { chat: user.id, text: plan.text }, call.signal)
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await changedFor(call, user.id, user.id, "note")
       return {
         account: call.account,

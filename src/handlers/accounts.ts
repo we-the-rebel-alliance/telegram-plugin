@@ -37,7 +37,7 @@ export const ACCOUNTS_SCHEMA: JsonSchema = {
 /** `accounts_list`: every signed-in account alias with its Telegram user id, name and username. */
 export function accountsHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "List every signed-in Telegram account alias with its Telegram user id, name and username. Aliases without a session are left out; status reports their state.",
+    description: "List signed-in Telegram account aliases with user id, name and username; aliases without a session are left out. Takes no input. Use for Telegram, not Slack, Messaging or GWS.",
     input: EMPTY,
     output: ACCOUNTS_SCHEMA,
     async run(input, call) {

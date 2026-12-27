@@ -18,7 +18,7 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
 import { partyOf, resolveRecipient } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, ownerOf, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, ownerOf, refuseInput, TEXT_LIMIT, USER_ID, wordsOf, writeRefusal } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.draft"
@@ -122,10 +122,7 @@ function planned(
 /** `plan_draft`: resolve one recipient and preview the exact draft text, with nothing saved or sent. */
 export function planDraftHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview saving one Telegram chat's draft: the chat, the account and the exact text, with nothing saved or sent. " +
-      "Pass a chat id from chats_list or an @username, never a title. Saved Messages is refused; use plan_note for a " +
-      "note to Saved Messages. It answers the planId commit_draft commits.",
+    description: "Preview saving one draft in a Telegram chat, sending nothing. Inputs: chat (id or @username, never a title), text; optional account. Saved Messages is refused; use plan_note. Commit with commit_draft. Not Slack, Messaging or GWS.",
     input: DRAFT_INPUT,
     output: DRAFT_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -166,9 +163,7 @@ export function planDraftHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_draft`: save exactly the planned draft in exactly the planned chat, once. */
 export function commitDraftHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_draft: save the draft it previewed in the chat it resolved, as the account's own Telegram user. " +
-      "It takes only the planId plan_draft answered and answers whether the draft was saved.",
+    description: "Commit a plan_draft with planId only: save the previewed draft once in the resolved Telegram chat, sending nothing. Answers saved. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: DRAFT_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -186,7 +181,11 @@ export function commitDraftHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan it again from the account that should do it.",
         )
       }
-      await port.saveDraft(call.account, { chat: plan.chat_id, text: plan.text }, call.signal)
+      try {
+        await port.saveDraft(call.account, { chat: plan.chat_id, text: plan.text }, call.signal)
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await changedFor(call, plan.chat_id, user.id, "draft")
       return {
         account: call.account,

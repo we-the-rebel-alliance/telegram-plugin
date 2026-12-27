@@ -113,7 +113,7 @@ test("the mark read action's manifest schemas are the handler's schemas", () => 
   assert.deepEqual(action.input, MARK_READ_INPUT)
   assert.deepEqual(action.output, MARK_READ_OUTPUT)
   assert.equal(action.title, "Mark a chat read")
-  assert.equal(action.effect, "local")
+  assert.deepEqual(action.effects, ["local"])
   assert.equal(action.reversible, false)
   assert.equal(action.preview, "plan_mark_read")
   assert.equal(action.commit, "commit_mark_read")

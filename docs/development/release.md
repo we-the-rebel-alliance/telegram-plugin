@@ -16,14 +16,13 @@ The release is a `0.0.x` version: `plugin-kit release` accepts nothing else whil
 
 ## Cut the tag
 
-The lead runs the release on `master`, level with `origin/master` and with nothing uncommitted:
+An annotated tag `v<version>` on a green commit of `master` starts `release.yml`. You can also prepare a local tag with:
 
 ```sh
 npx plugin-kit release <version>
 ```
 
-It runs the whole gate, checks the version and the changelog section, and cuts an annotated tag locally. It pushes
-nothing. The owner pushes the tag; an agent never pushes one.
+It runs the whole gate, checks the version and the changelog section, and creates the annotated tag locally without pushing it.
 
 ## What the tag publishes
 

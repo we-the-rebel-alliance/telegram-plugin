@@ -7,7 +7,7 @@ import { handlersFor, type HandlerRuntime } from "./handlers/index.ts"
 import { createNudges, type NudgeTiming, type Nudges } from "./nudges.ts"
 
 /** One wired plugin: the registration, the watch and its ordered dispose. */
-export interface WiredTelegram {
+interface WiredTelegram {
   readonly registration: Registration
   readonly nudges: Nudges
   /** Stop every watch and clear every timer before disposing the registration. */
@@ -20,10 +20,11 @@ export async function wireTelegram(
   runtime: HandlerRuntime,
   wiring: RegisterWiring = {},
   timing: NudgeTiming = {},
+  registrar: typeof register = register,
 ): Promise<WiredTelegram> {
   const nudges = createNudges(timing)
   const handlers = handlersFor(runtime, nudges)
-  const registration = await register(context, runtime.manifest, handlers, wiring)
+  const registration = await registrar(context, runtime.manifest, handlers, wiring)
   nudges.bindBus(registration.bus)
   let disposed = false
   return {

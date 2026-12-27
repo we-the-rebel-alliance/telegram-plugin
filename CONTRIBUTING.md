@@ -1,6 +1,6 @@
 # Contributing
 
-This repository is an OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.
+This repository is an OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract) v0.0.0-beta.1.
 The contract is
 [docs/reference/contract.md](https://github.com/we-the-rebel-alliance/plugin-contract/blob/master/docs/reference/contract.md),
 the bar for every plugin repository is
@@ -64,7 +64,7 @@ is not inlined, or when a licence text is not verbatim. Add the block when you a
 ## The contract pin
 
 `package.json` pins the contract to
-`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta`. Move the pin to the contract's next release
+`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.1`. Move the pin to the contract's next release
 tag; never follow a branch. Never copy a contract module into this repository.
 
 The committed `package-lock.json` records the contract's repository over `git+https`, so a fresh `npm ci` needs no SSH
@@ -91,8 +91,8 @@ needs a signed-in account; nobody has run it, so the committed fixture stays the
 Releases are tags, not npm packages. A release is prepared in one pull request,
 `chore(release): prepare vX.Y.Z`: the version in `package.json` and `package-lock.json`, the `CHANGELOG.md` section, and
 `npx plugin-kit docs` if the manifest changed. The released heading is `## X.Y.Z (YYYY-MM-DD)`; the section may stay
-`## X.Y.Z (unreleased)` until the release is dated. The owner pushes the tag after `master`'s CI passed; the release
-workflow checks the tag, packs the committed bundle, and creates the GitHub release with the tarball, the conformance
+`## X.Y.Z (unreleased)` until the release is dated. An annotated tag `v<version>` on a green commit of `master`
+starts `release.yml`, which checks the tag, packs the committed bundle, and creates the GitHub release with the tarball, the conformance
 report and `SHA256SUMS`.
 
 ## Decisions

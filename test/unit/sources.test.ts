@@ -40,6 +40,7 @@ const EXPECTED_SOURCES = [
   {
     id: "telegram.chats",
     kind: "events",
+    category: "chat",
     reads: "message",
     method: "events_list",
     input: { source: "chats" },
@@ -62,6 +63,7 @@ const EXPECTED_SOURCES = [
   {
     id: "telegram.direct",
     kind: "events",
+    category: "chat",
     reads: "message",
     method: "direct_list",
     input: { source: "direct" },
@@ -78,6 +80,7 @@ const EXPECTED_SOURCES = [
   {
     id: "telegram.mentions",
     kind: "events",
+    category: "chat",
     reads: "message",
     method: "mentions_list",
     input: { source: "mentions" },
@@ -97,10 +100,33 @@ test("the manifest declares the three sources field by field in order", () => {
   assert.deepEqual(manifest.sources, EXPECTED_SOURCES)
   assert.deepEqual(EXPECTED_SOURCES[0].scope.keys, [...SCOPE_KEYS])
   assert.equal(manifest.methods.events_list?.effect, undefined)
-  assert.equal(manifest.methods.direct_list?.effect, "deny")
-  assert.equal(manifest.methods.mentions_list?.effect, "deny")
-  assert.equal(manifest.methods.file_read?.effect, "deny")
+  assert.equal(manifest.methods.direct_list?.effect, "ask")
+  assert.equal(manifest.methods.mentions_list?.effect, "ask")
+  assert.equal(manifest.methods.file_read?.effect, "ask")
   assert.equal(manifest.methods.file_read?.class, "export")
+})
+
+test("every v2 source is a personal chat feed with least-privilege operations, explicit consent and an observed signal", () => {
+  for (const source of manifest.sources) {
+    assert.equal(source.kind, "events")
+    assert.equal(source.category, "chat", `${source.id} category`)
+    assert.equal(source.private, true, `${source.id} stays personal`)
+    assert.equal(source.cost.class, "free", `${source.id} cost`)
+    assert.ok(source.operations.length > 0, `${source.id} operations are nonempty`)
+    assert.equal(new Set(source.operations).size, source.operations.length, `${source.id} operations are unique`)
+    assert.deepEqual(source.signals, ["bus"], `${source.id} advertises only the observed bus signal`)
+    assert.equal(source.maxBytes, 65536, `${source.id} byte bound`)
+    const method = manifest.methods[source.method]
+    assert.equal(method?.class, "read", `${source.id} is read by a read method`)
+    for (const operation of source.operations) {
+      if (method?.operations !== undefined) assert.ok(method.operations.includes(operation), `${source.id} operation ${operation} is declared by ${source.method}`)
+    }
+  }
+  const chats = manifest.sources.find((source) => source.id === "telegram.chats")
+  assert.deepEqual(chats?.scope?.keys, ["chats", "folders"], "chats confirms exact chats or folders, never an implicit all-chats filter")
+  assert.equal(chats?.scope?.suggest?.method, "chats_list")
+  assert.equal(manifest.sources.find((source) => source.id === "telegram.direct")?.scope, undefined, "direct is whole-source consent only")
+  assert.equal(manifest.sources.find((source) => source.id === "telegram.mentions")?.scope, undefined, "mentions is whole-source consent only")
 })
 
 test("each source's method answers under the source name its input names", async () => {
@@ -118,12 +144,13 @@ test("each source's method answers under the source name its input names", async
   }
 })
 
-test("direct_list, mentions_list and file_read evaluate to deny at every level and a later allow rule allows only one", () => {
+test("direct_list, mentions_list and file_read evaluate to ask and a later allow rule allows only one", () => {
   const aliases = ["work", "personal"]
   for (const level of ["all", "ask-changes", "read-only"] as const) {
     const rules = rulesFor(manifest, level, aliases)
     for (const denied of ["telegram.direct_list", "telegram.mentions_list", "telegram.file_read"]) {
-      assert.equal(evaluate(rules, denied, "*"), "deny", `${level} ${denied}`)
+      const expected = denied === "telegram.file_read" && level === "read-only" ? "deny" : "ask"
+      assert.equal(evaluate(rules, denied, "*"), expected, `${level} ${denied}`)
       const allowed = [...rules, { action: denied, resource: "*", effect: "allow" as const }]
       assert.equal(evaluate(allowed, denied, "*"), "allow", `${level} ${denied} allowed`)
       for (const method of Object.keys(manifest.methods)) {

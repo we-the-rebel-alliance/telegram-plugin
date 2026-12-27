@@ -8,7 +8,7 @@ asks every repository to state the same five lines; this page is the full versio
   one OpenCode integration per alias with the `Phone number and login code` sign-in method, a plain-data Telegram port
   with the real adapter behind it, thirty-eight methods: fourteen reads (`status`, `accounts_list`, `probe` and the
   eleven content reads `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`,
-  `mentions_list`, `scheduled_list`, `poll_read` and `file_read`, with `file_read` class `export` and `effect: "deny"`)
+  `mentions_list`, `scheduled_list`, `poll_read` and `file_read`, with `file_read` class `export` and `effect: "ask"`)
   and the twelve action pairs (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`,
   `plan_delete`, `commit_delete`, `plan_mark_read`, `commit_mark_read`, `plan_draft`, `commit_draft`, `plan_note`,
   `commit_note`, `plan_react`, `commit_react`, `plan_schedule`, `commit_schedule`, `plan_schedule_cancel`,
@@ -31,7 +31,7 @@ asks every repository to state the same five lines; this page is the full versio
 
 - **Publishes:** a GitHub Release for each `v<version>` tag, holding:
 
-  - the packed plugin tarball, whose manifest `capabilities.version` is 1 and which is built on plugin-contract v0;
+  - the packed plugin tarball, whose manifest `capabilities.version` is 2 and which is built on plugin-contract v0.0.0-beta.1;
   - `conformance.json`, the conformance report for the tagged tree;
   - `SHA256SUMS`, the SHA-256 digest of each file, each named by its bare file name.
 
@@ -41,11 +41,11 @@ asks every repository to state the same five lines; this page is the full versio
 
 - **Consumes:** from other repositories:
 
-  - `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta, pinned in `package-lock.json` to commit
-    `06404083bb6a9f201e05c95410afefcbee0ca570`. It is a development dependency; the modules the plugin uses are
+  - `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.1, pinned in `package-lock.json` to commit
+    `db6f0b6c3d407022e0ec8527df9063589a33fc10`. It is a development dependency; the modules the plugin uses are
     bundled into `dist/index.js`, so an install needs no package from npm.
-  - OpenCode's `@opencode/plugin` 2.5.1 host API and `@opencode/sdk` 2.5.1 for the host tests, pinned exactly in
-    `devDependencies`; the plugin accepts hosts in `>=2.5.1 <2.7.0` and is tested on 2.5.1.
+  - OpenCode's `@opencode/plugin` 2.6.7 host API and `@opencode/sdk` 2.6.7 for the host tests, pinned exactly in
+    `devDependencies`; the plugin is made for OpenCode 2.6.7 and reports another version as untested, and `tested` stays empty until stock binary evidence is recorded.
   - the bundled client library packages, pinned in `package-lock.json` and inlined into `dist/index.js`; there are no
     runtime dependencies, and `NOTICE` carries each bundled package's licence text.
   - the rest of the build and test toolchain, pinned in `package-lock.json`.

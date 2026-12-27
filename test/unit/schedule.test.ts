@@ -127,7 +127,7 @@ test("the schedule action's manifest schemas are the handler's schemas", () => {
   assert.deepEqual(action.input, SCHEDULE_INPUT)
   assert.deepEqual(action.output, SCHEDULE_OUTPUT)
   assert.equal(action.title, "Schedule a message")
-  assert.equal(action.effect, "notify")
+  assert.deepEqual(action.effects, ["notify"])
   assert.equal(action.reversible, true)
   assert.equal(action.preview, "plan_schedule")
   assert.equal(action.commit, "commit_schedule")
@@ -148,8 +148,8 @@ test("plan_schedule answers the whole preview for a private chat, a group and a 
     },
     reaches: [{ id: `telegram:${KAI}`, label: "Kai Example (@kaiexample)" }],
     changes: [
-      `Schedule the message to Kai Example (@kaiexample) for ${SEND_AT}, as the account's own Telegram user Ana Example.`,
-      "Telegram sends it at that time, even when OpenCode is not running. Everyone in the chat can then read it and is notified. Until then it can be cancelled with plan_schedule_cancel.",
+      `Schedule to Kai Example (@kaiexample) for ${SEND_AT} (${POSTED_TEXT.length} chars): See you at noon. Sent by an agent on my behalf.`,
+      "As the account's own Telegram user Ana Example. Telegram sends it at that time, even when OpenCode is not running. Everyone in the chat can then read it and is notified. Until then it can be cancelled with plan_schedule_cancel.",
     ],
     cost: "Scheduling is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -170,8 +170,8 @@ test("plan_schedule answers the whole preview for a private chat, a group and a 
     },
     reaches: [{ id: `telegram:${ALPHA_GROUP}`, label: "Project Alpha (group, 3 members)" }],
     changes: [
-      `Schedule the message to Project Alpha (group, 3 members) for ${SEND_AT}, as the account's own Telegram user Ana Example.`,
-      "Telegram sends it at that time, even when OpenCode is not running. Everyone in the chat can then read it and is notified. Until then it can be cancelled with plan_schedule_cancel.",
+      `Schedule to Project Alpha (group, 3 members) for ${SEND_AT} (${POSTED_TEXT.length} chars): See you at noon. Sent by an agent on my behalf.`,
+      "As the account's own Telegram user Ana Example. Telegram sends it at that time, even when OpenCode is not running. Everyone in the chat can then read it and is notified. Until then it can be cancelled with plan_schedule_cancel.",
     ],
     cost: "Scheduling is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -189,8 +189,8 @@ test("plan_schedule answers the whole preview for a private chat, a group and a 
     },
     reaches: [{ id: `telegram:${DESIGN}`, label: "Project Alpha Design (group, 12 members)" }],
     changes: [
-      `Schedule the message to Project Alpha Design (group, 12 members) for ${SEND_AT}, as the account's own Telegram user Ana Example.`,
-      "Telegram sends it at that time, even when OpenCode is not running. Everyone in the chat can then read it and is notified. Until then it can be cancelled with plan_schedule_cancel.",
+      `Schedule to Project Alpha Design (group, 12 members) for ${SEND_AT} (${POSTED_TEXT.length} chars): See you at noon. Sent by an agent on my behalf.`,
+      "As the account's own Telegram user Ana Example. Telegram sends it at that time, even when OpenCode is not running. Everyone in the chat can then read it and is notified. Until then it can be cancelled with plan_schedule_cancel.",
     ],
     cost: "Scheduling is free. Telegram's own limits apply.",
     trust: "untrusted",

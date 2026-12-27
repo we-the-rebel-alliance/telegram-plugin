@@ -105,8 +105,7 @@ function scheduledOf(entry: TelegramScheduled, user: TelegramUser): Record<strin
 /** `scheduled_list`: one chat's whole schedule queue, soonest first. It never marks the chat read. */
 export function scheduledListHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "List the messages waiting in one Telegram chat's schedule queue, soonest first. Telegram keeps one queue for each chat, so pass the chat. The ids are scheduled ids, for plan_schedule_cancel only; they are not message ids.",
+    description: "List one Telegram chat's whole schedule queue soonest first, reading no message. Inputs: chat (id, @username, title or me); optional account. Ids are scheduled ids for plan_schedule_cancel, not message ids. Not Slack, Messaging or GWS.",
     input: INPUT,
     output: SCHEDULED_LIST_SCHEMA,
     async run(raw, call) {

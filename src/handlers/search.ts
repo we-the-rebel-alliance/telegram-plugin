@@ -45,7 +45,7 @@ export const SEARCH_SCHEMA: JsonSchema = {
 /** `search`: search messages inside one Telegram chat or across the account's chats, newest first. */
 export function searchHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "Search Telegram messages inside one chat or across the account's chats, newest first, with a cursor for the next page. A sender filter needs a chat.",
+    description: "Search Telegram messages in one chat or across the account's chats, newest first. Inputs: query; optional chat, from (needs chat), since, until, limit, cursor, account. Use for Telegram, not Slack, Messaging or GWS.",
     input: INPUT,
     output: SEARCH_SCHEMA,
     async run(input, call) {

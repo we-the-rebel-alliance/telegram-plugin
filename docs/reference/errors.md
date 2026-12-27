@@ -141,7 +141,8 @@ The port helpers answer these refusals for reads and writes:
 
 ## Reads and limits
 
-`INPUT_INVALID` covers a malformed scope and folder ids that are not canonical decimal strings from `folders_list`.
+`INPUT_INVALID` covers a malformed scope, an empty scope object or list for `thread_read`, and folder ids that are
+not canonical decimal strings from `folders_list`.
 It also refuses a chat with no message to mark read, a message carrying a file for edit, a new text equal to the
 message's current text, a reaction that is not one standard emoji and Telegram's own refusal of a reaction it does not
 accept in a chat. It refuses a scheduled time that is not an ISO date-time with seconds and a time zone, such as
@@ -155,13 +156,13 @@ an eleventh file on a send.
 `CURSOR_INVALID` covers a cursor from another account, method, source, alias, operation or scope, and a token the
 real adapter did not issue; stored cursors live in process memory, at most 256 of them, and a restart makes them
 `CURSOR_INVALID`. `PERMISSION_DENIED`
-refuses `direct_list`, `mentions_list` and `file_read` until a rule allows them, refuses a `thread_read` whose scope does not hold
-every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
+refuses a declined ask on `direct_list`, `mentions_list` or `file_read`, refuses a `thread_read` whose scope
+does not hold every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
 scheduled message that is not the account's own, refuses a poll in a chat that forbids it, refuses sending a file in a
 chat that forbids it, and refuses an invite the
 account cannot send or the user's privacy settings refuse. `TOO_LARGE` covers a
-folder scope with more than 100 chats active since the cursor, more than 50 private chats or five chat pages for
-`direct_list`, more than 500 mentions for `mentions_list`, a thread over 500 replies or 65,536 bytes, a file over
+folder scope with more than 100 chats active since the cursor, more than 50 private chats or more than five chat
+pages for `direct_list`, more than 500 mentions for `mentions_list`, a thread over 500 replies or 65,536 bytes, a file over
 20 MB for `file_read` or `plan_send`, a history read for a chat whose five library pages stopped before its limit
 while the chat or `since` was not exhausted, whose next step is `Narrow the time window or the sender filter, then read
 again.`, and a mentions read with more than 20 candidate chats or one chat whose five library pages stopped with more
@@ -172,9 +173,12 @@ means the chat is exhausted and is answered short rather than refused.
 ## Writes and waits
 
 A write on a Read-only account is `SCOPE_MISSING` and carries the account alias and the action's shortfall. A wait
-from Telegram is `RATE_LIMITED` and carries `retryAfterSec`; ordinary calls report the wait and never retry, and each
-file upload and each download is bounded by `FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads is not
-bounded by that deadline and follows only the caller's signal. A commit
+from Telegram is `RATE_LIMITED` and carries `retryAfterSec`; every call, including uploads and downloads, is clamped to
+one attempt and never sleeps through a wait, and each upload and download is bounded by `FILE_DEADLINE_MS` (120000
+ms). The send call that follows uploads is not bounded by that deadline and follows only the caller's signal. A
+transport, stopped or unknown failure during a write is `UNAVAILABLE` with the fixed redacted sentence that the
+outcome is uncertain and no provider text; the caller checks Telegram before any new plan and never retries
+automatically. A commit
 takes only `{ planId }` and asks at every access level. An unknown or expired plan is `PLAN_INVALID`; a plan whose
 commit completed answers the first result again and writes nothing more; a plan whose commit started and failed is
 `PLAN_USED`; a changed signed-in user is `ACCOUNT_MISMATCH`. A message changed after an edit or delete was planned, a

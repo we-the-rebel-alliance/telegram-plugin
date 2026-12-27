@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createHash, pbkdf2Sync, randomBytes } from "node:crypto"
 import { test } from "node:test"
 import { deflateSync } from "node:zlib"
-import { NodeCryptoProvider, aesIge, createCrypto } from "../../src/provider/crypto.ts"
+import { NodeCryptoProvider, aesIge } from "../../src/provider/crypto.ts"
 
 function fromHex(hex: string): Uint8Array {
   const out = new Uint8Array(hex.length / 2)
@@ -75,7 +75,6 @@ test("crypto hashes and PBKDF2 match public known-answer vectors and Node's prim
   provider.randomFill(filled)
   assert.equal(filled.length, 32)
   assert.equal(provider.randomBytes(12).length, 12)
-  assert.equal(createCrypto() instanceof NodeCryptoProvider, true)
 })
 
 test("AES-IGE matches three fixed known-answer vectors in both directions", () => {

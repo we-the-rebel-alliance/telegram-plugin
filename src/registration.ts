@@ -18,7 +18,7 @@ export function runWithSessionID<T>(sessionID: string | undefined, fn: () => T):
 }
 
 /** Active OpenCode session id for the current handler invocation, when inside `runWithSessionID`. */
-export function currentSessionID(): string | undefined {
+function currentSessionID(): string | undefined {
   return sessionStorage.getStore()
 }
 
@@ -110,7 +110,7 @@ export interface SharedRegistrationSource {
 }
 
 /** The reload gate for changes that arrive before setup has finished. */
-export interface ReloadGate {
+interface ReloadGate {
   changed(): void
   ready(): void
   close(): void
@@ -153,7 +153,7 @@ export function createReloadGate(reload: () => void | Promise<void>): ReloadGate
 }
 
 /** The options that build the shared registration resolver. */
-export interface SharedRegistrationOptions {
+interface SharedRegistrationOptions {
   readonly env: Readonly<Record<string, string | undefined>>
   /** Asks the broker. Absent means no broker route at all. */
   readonly ask?: (signal: AbortSignal, sessionID?: string) => Promise<ConnectorTokenResult>

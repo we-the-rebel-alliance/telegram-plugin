@@ -102,7 +102,14 @@ interface Fixture {
     readonly commit?: { readonly answer?: unknown }
   }>
   readonly grants?: { readonly publicKey: string; readonly cases: readonly RecordedGrantCase[] }
-  readonly rpc?: { readonly inputs?: Readonly<Record<string, Readonly<Record<string, unknown>>>> }
+  readonly rpc?: {
+    readonly inputs?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+    readonly calls?: readonly {
+      readonly method?: unknown
+      readonly ask?: unknown
+      readonly expect?: { readonly code?: unknown }
+    }[]
+  }
 }
 
 const fixture = JSON.parse(readFileSync(new URL("../../fixtures/conformance.json", import.meta.url), "utf8")) as Fixture
@@ -163,6 +170,8 @@ const ALLOWED_VALUES: Readonly<Record<string, string>> = {
   "1000001": "the personal account's synthetic Telegram user id",
   "1000002": "the work account's synthetic Telegram user id",
   "2100101": "the work account's synthetic private chat id",
+  "2000101": "the synthetic Kai sender id",
+  "2000104": "the synthetic Lee sender id",
   "telegram:1000001": "the personal account's synthetic owner id",
   "telegram:1000002": "the work account's synthetic owner id",
   "telegram:2000101": "the synthetic Kai sender id",
@@ -196,7 +205,7 @@ const UNIX_SECONDS_MAX = 4_102_444_800
 const isTokenPath = (path: string): boolean => /^fixture\.grants\.cases\[\d+\]\.token$/.test(path)
 const isPublicKeyPath = (path: string): boolean => path === "fixture.grants.publicKey"
 const isCodePath = (path: string): boolean =>
-  /^fixture\.(?:accounts\.(?:required|unknown|cursors\[\d+\])|grants\.cases\[\d+\]\.expect)\.code$/.test(path)
+  /^fixture\.(?:accounts\.(?:required|unknown|cursors\[\d+\])|grants\.cases\[\d+\]\.expect|rpc\.calls\[\d+\]\.expect)\.code$/.test(path)
 const isManifestPath = (path: string): boolean =>
   /^fixture\.grants\.cases\[\d+\]\.request\.manifest$/.test(path) ||
   /^fixture\.grants\.cases\[\d+\]\.token\[payload\]\.(?:manifest|digest)$/.test(path)
@@ -400,6 +409,16 @@ test("the recorded probe refusal is what the handler answers today", async () =>
     message = error instanceof Error ? error.message : String(error)
   }
   assert.equal(message, fixture.probe_refusal.refuses)
+})
+
+test("the recorded RPC confirmation cases refuse every commit with a valid synthetic plan when the ask is denied", () => {
+  const calls = fixture.rpc?.calls ?? []
+  const commits = manifest.actions.map((action) => action.commit).sort()
+  assert.deepEqual(calls.map((call) => String(call.method)).sort(), commits)
+  for (const call of calls) {
+    assert.equal(call.ask, "denied", String(call.method))
+    assert.equal(call.expect?.code, "PERMISSION_DENIED", String(call.method))
+  }
 })
 
 test("the fixture declares the changed event and no other", () => {
@@ -789,10 +808,11 @@ test("the recorded react preview replays through plan_react, which writes nothin
   const replayRuntime = runtimeFor(undefined, { provider: fake })
   const preview = (await run(replayRuntime, "plan_react", input, "work")) as Record<string, unknown>
   assert.deepEqual(preview["output"], plan["output"])
+  assert.deepEqual(preview["reaches"], plan["reaches"])
   assert.deepEqual(preview["changes"], plan["changes"])
   assert.equal(preview["cost"], plan["cost"])
   assert.equal(preview["trust"], "untrusted")
-  assert.equal("reaches" in preview, false)
+  assert.deepEqual(preview["reaches"], [{ id: "telegram:2100101", label: "Priya Example (@priyaexample)" }])
   assert.equal(reactionCalls(fake).length, 0)
 })
 
@@ -1249,6 +1269,11 @@ test("the recorded grant cases verify and refuse with their recorded codes", asy
       "invite-digest-mismatch",
       "invite-expired",
       "invite-replayed",
+      "react-valid",
+      "react-wrong-audience",
+      "react-digest-mismatch",
+      "react-expired",
+      "react-replayed",
     ],
   )
   for (const entry of grants.cases) {

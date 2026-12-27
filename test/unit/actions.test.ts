@@ -63,6 +63,31 @@ test("every action pairs a read-only plan with a write named plan_<x> and commit
   }
 })
 
+test("every action declares v2 combined effects, reversibility and a real undo only where one exists", () => {
+  const ids = new Set(manifest.actions.map((action) => action.id))
+  const allowed = new Set(["local", "notify", "spend", "irreversible"])
+  for (const action of manifest.actions) {
+    assert.ok(action.title.trim().length > 0, `${action.id} title`)
+    assert.ok(action.description.trim().length > 0, `${action.id} description`)
+    assert.ok(action.effects.length > 0, `${action.id} has effects`)
+    assert.equal(new Set(action.effects).size, action.effects.length, `${action.id} effects are unique`)
+    assert.ok(action.effects.every((effect) => allowed.has(effect)), `${action.id} effects are in the contract set`)
+    if (action.effects.includes("local")) assert.deepEqual(action.effects, ["local"], `${action.id} local is exclusive`)
+    assert.equal(typeof action.reversible, "boolean", `${action.id} states reversibility`)
+    if (action.reversible) {
+      assert.ok(action.undo !== undefined, `${action.id} reversible action names its undo`)
+      assert.notEqual(action.undo, action.id, `${action.id} undo is another action`)
+      assert.ok(ids.has(action.undo), `${action.id} undo names a declared action`)
+      assert.equal(action.effects.includes("irreversible"), false, `${action.id} reversible action is not irreversible`)
+    } else {
+      assert.equal(action.undo, undefined, `${action.id} non-reversible action has no undo`)
+    }
+  }
+  const undo = manifest.actions.find((action) => action.id === "telegram.schedule")?.undo
+  assert.equal(undo, "telegram.schedule-cancel")
+  assert.equal(manifest.actions.find((action) => action.id === "telegram.schedule-cancel")?.commit, "commit_schedule_cancel")
+})
+
 test("only the reply action input names the account", () => {
   for (const action of manifest.actions) {
     const properties = action.input["properties"] as Record<string, unknown> | undefined

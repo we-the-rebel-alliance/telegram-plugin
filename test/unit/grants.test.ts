@@ -55,6 +55,28 @@ test("hostKeys reads the host's neutral global action key", () => {
   assert.equal(hostKeys({}), undefined)
 })
 
+test("grantWiring ignores plugin and user configuration and takes keys only from the host scope", () => {
+  const { publicKey } = generateKeyPairSync("ed25519")
+  const published = { kid: "host_test", publicKey: publicKey.export({ type: "spki", format: "pem" }).toString() }
+  const scope: Record<PropertyKey, unknown> = {}
+  Object.defineProperty(scope, ACTION_KEY, { value: published, configurable: true })
+  const { storage } = memory()
+  const configured = {
+    storage,
+    options: { grants: ["not-authority"], grant: "not-authority" },
+    grant: "not-authority",
+    actionKey: published,
+  }
+  const wired = grantWiring(configured as never, "@we-the-rebel-alliance/telegram-plugin", scope)
+  assert.ok(wired !== undefined)
+  assert.deepEqual(Object.keys(wired.keys.keys), ["host_test"])
+  assert.equal(grantWiring(configured as never, "@we-the-rebel-alliance/telegram-plugin", {}), undefined)
+  assert.equal(
+    grantWiring({ storage, options: { actionKey: published } } as never, "@we-the-rebel-alliance/telegram-plugin", {}),
+    undefined,
+  )
+})
+
 test("grantWiring needs both a key and durable storage, and never widens what the plugin accepts", () => {
   const { publicKey } = generateKeyPairSync("ed25519")
   const published = { kid: "host_test", publicKey: publicKey.export({ type: "spki", format: "pem" }).toString() }
@@ -83,6 +105,15 @@ test("the ledger spends a grant once, keys the receipt by jti, and refuses a sec
   // Two calls in flight at once: one spends, the other is refused.
   const [first, second] = await Promise.all([store.consume(claims("jti_three")), store.consume(claims("jti_three"))])
   assert.deepEqual([first, second].sort(), [false, true])
+})
+
+test("the host-owned receipt survives a new verifier instance and refuses replay after restart", async () => {
+  const { storage } = memory()
+  const before = grantStore(storage)
+  assert.equal(await before.consume(claims("jti_restart")), true, "the first plugin instance spends the grant")
+  const after = grantStore(storage)
+  assert.equal(await after.consume(claims("jti_restart")), false, "a restarted plugin over the same host storage refuses the spent grant")
+  assert.equal(await after.consume(claims("jti_after_restart")), true, "a fresh grant still verifies")
 })
 
 test("a store that throws makes the verifier refuse, never allow", async () => {

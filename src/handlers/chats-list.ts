@@ -74,7 +74,7 @@ function optionOf(chat: TelegramChat): Record<string, unknown> {
 /** `chats_list`: the account's chats by recency, with unread counts and a cursor for the next page. */
 export function chatsListHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "List the Telegram chats of the account, newest activity first, with unread and mention counts. It reads no message.",
+    description: "List the account's Telegram chats by newest activity with unread and mention counts, reading no message. Optional: account, limit, cursor, source (chats). Use for Telegram, not Slack, Messaging or GWS.",
     input: INPUT,
     output: CHATS_LIST_SCHEMA,
     async run(input, call) {
