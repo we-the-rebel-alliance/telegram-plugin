@@ -137,8 +137,8 @@ and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and
 every access level, and the plugin's `read-only` option refuses it. `commit_send` asserts `messages.send`. A
 per-account profile with `access: read` refuses
 every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per declared action with `fix: "sign_in"`
-and `signIn: { access: "write" }`. `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare `effect: "ask"`, so they ask freshly every time with
-`metadata.required: true` and no saved answer; `read-only` refuses `file_read` as a change. An allowing rule added to an agent after the
+and `signIn: { access: "write" }`. `file_read` declares `effect: "ask"`, so it asks freshly every time with
+`metadata.required: true` and no saved answer; `read-only` refuses `file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`. An allowing rule added to an agent after the
 generated rules does not skip that question; `status.unguardedAgents` names that agent while `state` stays `ready`. The plugin
 declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, with their
 operations; `events_list` and `thread_read` also assert `folders.list` because a folder scope reads folder membership.
@@ -213,8 +213,8 @@ nothing was sent. The send call that follows uploads is not deadline-bounded and
 transport, stopped or unknown failure during a write answers a redacted `UNAVAILABLE` refusal whose outcome is
 uncertain, never provider text and never a suggestion to retry automatically; the plan is spent as `PLAN_USED` and the
 person checks the chat in Telegram before any new plan. The login-code guard refuses every write in the service chat
-before the inner port. `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` carry `effect: "ask"`, so they ask freshly every time; `read-only`
-refuses `file_read` as a change.
+before the inner port. `file_read` carries `effect: "ask"`, so it asks freshly every time; `read-only`
+refuses `file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`.
 The grant verifier in `src/grants.ts` is wired only from the host's published public key and durable storage. The
 contract marks every commit action as requiring confirmation, so a host-signed grant must carry `cfm: true` for every
 commit, local actions included; an unconfirmed grant is `GRANT_INVALID`.

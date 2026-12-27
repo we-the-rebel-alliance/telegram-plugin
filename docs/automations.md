@@ -18,9 +18,9 @@ table below is generated from the manifest.
 `mentions_list`. Their fixed input selects `source: "chats"`, `source: "direct"` and `source: "mentions"`; the suggested
 cadences are 2, 2 and 5 minutes, and all three signal `bus`. `events_list` takes `scope.chats` from `chats_list`,
 `scope.folders` from `folders_list` or both; a folder means the chats in it at each read. `scope.suggest` lists chats
-only, while folder ids come from `folders_list`. `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare
-`effect: "ask"`, so they ask freshly every time with `metadata.required: true` and no saved answer at every access
-level; a declined ask stays refused.
+only, while folder ids come from `folders_list`. `file_read` declares
+`effect: "ask"`, so it asks freshly every time with `metadata.required: true` and no saved answer under `all` and
+`ask-changes`, and `read-only` refuses it as a change; the other thirteen reads do not declare `effect: "ask"`.
 
 The `changed` bus event is a nudge to read again and carries only capability, account and reason. A new message emits
 `reason: "message"` for `telegram.chats`, for `telegram.direct` on a private chat and for `telegram.mentions` when it

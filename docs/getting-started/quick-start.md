@@ -87,7 +87,7 @@ reply chain whole, oldest first. `events_list` lists the messages of `scope.chat
 confirming a channel does not confirm its linked discussion group. `direct_list` lists the private chats both ways
 with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in user. The three list
 feeds page with `limit` and `cursor`; `thread_read` has no pages and refuses a thread whole when it is over 65,536 bytes
-or over 500 replies, whichever comes first. `direct_list` and `mentions_list` ask freshly every time; `file_read` asks freshly under `all` and `ask-changes` and is
+or over 500 replies, whichever comes first. `direct_list` and `mentions_list` do not declare `effect: "ask"`; `file_read` asks freshly under `all` and `ask-changes` and is
 refused under `read-only` as a change. A
 folder scope reads each chat in ascending message id order and merges by effective date, the running maximum of the
 dates so far in that chat's read, while events keep their real dates. It reads at most 100 active chats since the

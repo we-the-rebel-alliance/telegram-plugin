@@ -155,8 +155,8 @@ for a positive chat id or `group` for a negative one, then `channel:<chat id>`. 
 `thread_read` events carry no new label. A feed event's `external_id`, `<chat id>:<message id>`, can be passed as it is
 to `plan_reply` in place of `chat` and `message`.
 
-`chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare `effect: ask`, so they ask freshly every time with
-`metadata.required: true` and no saved answer; `read-only` refuses `file_read` as a change. An allowing rule added to an agent after the
+`file_read` declares `effect: ask`, so it asks freshly every time with
+`metadata.required: true` and no saved answer; `read-only` refuses `file_read` as a change. The thirteen class-`read` methods do not declare `effect: ask`. An allowing rule added to an agent after the
 generated rules does not skip that question; `status.unguardedAgents` names that agent while `state` stays `ready`.
 
 A `changed` event is a nudge to read again and carries only `capability`, `account` and `reason`. A new message emits
@@ -285,16 +285,15 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   `https://t.me/<username>` when the other person or bot has a username, and `tg://user?id=<chat id>` when not. The labels are
   `self` or `self-reply` for an own message, `direct` for another, `dm` and
   `channel:<chat id>`. It takes no scope. Page with `limit` and `cursor`; without a cursor it starts at `since`, or
-  24 hours before now. `source` is `direct`. It declares `effect: "ask"`, so the register asks freshly every time with
-  `metadata.required: true` and no saved answer; a declined ask is refused with `PERMISSION_DENIED`.
+  24 hours before now. `source` is `direct`. It does not declare `effect: ask`, and runs under normal host read
+  permissions.
 - `tools.telegram.mentions_list` lists the messages that mention the signed-in user, across chats, oldest first, as a
   page; own messages are not mentions. A `mentions_list` event carries `https://t.me/c/<channel>/<message id>` for a
   supergroup or channel, `tg://user?id=<chat id>` for a positive user or bot chat id, and `url: null` for a basic group;
   the read holds no chat, so it never builds a username link. The labels are `mention`, `direct` and `dm` for a positive chat id or
   `group` for a negative one, then `channel:<chat id>`. It takes no scope. Page with `limit` and `cursor`; without a
-  cursor it starts at `since`, or 24 hours before now. `source` is `mentions`. It declares `effect: "ask"`, so the
-  register asks freshly every time with `metadata.required: true` and no saved answer; a declined ask is refused with
-  `PERMISSION_DENIED`.
+  cursor it starts at `since`, or 24 hours before now. `source` is `mentions`. It does not declare `effect: ask`, and
+  runs under normal host read permissions.
 - `tools.telegram.plan_send` previews one message to one recipient. Pass `to`, a chat id or `@username` from
   `chats_list` and never a title, `text`, and optional `files`, 1 to 10 paths inside the session's working folder,
   relative or absolute, with links resolved. Hidden files and files in hidden folders are refused. Each file is sent as
@@ -419,8 +418,8 @@ bound to the plugin, source, account and scope; a cursor from another account, m
 
 ## Access
 
-Thirteen reads and the twelve plans are class `read`, and `file_read` is class `export`; `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare `effect: "ask"`, so they ask freshly every time; `read-only` refuses
-`file_read` as a change.
+Thirteen reads and the twelve plans are class `read`, and `file_read` is class `export`; `file_read` declares `effect: "ask"`, so it asks freshly every time; `read-only` refuses
+`file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`.
 `commit_send`,
 `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class
 `delete`, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and

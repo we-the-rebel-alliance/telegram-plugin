@@ -11,7 +11,7 @@ import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import { failure } from "../errors.ts"
 import { noMessage } from "../provider/telegram.ts"
-import { screenedText } from "./events.ts"
+import { screenedText } from "./screen.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { resolveChat } from "./chats.ts"
 import { checkKeys, cutText, inputObject, requiredText } from "./inputs.ts"

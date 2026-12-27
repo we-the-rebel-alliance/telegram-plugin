@@ -22,6 +22,7 @@ import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import { noChat } from "../provider/telegram.ts"
 import {
   CHATS_SOURCE,
+  assertPageFits,
   checkSource,
   cursorFailure,
   decodeCursor,
@@ -157,7 +158,11 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
       const cursor = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list")
       const more = selected.consumed < listed.length || anyFull
       const extras = pageExtras(packageName, now, scope, refused)
-      return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras)
+      return assertPageFits(
+        eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        65536,
+        "events_list",
+      )
     },
   }
 }

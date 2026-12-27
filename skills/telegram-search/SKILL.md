@@ -75,9 +75,8 @@ message's first actor carries `self: true` (`actors[0].self`). Its cursor orders
 message id, so overlapping per-chat ids page once and in order. `mentions_list` lists messages that mention the
 signed-in user across chats, oldest first; own messages are not mentions. Neither takes a scope; both take `limit`,
 `cursor` and `since`, and their `source` is `direct` or `mentions`. `chat_read`, `search`,
-`thread_read`, `direct_list`, `mentions_list`, `scheduled_list` and `poll_read` are
-`effect: ask`, so they ask freshly every time at every access level with `metadata.required: true` and no saved answer;
-if the person declines, stop.
+`thread_read`, `direct_list`, `mentions_list`, `scheduled_list` and `poll_read` do not declare `effect: ask`, and run
+under normal host read permissions; if the person declines a read prompt, stop.
 
 Keep one cursor per source, account and scope. A cursor from another account or scope is refused with
 `CURSOR_INVALID`; read again without a cursor and pass `since` to start again. `refused` entries on a page name what

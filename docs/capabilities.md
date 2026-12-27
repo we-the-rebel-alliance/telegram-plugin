@@ -143,8 +143,8 @@ Every method, source, action and bus event the manifest declares.
   messages. A `direct_list` event carries
   `https://t.me/<username>` when the other person or bot has a username, and `tg://user?id=<chat id>` when not. The labels are
   `self` or `self-reply` for an own message, `direct` for another, `dm` and
-  `channel:<chat id>`. More than 50 private chats, or more than five chat pages, is `TOO_LARGE`. It declares
-  `effect: "ask"`, so it asks freshly every time with `metadata.required: true` and no saved answer at every level.
+  `channel:<chat id>`. More than 50 private chats, or more than five chat pages, is `TOO_LARGE`. It does not declare
+  `effect: "ask"` and runs under normal host read permissions.
 - **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
   oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
   are ordered by date, numeric chat id and message id. A `mentions_list` event carries
@@ -157,8 +157,7 @@ Every method, source, action and bus event the manifest declares.
   searches at most 20 group or supergroup candidate chats in pages of 100, refuses with `TOO_LARGE` above 20 candidate
   chats or above five pages for one chat, skips a chat Telegram refuses as unreadable, searches no other chat type,
   and merges every chat's messages newest first with an anchor cursor. More than 500 mentions in the window is
-  `TOO_LARGE`. It declares `effect: "ask"`, so it asks freshly every time with `metadata.required: true` and no saved
-  answer at every level.
+  `TOO_LARGE`. It does not declare `effect: "ask"` and runs under normal host read permissions.
 - **Scheduled messages, polls and invites are previewed and committed.** `plan_schedule` needs an `at` with seconds
   and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead; the commit refuses a
   planned time under 30 seconds away, and a

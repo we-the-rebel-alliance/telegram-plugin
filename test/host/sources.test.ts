@@ -62,10 +62,10 @@ test("the tool and RPC doors no longer force a fresh unsaved ask for direct_list
           else await plugin.rpc(method, { account: "work", since: SINCE })
           assert.ok(fake.calls.length > beforeCalls, `${level} ${method} ${door} called the provider`)
           const question = plugin.questions.slice(beforeAsked).find((ask) => ask.action === `telegram.${method}`)
-          if (question !== undefined) {
-            if (door === "tool") assert.deepEqual(question.save, ["work:*"], `${level} ${method} ${door} uses a normal saveable ask`)
-            assert.equal((question.metadata as { readonly required?: unknown } | undefined)?.required, undefined, `${level} ${method} ${door} does not force metadata.required`)
-          }
+          assert.ok(question !== undefined, `${level} ${method} ${door} checked host permission`)
+          if (door === "tool") assert.deepEqual(question.save, ["work:*"], `${level} ${method} ${door} uses a normal saveable ask`)
+          else assert.equal(question.save, undefined, `${level} ${method} ${door} uses normal RPC permission ask`)
+          assert.equal((question.metadata as { readonly required?: unknown } | undefined)?.required, undefined, `${level} ${method} ${door} does not force metadata.required`)
         }
       } finally {
         await plugin.dispose()

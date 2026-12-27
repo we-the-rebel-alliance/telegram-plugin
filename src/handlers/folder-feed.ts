@@ -29,6 +29,7 @@ import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import { noChat } from "../provider/telegram.ts"
 import {
   CHATS_SOURCE,
+  assertPageFits,
   compareChat,
   compareMessages,
   decodeCursor,
@@ -179,5 +180,9 @@ export async function folderEventsList(
   const refused: RefusedEvent[] = [...selected.refused, ...extraRefused]
   const cursor = encodeCursor(binding, positionState(nextPosition), "events_list")
   const extras = pageExtras(packageName, now, scope, refused)
-  return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras)
+  return assertPageFits(
+    eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+    65536,
+    "events_list",
+  )
 }

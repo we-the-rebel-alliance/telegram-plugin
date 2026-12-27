@@ -156,7 +156,7 @@ an eleventh file on a send.
 `CURSOR_INVALID` covers a cursor from another account, method, source, alias, operation or scope, and a token the
 real adapter did not issue; stored cursors live in process memory, at most 256 of them, and a restart makes them
 `CURSOR_INVALID`. `PERMISSION_DENIED`
-refuses a declined ask on `direct_list`, `mentions_list` or `file_read`, refuses a `thread_read` whose scope
+refuses a declined ask on `file_read` or a commit, refuses a `thread_read` whose scope
 does not hold every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
 scheduled message that is not the account's own, refuses a poll in a chat that forbids it, refuses sending a file in a
 chat that forbids it, and refuses an invite the

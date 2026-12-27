@@ -21,6 +21,7 @@ import { packageName } from "../manifest.ts"
 import type { TelegramMessage } from "../provider/port.ts"
 import {
   MENTIONS_SOURCE,
+  assertPageFits,
   checkSource,
   compareMessages,
   decodeCursor,
@@ -45,7 +46,7 @@ const MENTION_PAGE_SIZE = 100
 /** `mentions_list`: the messages that mention the signed-in user, across chats, oldest first. */
 export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "List Telegram messages mentioning the signed-in user, oldest first; own messages are not mentions. Optional: source (mentions), cursor, since, limit, account. Denied until a rule allows it; not Slack, Messaging or GWS.",
+    description: "List Telegram messages mentioning the signed-in user, oldest first; own messages are not mentions. Optional: source (mentions), cursor, since, limit, account. Not Slack, Messaging or GWS.",
     input: EVENTS_LIST_INPUT_SCHEMA,
     output: PAGE_SCHEMA,
     async run(input, call) {
@@ -104,7 +105,11 @@ export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
       const cursor = encodeCursor(binding, nextState, "mentions_list")
       const more = selected.consumed < listed.length
       const extras = pageExtras(packageName, now, undefined, selected.refused)
-      return eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras)
+      return assertPageFits(
+        eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        65536,
+        "mentions_list",
+      )
     },
   }
 }

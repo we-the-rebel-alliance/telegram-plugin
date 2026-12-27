@@ -28,6 +28,7 @@ import { packageName } from "../manifest.ts"
 import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import {
   DIRECT_SOURCE,
+  assertPageFits,
   checkSource,
   compareChat,
   compareMessages,
@@ -52,7 +53,7 @@ const MAX_CANDIDATES = 50
 /** `direct_list`: the messages of the person's private chats, both ways, oldest first. */
 export function directListHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "List Telegram messages in the account's private chats with people and bots, oldest first; own messages carry self: true. Optional: source (direct), cursor, since, limit, account. Denied until a rule allows it; not Slack, Messaging or GWS.",
+    description: "List Telegram messages in the account's private chats with people and bots, oldest first; own messages carry self: true. Optional: source (direct), cursor, since, limit, account. Not Slack, Messaging or GWS.",
     input: EVENTS_LIST_INPUT_SCHEMA,
     output: PAGE_SCHEMA,
     async run(input, call) {
@@ -162,7 +163,11 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
       const cursor = encodeCursor(binding, positionState(nextPosition), "direct_list")
       const more = selected.consumed < listed.length || anyFull
       const extras = pageExtras(packageName, now, undefined, selected.refused)
-      return eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras)
+      return assertPageFits(
+        eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        65536,
+        "direct_list",
+      )
     },
   }
 }

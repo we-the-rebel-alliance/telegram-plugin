@@ -12,12 +12,12 @@ The plugin declares thirty-eight methods. Thirteen reads (`status`, `accounts_li
 `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`
 and `poll_read`) and the twelve plans `plan_send`, `plan_reply`, `plan_edit`, `plan_delete`, `plan_mark_read`,
 `plan_draft`, `plan_note`, `plan_react`, `plan_schedule`, `plan_schedule_cancel`, `plan_poll` and `plan_invite` are
-class `read`, and `file_read` is class `export`. They run at all three levels; `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare `effect: "ask"`, so they ask freshly every time while `read-only` refuses `file_read` as a change. `commit_send`,
+class `read`, and `file_read` is class `export`. The thirteen class-`read` methods run at all three levels without `effect: "ask"`; `file_read` declares `effect: "ask"`, so it asks freshly every time while `read-only` refuses it as a change. `commit_send`,
 `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class `delete`,
 and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and
 `commit_schedule_cancel` are class `write` and `commit_invite` is class `share`, all with `effect: "ask"`, so
 under `all` and `ask-changes` they ask first and under `read-only` they are refused. A Read-only account profile also refuses every plan and commit with
-`SCOPE_MISSING`. `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare `effect: "ask"`, so they ask freshly every time with
+`SCOPE_MISSING`. `file_read` declares `effect: "ask"`, so it asks freshly every time with
 `metadata.required: true` and no saved answer; `read-only` refuses `file_read` as a change. An allowing rule added to an agent after the
 generated rules does not skip that question; `status.unguardedAgents` names that agent while `state` stays `ready`.
 
