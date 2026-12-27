@@ -1,7 +1,7 @@
 {
   "plugin": "@we-the-rebel-alliance/telegram-plugin",
   "accounts": {
-    "real": true,
+    "real": false,
     "aliases": [
       "work",
       "personal"
@@ -150,7 +150,7 @@
     ],
     "status": {
       "name": "telegram",
-      "version": "0.0.0-beta.1",
+      "version": "0.0.0-beta.2",
       "host": {
         "version": "2.6.7",
         "range": "2.6.7",

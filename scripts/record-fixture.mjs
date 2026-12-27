@@ -636,7 +636,7 @@ const grants = {
 const fixture = {
   plugin: packageName,
   accounts: {
-    real: true,
+    real: false,
     aliases,
     required: { method: "probe", code: "ACCOUNT_REQUIRED" },
     unknown: { method: "probe", account: "nobodyhere", code: "ACCOUNT_UNKNOWN" },
