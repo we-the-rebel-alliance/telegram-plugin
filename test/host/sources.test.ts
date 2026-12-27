@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -49,61 +49,47 @@ function statusOf(value: unknown): Status {
   return value as Status
 }
 
-function isDeniedRpc(error: unknown, method: string): boolean {
-  assert.ok(error instanceof Error)
-  const held = error as Error & { readonly data?: { readonly code?: string } }
-  assert.equal(held.data?.code, "PERMISSION_DENIED", method)
-  assert.match(held.message, /is off under the plugin's access setting/, method)
-  return true
-}
-
-test("the tool door and RPC refuse a denied source at every access level, before and after a later allow rule", async () => {
+test("the tool and RPC doors ask freshly for direct_list and mentions_list at every access level", async () => {
   for (const level of ["all", "ask-changes", "read-only"] as const) {
-    for (const [method, source, expected] of [
-      ["direct_list", "direct", ["2100101:2"]],
-      ["mentions_list", "mentions", [`${WORK_SUPERGROUP}:2`]],
-    ] as const) {
+    for (const method of ["direct_list", "mentions_list"] as const) {
       const fake = fakeTelegram()
       const plugin = await registered(runtimeFor(undefined, { provider: fake, now: () => FIXTURE_NOW }), { access: level })
       try {
-        const before = fake.calls.length
+        for (const door of ["tool", "rpc"] as const) {
+          for (let round = 0; round < 2; round += 1) {
+            const beforeCalls = fake.calls.length
+            const beforeAsked = plugin.questions.length
+            if (door === "tool") await plugin.call(method, { account: "work", since: SINCE })
+            else await plugin.rpc(method, { account: "work", since: SINCE })
+            assert.ok(fake.calls.length > beforeCalls, `${level} ${method} ${door} ran after asking`)
+            const question = plugin.questions.slice(beforeAsked).find((ask) => ask.action === `telegram.${method}`)
+            assert.ok(question !== undefined, `${level} ${method} ${door} asked the person`)
+            const metadata = question.metadata as { readonly required?: unknown; readonly input?: unknown } | undefined
+            assert.equal(metadata?.required, true, `${level} ${method} ${door} asks with metadata.required`)
+            assert.equal(typeof metadata?.input, "object", `${level} ${method} ${door} carries its input summary`)
+            assert.equal(question.save, undefined, `${level} ${method} ${door} offers no saved answer`)
+          }
+        }
+        plugin.setAnswer("deny")
+        plugin.addAgentRule({ action: `telegram.${method}`, resource: "*", effect: "allow" })
+        const beforeDecline = fake.calls.length
         await assert.rejects(
           () => plugin.call(method, { account: "work", since: SINCE }),
           (error: unknown) => {
             assert.ok(error instanceof Error)
-            assert.match(error.message, /^PERMISSION_DENIED:/, `${level} ${method}`)
+            assert.match(error.message, /^PERMISSION_DENIED:/, `${level} ${method} declined tool`)
             return true
           },
         )
-        assert.equal(fake.calls.length, before, `${level} ${method} tool before the rule`)
-
-        const beforeRuleRpc = fake.calls.length
         await assert.rejects(
           () => plugin.rpc(method, { account: "work", since: SINCE }),
-          (error: unknown) => isDeniedRpc(error, `${level} ${method} rpc before the rule`),
+          (error: unknown) => {
+            const held = error as Error & { readonly data?: { readonly code?: string } }
+            assert.equal(held.data?.code, "PERMISSION_DENIED", `${level} ${method} declined rpc`)
+            return true
+          },
         )
-        assert.equal(fake.calls.length, beforeRuleRpc, `${level} ${method} rpc before the rule`)
-
-        plugin.addAgentRule({ action: `telegram.${method}`, resource: "*", effect: "allow" })
-        const page = answerOf(await plugin.call(method, { account: "work", since: SINCE }))
-        assert.equal(page.source, source, `${level} ${method}`)
-        assert.deepEqual(
-          page.events.map((event) => String(event["external_id"])),
-          [...expected],
-          `${level} ${method}`,
-        )
-        if (method === "direct_list") {
-          for (const event of page.events) {
-            assert.equal(String(event["external_id"]).split(":")[0]?.startsWith("-"), false, `${level} ${method}`)
-          }
-        }
-
-        const beforeRpc = fake.calls.length
-        await assert.rejects(
-          () => plugin.rpc(method, { account: "work", since: SINCE }),
-          (error: unknown) => isDeniedRpc(error, `${level} ${method} rpc after the rule`),
-        )
-        assert.equal(fake.calls.length, beforeRpc, `${level} ${method} rpc after the rule`)
+        assert.equal(fake.calls.length, beforeDecline, `${level} ${method} declined ask makes no provider call`)
       } finally {
         await plugin.dispose()
       }
@@ -111,63 +97,74 @@ test("the tool door and RPC refuse a denied source at every access level, before
   }
 })
 
-test("file_read is denied without an allowing rule and fetches one file after a later allow rule", async () => {
+test("file_read asks freshly at every access level and downloads only after the ask is approved", async () => {
   for (const level of ["all", "ask-changes", "read-only"] as const) {
     const folder = await mkdtemp(join(tmpdir(), "tg-files-"))
     const fake = fakeTelegram({ data: { work: WORK_WITH_FILE } })
     const plugin = await registered(runtimeFor(undefined, { provider: fake, workingFolder: folder }), { access: level })
     try {
-      await assert.rejects(
-        () => plugin.call("file_read", { account: "nobodyhere", chat: WORK_FILE_CHAT, message: 2 }),
-        (error: unknown) => {
-          assert.ok(error instanceof Error)
-          assert.match(error.message, /^ACCOUNT_UNKNOWN:/, `${level} unknown alias`)
-          return true
-        },
-      )
-      await assert.rejects(
-        () => plugin.call("file_read", { chat: WORK_FILE_CHAT, message: 2 }),
-        (error: unknown) => {
-          assert.ok(error instanceof Error)
-          assert.match(error.message, /^ACCOUNT_REQUIRED:/, `${level} missing account`)
-          return true
-        },
-      )
-      await assert.rejects(
-        () => plugin.call("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 }),
-        (error: unknown) => {
-          assert.ok(error instanceof Error)
-          assert.match(error.message, /^PERMISSION_DENIED:/, `${level} denied`)
-          return true
-        },
-      )
-      const beforeRuleRpc = fake.calls.length
-      await assert.rejects(
-        () => plugin.rpc("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 }),
-        (error: unknown) => isDeniedRpc(error, `${level} rpc before the rule`),
-      )
-      assert.equal(fake.calls.length, beforeRuleRpc, `${level} rpc before the rule calls`)
-      assert.equal(downloads(fake).length, 0, `${level} denied download`)
+      if (level === "read-only") {
+        await assert.rejects(
+          () => plugin.call("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 }),
+          (error: unknown) => {
+            assert.ok(error instanceof Error)
+            assert.match(error.message, /^PERMISSION_DENIED:/, `${level} file_read`)
+            return true
+          },
+        )
+        await assert.rejects(
+          () => plugin.rpc("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 }),
+          (error: unknown) => {
+            const held = error as Error & { readonly data?: { readonly code?: string } }
+            assert.equal(held.data?.code, "PERMISSION_DENIED", `${level} file_read rpc`)
+            return true
+          },
+        )
+        assert.equal(downloads(fake).length, 0, `${level} file_read downloads nothing`)
+      } else {
+        const toolAnswer = (await plugin.call("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 })) as Record<string, unknown>
+        const toolQuestion = plugin.questions.find((ask) => ask.action === "telegram.file_read")
+        assert.ok(toolQuestion !== undefined, `${level} file_read tool asked`)
+        const toolMetadata = toolQuestion.metadata as { readonly required?: unknown; readonly input?: unknown } | undefined
+        assert.equal(toolMetadata?.required, true)
+        assert.equal(typeof toolMetadata?.input, "object")
+        assert.equal(toolQuestion.save, undefined)
+        assert.equal(downloads(fake).length, 1, `${level} file_read downloaded once after approval`)
 
-      plugin.addAgentRule({ action: "telegram.file_read", resource: "*", effect: "allow" })
-      const answer = (await plugin.call("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 })) as Record<
-        string,
-        unknown
-      >
-      assert.equal(answer["path"], `telegram-files/work-${WORK_FILE_CHAT}-2-0-work-notes.txt`, `${level} path`)
-      assert.equal(downloads(fake).length, 1, `${level} one download`)
-      assert.deepEqual(
-        new Uint8Array(await readFile(join(folder, String(answer["path"])))),
-        WORK_FILE_BYTES,
-        `${level} bytes`,
-      )
-      const beforeRpc = fake.calls.length
-      await assert.rejects(
-        () => plugin.rpc("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 }),
-        (error: unknown) => isDeniedRpc(error, `${level} rpc after the rule`),
-      )
-      assert.equal(fake.calls.length, beforeRpc, `${level} rpc after the rule calls`)
-      assert.equal(downloads(fake).length, 1, `${level} one download after rpc`)
+        assert.equal(typeof toolAnswer["path"], "string")
+        await rm(join(folder, String(toolAnswer["path"])))
+        const beforeRpcAsked = plugin.questions.length
+        await plugin.rpc("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 })
+        const rpcQuestion = plugin.questions.slice(beforeRpcAsked).find((ask) => ask.action === "telegram.file_read")
+        assert.ok(rpcQuestion !== undefined, `${level} file_read rpc asked again`)
+        const rpcMetadata = rpcQuestion.metadata as { readonly required?: unknown; readonly input?: unknown } | undefined
+        assert.equal(rpcMetadata?.required, true)
+        assert.equal(typeof rpcMetadata?.input, "object")
+        assert.equal(rpcQuestion.save, undefined)
+        assert.equal(downloads(fake).length, 2, `${level} file_read downloaded once more after its fresh ask`)
+
+        plugin.setAnswer("deny")
+        plugin.addAgentRule({ action: "telegram.file_read", resource: "*", effect: "allow" })
+        const beforeDecline = fake.calls.length
+        await assert.rejects(
+          () => plugin.call("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 }),
+          (error: unknown) => {
+            assert.ok(error instanceof Error)
+            assert.match(error.message, /^PERMISSION_DENIED:/, `${level} declined file_read`)
+            return true
+          },
+        )
+        await assert.rejects(
+          () => plugin.rpc("file_read", { account: "work", chat: WORK_FILE_CHAT, message: 2 }),
+          (error: unknown) => {
+            const held = error as Error & { readonly data?: { readonly code?: string } }
+            assert.equal(held.data?.code, "PERMISSION_DENIED", `${level} declined file_read rpc`)
+            return true
+          },
+        )
+        assert.equal(fake.calls.length, beforeDecline, `${level} declined file_read makes no provider call`)
+        assert.equal(downloads(fake).length, 2, `${level} declined file_read downloads nothing`)
+      }
     } finally {
       await plugin.dispose()
       await rm(folder, { recursive: true, force: true })

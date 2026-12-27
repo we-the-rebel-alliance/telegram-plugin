@@ -20,7 +20,7 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
 import { partyOf, resolveTarget } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, ownerOf, PARTY, refuseInput } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, ownerOf, PARTY, refuseInput, writeRefusal } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.invite"
@@ -132,10 +132,7 @@ function planned(
 /** `plan_invite`: resolve one group and one person, then preview adding the person to it, with nobody added. */
 export function planInviteHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview adding one person to one existing Telegram group: the group, the person, the account and what changes, " +
-      "with nobody added. Pass a group id or @username and a person id or @username, never a title or name. It answers " +
-      "the planId commit_invite commits.",
+    description: "Preview adding one person to one existing Telegram group, adding nobody. Inputs: chat (group id or @username, never a title), user (user id or @username, never a name); optional account. Commit with commit_invite. Not Slack, Messaging or GWS.",
     input: INVITE_INPUT,
     output: INVITE_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -201,9 +198,7 @@ export function planInviteHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_invite`: add exactly the planned person to exactly the planned group, once. */
 export function commitInviteHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_invite: add the person it previewed to the group it resolved, as the account's own Telegram user. " +
-      "It takes only the planId plan_invite answered and answers whether the person was added.",
+    description: "Commit a plan_invite with planId only: add the previewed person once to the resolved Telegram group. Answers invited. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: INVITE_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -231,7 +226,11 @@ export function commitInviteHandler(runtime: HandlerRuntime): MethodHandler {
         )
       }
       if (current.canInvite === false) throw cannotInvite(plan.chat_id)
-      await port.invite(call.account, { chat: plan.chat_id, user: plan.user_id }, call.signal)
+      try {
+        await port.invite(call.account, { chat: plan.chat_id, user: plan.user_id }, call.signal)
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await changedFor(call, plan.chat_id, owner.id, "invite")
       return {
         account: call.account,

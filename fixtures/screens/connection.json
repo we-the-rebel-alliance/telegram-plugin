@@ -1,0 +1,188 @@
+{
+  "about": "Synthetic connection-screen fixtures for the production neutral sidecar. No real host, account or scope exists here.",
+  "reviewCases": [
+    {
+      "id": "neutral",
+      "stage": "review",
+      "brand": null,
+      "scopes": [],
+      "expectStage": "review",
+      "expectBrandVisible": false,
+      "expectAccess": []
+    },
+    {
+      "id": "alternate-brand",
+      "stage": "review",
+      "brand": { "name": "Northwind Studio", "accent": "#3454bc" },
+      "scopes": ["messages:read"],
+      "expectStage": "review",
+      "expectBrandVisible": true,
+      "expectAccess": [{ "scope": "messages:read", "description": "messages:read" }]
+    },
+    {
+      "id": "second-brand",
+      "stage": "review",
+      "brand": { "name": "Cedar Labs", "accent": "#2e7d32" },
+      "scopes": [],
+      "expectStage": "review",
+      "expectBrandVisible": true,
+      "expectAccess": []
+    }
+  ],
+  "verifiedScopes": {
+    "target": {
+      "host": "host-a",
+      "subject": "person-a",
+      "workspace": "space-a",
+      "provider": "telegram",
+      "alias": "work",
+      "attempt": "attempt-1"
+    },
+    "requestedScopes": ["messages:read", "messages:write"],
+    "observation": {
+      "target": {
+        "host": "host-a",
+        "subject": "person-a",
+        "workspace": "space-a",
+        "provider": "telegram",
+        "alias": "work",
+        "attempt": "attempt-1"
+      },
+      "state": "ready",
+      "grantedScopes": ["messages:read"]
+    },
+    "expectRequestedAccess": [
+      { "scope": "messages:read", "description": "messages:read" },
+      { "scope": "messages:write", "description": "messages:write" }
+    ],
+    "expectGrantedAccess": [{ "scope": "messages:read", "description": "messages:read" }]
+  },
+  "wrongAccount": {
+    "target": {
+      "host": "host-a",
+      "subject": "person-a",
+      "workspace": "space-a",
+      "provider": "telegram",
+      "alias": "work",
+      "attempt": "attempt-1"
+    },
+    "goodObservation": {
+      "target": {
+        "host": "host-a",
+        "subject": "person-a",
+        "workspace": "space-a",
+        "provider": "telegram",
+        "alias": "work",
+        "attempt": "attempt-1"
+      },
+      "state": "ready",
+      "grantedScopes": ["messages:read"]
+    },
+    "wrongObservations": [
+      {
+        "label": "another host",
+        "target": {
+          "host": "host-b",
+          "subject": "person-a",
+          "workspace": "space-a",
+          "provider": "telegram",
+          "alias": "work",
+          "attempt": "attempt-1"
+        },
+        "state": "ready",
+        "grantedScopes": ["messages:read"]
+      },
+      {
+        "label": "another subject",
+        "target": {
+          "host": "host-a",
+          "subject": "person-b",
+          "workspace": "space-a",
+          "provider": "telegram",
+          "alias": "work",
+          "attempt": "attempt-1"
+        },
+        "state": "ready",
+        "grantedScopes": ["messages:read"]
+      },
+      {
+        "label": "another workspace",
+        "target": {
+          "host": "host-a",
+          "subject": "person-a",
+          "workspace": "space-b",
+          "provider": "telegram",
+          "alias": "work",
+          "attempt": "attempt-1"
+        },
+        "state": "ready",
+        "grantedScopes": ["messages:read"]
+      },
+      {
+        "label": "another provider",
+        "target": {
+          "host": "host-a",
+          "subject": "person-a",
+          "workspace": "space-a",
+          "provider": "another-provider",
+          "alias": "work",
+          "attempt": "attempt-1"
+        },
+        "state": "ready",
+        "grantedScopes": ["messages:read"]
+      },
+      {
+        "label": "another alias",
+        "target": {
+          "host": "host-a",
+          "subject": "person-a",
+          "workspace": "space-a",
+          "provider": "telegram",
+          "alias": "personal",
+          "attempt": "attempt-1"
+        },
+        "state": "ready",
+        "grantedScopes": ["messages:read"]
+      },
+      {
+        "label": "another attempt",
+        "target": {
+          "host": "host-a",
+          "subject": "person-a",
+          "workspace": "space-a",
+          "provider": "telegram",
+          "alias": "work",
+          "attempt": "attempt-2"
+        },
+        "state": "ready",
+        "grantedScopes": ["messages:read"]
+      },
+      {
+        "label": "needs sign in",
+        "target": {
+          "host": "host-a",
+          "subject": "person-a",
+          "workspace": "space-a",
+          "provider": "telegram",
+          "alias": "work",
+          "attempt": "attempt-1"
+        },
+        "state": "needs_sign_in",
+        "grantedScopes": ["messages:read"]
+      },
+      {
+        "label": "error state",
+        "target": {
+          "host": "host-a",
+          "subject": "person-a",
+          "workspace": "space-a",
+          "provider": "telegram",
+          "alias": "work",
+          "attempt": "attempt-1"
+        },
+        "state": "error",
+        "grantedScopes": ["messages:read"]
+      }
+    ]
+  }
+}

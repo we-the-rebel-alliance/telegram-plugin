@@ -21,7 +21,24 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
 import { partyOf, resolveRecipient } from "./recipients.ts"
-import { canonicalSendAt, CHAT_ID, hasExactKeys, isRecord, isoTextOf, MAX_MESSAGE_ID, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
+import {
+  CHAT_ID,
+  LINK_PREVIEW_LINE,
+  MAX_MESSAGE_ID,
+  PARTY,
+  TEXT_LIMIT,
+  USER_ID,
+  canonicalSendAt,
+  hasExactKeys,
+  hasLink,
+  isRecord,
+  isoTextOf,
+  messageChangeLines,
+  ownerOf,
+  refuseInput,
+  wordsOf,
+  writeRefusal,
+} from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.schedule"
@@ -189,10 +206,7 @@ function planned(
 /** `plan_schedule`: resolve one recipient and preview the exact scheduled message, with nothing scheduled. */
 export function planScheduleHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview scheduling a Telegram message to one recipient: who it reaches, the account, the exact text and when " +
-      "Telegram will send it, with nothing scheduled. Pass a chat id from chats_list or an @username, never a title. " +
-      "It answers the planId commit_schedule commits.",
+    description: "Preview scheduling one Telegram message. Inputs: to (chat id or @username, never a title), text, at (ISO time with seconds and zone, 1 minute to 365 days ahead); optional account. Commit with commit_schedule. Not Slack, Messaging or GWS.",
     input: SCHEDULE_INPUT,
     output: SCHEDULE_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -227,14 +241,12 @@ export function planScheduleHandler(runtime: HandlerRuntime): MethodHandler {
       const chat = await resolveRecipient(port, call.account, to, call.signal)
       const party = partyOf(chat)
       const changes = [
+        ...messageChangeLines(`Schedule to ${party.label} for ${sendAtIso}`, text),
         cutText(
-          `Schedule the message to ${party.label} for ${sendAtIso}, as the account's own Telegram user ${oneLine(ownerOf(user).label, 60)}.`,
+          `As the account's own Telegram user ${oneLine(ownerOf(user).label, 60)}. Telegram sends it at that time, even when OpenCode is not running. Everyone in the chat can then read it and is notified. Until then it can be cancelled with plan_schedule_cancel.`,
           500,
         ),
-        cutText(
-          "Telegram sends it at that time, even when OpenCode is not running. Everyone in the chat can then read it and is notified. Until then it can be cancelled with plan_schedule_cancel.",
-          500,
-        ),
+        ...(hasLink(text) ? [LINK_PREVIEW_LINE] : []),
       ]
       return {
         method: "commit_schedule",
@@ -259,9 +271,7 @@ export function planScheduleHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_schedule`: schedule exactly the planned text in exactly the planned chat for the planned time, once. */
 export function commitScheduleHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_schedule: schedule the message it previewed in the chat it resolved, for the time it named, as the " +
-      "account's own Telegram user. It takes only the planId plan_schedule answered and answers the scheduled id.",
+    description: "Commit a plan_schedule with planId only: schedule the previewed Telegram message once in the resolved chat for the planned time. Answers scheduled_id and send_at. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: SCHEDULE_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -290,11 +300,16 @@ export function commitScheduleHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan the scheduled message again with a later time.",
         )
       }
-      const sent: unknown = await port.schedule(
-        call.account,
-        { chat: plan.chat_id, text: plan.text, sendAt: sendAtSec },
-        call.signal,
-      )
+      let sent: unknown
+      try {
+        sent = await port.schedule(
+          call.account,
+          { chat: plan.chat_id, text: plan.text, sendAt: sendAtSec },
+          call.signal,
+        )
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await changedFor(call, plan.chat_id, user.id, "schedule")
       const record = isRecord(sent) ? sent : undefined
       const id = record?.["id"]

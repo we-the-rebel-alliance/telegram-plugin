@@ -17,6 +17,7 @@ import { version } from "../../src/manifest.ts"
 import { wireTelegram } from "../../src/wiring.ts"
 import { fakeTelegram } from "../support/fake.ts"
 import { runtimeFor } from "../support/handlers.ts"
+import { createTestHost, TEST_PRINCIPAL } from "../support/register.ts"
 import { FAKE_REGISTRATION_ONE } from "../support/sign-in.ts"
 import { manualTiming } from "../support/timing.ts"
 
@@ -41,7 +42,8 @@ function doors(): Doors {
   let methods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
 
   const context = {
-    app: { version: "2.6.4" },
+    app: { version: "2.6.7" },
+    principal: TEST_PRINCIPAL,
     options: { accounts: { work: {}, personal: {} }, access: "all" },
     integration: {
       async reload() {
@@ -91,13 +93,25 @@ function doors(): Doors {
       },
     },
     tool: {
-      async transform(callback: (editor: { namespace(value: { readonly name: string }): void; add(tool: { readonly name: string }): void }) => void) {
-        const added: string[] = []
+      async transform(callback: (editor: {
+        namespace(value: { readonly name: string }): void
+        add(tool: { readonly name: string; readonly options?: { readonly permission?: string } }): void
+        list(): { readonly id: string; readonly options?: { readonly permission?: string } }[]
+        update(id: string, change: (tool: { readonly name: string }) => void): void
+      }) => void) {
+        const added: { readonly name: string; readonly options?: { readonly permission?: string } }[] = []
         callback({
           namespace() {},
           add(tool) {
-            added.push(tool.name)
+            added.push(tool)
           },
+          list() {
+            return added.map((tool) => ({
+              id: tool.name,
+              ...(tool.options === undefined ? {} : { options: tool.options }),
+            }))
+          },
+          update() {},
         })
         return { dispose: async () => added.splice(0) }
       },
@@ -161,10 +175,25 @@ function doors(): Doors {
   return { ctx: context as unknown as Record<string, unknown>, integrations, mcpCalls, emitted, reloads, call }
 }
 
-/** The plugin's own `setup`, as OpenCode calls it. */
+/** The plugin's own `setup`, as the trusted host loader calls it. */
 async function setup(context: Record<string, unknown>): Promise<() => Promise<void>> {
-  const dispose = await plugin.setup(context as never)
-  return dispose as () => Promise<void>
+  const host = createTestHost()
+  try {
+    const dispose = await (plugin.setup as unknown as (ctx: never, register: never) => Promise<() => Promise<void>>)(
+      context as never,
+      host.register as never,
+    )
+    return async () => {
+      try {
+        await dispose()
+      } finally {
+        host.dispose()
+      }
+    }
+  } catch (error) {
+    host.dispose()
+    throw error
+  }
 }
 
 const read = readInstalledManifest(fileURLToPath(new URL("../..", import.meta.url)), { version })
@@ -175,8 +204,9 @@ const installed = read.value
 /** `package.json` as this checkout has it: the one thing the manifest version has to agree with. */
 const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { readonly version: string }
 
-test("the manifest version is a semver release that matches package.json", () => {
-  assert.match(installed.version, /^\d+\.\d+\.\d+$/, "the version must be a plain semver release, with no pre-release tag")
+test("the manifest version is a semver beta that matches package.json", () => {
+  assert.match(installed.version, /^\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/, "the beta release needs a pre-release tag")
+  assert.equal(installed.version, "0.0.0-beta")
   assert.equal(installed.version, pkg.version)
   assert.equal(installed.version, version)
 })
@@ -271,6 +301,9 @@ test("each new read resolves an unknown alias and a missing alias through the re
       plan_poll: { to: "2000101", question: "Which day works?", options: ["Tuesday", "Thursday"] },
       poll_read: { chat: "2000101", message: 2 },
       plan_invite: { chat: "-4000303", user: "2000101" },
+      direct_list: { since: "2026-11-18T00:00:00Z" },
+      mentions_list: { since: "2026-11-18T00:00:00Z" },
+      file_read: { chat: "2000101", message: 2 },
     }
     for (const [method, input] of Object.entries(inputs)) {
       await assert.rejects(
@@ -291,19 +324,6 @@ test("each new read resolves an unknown alias and a missing alias through the re
           return true
         },
       )
-    }
-    for (const method of ["direct_list", "mentions_list", "file_read"] as const) {
-      for (const input of [{ account: "nobodyhere" }, {}]) {
-        await assert.rejects(
-          () => host.call("ses_test", method, input),
-          (error: unknown) => {
-            const held = error as { readonly message?: string; readonly data?: { readonly code?: string } }
-            assert.equal(held.data?.code, "PERMISSION_DENIED", method)
-            assert.match(String(held.message), /is off under the plugin's access setting/, method)
-            return true
-          },
-        )
-      }
     }
   } finally {
     await dispose()
@@ -455,7 +475,8 @@ test("a fake arrival through the shared wiring emits rpc.telegram.changed and di
   const host = doors()
   const fake = fakeTelegram()
   const timing = manualTiming()
-  const wired = await wireTelegram(host.ctx as never, runtimeFor(undefined, { provider: fake }), {}, timing.timing)
+  const registration = createTestHost()
+  const wired = await wireTelegram(host.ctx as never, runtimeFor(undefined, { provider: fake }), {}, timing.timing, registration.register)
   try {
     const answer = await host.call("ses_test", "chats_list", { account: "work" })
     assert.ok(answer !== undefined)
@@ -484,7 +505,11 @@ test("a fake arrival through the shared wiring emits rpc.telegram.changed and di
     timing.tick(1999)
     assert.equal(host.emitted.length, 1)
   } finally {
-    await wired.dispose()
+    try {
+      await wired.dispose()
+    } finally {
+      registration.dispose()
+    }
   }
   assert.equal(fake.calls.filter((call) => call.method === "unwatch").length, 1)
   fake.arrive("work", {

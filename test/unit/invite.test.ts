@@ -102,7 +102,7 @@ test("the invite action's manifest schemas are the handler's schemas", () => {
   assert.deepEqual(action.input, INVITE_INPUT)
   assert.deepEqual(action.output, INVITE_OUTPUT)
   assert.equal(action.title, "Invite a person to a group")
-  assert.equal(action.effect, "notify")
+  assert.deepEqual(action.effects, ["notify"])
   assert.equal(action.reversible, false)
   assert.equal(action.preview, "plan_invite")
   assert.equal(action.commit, "commit_invite")

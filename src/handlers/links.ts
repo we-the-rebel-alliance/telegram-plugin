@@ -1,8 +1,8 @@
 /**
  * The link for one Telegram message. The forms come from Telegram's links page (core.telegram[.]org/api/links): a
  * public user, bot, group or channel by username, a message in a public supergroup or channel by username and message
- * id, a message in a private supergroup or channel by bare channel and message id, and the user form for a person with
- * no username, which normal clients may ignore. The plugin never builds a phone link and never uses a username that is
+ * id, a message in a private supergroup or channel by bare channel and message id, and the user form for a user or bot
+ * with no username, which normal clients may ignore. The plugin never builds a phone link and never uses a username that is
  * not a plain username. A private chat link opens the chat and not the message. The sources declare `urlSchemes: ["tg"]`,
  * so both `https` and `tg://user?id=...` links reach events. None of this has been checked against a real
  * Telegram client.

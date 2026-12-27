@@ -118,7 +118,7 @@ test("the poll action's manifest schemas are the handler's schemas", () => {
   assert.deepEqual(action.input, POLL_INPUT)
   assert.deepEqual(action.output, POLL_OUTPUT)
   assert.equal(action.title, "Create a poll")
-  assert.equal(action.effect, "notify")
+  assert.deepEqual(action.effects, ["notify"])
   assert.equal(action.reversible, false)
   assert.equal(action.preview, "plan_poll")
   assert.equal(action.commit, "commit_poll")

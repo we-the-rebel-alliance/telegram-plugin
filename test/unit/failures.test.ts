@@ -181,6 +181,30 @@ test("failureOf names only a checked RPC name and hides the library error", () =
   assert.equal(failureOf(rpc("X".repeat(65))).what, "Telegram refused the call")
 })
 
+test("failureOf maps an ambiguous write failure to a redacted uncertain outcome", () => {
+  const marker = "write-private-marker"
+  for (const error of [
+    Object.assign(new Error(marker), { code: "ECONNRESET" }),
+    new TypeError(marker),
+    new MtTimeoutError(10),
+    new TransportError(42),
+  ]) {
+    const held = failureOf(error, { op: "send", chat: "-100" })
+    assert.equal(held.code, "UNAVAILABLE")
+    assert.equal(held.what, "Telegram did not confirm the change, so its outcome is uncertain")
+    assert.equal(held.next, "Check the chat in Telegram before planning another attempt. The plugin made one attempt and will not retry it.")
+    assert.equal(held.message.includes(marker), false)
+    assert.equal(JSON.stringify({ ...held }).includes(marker), false)
+  }
+  const controller = new AbortController()
+  controller.abort()
+  assert.equal(
+    failureOf(new Error(marker), { op: "sendFiles", signal: controller.signal }).what,
+    "Telegram did not confirm the change, so its outcome is uncertain",
+  )
+  assert.equal(failureOf(new Error(marker), { op: "download" }).what, "Telegram could not be reached")
+})
+
 test("failureOf turns network and unknown errors into the reached refusal without leaking text", () => {
   const marker = "connection-private-marker"
   const network = Object.assign(new Error(marker), { code: "ECONNREFUSED", extra: marker })

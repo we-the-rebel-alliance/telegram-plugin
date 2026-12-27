@@ -15,7 +15,7 @@ import type { StoredSession, TelegramRegistration } from "./sign-in.ts"
 import { needsSignIn, noRegistration, registrationUnavailable, shuttingDown } from "./telegram.ts"
 
 /** The options that build the per-alias connection manager. */
-export interface ConnectionsOptions {
+interface ConnectionsOptions {
   readonly sessions: (alias: string) => Promise<StoredSession | undefined>
   readonly shared?: SharedRegistrationSource
   readonly ended?: (alias: string) => void | Promise<void>
@@ -49,7 +49,6 @@ interface Opening {
 }
 
 interface Watcher {
-  readonly listener: (message: Message) => void
   readonly wrapper: (message: Message) => void
   attached: LibraryClient | undefined
 }
@@ -326,7 +325,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
           // A watch listener never breaks the port.
         }
       }
-      watcher = { listener, wrapper, attached: client }
+      watcher = { wrapper, attached: client }
       wrappers.add(watcher)
       watchers.set(alias, wrappers)
       client.onNewMessage.add(wrapper)

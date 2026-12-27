@@ -44,28 +44,28 @@ Every method, source, action and bus event the manifest declares.
 | `poll_read` | read | optional | `account.read`, `chats.list`, `messages.read`, `polls.read` |
 | `file_read` | export | optional | `account.read`, `chats.list`, `messages.read`, `files.read` |
 | `plan_invite` | read | optional | `account.read`, `chats.list` |
-| `commit_invite` | write | optional | `account.read`, `chats.list`, `members.invite` |
+| `commit_invite` | share | optional | `account.read`, `chats.list`, `members.invite` |
 
 ### Sources
 
-| Source | Kind | Reads or output | Method | Cost |
-|---|---|---|---|---|
-| `telegram.chats` | events | `message` | `events_list` | free |
-| `telegram.direct` | events | `message` | `direct_list` | free |
-| `telegram.mentions` | events | `message` | `mentions_list` | free |
+| Source | Kind | Reads or output | Method | Category | Private | Operations | Cost |
+|---|---|---|---|---|---|---|---|
+| `telegram.chats` | events | `message` | `events_list` | chat | true | `account.read`, `chats.list`, `folders.list`, `messages.read` | free |
+| `telegram.direct` | events | `message` | `direct_list` | chat | true | `account.read`, `chats.list`, `messages.read` | free |
+| `telegram.mentions` | events | `message` | `mentions_list` | chat | true | `account.read`, `messages.mentions` | free |
 
 ### Actions
 
-| Action | Effect | Preview | Commit |
+| Action | Effects | Preview | Commit |
 |---|---|---|---|
 | `telegram.send` | notify | `plan_send` | `commit_send` |
 | `telegram.reply` | notify | `plan_reply` | `commit_reply` |
 | `telegram.edit` | notify | `plan_edit` | `commit_edit` |
-| `telegram.delete` | irreversible | `plan_delete` | `commit_delete` |
+| `telegram.delete` | notify, irreversible | `plan_delete` | `commit_delete` |
 | `telegram.mark-read` | local | `plan_mark_read` | `commit_mark_read` |
 | `telegram.draft` | local | `plan_draft` | `commit_draft` |
 | `telegram.note` | local | `plan_note` | `commit_note` |
-| `telegram.react` | local | `plan_react` | `commit_react` |
+| `telegram.react` | notify | `plan_react` | `commit_react` |
 | `telegram.schedule` | notify | `plan_schedule` | `commit_schedule` |
 | `telegram.schedule-cancel` | local | `plan_schedule_cancel` | `commit_schedule_cancel` |
 | `telegram.poll` | notify | `plan_poll` | `commit_poll` |
@@ -107,8 +107,9 @@ Every method, source, action and bus event the manifest declares.
   chain whole, oldest first, as a page with `more: false`. Enter with `chat` and `message`, or with `fields.thread`
   from a listed event. `scope` accepts `chats`, `folders` or both, with the same 1 to 16 id rules as `events_list`;
   the chats the scope holds are the explicit chats plus every folder's chats at the call. Every chat of the messages the
-  page would answer must sit in it, else the refusal is `PERMISSION_DENIED` and names no chat id; an empty scope list
-  is `INPUT_INVALID`, while `scope: {}` or no scope stays unrestricted. It refuses a thread whole when it is over
+  page would answer must sit in it, else the refusal is `PERMISSION_DENIED` and names no chat id; an empty scope object
+  or empty scope list is `INPUT_INVALID`, while no scope stays unrestricted. A scope that cannot hold a known thread chat
+  is refused before any provider call. It refuses a thread whole when it is over
   65,536 bytes or over 500 replies, whichever comes first, with `TOO_LARGE`. Each comment event keeps its own chat id,
   so comments on a channel post carry the discussion group's id. The page's `scope` extra and cursor binding hold the
   scope the call gave when it gave one; otherwise the cursor binds to the thread's chat under `chats.thread`.
@@ -128,19 +129,27 @@ Every method, source, action and bus event the manifest declares.
   floor 60 seconds behind the clock so a message that becomes visible late is still answered up to 60 seconds after a
   read that drained, not in the middle of paging. A future `since` keeps `t` where it is. A message holding a secret is
   listed in `refused`, not `events`, and the cursor moves past it. `scope.suggest` lists chats, and folder ids come from
-  `folders_list`.
+  `folders_list`. It runs without a question, so it leaves out private chats, private groups and the direct messages of a channel, and counts them in `refused`; the person names the ones it may read in the plugin options `eventsChats` and `eventsFolders`.
 - **`direct_list`** takes an optional account and lists the messages of the private chats of kind `user` and `bot`,
   both ways, oldest first, as a page. It takes no scope and accepts `source: "direct"`. Own messages carry
-  `actors[0].self: true`; Saved Messages, groups and channels are left out. A `direct_list` event carries
-  `https://t.me/<username>` when the other person or bot has a username, and `url: null` when not. The labels are
+  `actors[0].self: true`; Saved Messages, groups and channels are left out. Each chat is read in message id order and
+  gets effective dates, the running maximum of the dates so far in that chat's read, starting from the cursor's date
+  for the cursor's own chat. Every private chat with a newest message is a candidate, because a newest message by id
+  can carry an older date than an earlier one, so `lastMessageAt` does not bound its effective dates. The cursor is a
+  position in the total order of effective date, numeric chat id and message id, and each chat is queried from that
+  position, so a per-chat message id is never applied globally and overlapping
+  ids in different chats page once and in order. Each chat is read for `limit + 1` messages, and a page consumes at
+  most `limit` messages, counting refused ones, so a lower chat id is not overtaken while it has unfetched same-date
+  messages. A `direct_list` event carries
+  `https://t.me/<username>` when the other person or bot has a username, and `tg://user?id=<chat id>` when not. The labels are
   `self` or `self-reply` for an own message, `direct` for another, `dm` and
-  `channel:<chat id>`. More than 50 candidate chats, or five chat pages that do not reach the window start, is
-  `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
+  `channel:<chat id>`. More than 50 private chats, or more than five chat pages, is `TOO_LARGE`. It declares
+  `effect: "ask"`, so it asks freshly every time with `metadata.required: true` and no saved answer at every level.
 - **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
   oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
-  are ordered by date, numeric chat id and message id. A `mentions_list` event carries a link only for a supergroup or
-  channel, in the `https://t.me/c/<channel>/<message id>` form; the read holds no chat, so every mention outside a
-  supergroup or channel has `url: null`, with or without a username. The labels are `mention`, `direct` and `dm` for a positive chat id
+  are ordered by date, numeric chat id and message id. A `mentions_list` event carries
+  `https://t.me/c/<channel>/<message id>` for a supergroup or channel, `tg://user?id=<chat id>` for a positive user or
+  bot chat id, and `url: null` for a basic group; the read holds no chat, so it never builds a username link. The labels are `mention`, `direct` and `dm` for a positive chat id
   or `group` for a negative one, then `channel:<chat id>`.
   The cursor keeps that position rather than a list of ids, and a
   mention dated in the current second is held back for the next call. It reads up to five pages of 100 mentions
@@ -148,7 +157,8 @@ Every method, source, action and bus event the manifest declares.
   searches at most 20 group or supergroup candidate chats in pages of 100, refuses with `TOO_LARGE` above 20 candidate
   chats or above five pages for one chat, skips a chat Telegram refuses as unreadable, searches no other chat type,
   and merges every chat's messages newest first with an anchor cursor. More than 500 mentions in the window is
-  `TOO_LARGE`. It declares `effect: "deny"` until a rule allows it.
+  `TOO_LARGE`. It declares `effect: "ask"`, so it asks freshly every time with `metadata.required: true` and no saved
+  answer at every level.
 - **Scheduled messages, polls and invites are previewed and committed.** `plan_schedule` needs an `at` with seconds
   and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead; the commit refuses a
   planned time under 30 seconds away, and a
@@ -169,7 +179,8 @@ Every method, source, action and bus event the manifest declares.
   quiz flags. Both leave voters and totals out when Telegram hides results, and neither is a write: polls are never
   voted in, closed or marked read. The question and options are untrusted data.
 - **Files are fetched one at a time and attached by send.** `file_read` fetches one file of one message into
-  `telegram-files/` inside the working folder; it is off until a rule allows it, fetches at most 20 MB and only
+  `telegram-files/` inside the working folder; it is `effect: "ask"`, so it asks freshly every time under `all` and `ask-changes` while `read-only` refuses it as a
+  change, fetches at most 20 MB and only
   `photo`, `document`, `audio` and `sticker` kinds, refuses any other kind or a `video/` MIME type after invisible
   characters are removed, never replaces a file, and names the saved file
   `<alias>-<chat>-<message>-<index>-<safe name>` with the alias cut to 40 and the safe name at most 120 UTF-8 bytes. The
@@ -185,19 +196,17 @@ Every method, source, action and bus event the manifest declares.
   scope keys `chats` and `folders`, `scope.suggest` `chats_list`, detail `telegram.chats.thread` via `thread_read`),
   `telegram.direct` (`direct_list`, `source: "direct"`) and `telegram.mentions` (`mentions_list`, `source:
   "mentions"`). All three signal `bus`, cost `free`, allow 65,536 bytes a page and belong to the `telegram.messages`
-  service; their suggested cadences are 2, 2 and 5 minutes. `scope.suggest` lists chats, and folder ids come from
-  `folders_list`.
+  service; their suggested cadences are 2, 2 and 5 minutes.
 - **Known limits.** A folder scope reads at most 100 chats that were active since the cursor and refuses with
   `TOO_LARGE` beyond that. A folder scope holds back messages whose effective date is in the current second, and every
   later message of that chat. A drained folder cursor keeps a 60 second floor behind the clock. The cursor's own chat
   is always a candidate; any other chat whose newest message by id is dated before the cursor's `t` is skipped, which
   can pass over a chat whose last message carries an old date behind newer ones from imported history. A message that
   becomes visible late is caught for up to 60 seconds only after a read that drained, not in the middle of paging.
-  `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats in the
-  window, more than 20 candidate groups for `mentions_list`, or more than 500 mentions since the cursor. The message watch is best effort, so a consumer still reads on
+  `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats, more than
+  20 candidate groups for `mentions_list`, or more than 500 mentions since the cursor. The message watch is best effort, so a consumer still reads on
   its cadence. `status` and `accounts_list` read every account and so start every account's watch; a watch stays with
-  the alias and moves to the replacement client after a session changes. `scope.suggest` lists chats, and folder ids
-  come from `folders_list`.
+  the alias and moves to the replacement client after a session changes.
 - **Feed events carry Telegram links when one can be built, and files as labels only.** `messageEvent` builds one
   contract event per message: the external id is `<chat id>:<message id>`, the thread is the thread key when the
   message has one, `url` is a Telegram link when one can be built (see "Events in a Decisions queue" in
@@ -223,8 +232,11 @@ Every method, source, action and bus event the manifest declares.
   watch and clears every timer. The event carries only capability, account and reason, and is bound to the bus after
   `register` returns.
 - **Writes are previewed, then committed.** All twelve action pairs take an optional account. A plan writes nothing and
-  answers a `planId`, the output, changes, cost and trust. The local actions, mark read, draft, note, react and cancel a
-  scheduled message, carry no `reaches`. The text of a send, reply or edit ends with `Sent by an agent on my behalf.` unless the account's profile
+  answers a `planId`, the output, changes, cost and trust. Mark read, draft, note and cancel a scheduled message are
+  `local`; send, reply, edit, react, schedule, create a poll and invite are `notify`; delete is `notify` and
+  `irreversible`. Only schedule is reversible, through its separate cancel action. The local actions, mark read, draft,
+  note and cancel a scheduled message, carry no `reaches`; every other action preview names the chat party it reaches,
+  including react, whose Saved Messages changes say that only the account sees the reaction and nobody is notified. The text of a send, reply or edit ends with `Sent by an agent on my behalf.` unless the account's profile
   sets `attribution: false`; an edit does not double the line when the words already end with it. A draft and a note
   carry no line: the plugin sends nothing for a draft, and only the person reads Saved Messages for a note. A chat is
   named by a chat id or an `@username`, never a title. `plan_reply` reads the message it answers, sets `topic` only in
@@ -240,7 +252,7 @@ Every method, source, action and bus event the manifest declares.
   later messages stay unread, and mentions stay as they were. `plan_draft` refuses Saved Messages and a chat with
   `canSend: false`. `plan_note` goes only to the account's own Saved Messages and reads no chat. `plan_react` accepts
   one standard emoji or `remove: true`, never both or neither, allows Saved Messages and a chat with `canSend: false`,
-  and never copies the message's text into the plan. `plan_schedule` checks an `at` with seconds and a time zone, such
+  names the chat party it reaches and never copies the message's text into the plan. `plan_schedule` checks an `at` with seconds and a time zone, such
   as `2027-01-05T09:00:00Z`, that is at least one minute and at most 365 days ahead; the commit refuses a planned time
   under 30 seconds away, and the scheduled
   message carries the agent line as a sent message does. `plan_schedule_cancel` reads the chat's queue and accepts only
@@ -257,13 +269,14 @@ Every method, source, action and bus event the manifest declares.
   `commit_edit`, `commit_delete`, `commit_schedule_cancel` and `commit_invite` read the target again and refuse with
   `PLAN_INVALID` or a typed refusal when it changed after the plan. `commit_send` checks each planned file's size and
   SHA-256 again and answers `message_id`, `message_ids` and `sent_at` for a send with files. `commit_note` requires the plan's `chat_id` to match
-  the signed-in user. A rejection from Telegram passes
-  through unchanged, and the plugin never retries the commit. Each commit emits `changed` for `telegram.chats` and, on a private chat other
+  the signed-in user. A definite rejection from Telegram passes
+  through unchanged; a transport, stopped or unknown write failure answers a redacted `UNAVAILABLE` refusal whose
+  outcome is uncertain, and the plugin never retries the commit. Each commit emits `changed` for `telegram.chats` and, on a private chat other
   than Saved Messages, also for `telegram.direct`, with reason `send`, `reply`, `edit`, `delete`, `mark_read`, `draft`,
-  `note`, `react`, `schedule`, `schedule_cancel`, `poll` or `invite`. Plans last 15 minutes and commit once; a completed plan replays its first answer, an unknown or
+  `note`, `react`, `schedule`, `"schedule_cancel"`, `poll` or `invite`. Plans last 15 minutes and commit once; a completed plan replays its first answer, an unknown or
   expired plan is `PLAN_INVALID`, and a plan that failed after starting is `PLAN_USED`. On `RATE_LIMITED`, the refusal
-  carries `retryAfterSec`; ordinary calls never retry, and file uploads and downloads are bounded by `FILE_DEADLINE_MS`
-  (120000 ms). A Read-only account refuses every plan and commit with
+  carries `retryAfterSec`; every call, including file uploads and downloads, is clamped to one attempt with no flood
+  sleep, and each upload and download is bounded by `FILE_DEADLINE_MS` (120000 ms). A Read-only account refuses every plan and commit with
   `SCOPE_MISSING`, carrying the account and the action's shortfall, and `status` lists one shortfall per action, in
   manifest order.
 - **The login-code guard wraps the port.** `withLoginCodeGuard` in `src/provider/guard.ts` drops Telegram's service
@@ -276,9 +289,10 @@ Every method, source, action and bus event the manifest declares.
 - **The provider is a plain-data port.** `src/provider/port.ts` carries the reads, `download`, `send`, `sendFiles`,
   `edit`, `remove`, `markRead`, `saveDraft`, `react`, `schedule`, `scheduled`, `cancelScheduled`, `createPoll`, `poll`,
   `invite`, `folderChats` and `watch`. `download` fetches one file's bytes up to `maxBytes` within the file deadline;
-  ordinary calls never retry and never sleep through a flood wait, while each file upload and each download is bounded
-  by `FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads is not deadline-bounded and follows only the
-  caller's signal, so a caller abort during the send can answer stopped. `sendFiles`
+  every call, including uploads and downloads, is clamped to one attempt and never sleeps through a flood wait, while
+  each file upload and each download is bounded by `FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads
+  is not deadline-bounded and follows only the caller's signal; a caller abort during the send answers a redacted
+  uncertain outcome. `sendFiles`
   sends 1 to 10 files as documents in one send and answers their ids in order. It has no
   member that votes, creates a chat, joins a chat or leaves a chat.
   `createTelegram` in `src/provider/telegram.ts` returns the port, the sign-in port and one dispose, and wires the real

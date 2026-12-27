@@ -3,8 +3,9 @@
  * committed (contract §8).
  *
  * The preview resolves the chat from a chat id or an `@username` only, never a title, reads the target message and
- * answers one standard emoji to set or a removal. The message may be anyone's, and its text is never copied into the
- * plan. The commit takes only `{ planId }`, checks the account is still signed in as the user the plan was made as,
+ * answers the chat it reaches, one standard emoji to set or a removal. The message may be anyone's, and its text is
+ * never copied into the plan. In Saved Messages the preview says that only the account sees the reaction and nobody is
+ * notified. The commit takes only `{ planId }`, checks the account is still signed in as the user the plan was made as,
  * checks the emoji and the set-or-remove choice again, sets or removes the reaction once and nudges the affected
  * capabilities.
  */
@@ -20,11 +21,11 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor } from "./own.ts"
 import { partyOf, resolveTarget } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, refuseInput, USER_ID } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, PARTY, refuseInput, USER_ID, writeRefusal } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.react"
-const PLAN_KEYS = ["method", "output", "changes", "cost", "trust", "user"]
+const PLAN_KEYS = ["method", "output", "reaches", "changes", "cost", "trust", "user"]
 const BASE_OUTPUT_KEYS = ["account", "chat_id", "chat", "message_id", "remove", "trust"]
 const STANDARD_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v")
 const LONE_SKIN_TONE = /^[\u{1F3FB}-\u{1F3FF}]$/u
@@ -91,12 +92,13 @@ export const REACT_PLAN_ANSWER: JsonSchema = {
   properties: {
     method: { type: "string", enum: ["commit_react"] },
     output: REACT_OUTPUT,
+    reaches: { type: "array", minItems: 1, maxItems: 20, items: PARTY },
     changes: { type: "array", maxItems: 20, items: { type: "string", minLength: 1, maxLength: 500 } },
     cost: { type: "string" },
     trust: { type: "string", enum: ["untrusted"] },
     user: { type: "string", pattern: "^\\d{1,20}$", description: "The Telegram user id the plan was made as; the commit checks it." },
   },
-  required: ["method", "output", "changes", "cost", "trust", "user"],
+  required: ["method", "output", "reaches", "changes", "cost", "trust", "user"],
   additionalProperties: false,
 }
 
@@ -166,10 +168,7 @@ function planned(
 /** `plan_react`: resolve one chat and message, then preview setting or removing the account's own reaction. */
 export function planReactHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview setting or removing the account's own reaction on one Telegram message: the chat, the message and one " +
-      "standard emoji, with nothing changed. Pass a chat id from chats_list or an @username, never a title. It " +
-      "answers the planId commit_react commits.",
+    description: "Preview setting or removing the account's own reaction on one Telegram message, writing nothing. Inputs: chat (id or @username, never a title), message, and exactly one of emoji or remove; optional account. Commit with commit_react. Not Slack, Messaging or GWS.",
     input: REACT_INPUT,
     output: REACT_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -208,6 +207,7 @@ export function planReactHandler(runtime: HandlerRuntime): MethodHandler {
       const senderName = oneLine(found.from?.name ?? "", 60)
       const sender = senderName === "" ? "an unnamed sender" : senderName
       const owner = oneLine(ownerOf(user).label, 60)
+      const saved = chat.kind === "self"
       const changes =
         emoji === undefined
           ? [
@@ -215,7 +215,7 @@ export function planReactHandler(runtime: HandlerRuntime): MethodHandler {
                 `Remove the account's own reaction from message ${message} from ${sender} in ${party.label}, as the account's own Telegram user ${owner}.`,
                 500,
               ),
-              cutText("Other people's reactions stay.", 500),
+              cutText(saved ? "Only this account's own reaction is removed from Saved Messages." : "Other people's reactions stay.", 500),
             ]
           : [
               cutText(
@@ -223,7 +223,9 @@ export function planReactHandler(runtime: HandlerRuntime): MethodHandler {
                 500,
               ),
               cutText(
-                "It replaces any reaction this account already put on that message. People in the chat can see it, and the sender may be notified.",
+                saved
+                  ? "It replaces any reaction this account already put on that message. Only this account can see it in Saved Messages, and nobody is notified."
+                  : "It replaces any reaction this account already put on that message. People in the chat can see it, and the sender may be notified.",
                 500,
               ),
             ]
@@ -238,6 +240,7 @@ export function planReactHandler(runtime: HandlerRuntime): MethodHandler {
           remove,
           trust: "untrusted" as const,
         },
+        reaches: [party],
         changes,
         cost: "Reacting is free. Telegram's own limits apply.",
         trust: "untrusted" as const,
@@ -250,9 +253,7 @@ export function planReactHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_react`: set or remove exactly the planned reaction on exactly the planned message, once. */
 export function commitReactHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_react: set or remove the account's own reaction on the message it resolved, as the account's own " +
-      "Telegram user. It takes only the planId plan_react answered and answers whether the change was done.",
+    description: "Commit a plan_react with planId only: set or remove the account's own reaction on the previewed Telegram message once. Answers done. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: REACT_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -270,15 +271,19 @@ export function commitReactHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan it again from the account that should do it.",
         )
       }
-      await port.react(
-        call.account,
-        {
-          chat: plan.chat_id,
-          id: plan.message_id,
-          ...(plan.emoji === undefined ? {} : { emoji: plan.emoji }),
-        },
-        call.signal,
-      )
+      try {
+        await port.react(
+          call.account,
+          {
+            chat: plan.chat_id,
+            id: plan.message_id,
+            ...(plan.emoji === undefined ? {} : { emoji: plan.emoji }),
+          },
+          call.signal,
+        )
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await changedFor(call, plan.chat_id, user.id, "react")
       return {
         account: call.account,

@@ -1,9 +1,9 @@
 /** The shapes, refusals and owner mapping the handlers share. */
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema, Owner } from "@we-the-rebel-alliance/plugin-contract/manifest"
-import { cutText } from "../cut.ts"
-import { failure } from "../errors.ts"
-import type { TelegramUser } from "../provider/port.ts"
+import { cutText, oneLine } from "../cut.ts"
+import { failure, isUncertainOutcome, uncertainOutcome } from "../errors.ts"
+import type { TelegramChat, TelegramUser } from "../provider/port.ts"
 
 /** A method that takes no input. */
 export const EMPTY: JsonSchema = { type: "object", properties: {}, additionalProperties: false }
@@ -47,6 +47,21 @@ export function canonicalSendAt(value: unknown): string | undefined {
   if (Number.isNaN(date.getTime())) return undefined
   if (date.toISOString() !== value || date.getUTCMilliseconds() !== 0) return undefined
   return value
+}
+
+/**
+ * The refusal a commit raises when its port write fails. A definite refusal passes through; a transport, stopped or
+ * unknown failure becomes the fixed redacted uncertain-outcome refusal because the write may already have left.
+ */
+export function writeRefusal(error: unknown): SourceError {
+  if (error instanceof SourceError) {
+    if (isUncertainOutcome(error)) return error
+    if (error.code === "UNAVAILABLE" && (error.what === "Telegram could not be reached" || error.what === "the call was stopped")) {
+      return uncertainOutcome()
+    }
+    return error
+  }
+  return uncertainOutcome()
 }
 
 /** One party a message reaches, for the preview's `reaches`. */
@@ -138,4 +153,105 @@ export function ownerOf(user: TelegramUser): Owner {
   const username = user.username?.trim() ?? ""
   const label = name !== "" ? name : username !== "" ? `@${username}` : user.id
   return { id: `telegram:${user.id}`, label }
+}
+
+/** Warning added to message previews when text contains an HTTP(S) link. */
+export const LINK_PREVIEW_LINE = "Telegram may add a preview card for the link in this message."
+
+const HTTP_LINK = /\bhttps?:\/\/\S+/i
+
+/** True when message text contains an HTTP(S) link. */
+export function hasLink(text: string): boolean {
+  return HTTP_LINK.test(text)
+}
+
+const CHANGE_LINE_LIMIT = 500
+const MAX_MESSAGE_LINES = 4
+
+/**
+ * Up to four `changes` entries (each at most 500 chars) for a message: the first carries the recipient label and
+ * total character count, later entries carry more text, and if text remains the last entry ends with
+ * `… and N more characters`.
+ */
+export function messageChangeLines(prefix: string, text: string): string[] {
+  const countLabel = ` (${text.length} ${text.length === 1 ? "char" : "chars"})`
+  const maxPrefix = CHANGE_LINE_LIMIT - countLabel.length - 2
+  const safeHead = `${cutText(oneLine(prefix, maxPrefix), maxPrefix)}${countLabel}: `
+  const flat = oneLine(text, text.length)
+  const lines: string[] = []
+  let offset = 0
+  for (let index = 0; index < MAX_MESSAGE_LINES; index += 1) {
+    const linePrefix = index === 0 ? safeHead : ""
+    const budget = CHANGE_LINE_LIMIT - linePrefix.length
+    const remaining = flat.slice(offset)
+    if (remaining.length === 0) {
+      if (index === 0) lines.push(linePrefix.trimEnd())
+      break
+    }
+    if (remaining.length <= budget) {
+      lines.push(`${linePrefix}${remaining}`)
+      offset = flat.length
+      break
+    }
+    if (index === MAX_MESSAGE_LINES - 1) {
+      let chunk = cutText(remaining, Math.max(0, budget - 28))
+      const suffixOf = (shown: string): string => {
+        const left = remaining.length - shown.length
+        return `… and ${left} more ${left === 1 ? "character" : "characters"}`
+      }
+      let suffix = suffixOf(chunk)
+      while (linePrefix.length + chunk.length + suffix.length > CHANGE_LINE_LIMIT && chunk.length > 0) {
+        chunk = cutText(chunk, chunk.length - 1)
+        suffix = suffixOf(chunk)
+      }
+      lines.push(`${linePrefix}${chunk}${suffix}`)
+      offset += chunk.length
+      break
+    }
+    const chunk = cutText(remaining, budget)
+    if (chunk.length === 0) break
+    lines.push(`${linePrefix}${chunk}`)
+    offset += chunk.length
+  }
+  return lines
+}
+
+/** True when a chat is a broadcast channel or a group/supergroup with a public username. */
+export function isPublicOrChannel(chat: TelegramChat): boolean {
+  if (chat.restricted === true) return false
+  if (chat.kind === "channel") return true
+  if (chat.kind === "group" || chat.kind === "supergroup") {
+    return typeof chat.username === "string" && chat.username.trim() !== ""
+  }
+  return false
+}
+
+/** True when an option list names an id for this account: `<alias>/<id>`, or the id alone when there is one account. */
+export function namedForEvents(list: readonly string[] | undefined, accounts: number, account: string, id: string): boolean {
+  return list !== undefined && (list.includes(`${account}/${id}`) || (accounts === 1 && list.includes(id)))
+}
+
+/** One contract `refused` entry summarizing private chats or groups omitted by `events_list`. */
+export function privateChatsRefusal(count: number): { readonly external_id: string; readonly reason: "owner"; readonly detail: string } {
+  return {
+    external_id: "private-chats",
+    reason: "owner",
+    detail: `${count} private ${count === 1 ? "chat or group" : "chats or groups"} left out; direct_list reads private chats with a question.`,
+  }
+}
+
+/** Validate `options.eventsChats` and `options.eventsFolders` from plugin options. */
+export function eventsOptionsOf(options: Readonly<Record<string, unknown>>): {
+  readonly eventsChats: readonly string[]
+  readonly eventsFolders: readonly string[]
+} {
+  const readList = (key: "eventsChats" | "eventsFolders"): readonly string[] => {
+    const raw = options[key]
+    if (raw === undefined) return []
+    if (!Array.isArray(raw) || raw.some((entry) => typeof entry !== "string" || entry.trim() === "")) {
+      throw new Error(`OPTIONS_INVALID: options.${key} must be a list of non-empty strings. Next step: fix the plugin's ${key} option.`)
+    }
+    return raw.map((entry) => (entry as string).trim())
+  }
+  return { eventsChats: readList("eventsChats"), eventsFolders: readList("eventsFolders") }
 }

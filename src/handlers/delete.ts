@@ -19,7 +19,7 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor, ownMessage } from "./own.ts"
 import { partyOf, resolveTarget } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, PARTY, refuseInput, STORED_TEXT_LIMIT, USER_ID } from "./shared.ts"
+import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, PARTY, refuseInput, STORED_TEXT_LIMIT, USER_ID, writeRefusal } from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.delete"
@@ -135,10 +135,7 @@ function planned(
 /** `plan_delete`: resolve the chat and the account's own message, then preview the deletion. */
 export function planDeleteHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview deleting one of the account's own Telegram messages: the chat, the message id, its text and files, " +
-      "with nothing deleted. Pass a chat id from chats_list or an @username, never a title. " +
-      "It answers the planId commit_delete commits.",
+    description: "Preview deleting one of the account's own Telegram messages, writing nothing. Inputs: chat (id or @username, never a title), message; optional account. Commit with commit_delete. Not Slack, Messaging or GWS.",
     input: DELETE_INPUT,
     output: DELETE_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -193,9 +190,7 @@ export function planDeleteHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_delete`: delete exactly the planned message, once. */
 export function commitDeleteHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_delete: delete the message it previewed for everyone in the chat, as the account's own Telegram " +
-      "user. It takes only the planId plan_delete answered and answers the message's id and whether it was deleted.",
+    description: "Commit a plan_delete with planId only: delete the previewed Telegram message for everyone once. Answers message_id and deleted. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: DELETE_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -227,7 +222,11 @@ export function commitDeleteHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan the delete again, then commit the new planId.",
         )
       }
-      await port.remove(call.account, { chat: plan.chat_id, id: plan.message_id }, call.signal)
+      try {
+        await port.remove(call.account, { chat: plan.chat_id, id: plan.message_id }, call.signal)
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await changedFor(call, plan.chat_id, user.id, "delete")
       return {
         account: call.account,

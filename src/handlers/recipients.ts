@@ -15,7 +15,7 @@ const CHAT_ID = /^-?\d{1,20}$/
 const USERNAME = /^@[A-Za-z0-9_]{1,32}$/
 
 /** One party a message reaches, for the preview's `reaches`. */
-export interface Party {
+interface Party {
   readonly id: string
   readonly label: string
 }

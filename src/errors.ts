@@ -8,7 +8,7 @@ import type { Shortfall } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { SourceError, type ErrorCode } from "@we-the-rebel-alliance/plugin-contract/events"
 
 /** What a refusal carries beside its sentence: a rate limit, and on `SCOPE_MISSING` the account and its shortfall. */
-export interface FailureDetails {
+interface FailureDetails {
   readonly retryAfterSec?: number
   readonly account?: string
   readonly shortfall?: Shortfall
@@ -29,4 +29,25 @@ export class RefusalError extends SourceError {
 /** One refusal, from a contract code and two one-line sentences. */
 export function failure(code: ErrorCode, what: string, next: string, extra: FailureDetails = {}): SourceError {
   return new RefusalError(code, what, next, extra)
+}
+
+const UNCERTAIN = Symbol("telegram.uncertain-outcome")
+
+/**
+ * The redacted refusal for a write whose dispatch or result is unknown. It names no provider text and never suggests
+ * an automatic retry: the plan store reports the plan as used and the person checks Telegram before a new plan.
+ */
+export function uncertainOutcome(): SourceError {
+  const error = failure(
+    "UNAVAILABLE",
+    "Telegram did not confirm the change, so its outcome is uncertain",
+    "Check the chat in Telegram before planning another attempt. The plugin made one attempt and will not retry it.",
+  )
+  Object.defineProperty(error, UNCERTAIN, { value: true })
+  return error
+}
+
+/** True when a refusal is the plugin's own fixed uncertain-outcome refusal. */
+export function isUncertainOutcome(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as Record<PropertyKey, unknown>)[UNCERTAIN] === true
 }

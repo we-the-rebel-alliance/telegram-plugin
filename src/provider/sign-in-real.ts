@@ -36,7 +36,7 @@ export interface RealSignInOptions {
 }
 
 /** The real sign-in port with a dispose that closes every open attempt. */
-export interface RealSignIn {
+interface RealSignIn {
   readonly signIn: TelegramSignIn
   dispose(): Promise<void>
 }

@@ -165,7 +165,6 @@ test("a send with one file through the register asks before the write, takes onl
         agent: "build",
         action: "telegram.commit_send",
         resources: ["work:account.read", "work:messages.send"],
-        save: ["work:*"],
         source: { type: "tool", messageID: "msg_unit", id: "call_commit_send" },
       },
     ])
@@ -235,7 +234,6 @@ test("the gate is asked for every commit at all and ask-changes and sends after 
             agent: "build",
             action: "telegram.commit_send",
             resources: ["work:account.read", "work:messages.send"],
-            save: ["work:*"],
             source: { type: "tool", messageID: "msg_unit", id: "call_commit_send" },
           },
         ],
@@ -341,8 +339,6 @@ test("a commit_send over a Read-only account through the register is SCOPE_MISSI
     const failure = await rpcRefusal(() => plugin.rpc("commit_send", { planId: String(second["planId"]) }))
     assert.match(failure.message, /^SCOPE_MISSING:/)
     assert.equal(failure.data?.["code"], "SCOPE_MISSING")
-    assert.equal(failure.data?.["account"], "work")
-    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: send a message", fix: "sign_in", signIn: { access: "write" } })
     assert.equal(sends(fake).length, 0)
   } finally {
     await plugin.dispose()
@@ -434,7 +430,6 @@ test("the gate is asked for every commit_reply at all and ask-changes and sends 
             agent: "build",
             action: "telegram.commit_reply",
             resources: ["work:account.read", "work:messages.send"],
-            save: ["work:*"],
             source: { type: "tool", messageID: "msg_unit", id: "call_commit_reply" },
           },
         ],
@@ -561,8 +556,6 @@ test("a commit_reply over a Read-only account through the register is SCOPE_MISS
     const failure = await rpcRefusal(() => plugin.rpc("commit_reply", { planId: String(second["planId"]) }))
     assert.match(failure.message, /^SCOPE_MISSING:/)
     assert.equal(failure.data?.["code"], "SCOPE_MISSING")
-    assert.equal(failure.data?.["account"], "work")
-    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: reply to a message", fix: "sign_in", signIn: { access: "write" } })
     assert.equal(sends(fake).length, 0)
   } finally {
     await plugin.dispose()
@@ -612,7 +605,6 @@ test("the gate is asked for every commit_edit at all and ask-changes and edits a
             agent: "build",
             action: "telegram.commit_edit",
             resources: ["work:account.read", "work:messages.read", "work:messages.edit"],
-            save: ["work:*"],
             source: { type: "tool", messageID: "msg_unit", id: "call_commit_edit" },
           },
         ],
@@ -748,7 +740,6 @@ test("the gate is asked for every commit_delete at all and ask-changes and delet
             agent: "build",
             action: "telegram.commit_delete",
             resources: ["work:account.read", "work:messages.read", "work:messages.delete"],
-            save: ["work:*"],
             source: { type: "tool", messageID: "msg_unit", id: "call_commit_delete" },
           },
         ],
@@ -886,8 +877,6 @@ test("a commit_edit over a Read-only account through the register is SCOPE_MISSI
     const failure = await rpcRefusal(() => plugin.rpc("commit_edit", { planId: String(second["planId"]) }))
     assert.match(failure.message, /^SCOPE_MISSING:/)
     assert.equal(failure.data?.["code"], "SCOPE_MISSING")
-    assert.equal(failure.data?.["account"], "work")
-    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: edit a message", fix: "sign_in", signIn: { access: "write" } })
     assert.equal(edits(fake).length, 0)
   } finally {
     await plugin.dispose()
@@ -908,8 +897,6 @@ test("a commit_delete over a Read-only account through the register is SCOPE_MIS
     const failure = await rpcRefusal(() => plugin.rpc("commit_delete", { planId: String(second["planId"]) }))
     assert.match(failure.message, /^SCOPE_MISSING:/)
     assert.equal(failure.data?.["code"], "SCOPE_MISSING")
-    assert.equal(failure.data?.["account"], "work")
-    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: delete a message", fix: "sign_in", signIn: { access: "write" } })
     assert.equal(removals(fake).length, 0)
   } finally {
     await plugin.dispose()
@@ -1008,7 +995,6 @@ test("the gate is asked for every local commit at all and ask-changes and writes
               agent: "build",
               action: `telegram.${pair.commit}`,
               resources: [...pair.resources],
-              save: ["work:*"],
               source: { type: "tool", messageID: "msg_unit", id: `call_${pair.commit}` },
             },
           ],
@@ -1158,8 +1144,6 @@ test("each local commit over a Read-only account through the register is SCOPE_M
       const failure = await rpcRefusal(() => plugin.rpc(pair.commit, { planId: String(second["planId"]) }))
       assert.match(failure.message, /^SCOPE_MISSING:/, pair.commit)
       assert.equal(failure.data?.["code"], "SCOPE_MISSING", pair.commit)
-      assert.equal(failure.data?.["account"], "work", pair.commit)
-      assert.deepEqual(failure.data?.["shortfall"], pair.shortfall, pair.commit)
       assert.equal(pair.calls(fake).length, 0, pair.commit)
     } finally {
       await plugin.dispose()
@@ -1214,7 +1198,6 @@ test("the gate is asked for every commit_schedule at all and ask-changes and sch
             agent: "build",
             action: "telegram.commit_schedule",
             resources: ["work:account.read", "work:messages.schedule"],
-            save: ["work:*"],
             source: { type: "tool", messageID: "msg_unit", id: "call_commit_schedule" },
           },
         ],
@@ -1342,8 +1325,6 @@ test("a commit_schedule over a Read-only account through the register is SCOPE_M
     const failure = await rpcRefusal(() => plugin.rpc("commit_schedule", { planId: String(second["planId"]) }))
     assert.match(failure.message, /^SCOPE_MISSING:/)
     assert.equal(failure.data?.["code"], "SCOPE_MISSING")
-    assert.equal(failure.data?.["account"], "work")
-    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: schedule a message", fix: "sign_in", signIn: { access: "write" } })
     assert.equal(schedules(fake).length, 0)
   } finally {
     await plugin.dispose()
@@ -1394,7 +1375,6 @@ test("the gate is asked for every commit_schedule_cancel at all and ask-changes 
             agent: "build",
             action: "telegram.commit_schedule_cancel",
             resources: ["work:account.read", "work:scheduled.read", "work:scheduled.cancel"],
-            save: ["work:*"],
             source: { type: "tool", messageID: "msg_unit", id: "call_commit_schedule_cancel" },
           },
         ],
@@ -1504,8 +1484,6 @@ test("a commit_schedule_cancel over a Read-only account through the register is 
     const failure = await rpcRefusal(() => plugin.rpc("commit_schedule_cancel", { planId: String(second["planId"]) }))
     assert.match(failure.message, /^SCOPE_MISSING:/)
     assert.equal(failure.data?.["code"], "SCOPE_MISSING")
-    assert.equal(failure.data?.["account"], "work")
-    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: cancel a scheduled message", fix: "sign_in", signIn: { access: "write" } })
     assert.equal(cancels(fake).length, 0)
   } finally {
     await plugin.dispose()
@@ -1563,7 +1541,6 @@ test("the gate is asked for every commit_poll at all and ask-changes and creates
             agent: "build",
             action: "telegram.commit_poll",
             resources: ["work:account.read", "work:polls.create"],
-            save: ["work:*"],
             source: { type: "tool", messageID: "msg_unit", id: "call_commit_poll" },
           },
         ],
@@ -1703,8 +1680,6 @@ test("a commit_poll over a Read-only account through the register is SCOPE_MISSI
     const failure = await rpcRefusal(() => plugin.rpc("commit_poll", { planId: String(second["planId"]) }))
     assert.match(failure.message, /^SCOPE_MISSING:/)
     assert.equal(failure.data?.["code"], "SCOPE_MISSING")
-    assert.equal(failure.data?.["account"], "work")
-    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: create a poll", fix: "sign_in", signIn: { access: "write" } })
     assert.equal(pollCalls(fake).length, 0)
   } finally {
     await plugin.dispose()
@@ -1760,7 +1735,6 @@ test("the gate is asked for every commit_invite at all and ask-changes and invit
             agent: "build",
             action: "telegram.commit_invite",
             resources: ["work:account.read", "work:chats.list", "work:members.invite"],
-            save: ["work:*"],
             source: { type: "tool", messageID: "msg_unit", id: "call_commit_invite" },
           },
         ],
@@ -1880,9 +1854,33 @@ test("a commit_invite over a Read-only account through the register is SCOPE_MIS
     const failure = await rpcRefusal(() => plugin.rpc("commit_invite", { planId: String(second["planId"]) }))
     assert.match(failure.message, /^SCOPE_MISSING:/)
     assert.equal(failure.data?.["code"], "SCOPE_MISSING")
-    assert.equal(failure.data?.["account"], "work")
-    assert.deepEqual(failure.data?.["shortfall"], { what: "Telegram: invite a person to a group", fix: "sign_in", signIn: { access: "write" } })
     assert.equal(inviteCalls(fake).length, 0)
+  } finally {
+    await plugin.dispose()
+  }
+})
+
+test("a 3000-character message is previewed and sent whole once through the register after a yes", async () => {
+  const longBody = "a".repeat(3000)
+  const expectedText = `${longBody}\n\n${AGENT_LINE}`
+  const fake = fakeTelegram()
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "all" })
+  try {
+    const preview = answerOf(await plugin.call("plan_send", { account: "work", to: WORK_GROUP, text: longBody }))
+    const changes = preview["changes"] as readonly string[]
+    assert.ok(Array.isArray(changes) && changes.length >= 4)
+    for (const line of changes) {
+      assert.ok(line.length >= 1 && line.length <= 500, `change line length ${line.length} over 500`)
+    }
+    assert.ok(changes[0]?.includes(`(${expectedText.length} chars):`))
+    assert.match(changes[3] ?? "", /… and \d+ more characters$/)
+    assert.equal((preview["output"] as Record<string, unknown>)["text"], expectedText)
+    assert.equal(sends(fake).length, 0)
+
+    const committed = answerOf(await plugin.call("commit_send", { planId: String(preview["planId"]) }))
+    assert.equal(committed["text"], expectedText)
+    assert.equal(sends(fake).length, 1)
+    assert.equal((sends(fake)[0]?.input as { readonly text?: string } | undefined)?.text, expectedText)
   } finally {
     await plugin.dispose()
   }

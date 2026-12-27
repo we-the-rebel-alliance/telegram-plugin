@@ -87,7 +87,7 @@ export function grantStore(storage: { readonly get: (key: string) => Promise<unk
 }
 
 /** What a test may pin: the clock a grant's window is checked against, in whole seconds. */
-export interface GrantWiringOptions {
+interface GrantWiringOptions {
   readonly now?: (() => number) | undefined
 }
 

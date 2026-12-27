@@ -163,7 +163,7 @@ test("the schedule cancel action's manifest schemas are the handler's schemas", 
   assert.deepEqual(action.input, SCHEDULE_CANCEL_INPUT)
   assert.deepEqual(action.output, SCHEDULE_CANCEL_OUTPUT)
   assert.equal(action.title, "Cancel a scheduled message")
-  assert.equal(action.effect, "local")
+  assert.deepEqual(action.effects, ["local"])
   assert.equal(action.reversible, false)
   assert.equal(action.preview, "plan_schedule_cancel")
   assert.equal(action.commit, "commit_schedule_cancel")

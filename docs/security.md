@@ -8,8 +8,9 @@ that client library. The message watch sends notes that carry only a chat id, a 
 flag, never text, a title or a name, and they are best effort: a missed note costs a consumer one later read. A
 message's files are metadata only: kind, name, MIME type and size in message reads, and `file:<kind>` labels only in
 feed and thread events.
-`file_read` alone fetches a file's bytes, is off until a rule allows it, and answers a path inside the session's working
-folder; at most 20 MB, and only `photo`, `document`, `audio` and `sticker` kinds are fetched. Any other kind and any
+`file_read` alone fetches a file's bytes, asks freshly every time under `all` and `ask-changes` with
+`metadata.required: true` and no saved answer, is refused under `read-only` as a change, and answers a path inside the
+session's working folder; at most 20 MB, and only `photo`, `document`, `audio` and `sticker` kinds are fetched. Any other kind and any
 `video/` MIME type are refused. No other answer carries file bytes, a path, a URL or a file id. Feed and thread events
 carry a `url` that is a Telegram link built from the chat id or username when one can be built, never a file URL, and
 they never carry a file name or size. The port fetches a file through `download`,
@@ -43,7 +44,9 @@ it leaves unread mentions as they were.
 
 ## Files
 
-`file_read` is off until a rule allows it. It fetches one file of one message, at most 20 MB, and only `photo`,
+`file_read` declares `effect: "ask"`, so it asks freshly every time under `all` and `ask-changes` with
+`metadata.required: true` and no saved answer, and `read-only` refuses it as a change. It fetches one file of one
+message, at most 20 MB, and only `photo`,
 `document`, `audio` and `sticker` kinds; any other kind and any `video/` MIME type after invisible characters are
 removed, trimmed and lower-cased are refused. It writes only into `telegram-files/` inside the session's working folder,
 never replaces an existing file, and never follows a link at the target. The saved name is
@@ -74,10 +77,14 @@ Known limits: a hard link inside the working folder to a file outside it cannot 
 Between the path check and the open, a local process that can write in the working folder could swap a parent folder
 for a link; only the last part of the path is opened without following a link, and the commit's size and SHA-256 check
 still holds for what is sent. The host form has no masked field, so the two-step password shows in clear as it is
-typed. A sign-in attempt lasts ten minutes. A wrong code is refused, OpenCode ends its attempt, and the person starts
-the sign-in again, which makes Telegram send a new code; the plugin keeps its own attempt after a wrong code, although
-OpenCode has already ended its attempt. A wrong two-step password is refused, OpenCode ends the attempt,
-and the plugin closes its own attempt too; the person starts the sign-in again, which makes Telegram send a new code.
+typed. A sign-in attempt lasts ten minutes. A code Telegram rejects is refused, OpenCode ends its attempt, and the
+plugin closes its own attempt at once and clears the two-step password; the person starts the sign-in again, which
+makes Telegram send a new code. A locally malformed code (empty after trimming, longer than 64 characters or with a
+control character) is refused with the same wrong-code refusal without calling Telegram; OpenCode ends its attempt,
+while the plugin keeps its own attempt and the two-step password live for a corrected code until the next sign-in, the
+ten minute limit, dispose or a refusal from Telegram ends it. A wrong two-step password is refused, OpenCode ends the
+attempt, and the plugin closes its own attempt too; the person starts the sign-in again, which makes Telegram send a
+new code.
 Switching an account from a shared Telegram registration to an own one is not offered while a shared registration is
 set.
 
@@ -88,11 +95,12 @@ auth method, `Phone number and login code`. The credential store holds the sessi
 registration, the two values the person typed. The plugin keeps no credential file. The plugin never stores or logs the
 phone number, login code or two-step password in a file or credential store, and never puts them in an answer. The
 plugin holds the two-step password in memory only for its own sign-in attempt, and never stores or logs it. It clears
-the password at once when the sign-in succeeds, when that attempt ends on any refusal including a wrong code, when the
-ten minute limit passes, when the next sign-in for the same account starts and when the plugin is disposed, so only when
-the person never enters a code can the password stay in memory for up to ten minutes. The status,
-answers and fixtures never carry a session, phone
-number, login code, two-step password or Telegram registration value.
+the password at once when the sign-in succeeds, when that attempt ends on any refusal from Telegram including a wrong
+code, when the ten minute limit passes, when the next sign-in for the same account starts and when the plugin is
+disposed. A locally malformed code leaves the attempt and password live for a corrected code until one of those ends
+the attempt, so the password can stay in memory for up to ten minutes when the person never enters a code or tries only
+a locally malformed one. The status, answers and fixtures never carry a session, phone number, login code, two-step
+password or Telegram registration value.
 
 A shared Telegram registration from the host's connector broker is a secret that enters the plugin process. It is held
 in memory only, never stored or logged, and never put in an answer, `status`, an error or telemetry. The plugin accepts
@@ -122,17 +130,16 @@ secret in a tool call, as a value or as a key name.
 ## Scopes
 
 The plugin requests no OpenCode scope of its own. Thirteen reads and the twelve plans are class `read`, and `file_read`
-is class `export` with `effect: "deny"`. `commit_send`,
+is class `export` with `effect: "ask"`. `commit_send`,
 `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class `delete`,
-and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule_cancel` and `commit_invite`
-are class `write`, all with `effect: "ask"`, so every commit asks at
+and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and
+`commit_schedule_cancel` are class `write` and `commit_invite` is class `share`, all with `effect: "ask"`, so every commit asks at
 every access level, and the plugin's `read-only` option refuses it. `commit_send` asserts `messages.send`. A
 per-account profile with `access: read` refuses
 every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per declared action with `fix: "sign_in"`
-and `signIn: { access: "write" }`. `direct_list`, `mentions_list` and `file_read` declare `effect: "deny"`, so they
-stay refused at every access level until a rule allows them. An allowing rule added to an agent after the generated rules lets a
-tool call run that one method, and `status.unguardedAgents` names that agent while `state` stays `ready`; over RPC a
-denied method stays refused even with the rule because the plugin's own access setting is final there. The plugin
+and `signIn: { access: "write" }`. `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare `effect: "ask"`, so they ask freshly every time with
+`metadata.required: true` and no saved answer; `read-only` refuses `file_read` as a change. An allowing rule added to an agent after the
+generated rules does not skip that question; `status.unguardedAgents` names that agent while `state` stays `ready`. The plugin
 declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, with their
 operations; `events_list` and `thread_read` also assert `folders.list` because a folder scope reads folder membership.
 `telegram.chats` declares the scope keys `chats` and `folders`; its `scope.suggest` names `chats_list` and lists chats
@@ -176,7 +183,9 @@ Every write is previewed and then committed by the plan's id alone. All twelve p
 `plan_edit`, `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note`, `plan_react`, `plan_schedule`,
 `plan_schedule_cancel`, `plan_poll` and `plan_invite`, write nothing and answer what
 a person confirms. All twelve commits take only `{ planId }`, ask at every access level even for a local action, and
-write once. Plans last 15 minutes; an unknown or expired plan is `PLAN_INVALID`; a plan whose commit completed answers
+write once. Send, reply, edit, react, schedule, create a poll and invite are `notify`; delete is `notify` and
+`irreversible`; mark read, draft, note and cancel a scheduled message are `local`. Only schedule is reversible, through
+the separate schedule-cancel action. Plans last 15 minutes; an unknown or expired plan is `PLAN_INVALID`; a plan whose commit completed answers
 the first result again and writes nothing more; a plan whose commit started and failed is `PLAN_USED`. A commit checks
 that the account is still signed in as the same Telegram user. The chat must be a chat id or `@username` from
 `chats_list`, never a title, and one send or reply reaches one recipient. Send, reply and edit preview text that ends
@@ -197,12 +206,51 @@ or files changed after the plan refuses the commit with `PLAN_INVALID`, and a me
 own is `PERMISSION_DENIED`. The scheduled cancellation and invite commits read their targets again, and a changed or
 forbidden target refuses the commit. Mark read covers only the messages up to the newest id at the preview. A Read-only account
 refuses every plan and commit with `SCOPE_MISSING`. On `RATE_LIMITED`, the refusal carries Telegram's wait in
-`retryAfterSec`; ordinary calls never retry, and each file upload and each download is bounded by
-`FILE_DEADLINE_MS` (120000 ms). The send call that follows uploads is not deadline-bounded and follows only the
-caller's signal, so a caller abort during the send can answer stopped. The login-code guard refuses every write in the service chat before the
-inner port. `direct_list`, `mentions_list` and `file_read` carry `effect: "deny"` until a rule allows them. The grant verifier in
-`src/grants.ts` and its wiring are in place for host-signed action grants, and local actions accept a grant with or
-without confirmation.
+`retryAfterSec`. Every call is clamped to one attempt with no flood sleep, including the library's file upload and
+download calls that otherwise ask for unlimited per-call retries. Each file upload and each download is bounded by
+`FILE_DEADLINE_MS` (120000 ms); a timed-out download answers the reached refusal and a timed-out upload answers that
+nothing was sent. The send call that follows uploads is not deadline-bounded and follows only the caller's signal. A
+transport, stopped or unknown failure during a write answers a redacted `UNAVAILABLE` refusal whose outcome is
+uncertain, never provider text and never a suggestion to retry automatically; the plan is spent as `PLAN_USED` and the
+person checks the chat in Telegram before any new plan. The login-code guard refuses every write in the service chat
+before the inner port. `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` carry `effect: "ask"`, so they ask freshly every time; `read-only`
+refuses `file_read` as a change.
+The grant verifier in `src/grants.ts` is wired only from the host's published public key and durable storage. The
+contract marks every commit action as requiring confirmation, so a host-signed grant must carry `cfm: true` for every
+commit, local actions included; an unconfirmed grant is `GRANT_INVALID`.
+
+## Connection display
+
+The production sidecar `presentation.v1.json` is neutral and declares no scope dictionary, because phone-number sign-in
+requests no provider scope of its own. A host that passes a scope string at review sees it verbatim in the request list.
+A connection is shown as connected only when a fresh observation names the same host, subject, workspace, provider,
+alias and attempt as the original target, has state `ready` and carries a valid list of granted scopes. The connected
+screen lists only those verified granted scopes, never the requested list; a mismatched target or unready observation
+is `failed` with no account and no access, and a callback or target without an observation is `verifying`, not
+connected. `fixtures/screens/connection.json` and `scripts/check-presentation.mjs` cover neutral and two alternate
+brands, requested versus granted scopes, every target field mismatch and the unready states.
+
+## Integration boundaries
+
+On plain OpenCode the person's rules and questions decide what may run, and `register` keeps the record of plans and commits. A managed host may supply both itself.
+
+- **Read authority.** A managed host authenticates the principal, consumer, tenant, account and credential binding,
+  stores the grant and its revision, checks the current source, consent projection and manifest hash, and enforces the
+  source, operation and scope. The plugin declares its three private sources and the `chats` and `folders` scope keys,
+  refuses malformed, empty or out-of-scope reads before the port where possible, binds cursors to plugin, source, account
+  and scope, screens secrets from feed events and marks provider content untrusted. The plugin does not mint, widen or
+  reconstruct a read grant and never derives authority from installed bytes or user configuration. Without such a host, OpenCode's permission rules and questions decide.
+- **Durable execution.** The contract's `register` keeps plans, commits and uncertain outcomes in a local file (`opencode/plugin-data/telegram/execution.sqlite` in `$XDG_DATA_HOME`, otherwise `~/.local/share`) across restarts, readable only by the person's account, holding the whole preview, with message text and names and whatever the question shortens, and no sign-in token or key; a managed host may supply this journal instead. `src/grants.ts` only reads the host's published Ed25519 public key and
+  supplies a durable single-use receipt ledger to the contract `register`; it never signs a grant, stores a private key
+  or invents an acknowledgement. A plan can be committed for 15 minutes, a completed plan replays its first
+  answer, a failed commit stays used as `PLAN_USED`, and the plugin never retries a commit automatically. An uncommitted preview is deleted at the next preview after its 15 minutes, but a restart or a late commit attempt can keep it for seven more days, finished ones go after seven days, and uncertain outcomes stay. An ambiguous
+  write reports a redacted uncertain outcome; the journal keeps it as uncertain, and the person checks the chat before a new plan.
+- **No grants from user configuration.** Plugin options in `opencode.json`, including `access`, `accounts`,
+  `allowUntestedHost` and any extra user-provided keys, can narrow or select accounts but never grant a read, action,
+  scope, principal, grant token or confirmation. A host-signed grant is accepted only through the host's published
+  action key and durable storage passed to `register`; when either is absent, the plugin wires no verifier and every
+  non-read RPC call needs a fresh host ask. Unknown options are not a grant source, and a configured value is never
+  treated as a grant verifier.
 
 ## Reporting
 

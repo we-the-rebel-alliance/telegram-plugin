@@ -20,7 +20,7 @@ rules inserted into every agent. This repository never calls `ctx.tool`, `ctx.rp
 ## The call path
 
 1. OpenCode loads `dist/index.js` through the package's `./server` export and calls `setup(ctx)`.
-2. `assertHost` refuses an OpenCode release outside `>=2.5.1 <2.7.0`, unless `allowUntestedHost` is set.
+2. `assertHost` starts on any OpenCode version and refuses only when a required host function is missing, which it names. `status` reports a version other than the tested ones as untested.
 3. The account wiring in `src/accounts.ts` adds one integration per alias through `ctx.integration.transform`, named
    `telegram` or `telegram-<alias>`, with one auth method, `Phone number and login code`, whose form asks for the phone
    number, the two-step password when the account has one and the person's own Telegram registration when neither
@@ -97,8 +97,10 @@ the anchor. A message is never answered twice; a newer arrival is left to the ne
 skipped. Each file is uploaded with `uploadFile` before the send call, and a
 download uses a library-valid limit; each file upload and each download is bounded by `FILE_DEADLINE_MS` (120000 ms)
 with an abort signal, while the send call that follows uploads is not deadline-bounded and follows only the caller's
-signal, so a caller abort during the send can still answer stopped. Ordinary calls are not retried and never sleep
-through a flood wait. Only the explicit session-gone
+signal. The first RPC middleware clamps the library's per-call `maxRetryCount` and `floodSleepThreshold` to zero for
+every call, so uploads and downloads make one attempt per part or chunk, never retry and never sleep through a flood
+wait; a flood wait reaches the caller as `RATE_LIMITED`. A transport, stopped or unknown failure during a write reports
+a redacted uncertain outcome and the plan stays used, without an automatic retry. Only the explicit session-gone
 Telegram answers end a session, any other 401 or 406 answer goes through the ordinary table, and a late session-gone
 answer from an old client leaves the replacement client alone.
 The real adapter is built on one bundled client library, kept inside `src/provider/`. On 16 December 2026 the plugin
@@ -169,14 +171,14 @@ poll and results as they stand, leaving voters and totals out when Telegram hide
 poll. `file_read` fetches one file of one message into `telegram-files` in the working folder, fetches only `photo`,
 `document`, `audio` and `sticker` kinds, refuses any other kind or a `video/` MIME type after invisible characters are
 removed, and refuses a declared size over 20 MB. It never replaces an existing file or follows a link, and answers a
-relative path inside the working folder as `telegram-files/<alias>-<chat>-<message>-<index>-<safe name>`; it is off
-until a rule allows it. The file and its name are untrusted data, and `folder.ts` resolves the working folder, refuses
+relative path inside the working folder as `telegram-files/<alias>-<chat>-<message>-<index>-<safe name>`; it declares
+`effect: "ask"`, so it asks freshly every time under `all` and `ask-changes` while `read-only` refuses it as a change. The file and its name are untrusted data, and `folder.ts` resolves the working folder, refuses
 the filesystem root and the home folder, and checks that every file path stays inside it.
 
 The four feed reads answer contract pages with `messageEvent` and `eventsListResult` from the contract's events module.
 Every page names the plugin, the account, the owner, `asOf` from the clock and the scope when the call named one. Each
-event carries a Telegram `https` link when the read can build one, and the `direct` and `mentions` sources add the
-labels Decisions keys on. A
+event carries a Telegram link (`https` or `tg://user?id=...`) when the read can build one, and the `direct` and
+`mentions` sources add the labels Decisions keys on. A
 message holding a secret is screened out into `refused` and the cursor moves past it. `events_list` with chats only
 reads the chats in `scope.chats`, asking each chat for `limit + 1` messages after its own bound, gives each message
 the same effective date the folder path uses, and orders by effective date, scope order and message id. `events_list`
@@ -202,10 +204,18 @@ its chat id and message id, and a future `since` keeps `t` where it is. The late
 read that drained, not in the middle of paging. `scope.suggest` lists chats only, and folder ids come from
 `folders_list`.
 
-`direct_list` finds the private chats of kind `user` and `bot` whose newest message is in the window, reads each one
-both ways, marks own messages with `self: true`, orders messages by the shared private message id and holds back
-messages above the lowest last fetched id of any chat that answered `limit + 1` messages; more than 50 private chats or
-five chat pages that do not reach the window start is `TOO_LARGE`. `mentions_list` reads up to five mention pages, drops
+`direct_list` finds the private chats of kind `user` and `bot` with a newest message, reads each one
+both ways in message id order and marks own messages with `self: true`. Every private chat with a newest message is a
+candidate, because a newest message by id can carry an older date than an earlier one, so `lastMessageAt` does not
+bound its effective dates. Each chat's messages get effective dates, the
+running maximum of the dates so far in that chat's read, starting from the cursor's date for the cursor's own chat. The
+cursor is a position in the total order of effective date, numeric chat id and message id; each chat is queried from
+that position (a lower chat id with `since` one second later, the own chat with `afterId`, a higher chat id with
+`since`), so a single per-chat message id is never used globally and overlapping ids in different chats page once and
+in order. Each chat is read for `limit + 1` messages, and a page consumes at most `limit` messages, counting refused
+ones, so a lower chat id is not overtaken while it has unfetched same-date messages. More than 50 private chats or more
+than five chat pages is `TOO_LARGE`.
+`mentions_list` reads up to five mention pages, drops
 own messages and those at or after the current second, and orders by date, numeric chat id and message id; its cursor is
 a position in that order, and more than 500 mentions in the window is `TOO_LARGE`. The mentions port refuses more than
 20 candidate chats or a chat over its five-page cap with `TOO_LARGE` and a next step to use a later `since`, skips a
@@ -213,8 +223,10 @@ chat Telegram refuses as unreadable, searches only groups and supergroups, and m
 first with an anchor cursor. `thread_read` reads the top message,
 up to five reply pages, or a reply chain of at most 20 steps in a private chat. It refuses a thread whole when it is over
 65,536 bytes or over 500 replies, whichever comes first, and a scope of chats, folders or both must hold every chat of
-the messages the page would answer. Feed cursors are bound to the plugin, source, account and scope; the thread cursor
-is bound to `chats.thread` and the scope the call gave, or the thread's chat when it gave none. The plugin declares
+the messages the page would answer. An empty scope object or empty scope list is `INPUT_INVALID`, and a scope that
+cannot hold a known thread chat is refused with `PERMISSION_DENIED` before any provider call. Feed cursors are bound to
+the plugin, source, account and scope; the thread cursor is bound to `chats.thread` and the scope the call gave, or the
+thread's chat when it gave none. The plugin declares
 three events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, and twelve actions: send, reply,
 edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite a person to
 a group.
@@ -268,7 +280,8 @@ poll adds the line to its question after one space, and the question plus the li
 `plan_delete` read the message through `ownMessage` in `src/handlers/own.ts` and accept it only when `out` is true and
 the sender is the signed-in user; a message carrying a file is refused for edit. `plan_mark_read` reads the newest
 message and pins its id and the chat's unread count. `plan_react` validates one standard emoji or a removal, reads the
-message and copies no text. `plan_schedule` parses `at`, which needs seconds and a time zone, such as
+message, copies no text and answers the one chat party it reaches; in Saved Messages its changes say that only the
+account sees the reaction and nobody is notified. `plan_schedule` parses `at`, which needs seconds and a time zone, such as
 `2027-01-05T09:00:00Z`, and requires it to be at least one minute and at most 365 days ahead; a scheduled message gets
 the agent line, and `commit_schedule` refuses a planned time under 30
 seconds away. `plan_schedule_cancel` reads the chat's queue through `ownScheduled` in `src/handlers/own.ts` and accepts
@@ -293,9 +306,9 @@ values. `commit_edit` and `commit_delete` read the message again and refuse a ch
 `commit_note` requires the plan's `chat_id` to match the signed-in user; `commit_send` with files calls `plannedFile`
 for each planned entry, which reopens the joined path once without following a link, refuses a hidden path or a plain
 file whose bytes do not match the planned size and SHA-256, and calls `port.sendFiles` once with the one buffer it read
-and never calls `port.send`. A rejection from the port passes through
-unchanged, and the plugin never retries the commit. After the write each commit emits `changed` with reason `send`, `reply`, `edit`,
-`delete`, `mark_read`, `draft`, `note`, `react`, `schedule`, `schedule_cancel`, `poll` or `invite` for `telegram.chats`
+and never calls `port.send`. A definite refusal from the port passes through unchanged; a transport, stopped or unknown write failure becomes a
+redacted `UNAVAILABLE` refusal whose outcome is uncertain, and the plugin never retries the commit. After the write each commit emits `changed` with reason `send`, `reply`, `edit`,
+`delete`, `mark_read`, `draft`, `note`, `react`, `schedule`, `"schedule_cancel"`, `poll` or `invite` for `telegram.chats`
 and also for `telegram.direct` when the chat id is private and is not the user's own Saved Messages. Each commit answers
 the planned output plus what only it knows: `message_id` and `sent_at`, `message_ids` for a send with files,
 `edited_at`, `deleted`, `marked_read`, `saved`, `scheduled_id`, `cancelled`, `invited` or `done`. `status` lists one shortfall per
@@ -321,13 +334,21 @@ connector broker, and stays in memory only for its stated life and never more th
 credential file and its clients use memory storage. Every read asks the
 port at the call, and every caller cursor is bound to its plugin, source or method; the real adapter keeps its stored
 cursors in process memory, at most 256 tokens bound to their alias and operation, so a restart makes them
-`CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps each live plan for 15 minutes
-in its per-instance plan store; a completed plan keeps its first answer for replay. `status` reads each alias from the
+`CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps the whole preview, with message text and whatever the question shortens, and no sign-in token or key, in a local file, `opencode/plugin-data/telegram/execution.sqlite` in the user's data folder (`$XDG_DATA_HOME`, otherwise `~/.local/share`). A plan can be committed for 15 minutes, also after a restart; an uncommitted preview is deleted at the next preview after its 15 minutes, but a restart or a late commit attempt can keep it for seven more days, finished ones go after seven days, and uncertain outcomes stay so nothing is sent twice. `status` reads each alias from the
 Telegram port on demand and never reads content. Reads never mark anything read, message reads and feeds carry files as
 metadata only, and `file_read` alone fetches one file's bytes into the working folder and answers a relative path inside
 it. A send plan stores each attached file's relative path, name, size and SHA-256, never its bytes or an absolute path.
 `setup` fills the watch's bus reference after `register` returns and disposes the watch and registration through the
 shared wiring in a `finally` around the skills dispose; `status` takes the agents from `call.unguardedAgents()`.
+
+## Integration boundaries
+
+On plain OpenCode the person's rules and questions decide what may run, and `register` keeps the record of plans and commits. A managed host may supply both itself. This plugin supplies provider declarations, guarded handlers, bound cursors and
+plan previews and commits; `src/grants.ts` only exposes the host's published action key and durable storage ledger to
+the contract `register`. It never signs a grant or reads a grant from `opencode.json` options or user configuration.
+When the host publishes no key or no durable storage, no verifier is wired and non-read RPC calls need a fresh host ask.
+An uncertain write outcome is reported as a redacted refusal and the plan stays used; the execution journal records it as uncertain, and the person checks the chat in Telegram. The shared [security page](security.md#integration-boundaries)
+states the same boundaries for readers.
 
 ## Build
 
@@ -345,7 +366,7 @@ There are no runtime dependencies. `dist/index.js` inlines these packages, and `
 
 | Package | Version | Licence |
 |---|---|---|
-| `@we-the-rebel-alliance/plugin-contract` | 0.0.0-beta | MIT |
+| `@we-the-rebel-alliance/plugin-contract` | 0.0.0-beta.1 | MIT |
 | `yaml` | 2.9.1 | ISC |
 | `zod` | 4.6.7 | MIT |
 | `@fuman/io` | 0.0.24 | MIT |

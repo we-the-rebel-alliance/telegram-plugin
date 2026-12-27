@@ -21,7 +21,23 @@ import { CHATS_CAPABILITY, DIRECT_CAPABILITY } from "./capabilities.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { partyOf, resolveRecipient } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, PARTY, refuseInput, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
+import {
+  CHAT_ID,
+  LINK_PREVIEW_LINE,
+  MAX_MESSAGE_ID,
+  PARTY,
+  TEXT_LIMIT,
+  USER_ID,
+  hasExactKeys,
+  hasLink,
+  isRecord,
+  messageChangeLines,
+  messageIdOf,
+  ownerOf,
+  refuseInput,
+  wordsOf,
+  writeRefusal,
+} from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.reply"
@@ -168,11 +184,7 @@ function planned(
 /** `plan_reply`: resolve one recipient and the message to answer, then preview the exact reply. */
 export function planReplyHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview a Telegram reply to one message: the recipient, the message it answers, the forum topic when one applies " +
-      "and the exact text, with nothing sent. Pass a feed event's external_id as it is in place of chat and message, " +
-      "or pass a chat id from chats_list or an @username, never a title, with a message id. " +
-      "It answers the planId commit_reply commits.",
+    description: "Preview a Telegram reply to one message, writing nothing. Inputs: text with external_id, or text with chat (id or @username, never a title) and message; optional account. Commit with commit_reply. Not Slack, Messaging or GWS.",
     input: REPLY_INPUT,
     output: REPLY_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -231,11 +243,9 @@ export function planReplyHandler(runtime: HandlerRuntime): MethodHandler {
       const senderName = oneLine(replied.from?.name ?? "", 60)
       const sender = senderName === "" ? "an unnamed sender" : senderName
       const changes = [
-        cutText(
-          `Reply to message ${message} from ${sender} in ${party.label}, as the account's own Telegram user ${oneLine(ownerOf(user).label, 60)}.`,
-          500,
-        ),
-        cutText("Everyone in the chat can read it and is notified. It cannot be unsent from here.", 500),
+        ...messageChangeLines(`Reply to message ${message} from ${sender} in ${party.label}`, text),
+        cutText(`As the account's own Telegram user ${oneLine(ownerOf(user).label, 60)}. Everyone in the chat can read it and is notified. It cannot be unsent from here.`, 500),
+        ...(hasLink(text) ? [LINK_PREVIEW_LINE] : []),
       ]
       return {
         method: "commit_reply",
@@ -261,9 +271,7 @@ export function planReplyHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_reply`: send exactly the planned reply to exactly the planned chat, once. */
 export function commitReplyHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_reply: send the reply it previewed to the chat and message it resolved, as the account's own Telegram " +
-      "user. It takes only the planId plan_reply answered and answers the message's id and sent time.",
+    description: "Commit a plan_reply with planId only: send the previewed Telegram reply once to the resolved chat and message. Answers message_id and sent_at. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: REPLY_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -281,16 +289,21 @@ export function commitReplyHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan the message again from the account that should send it.",
         )
       }
-      const sent = await port.send(
-        call.account,
-        {
-          chat: plan.chat_id,
-          text: plan.text,
-          replyToId: plan.reply_to,
-          ...(plan.topic === undefined ? {} : { topicId: plan.topic }),
-        },
-        call.signal,
-      )
+      let sent: Awaited<ReturnType<typeof port.send>>
+      try {
+        sent = await port.send(
+          call.account,
+          {
+            chat: plan.chat_id,
+            text: plan.text,
+            replyToId: plan.reply_to,
+            ...(plan.topic === undefined ? {} : { topicId: plan.topic }),
+          },
+          call.signal,
+        )
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await call.bus.emit("changed", { capability: CHATS_CAPABILITY, account: call.account, reason: "reply" })
       if (!plan.chat_id.startsWith("-")) {
         await call.bus.emit("changed", { capability: DIRECT_CAPABILITY, account: call.account, reason: "reply" })

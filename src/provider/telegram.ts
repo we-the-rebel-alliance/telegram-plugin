@@ -17,7 +17,7 @@ import type { StoredSession, TelegramSignIn } from "./sign-in.ts"
 import { createRealSignIn } from "./sign-in-real.ts"
 
 /** The options that wire the real Telegram port and sign-in. */
-export interface TelegramOptions {
+interface TelegramOptions {
   readonly sessions: (alias: string) => Promise<StoredSession | undefined>
   readonly shared?: SharedRegistrationSource
   readonly ended?: (alias: string) => void | Promise<void>
@@ -25,7 +25,7 @@ export interface TelegramOptions {
 }
 
 /** What the real provider returns: the plain-data port, the sign-in port and one dispose for both. */
-export interface TelegramProvider {
+interface TelegramProvider {
   readonly port: TelegramPort
   readonly signIn: TelegramSignIn
   dispose(): Promise<void>

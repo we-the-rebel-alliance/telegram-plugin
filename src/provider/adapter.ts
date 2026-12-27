@@ -38,9 +38,10 @@
  * `failureOf`. Signals are checked before every library call and passed to every library call that accepts one. The
  * library reads a bare string given as a file as a Telegram file id rather than a local path, so `sendFiles` uploads
  * each file's bytes as a buffer with `fileName` set to the port's name. Each file upload and each download is bounded
- * by `FILE_DEADLINE_MS` with an abort signal because the library overrides the no-retry middlewares for uploads and
- * downloads; the send call that follows uploads is not bounded by that deadline and only follows the caller's signal.
- * Mentions reads at most 20 candidate chats per call, searches each in pages of 100 for at most `MAX_PAGES` pages,
+ * by `FILE_DEADLINE_MS` with an abort signal; the client middleware clamps the library's per-call unlimited retry and
+ * flood-sleep parameters to zero, so neither uploads nor downloads retry or sleep through a wait. The send call that
+ * follows uploads is not bounded by that deadline and only follows the caller's signal. Mentions reads at most 20
+ * candidate chats per call, searches each in pages of 100 for at most `MAX_PAGES` pages,
  * skips a chat Telegram refuses as unreadable, and merges all chats into one newest-first order with an anchor cursor
  * holding the last answered message. A message is never answered twice, and no older mention is skipped. A mention
  * that arrives after the first call and is newer than the anchor is not answered by later pages of that same read; the
@@ -64,7 +65,9 @@ import {
   type Video,
   type Voice,
 } from "@mtcute/core"
-import { failure } from "../errors.ts"
+import type { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import { failure, uncertainOutcome } from "../errors.ts"
+import { trackSend, type AcceptedSend } from "./accepted.ts"
 import type { Connections } from "./connections.ts"
 import {
   connectionFailure,
@@ -142,11 +145,23 @@ const REFILL_INTERVAL_MS = 60_000
 const NO_DISCUSSION_NAMES = new Set(["CHANNEL_INVALID", "MSG_ID_INVALID"])
 
 /** Options for the real adapter: the clock used to throttle chat-list refills. */
-export interface AdapterOptions {
+interface AdapterOptions {
   readonly now?: () => number
 }
 
-function withFileDeadline<T>(signal: AbortSignal | undefined, action: (deadlineSignal: AbortSignal) => Promise<T>): Promise<T> {
+function uploadTimedOut(): SourceError {
+  return failure(
+    "UNAVAILABLE",
+    "the file upload did not finish within its deadline",
+    "Plan the message again; nothing was sent.",
+  )
+}
+
+function withFileDeadline<T>(
+  signal: AbortSignal | undefined,
+  action: (deadlineSignal: AbortSignal) => Promise<T>,
+  timeoutFailure: () => SourceError = connectionFailure,
+): Promise<T> {
   const controller = new AbortController()
   let timedOut = false
   const onAbort = (): void => {
@@ -159,7 +174,7 @@ function withFileDeadline<T>(signal: AbortSignal | undefined, action: (deadlineS
     timer = setTimeout(() => {
       timedOut = true
       controller.abort()
-      reject(connectionFailure())
+      reject(timeoutFailure())
     }, FILE_DEADLINE_MS)
     if (typeof timer === "object" && "unref" in timer && typeof timer.unref === "function") timer.unref()
   })
@@ -167,7 +182,7 @@ function withFileDeadline<T>(signal: AbortSignal | undefined, action: (deadlineS
     try {
       return await Promise.race([action(controller.signal), deadline])
     } catch (error) {
-      if (timedOut) throw connectionFailure()
+      if (timedOut) throw timeoutFailure()
       throw error
     } finally {
       if (timer !== undefined) clearTimeout(timer)
@@ -344,6 +359,28 @@ function canInviteOf(peer: Chat): boolean | undefined {
   return undefined
 }
 
+/** Send one text. Once Telegram accepted it, a later error never reads as a refusal of the message. */
+async function sendAccepted(
+  client: LibraryClient,
+  peer: number,
+  text: string,
+  params: NonNullable<Parameters<LibraryClient["sendText"]>[2]>,
+): Promise<{ readonly id: number; readonly date: number }> {
+  const held: AcceptedSend = {}
+  try {
+    const sent = await trackSend(held, () => client.sendText(peer, text, params))
+    return { id: sent.id, date: unixOf(sent.date) ?? 0 }
+  } catch (error) {
+    if (held.answer === undefined) throw error
+    const answer = held.answer as { readonly id?: unknown; readonly date?: unknown }
+    if (typeof answer.id === "number" && typeof answer.date === "number") return { id: answer.id, date: answer.date }
+    throw uncertainOutcome()
+  }
+}
+
+/** The library chat types whose privacy the kind and username tell; any other, such as a channel's direct messages, is private. */
+const OPEN_CHAT_TYPES: ReadonlySet<string> = new Set(["group", "supergroup", "gigagroup", "channel"])
+
 function chatOfPeer(peer: Peer, dialog?: Dialog): TelegramChat {
   const kind = peerKind(peer)
   const username = stringOrUndefined(peer.username)
@@ -361,6 +398,7 @@ function chatOfPeer(peer: Peer, dialog?: Dialog): TelegramChat {
     kind,
     title: kind === "self" ? "Saved Messages" : peerTitle(peer),
     ...(username === undefined ? {} : { username }),
+    ...(peer.type === "chat" && !OPEN_CHAT_TYPES.has(peer.chatType) ? { restricted: true as const } : {}),
     unread,
     mentions,
     ...(lastMessageAt === undefined ? {} : { lastMessageAt }),
@@ -1344,12 +1382,11 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
       return run(alias, signal, operation("send", { chat: input.chat }), async (client) => {
         const peer = await peerOf(client, input.chat, signal)
         stopped(signal)
-        const sent = await client.sendText(peer, input.text, {
+        return sendAccepted(client, peer, input.text, {
           ...(input.replyToId === undefined ? {} : { replyTo: input.replyToId }),
           ...(input.topicId === undefined ? {} : { threadId: input.topicId }),
           ...(signal === undefined ? {} : { abortSignal: signal }),
         })
-        return { id: sent.id, date: unixOf(sent.date) ?? 0 }
       })
     },
 
@@ -1359,12 +1396,15 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
         const medias: ReturnType<typeof InputMedia.document>[] = []
         for (const [index, file] of input.files.entries()) {
           stopped(signal)
-          const uploaded = await withFileDeadline(signal, (deadlineSignal) =>
-            client.uploadFile({
-              file: file.bytes,
-              fileName: file.name,
-              abortSignal: deadlineSignal,
-            }),
+          const uploaded = await withFileDeadline(
+            signal,
+            (deadlineSignal) =>
+              client.uploadFile({
+                file: file.bytes,
+                fileName: file.name,
+                abortSignal: deadlineSignal,
+              }),
+            uploadTimedOut,
           )
           medias.push(
             InputMedia.document(uploaded, {
@@ -1460,11 +1500,11 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
       return run(alias, signal, operation("schedule", { chat: input.chat }), async (client) => {
         const peer = await peerOf(client, input.chat, signal)
         stopped(signal)
-        const sent = await client.sendText(peer, input.text, {
+        const sent = await sendAccepted(client, peer, input.text, {
           schedule: input.sendAt * 1000,
           ...(signal === undefined ? {} : { abortSignal: signal }),
         })
-        return { id: sent.id, sendAt: unixOf(sent.date) ?? input.sendAt }
+        return { id: sent.id, sendAt: sent.date === 0 ? input.sendAt : sent.date }
       })
     },
 

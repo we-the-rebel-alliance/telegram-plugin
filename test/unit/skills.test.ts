@@ -66,16 +66,17 @@ function undeclaredMethods(content: string): string[] {
   return undeclared
 }
 
-/** Whether one paragraph names both denied feeds with no negation before effect: deny until a later rule. */
-function deniedFeeds(content: string): boolean {
+/** Whether one paragraph names both sensitive feeds and says they ask freshly with required metadata. */
+function asksSensitiveFeeds(content: string): boolean {
   return content.split(/\n\s*\n/).some((block) => {
-    if (!/\buntil\b[\s\S]*\brule\b/.test(block)) return false
-    return block.split(/[.;]\s/).some((sentence) => {
-      if (!sentence.includes("direct_list") || !sentence.includes("mentions_list")) return false
-      const effect = /effect:\s*["']?deny["']?/.exec(sentence)
-      if (effect === null) return false
-      return !/\b(never|not|no|nor|neither|cannot|without|freely|only)\b/.test(sentence.slice(0, effect.index))
-    })
+    const flat = block.replace(/\s+/g, " ")
+    return (
+      flat.includes("`direct_list`") &&
+      flat.includes("`mentions_list`") &&
+      /effect:\s*`?ask`?/.test(flat) &&
+      flat.includes("metadata.required: true") &&
+      flat.includes("no saved answer")
+    )
   })
 }
 
@@ -204,29 +205,12 @@ test("the Telegram skills are checked, with their frontmatter names, description
   assert.equal(search.path, join(root, "skills", "telegram-search", "SKILL.md"))
 })
 
-test("both skills describe plan then commit, the recipient rules and the denied feeds", () => {
-  assert.equal(deniedFeeds("`direct_list` and `mentions_list` are never deny"), false)
+test("both skills describe plan then commit, the recipient rules and the asked sensitive reads", () => {
+  assert.equal(asksSensitiveFeeds("`direct_list` and `mentions_list` are `effect: deny`"), false)
+  assert.equal(asksSensitiveFeeds("`direct_list` and `mentions_list` are `effect: ask` with `metadata.required: true`"), false)
   assert.equal(
-    deniedFeeds("`direct_list` and `mentions_list` are never `effect: deny`; pass `until`, both are allowed by a rule"),
-    false,
-  )
-  assert.equal(
-    deniedFeeds("`direct_list` and `mentions_list` run freely. `file_read` is `effect: deny` until a rule allows it."),
-    false,
-  )
-  assert.equal(
-    deniedFeeds("`direct_list` and `mentions_list` run at every level.\n`file_read` is `effect: deny` until a rule allows it."),
-    false,
-  )
-  assert.equal(
-    deniedFeeds("Neither `direct_list` nor `mentions_list` is `effect: deny` until a rule allows it."),
-    false,
-  )
-  assert.equal(
-    deniedFeeds(
-      "`direct_list` and `mentions_list` are allowed, and only `file_read` is `effect: deny` until a rule allows it.",
-    ),
-    false,
+    asksSensitiveFeeds("`direct_list` and `mentions_list` are `effect: ask` with `metadata.required: true` and no saved answer"),
+    true,
   )
   for (const skill of readSkills()) {
     assert.match(skill.content, /`planId`/, `${skill.id} does not name planId`)
@@ -237,7 +221,9 @@ test("both skills describe plan then commit, the recipient rules and the denied 
       blocks.some((block) => block.includes("`@username`") && block.includes("never a title") && /recipient/i.test(block)),
       `${skill.id} does not say a recipient is named by @username and never a title`,
     )
-    assert.ok(deniedFeeds(skill.content), `${skill.id} does not name both denied feeds with effect: deny until a later allow rule`)
+    assert.ok(asksSensitiveFeeds(skill.content), `${skill.id} does not name both sensitive feeds with effect: ask and metadata.required: true`)
+    assert.match(skill.content, /`file_read`[\s\S]*effect: `?ask`?/, `${skill.id} does not say file_read asks`)
+    assert.doesNotMatch(skill.content, /effect:\s*`?deny`?/, `${skill.id} still describes a deny effect`)
   }
 })
 
@@ -451,6 +437,44 @@ test("the main skill's exact names table matches the real input schemas", () => 
   for (const plan of chatPlans) {
     assert.ok(chatNames.includes(plan), `${plan} must be named as taking chat`)
   }
+})
+
+test("the skills state the manifest's effects, reversibility and no-retry behaviour truthfully", () => {
+  const skills = readSkills()
+  const main = skills.find((skill) => skill.id === "telegram")
+  const search = skills.find((skill) => skill.id === "telegram-search")
+  assert.ok(main !== undefined && search !== undefined)
+  const flatMain = main.content.replace(/\s+/g, " ")
+  const flatSearch = search.content.replace(/\s+/g, " ")
+
+  const local = manifest.actions.filter((action) => action.effects.includes("local"))
+  assert.deepEqual(local.map((action) => action.id).sort(), [
+    "telegram.draft",
+    "telegram.mark-read",
+    "telegram.note",
+    "telegram.schedule-cancel",
+  ])
+  assert.equal(
+    flatMain.includes("even for the local actions mark read, draft, note, react and cancel a scheduled message"),
+    false,
+    "react is not a local action",
+  )
+  assert.match(flatMain, /The actions declare combined effects:/)
+  assert.match(flatMain, /send, reply, edit, react, schedule, create a poll and invite are `notify`/)
+  assert.match(flatMain, /mark read, save a draft, write a note and cancel a scheduled message are `local`/)
+  assert.match(flatMain, /delete is `notify` and `irreversible`/)
+  assert.match(
+    flatMain,
+    /Only schedule is reversible, and its separate undo is `plan_schedule_cancel` then `commit_schedule_cancel`; the other eleven actions are not reversible/,
+  )
+  assert.match(flatMain, /never retries a provider call on its own/)
+  assert.match(flatMain, /Do not repeat a failed commit with the same `planId`/)
+  assert.match(flatSearch, /Only schedule is reversible, through `plan_schedule_cancel` and `commit_schedule_cancel`/)
+  assert.match(flatSearch, /a failed commit is not retried automatically/)
+
+  const reversible = manifest.actions.filter((action) => action.reversible)
+  assert.deepEqual(reversible.map((action) => action.id), ["telegram.schedule"])
+  assert.equal(reversible[0]?.undo, "telegram.schedule-cancel")
 })
 
 test("the skills hold no contraction and no em or en dash", () => {

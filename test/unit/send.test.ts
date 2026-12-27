@@ -111,7 +111,7 @@ test("the action's manifest schemas are the handler's schemas", () => {
   assert.ok(action !== undefined, "telegram.send is declared")
   assert.deepEqual(action.input, SEND_INPUT)
   assert.deepEqual(action.output, SEND_OUTPUT)
-  assert.equal(action.effect, "notify")
+  assert.deepEqual(action.effects, ["notify"])
   assert.equal(action.reversible, false)
   assert.equal(action.preview, "plan_send")
   assert.equal(action.commit, "commit_send")
@@ -131,8 +131,8 @@ test("plan_send answers the whole preview for a person by id and by @username in
     },
     reaches: [{ id: `telegram:${KAI}`, label: "Kai Example (@kaiexample)" }],
     changes: [
-      "Send the message to Kai Example (@kaiexample), as the account's own Telegram user Ana Example.",
-      "Everyone in the chat can read it and is notified. It cannot be unsent from here.",
+      `Send to Kai Example (@kaiexample) (${POSTED_TEXT.length} chars): See you at noon. Sent by an agent on my behalf.`,
+      "As the account's own Telegram user Ana Example. Everyone in the chat can read it and is notified. It cannot be unsent from here.",
     ],
     cost: "Sending is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -157,8 +157,8 @@ test("plan_send answers the whole preview for a group with its member count and 
     },
     reaches: [{ id: `telegram:${ALPHA_GROUP}`, label: "Project Alpha (group, 3 members)" }],
     changes: [
-      "Send the message to Project Alpha (group, 3 members), as the account's own Telegram user Ana Example.",
-      "Everyone in the chat can read it and is notified. It cannot be unsent from here.",
+      `Send to Project Alpha (group, 3 members) (${POSTED_TEXT.length} chars): See you at noon. Sent by an agent on my behalf.`,
+      "As the account's own Telegram user Ana Example. Everyone in the chat can read it and is notified. It cannot be unsent from here.",
     ],
     cost: "Sending is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -175,8 +175,8 @@ test("plan_send answers the whole preview for a group with its member count and 
     },
     reaches: [{ id: `telegram:${CHANNEL}`, label: "Release Notes (channel, 120 members)" }],
     changes: [
-      "Send the message to Release Notes (channel, 120 members), as the account's own Telegram user Ana Example.",
-      "Everyone in the chat can read it and is notified. It cannot be unsent from here.",
+      `Send to Release Notes (channel, 120 members) (${POSTED_TEXT.length} chars): See you at noon. Sent by an agent on my behalf.`,
+      "As the account's own Telegram user Ana Example. Everyone in the chat can read it and is notified. It cannot be unsent from here.",
     ],
     cost: "Sending is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -557,20 +557,39 @@ test("partyOf uses one member for a count of one and names an empty group or cha
   assert.equal((group["reaches"] as ReadonlyArray<Record<string, unknown>>)[0]?.["label"], "an untitled group")
   assert.equal(
     (group["changes"] as readonly string[])[0],
-    "Send the message to an untitled group, as the account's own Telegram user Bo Example.",
+    `Send to an untitled group (${POSTED_TEXT.length} chars): See you at noon. Sent by an agent on my behalf.`,
   )
   const channel = await preview(runtime, { to: untitledChannel.id, text: TEXT }, "work")
   assert.equal((channel["reaches"] as ReadonlyArray<Record<string, unknown>>)[0]?.["label"], "an untitled channel")
   assert.equal(
     (channel["changes"] as readonly string[])[0],
-    "Send the message to an untitled channel, as the account's own Telegram user Bo Example.",
+    `Send to an untitled channel (${POSTED_TEXT.length} chars): See you at noon. Sent by an agent on my behalf.`,
   )
   const solo = await preview(runtime, { to: soloGroup.id, text: TEXT }, "work")
   assert.equal((solo["reaches"] as ReadonlyArray<Record<string, unknown>>)[0]?.["label"], "Solo Group (group, 1 member)")
   assert.equal(
     (solo["changes"] as readonly string[])[0],
-    "Send the message to Solo Group (group, 1 member), as the account's own Telegram user Bo Example.",
+    `Send to Solo Group (group, 1 member) (${POSTED_TEXT.length} chars): See you at noon. Sent by an agent on my behalf.`,
   )
+})
+
+test("an ambiguous send failure answers a redacted uncertain status and never invites a retry", async () => {
+  const marker = "private-provider-marker"
+  const fake = fakeTelegram({ sendFailures: { work: new Error(`send failed: ${marker}`) } })
+  const runtime = runtimeFor(undefined, { provider: fake })
+  const planned = await preview(runtime, { to: WORK_GROUP, text: TEXT }, "work")
+  const error = await refusalOf(() =>
+    run(runtime, "commit_send", { planId: "plan_test" }, "work", { ok: true, agents: [] }, { plan: planned }),
+  )
+  assert.equal(error.code, "UNAVAILABLE")
+  assert.equal(error.what, "Telegram did not confirm the change, so its outcome is uncertain")
+  assert.equal(
+    error.next,
+    "Check the chat in Telegram before planning another attempt. The plugin made one attempt and will not retry it.",
+  )
+  assert.equal(error.message.includes(marker), false)
+  assert.equal(/try again/i.test(error.message), false)
+  assert.equal(sends(fake).length, 1)
 })
 
 test("a Telegram wait becomes RATE_LIMITED with its retry time and the fake sees one send call only", async () => {

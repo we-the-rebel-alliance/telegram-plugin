@@ -36,7 +36,7 @@ import {
 import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, optionalText } from "./inputs.ts"
 import { threadOf } from "./messages.ts"
-import { parseScopeKeys, refuseEmptyScopeKeys, resolveScopeChats } from "./scope.ts"
+import { parseScopeKeys, refuseEmptyScopeKeys, resolveScopeChats, type ParsedScope } from "./scope.ts"
 import { ownerOf, refuseInput } from "./shared.ts"
 
 const THREAD_PAGES = 5
@@ -101,6 +101,14 @@ function checkScope(scopeIds: ReadonlySet<string> | undefined, chatId: string): 
   throw scopeRefusal()
 }
 
+/** Refuse an explicit-chat scope that cannot hold a known thread chat before any provider call. */
+function precheckExplicitScope(parsed: ParsedScope, chatId: string): void {
+  if (parsed.folders.length > 0) return
+  if (parsed.chats.length === 0) return
+  if (parsed.chats.includes(chatId)) return
+  throw scopeRefusal()
+}
+
 function tooLarge(what: string): never {
   throw new SourceError({
     code: "TOO_LARGE",
@@ -112,8 +120,7 @@ function tooLarge(what: string): never {
 /** `thread_read`: one thread whole, oldest first. */
 export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Read one Telegram reply thread, forum topic, channel post's comments or reply chain whole, oldest first, as events. Pass chat with message, or fields.thread from a listed event. It never cuts a thread: a thread over 65,536 bytes or over 500 replies is refused whole, whichever comes first.",
+    description: "Read one Telegram reply thread, forum topic, channel comments or reply chain whole, oldest first. Inputs: chat and message, or fields.thread; optional scope.chats, scope.folders, source, account. Not Slack, Messaging or GWS.",
     input: INPUT,
     output: PAGE_SCHEMA,
     async run(input, call) {
@@ -155,6 +162,9 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
       if (rawScope !== undefined) {
         scopeNamed = true
         refuseEmptyScopeKeys(parsedScope)
+        if (parsedScope.chats.length === 0 && parsedScope.folders.length === 0) {
+          refuseInput(['"scope" must name at least one chat or folder id'])
+        }
       }
 
       const hasChat = data["chat"] !== undefined
@@ -178,12 +188,15 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
       let scopeIds: ReadonlySet<string> | undefined
       let threadChat: TelegramChat | undefined
       if (messageWay) {
-        const chat = await resolveChat(provider, call.account, chatReference as string, signal)
-        chatId = chat.id
-        threadChat = chat
+        const reference = (chatReference as string).trim()
+        const numeric = /^-?\d+$/.test(reference)
+        if (numeric) precheckExplicitScope(parsedScope, reference)
         scopeIds = (
           await resolveScopeChats(provider, call.account, parsedScope, { verifyChats: false, signal })
         )?.chatIds
+        const chat = await resolveChat(provider, call.account, reference, signal)
+        chatId = chat.id
+        threadChat = chat
         checkScope(scopeIds, chatId)
         const found = await provider.message(call.account, { chat: chatId, id: messageId as number }, signal)
         if (found === undefined) {
@@ -206,13 +219,14 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
         }
         chatId = parsed.chatId
         topId = parsed.id
-        const foundChat = await provider.chat(call.account, { id: chatId }, signal)
-        if (foundChat === undefined) throw noChat(chatId)
-        threadChat = foundChat
+        precheckExplicitScope(parsedScope, chatId)
         scopeIds = (
           await resolveScopeChats(provider, call.account, parsedScope, { verifyChats: false, signal })
         )?.chatIds
         checkScope(scopeIds, chatId)
+        const foundChat = await provider.chat(call.account, { id: chatId }, signal)
+        if (foundChat === undefined) throw noChat(chatId)
+        threadChat = foundChat
       }
 
       const owner = ownerOf(await provider.user(call.account, signal))

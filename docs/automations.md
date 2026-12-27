@@ -18,8 +18,9 @@ table below is generated from the manifest.
 `mentions_list`. Their fixed input selects `source: "chats"`, `source: "direct"` and `source: "mentions"`; the suggested
 cadences are 2, 2 and 5 minutes, and all three signal `bus`. `events_list` takes `scope.chats` from `chats_list`,
 `scope.folders` from `folders_list` or both; a folder means the chats in it at each read. `scope.suggest` lists chats
-only, while folder ids come from `folders_list`. `direct_list`, `mentions_list` and `file_read` declare
-`effect: "deny"` until a rule allows them, and an RPC call to a denied method stays refused.
+only, while folder ids come from `folders_list`. `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare
+`effect: "ask"`, so they ask freshly every time with `metadata.required: true` and no saved answer at every access
+level; a declined ask stays refused.
 
 The `changed` bus event is a nudge to read again and carries only capability, account and reason. A new message emits
 `reason: "message"` for `telegram.chats`, for `telegram.direct` on a private chat and for `telegram.mentions` when it
@@ -31,7 +32,7 @@ Known limits: a folder scope reads each chat in ascending message id order and m
 maximum of the dates so far in that chat's read. It reads at most 100 chats that were active since the cursor and
 refuses with `TOO_LARGE` beyond that; it holds back messages whose effective date is in the current second, with every
 later message of that chat, and a drained cursor keeps a 60 second floor behind the clock. `direct_list` and
-`mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats in the window, more than 20
+`mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats, more than 20
 candidate groups for `mentions_list` or more than 500 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
 stays with the alias and moves to the replacement client after a session changes.
 
@@ -41,11 +42,11 @@ A feed event's `url` is a Telegram link when one can be built. A message in a pu
 opens by `https://t.me/<username>/<message id>` and a message in a private supergroup or channel opens by
 `https://t.me/c/<channel>/<message id>`, where `<channel>` is the bare channel id from the chat id. A private user or
 bot with a username opens by `https://t.me/<username>`, which opens the chat and not the message. A user or bot with
-no username has the documented `tg://user?id=<user id>` form. A basic group and Saved Messages have `url: null`, and
+no username has the documented `tg://user?id=<chat id>` form. A basic group and Saved Messages have `url: null`, and
 the plugin never builds a phone link. `mentions_list` holds no chat, so its events carry
-`https://t.me/c/<channel>/<message id>` for a supergroup or channel, `tg://user?id=<user id>` for a positive user chat
-id, and `url: null` for a basic group or Saved Messages. All three event sources declare `urlSchemes: ["tg"]`, so
-`tg://user?id=<user id>` links are preserved in events.
+`https://t.me/c/<channel>/<message id>` for a supergroup or channel, `tg://user?id=<chat id>` for a positive user or bot
+chat id, and `url: null` for a basic group. All three event sources declare `urlSchemes: ["tg"]`, so
+`tg://user?id=<chat id>` links are preserved in events.
 
 The `direct` source labels its events `self` or `self-reply` for an own message, `direct` for any other message, then
 `dm` and `channel:<chat id>`. The `mentions` source labels its events `mention`, then `direct` and `dm` for a positive
@@ -63,8 +64,8 @@ The plugin declares thirty-eight methods: fourteen reads, the twelve plans `plan
 `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note`, `plan_react`, `plan_schedule`, `plan_schedule_cancel`,
 `plan_poll` and `plan_invite`, and the twelve commits `commit_send`, `commit_reply`, `commit_edit`, `commit_delete`,
 `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule`, `commit_schedule_cancel`,
-`commit_poll` and `commit_invite`, which are class `send`, `delete` or `write` with `effect: "ask"`. `file_read` is
-class `export` with `effect: "deny"`. It also declares
+`commit_poll` and `commit_invite`, which are class `send`, `delete`, `share` or `write` with `effect: "ask"`. `file_read` is
+class `export` with `effect: "ask"`. It also declares
 twelve actions, send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create
 a poll and invite a person to a group, and the `changed` bus event. It never votes in a poll and never creates, joins
 or leaves a group. Accounts sign in through their OpenCode integrations with the method `Phone number and login code`,

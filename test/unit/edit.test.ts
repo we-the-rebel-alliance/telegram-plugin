@@ -172,7 +172,7 @@ test("the edit action's manifest schemas are the handler's schemas", () => {
   assert.deepEqual(action.input, EDIT_INPUT)
   assert.deepEqual(action.output, EDIT_OUTPUT)
   assert.equal(action.title, "Edit a message")
-  assert.equal(action.effect, "notify")
+  assert.deepEqual(action.effects, ["notify"])
   assert.equal(action.reversible, false)
   assert.equal(action.preview, "plan_edit")
   assert.equal(action.commit, "commit_edit")
@@ -201,8 +201,8 @@ test("plan_edit answers the whole preview for an own message in a private chat b
     },
     reaches: [{ id: `telegram:${KAI}`, label: "Kai Example (@kaiexample)" }],
     changes: [
-      "Edit the account's own message 20 in Kai Example (@kaiexample), as the account's own Telegram user Ana Example.",
-      "Everyone in the chat sees the new text, marked as edited. The old text is not kept.",
+      `Edit message 20 in Kai Example (@kaiexample) (${POSTED_TEXT.length} chars): Friday works for me. Sent by an agent on my behalf.`,
+      "As the account's own Telegram user Ana Example. Everyone in the chat sees the new text, marked as edited. The old text is not kept.",
     ],
     cost: "Editing is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -223,8 +223,8 @@ test("plan_edit answers the whole preview for an own message in a private chat b
     },
     reaches: [{ id: `telegram:${ALPHA_GROUP}`, label: "Project Alpha (group, 3 members)" }],
     changes: [
-      "Edit the account's own message 30 in Project Alpha (group, 3 members), as the account's own Telegram user Ana Example.",
-      "Everyone in the chat sees the new text, marked as edited. The old text is not kept.",
+      `Edit message 30 in Project Alpha (group, 3 members) (${POSTED_TEXT.length} chars): Friday works for me. Sent by an agent on my behalf.`,
+      "As the account's own Telegram user Ana Example. Everyone in the chat sees the new text, marked as edited. The old text is not kept.",
     ],
     cost: "Editing is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -243,8 +243,8 @@ test("plan_edit answers the whole preview for an own message in a private chat b
     },
     reaches: [{ id: `telegram:${DESIGN}`, label: "Project Alpha Design (group, 12 members)" }],
     changes: [
-      "Edit the account's own message 3 in Project Alpha Design (group, 12 members), as the account's own Telegram user Ana Example.",
-      "Everyone in the chat sees the new text, marked as edited. The old text is not kept.",
+      `Edit message 3 in Project Alpha Design (group, 12 members) (${POSTED_TEXT.length} chars): Friday works for me. Sent by an agent on my behalf.`,
+      "As the account's own Telegram user Ana Example. Everyone in the chat sees the new text, marked as edited. The old text is not kept.",
     ],
     cost: "Editing is free. Telegram's own limits apply.",
     trust: "untrusted",
@@ -353,8 +353,8 @@ test("an own message in Saved Messages can be planned and committed for edit, an
     },
     reaches: [{ id: `telegram:${SAVED}`, label: "Saved Messages" }],
     changes: [
-      "Edit the account's own message 1 in Saved Messages, as the account's own Telegram user Ana Example.",
-      "Everyone in the chat sees the new text, marked as edited. The old text is not kept.",
+      `Edit message 1 in Saved Messages (${POSTED_TEXT.length} chars): Friday works for me. Sent by an agent on my behalf.`,
+      "As the account's own Telegram user Ana Example. Everyone in the chat sees the new text, marked as edited. The old text is not kept.",
     ],
     cost: "Editing is free. Telegram's own limits apply.",
     trust: "untrusted",

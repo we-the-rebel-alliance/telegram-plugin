@@ -49,7 +49,7 @@ function labelOf(folder: TelegramFolder): string {
 /** `folders_list`: the account's folders, with their ids and labels. */
 export function foldersListHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "List the Telegram folders of the account, with each folder id and title.",
+    description: "List the account's Telegram folders with each folder id and title. Optional: account, source (chats). Use for Telegram, not Slack, Messaging or GWS.",
     input: INPUT,
     output: FOLDERS_LIST_SCHEMA,
     async run(input, call) {

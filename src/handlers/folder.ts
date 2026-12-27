@@ -25,7 +25,7 @@ export interface PlannedFile {
 }
 
 /** One file found inside the working folder for a send plan, with the bytes read once and hashed. */
-export interface FileInFolder extends PlannedFile {
+interface FileInFolder extends PlannedFile {
   readonly bytes: Uint8Array
 }
 

@@ -8,15 +8,15 @@ bundled client library packages, so an install builds nothing and needs no packa
 This plugin installs from its own release tag:
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.3
+opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0-beta
 ```
 
-The plugin accepts OpenCode `>=2.5.1 <2.7.0` and was tested on `2.5.1`. Another release is refused with `HOST_UNTESTED`
-and the tested range in its next step; `allowUntestedHost: true` starts it anyway, and is a last resort.
+`v0.0.0-beta` is a beta release for OpenCode 2.6.7. Another OpenCode version starts, and `status` reports it as
+untested; only a missing required host API is refused by name. `allowUntestedHost` is accepted and has no effect.
 
 ## From a checkout
 
-To work on the plugin, or to run it before its first tag, clone it, install the development tools and run the gate:
+To work on the plugin, clone it, install the development tools and run the gate:
 
 ```sh
 git clone https://github.com/we-the-rebel-alliance/telegram-plugin

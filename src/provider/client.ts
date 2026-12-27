@@ -2,12 +2,14 @@
  * The one place the bundled Telegram client is constructed and wired.
  *
  * The client uses memory storage because OpenCode stores the session; Node crypto and TCP need no WASM, native addon or
- * extra package. Ordinary calls are never retried and never sleep through a flood wait: the middlewares allow one attempt
- * and no flood sleep, so every wait reaches the caller. The library's file upload and download calls override that per
- * call with unlimited retries and flood sleeps; the adapter bounds each file upload and each download with a separate
- * FILE_DEADLINE_MS abort signal. The send call that follows uploads is not bounded by that deadline and only follows the
- * caller's own signal, so a deadline never reports a write unreached after it has been sent; a caller abort during the
- * send can still answer stopped. Ordinary calls have no deadline beyond the caller's signal.
+ * extra package. No RPC call is retried and none sleeps through a flood wait. The library's file upload and
+ * download calls ask for unlimited per-call retries and flood sleeps, so the first middleware clamps every call's
+ * `maxRetryCount` and `floodSleepThreshold` to zero before the flood-waiter and internal-error middlewares see them.
+ * Every ordinary call, file upload and download therefore makes one attempt and every wait reaches the caller as
+ * RATE_LIMITED. The adapter also bounds each file upload and each download with a separate FILE_DEADLINE_MS abort
+ * signal; the send call that follows uploads is not bounded by that deadline and only follows the caller's own signal,
+ * so a deadline never reports a write unreached after it has been sent. An abort during the send can still leave the
+ * outcome uncertain; ordinary calls have no deadline beyond the caller's signal.
  */
 import { TelegramClient } from "@mtcute/core/client.js"
 import {
@@ -15,9 +17,11 @@ import {
   MemoryStorage,
   networkMiddlewares,
   type ICorePlatform,
+  type RpcCallMiddleware,
   type TelegramTransport,
 } from "@mtcute/core"
 import { connectTcp } from "@fuman/node"
+import { rememberAccepted } from "./accepted.ts"
 import { NodeCryptoProvider } from "./crypto.ts"
 import type { TelegramRegistration } from "./sign-in.ts"
 
@@ -32,7 +36,7 @@ export type ClientOpener = (
 ) => LibraryClient | Promise<LibraryClient>
 
 /** The library logs nothing, whatever its code wants to report. */
-export const platform: ICorePlatform = {
+const platform: ICorePlatform = {
   beforeExit: () => () => undefined,
   log: () => undefined,
   getDefaultLogLevel: () => 0,
@@ -40,7 +44,7 @@ export const platform: ICorePlatform = {
 }
 
 /** TCP transport using Node sockets, with no-delay and keep-alive set on every connection. */
-export const Tcp: TelegramTransport = {
+const Tcp: TelegramTransport = {
   async connect(dc, abortSignal) {
     const connection = await connectTcp({ address: dc.ipAddress, port: dc.port }, abortSignal)
     connection.setNoDelay(true)
@@ -52,21 +56,40 @@ export const Tcp: TelegramTransport = {
   },
 }
 
-function middlewares() {
-  return networkMiddlewares.basic({
-    floodWaiter: {
-      // maxRetries 0 means the retry loop runs once, maxWait 0 means no FLOOD_WAIT is slept, and store false keeps no
-      // delayed wait, so every wait reaches the caller at once.
-      maxRetries: 0,
-      maxWait: 0,
-      store: false,
-    },
-    internalErrors: {
-      // maxRetries 0 means one attempt only and waitTime 0 means no sleep, so an internal error never repeats a write.
-      maxRetries: 0,
-      waitTime: 0,
+/**
+ * Clamp per-call retry and flood settings before the standard middlewares run. The library passes Infinity for uploads
+ * and downloads, which would otherwise override the no-retry configuration and loop or sleep through a wait.
+ */
+const singleAttempt: RpcCallMiddleware = (ctx, next) =>
+  next({
+    ...ctx,
+    params: {
+      ...(ctx.params ?? {}),
+      maxRetryCount: 0,
+      floodSleepThreshold: 0,
     },
   })
+
+/** The complete RPC middleware stack, with a single attempt and no flood sleep for every call. */
+export function requestMiddlewares(): RpcCallMiddleware[] {
+  return [
+    singleAttempt,
+    rememberAccepted,
+    ...networkMiddlewares.basic({
+      floodWaiter: {
+        // maxRetries 0 means the retry loop runs once, maxWait 0 means no FLOOD_WAIT is slept, and store false keeps no
+        // delayed wait, so every wait reaches the caller at once.
+        maxRetries: 0,
+        maxWait: 0,
+        store: false,
+      },
+      internalErrors: {
+        // maxRetries 0 means one attempt only and waitTime 0 means no sleep, so an internal error never repeats a write.
+        maxRetries: 0,
+        waitTime: 0,
+      },
+    }),
+  ]
 }
 
 /** Build the real library client for one registration, importing the stored session when one is given. */
@@ -81,7 +104,7 @@ export async function openClient(registration: TelegramRegistration, session?: s
     logLevel: 0,
     // A sign-in client is opened without a stored session; it must never run the updates loop.
     disableUpdates: session === undefined,
-    network: { middlewares: middlewares() },
+    network: { middlewares: requestMiddlewares() },
   })
   if (session !== undefined) await client.importSession(session)
   return client

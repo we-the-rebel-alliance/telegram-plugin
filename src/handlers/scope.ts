@@ -15,7 +15,7 @@ import { refuseInput } from "./shared.ts"
 export const SCOPE_KEYS = ["chats", "folders"] as const
 
 /** The most ids one scope key may name. */
-export const MAX_SCOPE_IDS = 16
+const MAX_SCOPE_IDS = 16
 
 const CHAT_ID = /^-?\d+$/
 const FOLDER_ID = /^(0|[1-9]\d{0,9})$/
@@ -127,7 +127,7 @@ export function refuseEmptyScopeKeys(parsed: ParsedScope): void {
 }
 
 /** The chats a scope holds at the call: explicit chats plus every folder's chats. */
-export interface ResolvedScope {
+interface ResolvedScope {
   /** Every chat id the scope holds, once. */
   readonly chatIds: ReadonlySet<string>
   /** The chat objects the port answered, by id. */

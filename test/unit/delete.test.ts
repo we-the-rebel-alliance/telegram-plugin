@@ -169,7 +169,7 @@ test("the delete action's manifest schemas are the handler's schemas", () => {
   assert.deepEqual(action.input, DELETE_INPUT)
   assert.deepEqual(action.output, DELETE_OUTPUT)
   assert.equal(action.title, "Delete a message")
-  assert.equal(action.effect, "irreversible")
+  assert.deepEqual(action.effects, ["notify","irreversible"])
   assert.equal(action.reversible, false)
   assert.equal(action.preview, "plan_delete")
   assert.equal(action.commit, "commit_delete")

@@ -21,7 +21,24 @@ import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
 import { changedFor, ownMessage } from "./own.ts"
 import { partyOf, resolveTarget } from "./recipients.ts"
-import { CHAT_ID, hasExactKeys, isRecord, MAX_MESSAGE_ID, messageIdOf, ownerOf, PARTY, refuseInput, STORED_TEXT_LIMIT, TEXT_LIMIT, USER_ID, wordsOf } from "./shared.ts"
+import {
+  CHAT_ID,
+  LINK_PREVIEW_LINE,
+  MAX_MESSAGE_ID,
+  PARTY,
+  STORED_TEXT_LIMIT,
+  TEXT_LIMIT,
+  USER_ID,
+  hasExactKeys,
+  hasLink,
+  isRecord,
+  messageChangeLines,
+  messageIdOf,
+  ownerOf,
+  refuseInput,
+  wordsOf,
+  writeRefusal,
+} from "./shared.ts"
 
 /** The action id this pair declares in the manifest. */
 const ACTION = "telegram.edit"
@@ -144,10 +161,7 @@ function planned(
 /** `plan_edit`: resolve the chat and the account's own message, then preview the exact new text. */
 export function planEditHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Preview an edit to one of the account's own Telegram messages: the chat, the message id, the old text and the " +
-      "exact new text, with nothing changed. Pass a chat id from chats_list or an @username, never a title. " +
-      "It answers the planId commit_edit commits.",
+    description: "Preview editing one of the account's own Telegram messages, writing nothing. Inputs: chat (id or @username, never a title), message, text; optional account. Commit with commit_edit. Not Slack, Messaging or GWS.",
     input: EDIT_INPUT,
     output: EDIT_PLAN_ANSWER,
     async run(raw, call: MethodCall) {
@@ -189,11 +203,9 @@ export function planEditHandler(runtime: HandlerRuntime): MethodHandler {
       }
       const party = partyOf(chat)
       const changes = [
-        cutText(
-          `Edit the account's own message ${message} in ${party.label}, as the account's own Telegram user ${oneLine(ownerOf(user).label, 60)}.`,
-          500,
-        ),
-        cutText("Everyone in the chat sees the new text, marked as edited. The old text is not kept.", 500),
+        ...messageChangeLines(`Edit message ${message} in ${party.label}`, text),
+        cutText(`As the account's own Telegram user ${oneLine(ownerOf(user).label, 60)}. Everyone in the chat sees the new text, marked as edited. The old text is not kept.`, 500),
+        ...(hasLink(text) ? [LINK_PREVIEW_LINE] : []),
       ]
       return {
         method: "commit_edit",
@@ -219,9 +231,7 @@ export function planEditHandler(runtime: HandlerRuntime): MethodHandler {
 /** `commit_edit`: edit exactly the planned message to exactly the planned text, once. */
 export function commitEditHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description:
-      "Commit a plan_edit: edit the message it previewed to the exact planned text, as the account's own Telegram " +
-      "user. It takes only the planId plan_edit answered and answers the message's id and edit time.",
+    description: "Commit a plan_edit with planId only: edit the previewed Telegram message to the planned text once. Answers message_id, previous_text, text and edited_at. Not Slack, Messaging or GWS.",
     input: COMMIT_INPUT,
     output: EDIT_OUTPUT,
     async run(raw, call: MethodCall) {
@@ -253,11 +263,16 @@ export function commitEditHandler(runtime: HandlerRuntime): MethodHandler {
           "Plan the edit again, then commit the new planId.",
         )
       }
-      const edited = await port.edit(
-        call.account,
-        { chat: plan.chat_id, id: plan.message_id, text: plan.text },
-        call.signal,
-      )
+      let edited: { readonly date: number }
+      try {
+        edited = await port.edit(
+          call.account,
+          { chat: plan.chat_id, id: plan.message_id, text: plan.text },
+          call.signal,
+        )
+      } catch (error) {
+        throw writeRefusal(error)
+      }
       await changedFor(call, plan.chat_id, user.id, "edit")
       return {
         account: call.account,
