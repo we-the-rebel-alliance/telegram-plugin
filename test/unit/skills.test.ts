@@ -69,12 +69,17 @@ function undeclaredMethods(content: string): string[] {
 /** Whether one section names both direct/mentions feeds and states they do not declare `effect: ask`. */
 function documentsPureReadFeeds(content: string): boolean {
   const flat = content.replace(/\s+/g, " ")
-  return (
+  const hasPure =
     flat.includes("`direct_list`") &&
     flat.includes("`mentions_list`") &&
-    /(?:do|does) not declare `effect: ask`/.test(flat) &&
-    !/`(?:direct_list|mentions_list)`[^.]*declares `effect: "?ask"?`/.test(flat)
+    /(?:do|does) not declare `effect: ask`/.test(flat)
+  const claimsAsk = flat.split(".").some(
+    (sentence) =>
+      /`(?:direct_list|mentions_list)`/.test(sentence) &&
+      /\bdeclares? `effect: "?ask"?`/.test(sentence) &&
+      !/(?:do|does) not declare `effect: ask`/.test(sentence),
   )
+  return hasPure && !claimsAsk
 }
 
 const CONTRACTION =

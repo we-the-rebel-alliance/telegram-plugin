@@ -307,22 +307,24 @@ export function pageExtras(
 }
 
 /** Headroom reserved for the `eventsListResult` page envelope (`source`, `account`, `owner`, `cursor`, `scope`, `plugin`, `asOf`, `more`, `trust`). */
-export const PAGE_ENVELOPE_RESERVE = 2048
+export const PAGE_ENVELOPE_RESERVE = 3072
 
 /**
  * Screen listed message events on both the formatted event and the full raw message text (raw and NUL-stripped)
- * before `EVENT_LIMITS.text` slicing can drop part of a secret.
+ * before `EVENT_LIMITS.text` slicing or `makeEvent` control-character stripping can hide a secret.
  */
 export function screenMessageEvents<T extends { readonly message: TelegramMessage; readonly event: SourceEvent }>(
   listed: readonly T[],
 ): { readonly events: SourceEvent[]; readonly refused: RefusedEvent[]; readonly refusedById: Map<string, RefusedEvent> } {
   const screenedClean = screenEvents(listed.map((item) => item.event))
-  const needsRaw = listed.some((item) => item.message.text.length > EVENT_LIMITS.text)
-  const needsStripped = listed.some((item) => item.message.text.includes("\u0000"))
-  const screenedRaw = needsRaw ? screenEvents(listed.map((item) => ({ ...item.event, text: item.message.text }))) : undefined
-  const screenedStripped = needsStripped
-    ? screenEvents(listed.map((item) => ({ ...item.event, text: item.message.text.replaceAll("\u0000", "") })))
-    : undefined
+  const rawTargets = listed.filter((item) => item.message.text.length > EVENT_LIMITS.text || item.message.text.includes("\u0000"))
+  const strippedTargets = listed.filter((item) => item.message.text.includes("\u0000"))
+  const screenedRaw =
+    rawTargets.length > 0 ? screenEvents(rawTargets.map((item) => ({ ...item.event, text: item.message.text }))) : undefined
+  const screenedStripped =
+    strippedTargets.length > 0
+      ? screenEvents(strippedTargets.map((item) => ({ ...item.event, text: item.message.text.replaceAll("\u0000", "") })))
+      : undefined
   const refusedById = new Map<string, RefusedEvent>([
     ...(screenedRaw?.refused.map((entry) => [entry.external_id, entry] as const) ?? []),
     ...(screenedStripped?.refused.map((entry) => [entry.external_id, entry] as const) ?? []),

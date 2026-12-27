@@ -257,6 +257,14 @@ test("secret screening catches raw, NUL-split, and past-4096 secrets and fitPage
   assert.equal(screened.events.length, 0)
   assert.equal(screened.refused.length, 1)
 
+  // Short (<= 4096) message with NUL word boundary must still be caught on raw text before makeEvent strips NULs.
+  const awsBoundary = `${["AKIA", "1234567890ABCDEF"].join("")}\u0000x`
+  const awsMsg: TelegramMessage = { ...msg, id: 46, text: awsBoundary }
+  const awsEv = messageEvent("chats", "personal", awsMsg, true, BROADCAST_CHANNEL)
+  const awsScreened = screenMessageEvents([{ message: awsMsg, event: awsEv }])
+  assert.equal(awsScreened.events.length, 0)
+  assert.equal(awsScreened.refused.length, 1)
+
   const bigMsg: TelegramMessage = { ...msg, id: 43, text: "y".repeat(4000) }
   const bigEv = messageEvent("chats", "personal", bigMsg, true, BROADCAST_CHANNEL)
   assert.throws(

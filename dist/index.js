@@ -100928,13 +100928,13 @@ function pageExtras(plugin2, now, scope2, refused) {
     ...refused.length === 0 ? {} : { refused }
   };
 }
-var PAGE_ENVELOPE_RESERVE = 2048;
+var PAGE_ENVELOPE_RESERVE = 3072;
 function screenMessageEvents(listed) {
   const screenedClean = screenEvents(listed.map((item2) => item2.event));
-  const needsRaw = listed.some((item2) => item2.message.text.length > EVENT_LIMITS.text);
-  const needsStripped = listed.some((item2) => item2.message.text.includes("\0"));
-  const screenedRaw = needsRaw ? screenEvents(listed.map((item2) => ({ ...item2.event, text: item2.message.text }))) : void 0;
-  const screenedStripped = needsStripped ? screenEvents(listed.map((item2) => ({ ...item2.event, text: item2.message.text.replaceAll("\0", "") }))) : void 0;
+  const rawTargets = listed.filter((item2) => item2.message.text.length > EVENT_LIMITS.text || item2.message.text.includes("\0"));
+  const strippedTargets = listed.filter((item2) => item2.message.text.includes("\0"));
+  const screenedRaw = rawTargets.length > 0 ? screenEvents(rawTargets.map((item2) => ({ ...item2.event, text: item2.message.text }))) : void 0;
+  const screenedStripped = strippedTargets.length > 0 ? screenEvents(strippedTargets.map((item2) => ({ ...item2.event, text: item2.message.text.replaceAll("\0", "") }))) : void 0;
   const refusedById = new Map([
     ...screenedRaw?.refused.map((entry) => [entry.external_id, entry]) ?? [],
     ...screenedStripped?.refused.map((entry) => [entry.external_id, entry]) ?? [],

@@ -4,7 +4,7 @@
 
 - **Secret screening on every read:** adds raw and NUL-stripped secret screening (`secretKindsOf` / `screenedText`) to `chat_read`, `search`, `scheduled_list`, and `poll_read`, and screens full raw message text before `EVENT_LIMITS.text` slicing across `events_list` (including folder scopes), `direct_list`, `mentions_list`, and `thread_read`.
 - **Direct read access for pure reads:** removes `effect: "ask"` from the seven pure reads (`chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read`) while keeping `effect: "ask"` on `file_read` (which writes up to 20 MB to disk) and keeping Telegram service chat `777000` unconditionally hidden.
-- **Strict page byte budgets:** replaces the `fitPage` loop across `events_list` (including folder scopes), `direct_list`, and `mentions_list` with `fitPageItems` (reserving 2,048 bytes of envelope headroom) and verifies the complete serialized page stays within 65,536 bytes via `assertPageFits`, refusing with `TOO_LARGE` when the first item does not fit.
+- **Strict page byte budgets:** replaces the `fitPage` loop across `events_list` (including folder scopes), `direct_list`, and `mentions_list` with `fitPageItems` (reserving 3,072 bytes of envelope headroom) and verifies the complete serialized page stays within 65,536 bytes via `assertPageFits`, refusing with `TOO_LARGE` when the first item does not fit.
 - **Card bindings and connection notice:** adds `promptField: "emoji"` to `telegram.react` on `message` events and clarifies in `presentation.v1.json` what connecting reads and exposes, that file downloads still ask each time, and that disconnecting is available anytime.
 
 ## 0.0.0-beta.2 (2026-12-27)
