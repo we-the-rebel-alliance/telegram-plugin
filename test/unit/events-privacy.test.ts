@@ -265,6 +265,19 @@ test("secret screening catches raw, NUL-split, and past-4096 secrets and fitPage
   assert.equal(awsScreened.events.length, 0)
   assert.equal(awsScreened.refused.length, 1)
 
+  // Refused entries are capped at EVENT_LIMITS.refused (500) including extraRefused.
+  const manyRefused = Array.from({ length: 505 }, (_, i) => {
+    const m: TelegramMessage = { ...msg, id: 1000 + i, text: token }
+    const e = messageEvent("chats", "personal", m, true, BROADCAST_CHANNEL)
+    return { message: m, event: e }
+  })
+  const manyScreened = screenMessageEvents(manyRefused)
+  const cappedRefused = fitPageItems(manyRefused, manyScreened.refusedById, 500, 65536, "events_list", [
+    { external_id: "private-chats", reason: "owner", detail: "1 left out" },
+  ])
+  assert.equal(cappedRefused.refused.length, 499)
+  assert.equal(cappedRefused.consumed, 499)
+
   const bigMsg: TelegramMessage = { ...msg, id: 43, text: "y".repeat(4000) }
   const bigEv = messageEvent("chats", "personal", bigMsg, true, BROADCAST_CHANNEL)
   assert.throws(

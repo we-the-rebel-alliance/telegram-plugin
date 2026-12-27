@@ -66,18 +66,19 @@ function undeclaredMethods(content: string): string[] {
   return undeclared
 }
 
-/** Whether one section names both direct/mentions feeds and states they do not declare `effect: ask`. */
+/** Whether the skill states direct_list and mentions_list do not declare `effect: ask`, without contradictory clauses. */
 function documentsPureReadFeeds(content: string): boolean {
   const flat = content.replace(/\s+/g, " ")
   const hasPure =
     flat.includes("`direct_list`") &&
     flat.includes("`mentions_list`") &&
     /(?:do|does) not declare `effect: ask`/.test(flat)
-  const claimsAsk = flat.split(".").some(
-    (sentence) =>
-      /`(?:direct_list|mentions_list)`/.test(sentence) &&
-      /\bdeclares? `effect: "?ask"?`/.test(sentence) &&
-      !/(?:do|does) not declare `effect: ask`/.test(sentence),
+  const clauses = flat.split(/(?<=[.!?])\s+|;\s+/)
+  const claimsAsk = clauses.some(
+    (clause) =>
+      /`(?:tools\.telegram\.)?(?:direct_list|mentions_list)`/.test(clause) &&
+      !/(?:do|does) not declare `effect: "?ask"?`/.test(clause) &&
+      /(?:\b(?:are|is|declares?|carries?|uses?)\s+`?effect:\s*"?ask"?`?|\basks? freshly every time\b)/i.test(clause),
   )
   return hasPure && !claimsAsk
 }
@@ -208,6 +209,10 @@ test("the Telegram skills are checked, with their frontmatter names, description
 })
 
 test("both skills describe plan then commit, the recipient rules and the read vs export effects", () => {
+  assert.equal(documentsPureReadFeeds("`direct_list` and `mentions_list` are `effect: ask`"), false)
+  assert.equal(documentsPureReadFeeds("`direct_list` declares `effect: ask`; `events_list` does not declare `effect: ask`."), false)
+  assert.equal(documentsPureReadFeeds("`direct_list` asks freshly every time with `metadata.required: true`"), false)
+  assert.equal(documentsPureReadFeeds("`direct_list` and `mentions_list` do not declare `effect: ask`."), true)
   for (const skill of readSkills()) {
     assert.match(skill.content, /`planId`/, `${skill.id} does not name planId`)
     assert.match(skill.content, /`plan_(?:[a-z_]+|<x>)`/, `${skill.id} does not name a plan_ method`)
@@ -218,7 +223,7 @@ test("both skills describe plan then commit, the recipient rules and the read vs
       `${skill.id} does not say a recipient is named by @username and never a title`,
     )
     assert.ok(documentsPureReadFeeds(skill.content), `${skill.id} does not state direct_list and mentions_list do not declare effect: ask`)
-    assert.match(skill.content, /`file_read`[\s\S]*effect: `?ask`?/, `${skill.id} does not say file_read asks`)
+    assert.match(skill.content, /`file_read`[^.]{0,160}effect: `?ask`?/, `${skill.id} does not say file_read asks`)
     assert.doesNotMatch(skill.content, /effect:\s*`?deny`?/, `${skill.id} still describes a deny effect`)
   }
 })

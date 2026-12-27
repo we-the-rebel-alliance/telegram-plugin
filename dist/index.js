@@ -100965,6 +100965,7 @@ function fitPageItems(listed, refusedById, limit, maxBytes, method, extraRefused
       events2.push(item2.event);
       usedBytes += added;
     } else {
+      if (refused.length + extraRefused.length >= EVENT_LIMITS.refused) break;
       const added = Buffer.byteLength(JSON.stringify(drop), "utf8") + (hasRefused ? 1 : 0);
       if (usedBytes + added > budget) break;
       refused.push(drop);
