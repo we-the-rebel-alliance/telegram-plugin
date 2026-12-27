@@ -384,7 +384,7 @@ export function fixtureSafetyFindings(value: unknown): string[] {
 test("the fixture was recorded for this package and names two accounts", () => {
   assert.equal(fixture.plugin, packageName)
   assert.equal(fixture.namespace, manifest.plugin.summary)
-  assert.equal(fixture.accounts.real, true)
+  assert.equal(fixture.accounts.real, false)
   assert.deepEqual(fixture.accounts.aliases, ["work", "personal"])
   assert.deepEqual(fixture.accounts.required, { method: "probe", code: "ACCOUNT_REQUIRED" })
   assert.deepEqual(fixture.accounts.unknown, { method: "probe", account: "nobodyhere", code: "ACCOUNT_UNKNOWN" })

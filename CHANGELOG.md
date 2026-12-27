@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.0-beta.2 (2026-12-27)
+
+- **Contract:** moves to `plugin-contract` v0.0.0-beta.3, commit `adf52f959f68bab604d8a28c457f7d60a1517986`.
+- **Documentation:** adds terminal (`/connect`, `opencode auth login telegram`) and non-terminal sign-in guidance to the README.
+- **Fixtures:** marks the synthetic conformance fixture header `accounts.real` as `false` in `scripts/record-fixture.mjs` and `fixtures/conformance.json`.
+
 ## 0.0.0-beta.1 (2026-12-27)
 
 - **Contract:** moves to `plugin-contract` v0.0.0-beta.2, commit `e6eb2d0715665d27fbe5f921171c5de224d2c3bd`.
