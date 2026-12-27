@@ -8,6 +8,7 @@ import {
   SourceError,
   makeEvent,
   parseEventsListInput,
+  screenEvents,
   type EventsListRequest,
   type PageExtras,
   type ParseOptions,
@@ -19,6 +20,7 @@ import { cutText } from "../cut.ts"
 import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import { messageLink } from "./links.ts"
 import { threadKey } from "./messages.ts"
+export { screenedText, secretKindsOf } from "./screen.ts"
 
 /** The source names of the feed reads. */
 export const CHATS_SOURCE = "chats"
@@ -302,4 +304,99 @@ export function pageExtras(
     ...(scope === undefined ? {} : { scope }),
     ...(refused.length === 0 ? {} : { refused }),
   }
+}
+
+/** Headroom reserved for the `eventsListResult` page envelope (`source`, `account`, `owner`, `cursor`, `scope`, `plugin`, `asOf`, `more`, `trust`). */
+export const PAGE_ENVELOPE_RESERVE = 3072
+
+/**
+ * Screen listed message events on both the formatted event and the full raw message text (raw and NUL-stripped)
+ * before `EVENT_LIMITS.text` slicing or `makeEvent` control-character stripping can hide a secret.
+ */
+export function screenMessageEvents<T extends { readonly message: TelegramMessage; readonly event: SourceEvent }>(
+  listed: readonly T[],
+): { readonly events: SourceEvent[]; readonly refused: RefusedEvent[]; readonly refusedById: Map<string, RefusedEvent> } {
+  const screenedClean = screenEvents(listed.map((item) => item.event))
+  const rawTargets = listed.filter((item) => item.message.text.length > EVENT_LIMITS.text || item.message.text.includes("\u0000"))
+  const strippedTargets = listed.filter((item) => item.message.text.includes("\u0000"))
+  const screenedRaw =
+    rawTargets.length > 0 ? screenEvents(rawTargets.map((item) => ({ ...item.event, text: item.message.text }))) : undefined
+  const screenedStripped =
+    strippedTargets.length > 0
+      ? screenEvents(strippedTargets.map((item) => ({ ...item.event, text: item.message.text.replaceAll("\u0000", "") })))
+      : undefined
+  const refusedById = new Map<string, RefusedEvent>([
+    ...(screenedRaw?.refused.map((entry) => [entry.external_id, entry] as const) ?? []),
+    ...(screenedStripped?.refused.map((entry) => [entry.external_id, entry] as const) ?? []),
+    ...screenedClean.refused.map((entry) => [entry.external_id, entry] as const),
+  ])
+  const events: SourceEvent[] = []
+  const refused: RefusedEvent[] = []
+  for (const item of listed) {
+    const drop = refusedById.get(item.event.external_id)
+    if (drop === undefined) events.push(item.event)
+    else refused.push(drop)
+  }
+  return { events, refused, refusedById }
+}
+
+/**
+ * Select a page prefix keeping `events.length <= limit` and the combined UTF-8 JSON size of `events`, `refused`, and
+ * `extraRefused` strictly within `maxBytes - envelopeReserve`. Never silently overflows when the first item does not fit.
+ */
+export function fitPageItems<T extends { readonly event: SourceEvent }>(
+  listed: readonly T[],
+  refusedById: ReadonlyMap<string, RefusedEvent>,
+  limit: number,
+  maxBytes: number,
+  method: string,
+  extraRefused: readonly RefusedEvent[] = [],
+  maxConsumed = Number.POSITIVE_INFINITY,
+  envelopeReserve = PAGE_ENVELOPE_RESERVE,
+): { readonly events: SourceEvent[]; readonly refused: RefusedEvent[]; readonly consumed: number } {
+  const budget = Math.max(0, maxBytes - envelopeReserve)
+  const events: SourceEvent[] = []
+  const refused: RefusedEvent[] = []
+  let usedBytes = Buffer.byteLength(JSON.stringify({ events: [], refused: extraRefused }), "utf8")
+  let hasRefused = extraRefused.length > 0
+  let consumed = 0
+  for (const item of listed) {
+    if (consumed >= maxConsumed || events.length >= limit) break
+    const drop = refusedById.get(item.event.external_id)
+    if (drop === undefined) {
+      const added = Buffer.byteLength(JSON.stringify(item.event), "utf8") + (events.length > 0 ? 1 : 0)
+      if (usedBytes + added > budget) break
+      events.push(item.event)
+      usedBytes += added
+    } else {
+      if (refused.length + extraRefused.length >= EVENT_LIMITS.refused) break
+      const added = Buffer.byteLength(JSON.stringify(drop), "utf8") + (hasRefused ? 1 : 0)
+      if (usedBytes + added > budget) break
+      refused.push(drop)
+      usedBytes += added
+      hasRefused = true
+    }
+    consumed += 1
+  }
+  if (consumed === 0 && listed.length > 0) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `the first item from ${method} does not fit within the ${maxBytes}-byte page limit`,
+      next: "Read the message individually with chat_read.",
+    })
+  }
+  return { events, refused, consumed }
+}
+
+/** Verify the complete serialized feed page stays within `maxBytes`, refusing with `TOO_LARGE` otherwise. */
+export function assertPageFits<T>(page: T, maxBytes: number, method: string): T {
+  const size = Buffer.byteLength(JSON.stringify(page), "utf8")
+  if (size > maxBytes) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `the serialized ${method} page is ${size} bytes, over the ${maxBytes}-byte page limit`,
+      next: "Reduce the scope or read the message individually with chat_read.",
+    })
+  }
+  return page
 }

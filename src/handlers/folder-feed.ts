@@ -16,8 +16,6 @@
 import {
   SourceError,
   eventsListResult,
-  fitPage,
-  screenEvents,
   startTime,
   type EventsListRequest,
   type EventsListResult,
@@ -31,15 +29,18 @@ import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import { noChat } from "../provider/telegram.ts"
 import {
   CHATS_SOURCE,
+  assertPageFits,
   compareChat,
   compareMessages,
   decodeCursor,
   effectiveMessages,
   encodeCursor,
+  fitPageItems,
   messageEvent,
   pageExtras,
   parsePosition,
   positionState,
+  screenMessageEvents,
   type Position,
 } from "./events.ts"
 import type { HandlerRuntime } from "./index.ts"
@@ -157,24 +158,12 @@ export async function folderEventsList(
     ),
   )
 
-  const screened = screenEvents(listed.map((item) => item.event))
-  const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]))
-  const fits = fitPage(screened.events, request.limit, 65536)
-  const events: SourceEvent[] = []
-  const refused: RefusedEvent[] = []
-  let consumed = 0
-  let lastConsumed: { readonly message: TelegramMessage; readonly at: number } | undefined
-  for (const item of listed) {
-    if (fits > 0 && events.length === fits) break
-    if (consumed >= request.limit) break
-    const drop = refusedById.get(item.event.external_id)
-    if (drop === undefined) events.push(item.event)
-    else refused.push(drop)
-    lastConsumed = { message: item.message, at: item.at }
-    consumed += 1
-  }
-
-  const leftOver = consumed < listed.length
+  const screened = screenMessageEvents(listed)
+  const extraRefused: RefusedEvent[] = skippedPrivate > 0 ? [privateChatsRefusal(skippedPrivate)] : []
+  const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "events_list", extraRefused, request.limit)
+  const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : undefined
+  const lastConsumed = lastItem === undefined ? undefined : { message: lastItem.message, at: lastItem.at }
+  const leftOver = selected.consumed < listed.length
   const more = leftOver || anyFull
   const consumedPosition: Position | undefined =
     lastConsumed === undefined
@@ -188,8 +177,12 @@ export async function folderEventsList(
     const floor = currentSecond - LATE_MESSAGE_GRACE_SECONDS
     nextPosition = base.t < floor ? { t: floor } : base
   }
-  if (skippedPrivate > 0) refused.push(privateChatsRefusal(skippedPrivate))
+  const refused: RefusedEvent[] = [...selected.refused, ...extraRefused]
   const cursor = encodeCursor(binding, positionState(nextPosition), "events_list")
   const extras = pageExtras(packageName, now, scope, refused)
-  return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, events, cursor, more, extras)
+  return assertPageFits(
+    eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+    65536,
+    "events_list",
+  )
 }

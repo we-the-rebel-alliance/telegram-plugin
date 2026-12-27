@@ -100,8 +100,8 @@ test("the manifest declares the three sources field by field in order", () => {
   assert.deepEqual(manifest.sources, EXPECTED_SOURCES)
   assert.deepEqual(EXPECTED_SOURCES[0].scope.keys, [...SCOPE_KEYS])
   assert.equal(manifest.methods.events_list?.effect, undefined)
-  assert.equal(manifest.methods.direct_list?.effect, "ask")
-  assert.equal(manifest.methods.mentions_list?.effect, "ask")
+  assert.equal(manifest.methods.direct_list?.effect, undefined)
+  assert.equal(manifest.methods.mentions_list?.effect, undefined)
   assert.equal(manifest.methods.file_read?.effect, "ask")
   assert.equal(manifest.methods.file_read?.class, "export")
 })
@@ -144,25 +144,27 @@ test("each source's method answers under the source name its input names", async
   }
 })
 
-test("direct_list, mentions_list and file_read evaluate to ask and a later allow rule allows only one", () => {
+test("file_read evaluates to ask (denied at read-only) while direct_list and mentions_list allow reading without asking", () => {
   const aliases = ["work", "personal"]
   for (const level of ["all", "ask-changes", "read-only"] as const) {
     const rules = rulesFor(manifest, level, aliases)
-    for (const denied of ["telegram.direct_list", "telegram.mentions_list", "telegram.file_read"]) {
-      const expected = denied === "telegram.file_read" && level === "read-only" ? "deny" : "ask"
-      assert.equal(evaluate(rules, denied, "*"), expected, `${level} ${denied}`)
-      const allowed = [...rules, { action: denied, resource: "*", effect: "allow" as const }]
-      assert.equal(evaluate(allowed, denied, "*"), "allow", `${level} ${denied} allowed`)
-      for (const method of Object.keys(manifest.methods)) {
-        const action = `telegram.${method}`
-        if (action === denied) continue
-        for (const resource of ["*", "work:account.read", "work:messages.read", "personal:messages.read"]) {
-          assert.equal(
-            evaluate(allowed, action, resource),
-            evaluate(rules, action, resource),
-            `${level} ${denied} rule changed ${action} on ${resource}`,
-          )
-        }
+    for (const reader of ["telegram.direct_list", "telegram.mentions_list"]) {
+      assert.equal(evaluate(rules, reader, "*"), "allow", `${level} ${reader}`)
+    }
+    const denied = "telegram.file_read"
+    const expected = level === "read-only" ? "deny" : "ask"
+    assert.equal(evaluate(rules, denied, "*"), expected, `${level} ${denied}`)
+    const allowed = [...rules, { action: denied, resource: "*", effect: "allow" as const }]
+    assert.equal(evaluate(allowed, denied, "*"), "allow", `${level} ${denied} allowed`)
+    for (const method of Object.keys(manifest.methods)) {
+      const action = `telegram.${method}`
+      if (action === denied) continue
+      for (const resource of ["*", "work:account.read", "work:messages.read", "personal:messages.read"]) {
+        assert.equal(
+          evaluate(allowed, action, resource),
+          evaluate(rules, action, resource),
+          `${level} ${denied} rule changed ${action} on ${resource}`,
+        )
       }
     }
   }

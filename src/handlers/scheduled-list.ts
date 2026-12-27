@@ -10,6 +10,7 @@ import { TRUST } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { TelegramScheduled, TelegramUser } from "../provider/port.ts"
+import { screenedText } from "./screen.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { resolveChat } from "./chats.ts"
 import { checkKeys, inputObject, requiredText } from "./inputs.ts"
@@ -97,7 +98,7 @@ function scheduledOf(entry: TelegramScheduled, user: TelegramUser): Record<strin
     id: entry.id,
     send_at: isoTimeOf(entry.sendAt),
     mine: entry.out === true && entry.from?.id === user.id,
-    text: entry.text,
+    text: screenedText(entry.text),
     ...(files.length === 0 ? {} : { files }),
   }
 }

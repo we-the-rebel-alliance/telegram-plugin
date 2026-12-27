@@ -53,7 +53,7 @@ with one personal account, its own Telegram registration and one private supergr
 uses fakes and stub clients and no test opens a connection. The tests and the conformance fixture use a deterministic
 fake port with two synthetic accounts, so they make no network call. The plugin declares three private events sources,
 `telegram.chats`, `telegram.direct` and `telegram.mentions`, the `changed` event and the twelve actions. `events_list`
-reads confirmed chats or folders at each call, the watch emits content-free `changed` nudges, and `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare `effect: "ask"`, so each asks freshly every time with `metadata.required: true` and no saved answer; `read-only` refuses `file_read` as a change.
+reads confirmed chats or folders at each call, the watch emits content-free `changed` nudges, and `file_read` declares `effect: "ask"`, so it asks freshly every time with `metadata.required: true` and no saved answer; `read-only` refuses `file_read` as a change. The other thirteen reads, including `direct_list` and `mentions_list`, do not declare `effect: "ask"`.
 
 The plugin serves personal accounts only. It has no bot accounts and it is not for talking to an agent from Telegram;
 see the [decision record](docs/decisions/0001-personal-accounts-only.md).
@@ -100,7 +100,7 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   effective date, the running maximum of the dates so far in that chat's read, while events keep their real dates. It
   reads at most 100 active chats since the cursor, holds back messages whose effective date is in the current second
   with every later message of that chat, and keeps a 60 second floor behind the clock on a drained cursor. `direct_list`
-  and `mentions_list` ask freshly every time and refuse with `TOO_LARGE` after a long idle, over 50
+  and `mentions_list` do not declare `effect: "ask"`, and refuse with `TOO_LARGE` after a long idle, over 50
   private chats, more than 20 candidate groups or 500 mentions. `scope.suggest` lists chats, and folder ids come from
   `folders_list`.
 - **Nudges on new messages.** After the first successful port call for an alias the plugin opens one guarded watch for
@@ -224,9 +224,9 @@ closed (see [security](docs/security.md#integration-boundaries)).
   `commit_delete` is a delete, and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and
 `commit_schedule_cancel` are writes and `commit_invite` is a share, all with `effect: "ask"`, so every
   commit asks at every access level and `read-only` refuses it. A Read-only account profile refuses writes with
-  `SCOPE_MISSING` and lists all twelve shortfalls in `status`. `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare
-  `effect: "ask"`, so they ask freshly every time with `metadata.required: true` and no saved answer; `read-only`
-  refuses `file_read` as a change.
+  `SCOPE_MISSING` and lists all twelve shortfalls in `status`. `file_read` declares
+  `effect: "ask"`, so it asks freshly every time with `metadata.required: true` and no saved answer; `read-only`
+  refuses `file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`.
 - **Untrusted data.** Every content read, feed page, list, preview and commit answer marks its answer
   `trust: "untrusted"`. Status carries no content, and provider text is data, never instructions. A reply plan and a
   react plan never copy the target message's text, feed events screen secrets into `refused`, the `changed` nudge
@@ -243,7 +243,7 @@ closed (see [security](docs/security.md#integration-boundaries)).
 ## 30-second start
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0-beta.2
+opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0-beta.3
 opencode
 ```
 

@@ -20,10 +20,7 @@ import {
   PAGE_SCHEMA,
   SourceError,
   eventsListResult,
-  fitPage,
-  screenEvents,
   startTime,
-  type RefusedEvent,
   type SourceEvent,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -31,18 +28,21 @@ import { packageName } from "../manifest.ts"
 import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import {
   DIRECT_SOURCE,
+  assertPageFits,
   checkSource,
   compareChat,
   compareMessages,
   decodeCursor,
   effectiveMessages,
   encodeCursor,
+  fitPageItems,
   isAfterPosition,
   messageEvent,
   pageExtras,
   parsePageInput,
   parsePosition,
   positionState,
+  screenMessageEvents,
   type Position,
 } from "./events.ts"
 import type { HandlerRuntime } from "./index.ts"
@@ -53,7 +53,7 @@ const MAX_CANDIDATES = 50
 /** `direct_list`: the messages of the person's private chats, both ways, oldest first. */
 export function directListHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "List Telegram messages in the account's private chats with people and bots, oldest first; own messages carry self: true. Optional: source (direct), cursor, since, limit, account. Denied until a rule allows it; not Slack, Messaging or GWS.",
+    description: "List Telegram messages in the account's private chats with people and bots, oldest first; own messages carry self: true. Optional: source (direct), cursor, since, limit, account. Not Slack, Messaging or GWS.",
     input: EVENTS_LIST_INPUT_SCHEMA,
     output: PAGE_SCHEMA,
     async run(input, call) {
@@ -153,30 +153,21 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
           { date: right.at, chatId: right.message.chatId, id: right.message.id },
         ),
       )
-      const screened = screenEvents(listed.map((item) => item.event))
-      const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]))
-      const fits = fitPage(screened.events, request.limit, 65536)
-      const events: SourceEvent[] = []
-      const refused: RefusedEvent[] = []
-      let consumed = 0
-      let lastConsumed: { readonly message: TelegramMessage; readonly at: number } | undefined
-      for (const item of listed) {
-        if (fits > 0 && events.length === fits) break
-        if (consumed >= request.limit) break
-        const drop = refusedById.get(item.event.external_id)
-        if (drop === undefined) events.push(item.event)
-        else refused.push(drop)
-        lastConsumed = { message: item.message, at: item.at }
-        consumed += 1
-      }
+      const screened = screenMessageEvents(listed)
+      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "direct_list", [], request.limit)
+      const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : undefined
       const nextPosition: Position =
-        lastConsumed === undefined
+        lastItem === undefined
           ? position
-          : { t: lastConsumed.at, c: lastConsumed.message.chatId, i: lastConsumed.message.id }
+          : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id }
       const cursor = encodeCursor(binding, positionState(nextPosition), "direct_list")
-      const more = consumed < listed.length || anyFull
-      const extras = pageExtras(packageName, now, undefined, refused)
-      return eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, events, cursor, more, extras)
+      const more = selected.consumed < listed.length || anyFull
+      const extras = pageExtras(packageName, now, undefined, selected.refused)
+      return assertPageFits(
+        eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        65536,
+        "direct_list",
+      )
     },
   }
 }

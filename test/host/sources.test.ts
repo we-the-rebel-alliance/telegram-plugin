@@ -49,47 +49,24 @@ function statusOf(value: unknown): Status {
   return value as Status
 }
 
-test("the tool and RPC doors ask freshly for direct_list and mentions_list at every access level", async () => {
+test("the tool and RPC doors no longer force a fresh unsaved ask for direct_list and mentions_list", async () => {
   for (const level of ["all", "ask-changes", "read-only"] as const) {
     for (const method of ["direct_list", "mentions_list"] as const) {
       const fake = fakeTelegram()
       const plugin = await registered(runtimeFor(undefined, { provider: fake, now: () => FIXTURE_NOW }), { access: level })
       try {
         for (const door of ["tool", "rpc"] as const) {
-          for (let round = 0; round < 2; round += 1) {
-            const beforeCalls = fake.calls.length
-            const beforeAsked = plugin.questions.length
-            if (door === "tool") await plugin.call(method, { account: "work", since: SINCE })
-            else await plugin.rpc(method, { account: "work", since: SINCE })
-            assert.ok(fake.calls.length > beforeCalls, `${level} ${method} ${door} ran after asking`)
-            const question = plugin.questions.slice(beforeAsked).find((ask) => ask.action === `telegram.${method}`)
-            assert.ok(question !== undefined, `${level} ${method} ${door} asked the person`)
-            const metadata = question.metadata as { readonly required?: unknown; readonly input?: unknown } | undefined
-            assert.equal(metadata?.required, true, `${level} ${method} ${door} asks with metadata.required`)
-            assert.equal(typeof metadata?.input, "object", `${level} ${method} ${door} carries its input summary`)
-            assert.equal(question.save, undefined, `${level} ${method} ${door} offers no saved answer`)
-          }
+          const beforeCalls = fake.calls.length
+          const beforeAsked = plugin.questions.length
+          if (door === "tool") await plugin.call(method, { account: "work", since: SINCE })
+          else await plugin.rpc(method, { account: "work", since: SINCE })
+          assert.ok(fake.calls.length > beforeCalls, `${level} ${method} ${door} called the provider`)
+          const question = plugin.questions.slice(beforeAsked).find((ask) => ask.action === `telegram.${method}`)
+          assert.ok(question !== undefined, `${level} ${method} ${door} checked host permission`)
+          if (door === "tool") assert.deepEqual(question.save, ["work:*"], `${level} ${method} ${door} uses a normal saveable ask`)
+          else assert.equal(question.save, undefined, `${level} ${method} ${door} uses normal RPC permission ask`)
+          assert.equal((question.metadata as { readonly required?: unknown } | undefined)?.required, undefined, `${level} ${method} ${door} does not force metadata.required`)
         }
-        plugin.setAnswer("deny")
-        plugin.addAgentRule({ action: `telegram.${method}`, resource: "*", effect: "allow" })
-        const beforeDecline = fake.calls.length
-        await assert.rejects(
-          () => plugin.call(method, { account: "work", since: SINCE }),
-          (error: unknown) => {
-            assert.ok(error instanceof Error)
-            assert.match(error.message, /^PERMISSION_DENIED:/, `${level} ${method} declined tool`)
-            return true
-          },
-        )
-        await assert.rejects(
-          () => plugin.rpc(method, { account: "work", since: SINCE }),
-          (error: unknown) => {
-            const held = error as Error & { readonly data?: { readonly code?: string } }
-            assert.equal(held.data?.code, "PERMISSION_DENIED", `${level} ${method} declined rpc`)
-            return true
-          },
-        )
-        assert.equal(fake.calls.length, beforeDecline, `${level} ${method} declined ask makes no provider call`)
       } finally {
         await plugin.dispose()
       }
@@ -180,7 +157,7 @@ test("a later allow rule makes status name the build agent while state stays rea
     const before = statusOf(await plugin.call("status", {}))
     assert.deepEqual(before.unguardedAgents, [])
     assert.equal(before.state, "ready")
-    plugin.addAgentRule({ action: "telegram.direct_list", resource: "*", effect: "allow" })
+    plugin.addAgentRule({ action: "telegram.file_read", resource: "*", effect: "allow" })
     const after = statusOf(await plugin.call("status", {}))
     assert.deepEqual(after.unguardedAgents, ["build"])
     assert.equal(after.state, "ready")

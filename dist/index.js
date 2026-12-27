@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-// @we-the-rebel-alliance/telegram-plugin 0.0.0-beta.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/telegram-plugin 0.0.0-beta.3. Built by scripts/build.mjs; do not edit.
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -19349,7 +19349,6 @@ var EVENT_LIMITS = {
   signalRecipientRole: 32
 };
 var PAGE = { default: 100, min: 1, max: 500 };
-var MAX_PAGE_BYTES = 65536;
 var FIRST_RUN_HOURS = 24;
 var TRUST = "untrusted";
 var ACTOR_KINDS = ["person", "agent", "bot", "service"];
@@ -19949,17 +19948,6 @@ function makeEvent(draft, options = {}) {
     ...ids === void 0 ? {} : { ids }
   };
   return { ...event, hash: eventHash(event) };
-}
-function fitPage(events2, limit, maxBytes = MAX_PAGE_BYTES) {
-  let bytes2 = 2048;
-  let count = 0;
-  for (const event of events2) {
-    if (count >= limit) break;
-    bytes2 += Buffer.byteLength(JSON.stringify(event)) + 1;
-    if (count > 0 && bytes2 > maxBytes) break;
-    count++;
-  }
-  return count;
 }
 function screenEvents(events2, options = {}) {
   const detect = options.secrets ?? secretKinds;
@@ -99332,7 +99320,7 @@ function privateChatsRefusal(count) {
   return {
     external_id: "private-chats",
     reason: "owner",
-    detail: `${count} private ${count === 1 ? "chat or group" : "chats or groups"} left out; direct_list reads private chats with a question.`
+    detail: `${count} private ${count === 1 ? "chat or group" : "chats or groups"} left out; use direct_list or name them in eventsChats or eventsFolders.`
   };
 }
 function eventsOptionsOf(options) {
@@ -100127,6 +100115,18 @@ async function resolveSender(port, alias, reference, signal) {
   refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a sender`);
 }
 
+// src/handlers/screen.ts
+function secretKindsOf(value) {
+  const raw = secretKinds(value);
+  if (!value.includes("\0")) return raw;
+  const stripped = secretKinds(value.replaceAll("\0", ""));
+  return [.../* @__PURE__ */ new Set([...raw, ...stripped])];
+}
+function screenedText(value) {
+  const kinds = secretKindsOf(value);
+  return kinds.length === 0 ? value : `[redacted: possible ${kinds[0]}]`;
+}
+
 // src/handlers/messages.ts
 var FILE_KINDS = ["photo", "document", "audio", "voice", "video", "video_note", "sticker", "animation"];
 var MESSAGE_SCHEMA = {
@@ -100214,7 +100214,7 @@ function messageOf2(message3) {
         ...username === void 0 ? {} : { username }
       }
     },
-    text: message3.text,
+    text: screenedText(message3.text),
     ...message3.replyToId === void 0 ? {} : { replyTo: message3.replyToId },
     ...topId === void 0 ? {} : { thread: threadKey(message3.chatId, topId) },
     ...message3.replies === void 0 ? {} : { replies: message3.replies },
@@ -100928,12 +100928,78 @@ function pageExtras(plugin2, now, scope2, refused) {
     ...refused.length === 0 ? {} : { refused }
   };
 }
+var PAGE_ENVELOPE_RESERVE = 3072;
+function screenMessageEvents(listed) {
+  const screenedClean = screenEvents(listed.map((item2) => item2.event));
+  const rawTargets = listed.filter((item2) => item2.message.text.length > EVENT_LIMITS.text || item2.message.text.includes("\0"));
+  const strippedTargets = listed.filter((item2) => item2.message.text.includes("\0"));
+  const screenedRaw = rawTargets.length > 0 ? screenEvents(rawTargets.map((item2) => ({ ...item2.event, text: item2.message.text }))) : void 0;
+  const screenedStripped = strippedTargets.length > 0 ? screenEvents(strippedTargets.map((item2) => ({ ...item2.event, text: item2.message.text.replaceAll("\0", "") }))) : void 0;
+  const refusedById = new Map([
+    ...screenedRaw?.refused.map((entry) => [entry.external_id, entry]) ?? [],
+    ...screenedStripped?.refused.map((entry) => [entry.external_id, entry]) ?? [],
+    ...screenedClean.refused.map((entry) => [entry.external_id, entry])
+  ]);
+  const events2 = [];
+  const refused = [];
+  for (const item2 of listed) {
+    const drop = refusedById.get(item2.event.external_id);
+    if (drop === void 0) events2.push(item2.event);
+    else refused.push(drop);
+  }
+  return { events: events2, refused, refusedById };
+}
+function fitPageItems(listed, refusedById, limit, maxBytes, method, extraRefused = [], maxConsumed = Number.POSITIVE_INFINITY, envelopeReserve = PAGE_ENVELOPE_RESERVE) {
+  const budget = Math.max(0, maxBytes - envelopeReserve);
+  const events2 = [];
+  const refused = [];
+  let usedBytes = Buffer.byteLength(JSON.stringify({ events: [], refused: extraRefused }), "utf8");
+  let hasRefused = extraRefused.length > 0;
+  let consumed = 0;
+  for (const item2 of listed) {
+    if (consumed >= maxConsumed || events2.length >= limit) break;
+    const drop = refusedById.get(item2.event.external_id);
+    if (drop === void 0) {
+      const added = Buffer.byteLength(JSON.stringify(item2.event), "utf8") + (events2.length > 0 ? 1 : 0);
+      if (usedBytes + added > budget) break;
+      events2.push(item2.event);
+      usedBytes += added;
+    } else {
+      if (refused.length + extraRefused.length >= EVENT_LIMITS.refused) break;
+      const added = Buffer.byteLength(JSON.stringify(drop), "utf8") + (hasRefused ? 1 : 0);
+      if (usedBytes + added > budget) break;
+      refused.push(drop);
+      usedBytes += added;
+      hasRefused = true;
+    }
+    consumed += 1;
+  }
+  if (consumed === 0 && listed.length > 0) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `the first item from ${method} does not fit within the ${maxBytes}-byte page limit`,
+      next: "Read the message individually with chat_read."
+    });
+  }
+  return { events: events2, refused, consumed };
+}
+function assertPageFits(page, maxBytes, method) {
+  const size = Buffer.byteLength(JSON.stringify(page), "utf8");
+  if (size > maxBytes) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `the serialized ${method} page is ${size} bytes, over the ${maxBytes}-byte page limit`,
+      next: "Reduce the scope or read the message individually with chat_read."
+    });
+  }
+  return page;
+}
 
 // src/handlers/direct-list.ts
 var MAX_CANDIDATES = 50;
 function directListHandler(runtime) {
   return {
-    description: "List Telegram messages in the account's private chats with people and bots, oldest first; own messages carry self: true. Optional: source (direct), cursor, since, limit, account. Denied until a rule allows it; not Slack, Messaging or GWS.",
+    description: "List Telegram messages in the account's private chats with people and bots, oldest first; own messages carry self: true. Optional: source (direct), cursor, since, limit, account. Not Slack, Messaging or GWS.",
     input: EVENTS_LIST_INPUT_SCHEMA,
     output: PAGE_SCHEMA,
     async run(input, call) {
@@ -101024,27 +101090,18 @@ function directListHandler(runtime) {
           { date: right.at, chatId: right.message.chatId, id: right.message.id }
         )
       );
-      const screened = screenEvents(listed.map((item2) => item2.event));
-      const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]));
-      const fits = fitPage(screened.events, request.limit, 65536);
-      const events2 = [];
-      const refused = [];
-      let consumed = 0;
-      let lastConsumed;
-      for (const item2 of listed) {
-        if (fits > 0 && events2.length === fits) break;
-        if (consumed >= request.limit) break;
-        const drop = refusedById.get(item2.event.external_id);
-        if (drop === void 0) events2.push(item2.event);
-        else refused.push(drop);
-        lastConsumed = { message: item2.message, at: item2.at };
-        consumed += 1;
-      }
-      const nextPosition = lastConsumed === void 0 ? position : { t: lastConsumed.at, c: lastConsumed.message.chatId, i: lastConsumed.message.id };
+      const screened = screenMessageEvents(listed);
+      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "direct_list", [], request.limit);
+      const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
+      const nextPosition = lastItem === void 0 ? position : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id };
       const cursor = encodeCursor(binding, positionState(nextPosition), "direct_list");
-      const more = consumed < listed.length || anyFull;
-      const extras = pageExtras(packageName, now, void 0, refused);
-      return eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, events2, cursor, more, extras);
+      const more = selected.consumed < listed.length || anyFull;
+      const extras = pageExtras(packageName, now, void 0, selected.refused);
+      return assertPageFits(
+        eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        65536,
+        "direct_list"
+      );
     }
   };
 }
@@ -101511,23 +101568,12 @@ async function folderEventsList(runtime, call, request, parsed) {
       { date: right.at, chatId: right.message.chatId, id: right.message.id }
     )
   );
-  const screened = screenEvents(listed.map((item2) => item2.event));
-  const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]));
-  const fits = fitPage(screened.events, request.limit, 65536);
-  const events2 = [];
-  const refused = [];
-  let consumed = 0;
-  let lastConsumed;
-  for (const item2 of listed) {
-    if (fits > 0 && events2.length === fits) break;
-    if (consumed >= request.limit) break;
-    const drop = refusedById.get(item2.event.external_id);
-    if (drop === void 0) events2.push(item2.event);
-    else refused.push(drop);
-    lastConsumed = { message: item2.message, at: item2.at };
-    consumed += 1;
-  }
-  const leftOver = consumed < listed.length;
+  const screened = screenMessageEvents(listed);
+  const extraRefused = skippedPrivate > 0 ? [privateChatsRefusal(skippedPrivate)] : [];
+  const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "events_list", extraRefused, request.limit);
+  const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
+  const lastConsumed = lastItem === void 0 ? void 0 : { message: lastItem.message, at: lastItem.at };
+  const leftOver = selected.consumed < listed.length;
   const more = leftOver || anyFull;
   const consumedPosition = lastConsumed === void 0 ? void 0 : { t: lastConsumed.at, c: lastConsumed.message.chatId, i: lastConsumed.message.id };
   let nextPosition;
@@ -101538,10 +101584,14 @@ async function folderEventsList(runtime, call, request, parsed) {
     const floor = currentSecond - LATE_MESSAGE_GRACE_SECONDS;
     nextPosition = base.t < floor ? { t: floor } : base;
   }
-  if (skippedPrivate > 0) refused.push(privateChatsRefusal(skippedPrivate));
+  const refused = [...selected.refused, ...extraRefused];
   const cursor = encodeCursor(binding, positionState(nextPosition), "events_list");
   const extras = pageExtras(packageName, now, scope2, refused);
-  return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, events2, cursor, more, extras);
+  return assertPageFits(
+    eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+    65536,
+    "events_list"
+  );
 }
 
 // src/handlers/scope.ts
@@ -101751,27 +101801,23 @@ function eventsListHandler(runtime) {
       listed.sort(
         (left, right) => left.at - right.at || left.order - right.order || left.message.id - right.message.id
       );
-      const screened = screenEvents(listed.map((item2) => item2.event));
-      const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]));
-      const fits = fitPage(screened.events, request.limit, 65536);
-      const events2 = [];
-      const refused = [];
+      const screened = screenMessageEvents(listed);
+      const extraRefused = skippedPrivate > 0 ? [privateChatsRefusal(skippedPrivate)] : [];
+      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "events_list", extraRefused);
       const nextBounds = new Map(bounds);
-      let consumed = 0;
-      for (const item2 of listed) {
-        if (fits > 0 && events2.length === fits) break;
-        const drop = refusedById.get(item2.event.external_id);
-        if (drop === void 0) events2.push(item2.event);
-        else refused.push(drop);
+      for (const item2 of listed.slice(0, selected.consumed)) {
         const previous = nextBounds.get(item2.chatId);
         if (previous === void 0 || item2.message.id > previous) nextBounds.set(item2.chatId, item2.message.id);
-        consumed += 1;
       }
-      if (skippedPrivate > 0) refused.push(privateChatsRefusal(skippedPrivate));
+      const refused = [...selected.refused, ...extraRefused];
       const cursor = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list");
-      const more = consumed < listed.length || anyFull;
+      const more = selected.consumed < listed.length || anyFull;
       const extras = pageExtras(packageName, now, scope2, refused);
-      return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, events2, cursor, more, extras);
+      return assertPageFits(
+        eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        65536,
+        "events_list"
+      );
     }
   };
 }
@@ -102602,7 +102648,7 @@ var MENTION_PAGES = 5;
 var MENTION_PAGE_SIZE = 100;
 function mentionsListHandler(runtime) {
   return {
-    description: "List Telegram messages mentioning the signed-in user, oldest first; own messages are not mentions. Optional: source (mentions), cursor, since, limit, account. Denied until a rule allows it; not Slack, Messaging or GWS.",
+    description: "List Telegram messages mentioning the signed-in user, oldest first; own messages are not mentions. Optional: source (mentions), cursor, since, limit, account. Not Slack, Messaging or GWS.",
     input: EVENTS_LIST_INPUT_SCHEMA,
     output: PAGE_SCHEMA,
     async run(input, call) {
@@ -102650,25 +102696,18 @@ function mentionsListHandler(runtime) {
         });
       }
       const listed = [...found.values()].map((message3) => ({ message: message3, event: messageEvent(MENTIONS_SOURCE, call.account, message3) })).sort((left, right) => compareMessages(left.message, right.message));
-      const screened = screenEvents(listed.map((item2) => item2.event));
-      const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]));
-      const fits = fitPage(screened.events, request.limit, 65536);
-      const events2 = [];
-      const refused = [];
-      const consumedItems = [];
-      for (const item2 of listed) {
-        if (fits > 0 && events2.length === fits) break;
-        const drop = refusedById.get(item2.event.external_id);
-        if (drop === void 0) events2.push(item2.event);
-        else refused.push(drop);
-        consumedItems.push(item2);
-      }
-      const last = consumedItems[consumedItems.length - 1];
+      const screened = screenMessageEvents(listed);
+      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "mentions_list");
+      const last = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
       const nextState = positionState(last !== void 0 ? positionOf(last.message) : position);
       const cursor = encodeCursor(binding, nextState, "mentions_list");
-      const more = consumedItems.length < listed.length;
-      const extras = pageExtras(packageName, now, void 0, refused);
-      return eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, events2, cursor, more, extras);
+      const more = selected.consumed < listed.length;
+      const extras = pageExtras(packageName, now, void 0, selected.refused);
+      return assertPageFits(
+        eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        65536,
+        "mentions_list"
+      );
     }
   };
 }
@@ -103211,11 +103250,11 @@ function pollReadHandler(runtime) {
           ...username === "" ? {} : { username }
         },
         message_id: message3,
-        question: poll2.question,
+        question: screenedText(poll2.question),
         options: poll2.options.map((option) => {
           const voters = voterCountOf(option.voters);
           return {
-            text: option.text,
+            text: screenedText(option.text),
             ...voters === void 0 ? {} : { voters }
           };
         }),
@@ -104213,7 +104252,7 @@ function scheduledOf2(entry, user) {
     id: entry.id,
     send_at: isoTimeOf(entry.sendAt),
     mine: entry.out === true && entry.from?.id === user.id,
-    text: entry.text,
+    text: screenedText(entry.text),
     ...files.length === 0 ? {} : { files }
   };
 }
@@ -104989,8 +105028,11 @@ function threadReadHandler(runtime) {
           if (!scopeIds.has(message3.chatId)) throw scopeRefusal();
         }
       }
-      const screened = screenEvents(
-        pageMessages.map((message3) => messageEvent(CHATS_SOURCE, call.account, message3, true, threadChat))
+      const screened = screenMessageEvents(
+        pageMessages.map((message3) => ({
+          message: message3,
+          event: messageEvent(CHATS_SOURCE, call.account, message3, true, threadChat)
+        }))
       );
       const pageScope = scopeNamed ? parsedScope.given : void 0;
       const extras = pageExtras(packageName, now, pageScope, screened.refused);

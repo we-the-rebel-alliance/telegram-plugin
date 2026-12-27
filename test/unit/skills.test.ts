@@ -66,18 +66,21 @@ function undeclaredMethods(content: string): string[] {
   return undeclared
 }
 
-/** Whether one paragraph names both sensitive feeds and says they ask freshly with required metadata. */
-function asksSensitiveFeeds(content: string): boolean {
-  return content.split(/\n\s*\n/).some((block) => {
-    const flat = block.replace(/\s+/g, " ")
-    return (
-      flat.includes("`direct_list`") &&
-      flat.includes("`mentions_list`") &&
-      /effect:\s*`?ask`?/.test(flat) &&
-      flat.includes("metadata.required: true") &&
-      flat.includes("no saved answer")
-    )
-  })
+/** Whether the skill states direct_list and mentions_list do not declare `effect: ask`, without contradictory clauses. */
+function documentsPureReadFeeds(content: string): boolean {
+  const flat = content.replace(/\s+/g, " ")
+  const hasPure =
+    flat.includes("`direct_list`") &&
+    flat.includes("`mentions_list`") &&
+    /(?:do|does) not declare `effect: ask`/.test(flat)
+  const clauses = flat.split(/(?<=[.!?])\s+|;\s+/)
+  const claimsAsk = clauses.some(
+    (clause) =>
+      /`(?:tools\.telegram\.)?(?:direct_list|mentions_list)`/.test(clause) &&
+      !/(?:do|does) not declare `effect: "?ask"?`/.test(clause) &&
+      /(?:\b(?:are|is|declares?|carries?|uses?)\s+`?effect:\s*"?ask"?`?|\basks? freshly every time\b)/i.test(clause),
+  )
+  return hasPure && !claimsAsk
 }
 
 const CONTRACTION =
@@ -205,13 +208,11 @@ test("the Telegram skills are checked, with their frontmatter names, description
   assert.equal(search.path, join(root, "skills", "telegram-search", "SKILL.md"))
 })
 
-test("both skills describe plan then commit, the recipient rules and the asked sensitive reads", () => {
-  assert.equal(asksSensitiveFeeds("`direct_list` and `mentions_list` are `effect: deny`"), false)
-  assert.equal(asksSensitiveFeeds("`direct_list` and `mentions_list` are `effect: ask` with `metadata.required: true`"), false)
-  assert.equal(
-    asksSensitiveFeeds("`direct_list` and `mentions_list` are `effect: ask` with `metadata.required: true` and no saved answer"),
-    true,
-  )
+test("both skills describe plan then commit, the recipient rules and the read vs export effects", () => {
+  assert.equal(documentsPureReadFeeds("`direct_list` and `mentions_list` are `effect: ask`"), false)
+  assert.equal(documentsPureReadFeeds("`direct_list` declares `effect: ask`; `events_list` does not declare `effect: ask`."), false)
+  assert.equal(documentsPureReadFeeds("`direct_list` asks freshly every time with `metadata.required: true`"), false)
+  assert.equal(documentsPureReadFeeds("`direct_list` and `mentions_list` do not declare `effect: ask`."), true)
   for (const skill of readSkills()) {
     assert.match(skill.content, /`planId`/, `${skill.id} does not name planId`)
     assert.match(skill.content, /`plan_(?:[a-z_]+|<x>)`/, `${skill.id} does not name a plan_ method`)
@@ -221,8 +222,8 @@ test("both skills describe plan then commit, the recipient rules and the asked s
       blocks.some((block) => block.includes("`@username`") && block.includes("never a title") && /recipient/i.test(block)),
       `${skill.id} does not say a recipient is named by @username and never a title`,
     )
-    assert.ok(asksSensitiveFeeds(skill.content), `${skill.id} does not name both sensitive feeds with effect: ask and metadata.required: true`)
-    assert.match(skill.content, /`file_read`[\s\S]*effect: `?ask`?/, `${skill.id} does not say file_read asks`)
+    assert.ok(documentsPureReadFeeds(skill.content), `${skill.id} does not state direct_list and mentions_list do not declare effect: ask`)
+    assert.match(skill.content, /`file_read`[^.]{0,160}effect: `?ask`?/, `${skill.id} does not say file_read asks`)
     assert.doesNotMatch(skill.content, /effect:\s*`?deny`?/, `${skill.id} still describes a deny effect`)
   }
 })

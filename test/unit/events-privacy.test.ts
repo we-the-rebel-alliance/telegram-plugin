@@ -4,8 +4,11 @@
  */
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { manifest } from "../../src/manifest.ts"
+import { PAGE_ENVELOPE_RESERVE, fitPageItems, messageEvent, screenedText, screenMessageEvents } from "../../src/handlers/events.ts"
 import { fileReadHandler } from "../../src/handlers/file-read.ts"
+import { messageOf } from "../../src/handlers/messages.ts"
 import { LINK_PREVIEW_LINE, eventsOptionsOf, hasLink, isPublicOrChannel, messageChangeLines } from "../../src/handlers/shared.ts"
 import type { TelegramChat, TelegramMessage, TelegramPort } from "../../src/provider/port.ts"
 import { fakeTelegram, PERSONAL, PERSONAL_USER } from "../support/fake.ts"
@@ -132,7 +135,7 @@ test("events_list leaves out private chats and private groups by default and nam
     chatPage.events.map((event) => event.text).sort(),
     ["channel broadcast hello", "public group hello"],
   )
-  assert.ok(chatPage.refused?.some((entry) => entry.external_id === "private-chats" && entry.reason === "owner" && /2 private chats or groups left out; direct_list/.test(entry.detail ?? "")))
+  assert.ok(chatPage.refused?.some((entry) => entry.external_id === "private-chats" && entry.reason === "owner" && /2 private chats or groups left out; use direct_list/.test(entry.detail ?? "")))
 
   // Folder scope without eventsFolders reads only public group and channel.
   newerCalls.length = 0
@@ -147,7 +150,7 @@ test("events_list leaves out private chats and private groups by default and nam
     folderPage.events.map((event) => event.text).sort(),
     ["channel broadcast hello", "public group hello"],
   )
-  assert.ok(folderPage.refused?.some((entry) => entry.external_id === "private-chats" && entry.reason === "owner" && /2 private chats or groups left out; direct_list/.test(entry.detail ?? "")))
+  assert.ok(folderPage.refused?.some((entry) => entry.external_id === "private-chats" && entry.reason === "owner" && /2 private chats or groups left out; use direct_list/.test(entry.detail ?? "")))
 })
 
 test("events_list reads private chats and groups named in eventsChats or eventsFolders", async () => {
@@ -160,7 +163,7 @@ test("events_list reads private chats and groups named in eventsChats or eventsF
     "personal",
   )) as { readonly events: readonly { readonly text?: string }[]; readonly refused?: readonly { readonly external_id: string; readonly detail?: string }[] }
   assert.deepEqual(chatPage.events.map((event) => event.text), ["private dm secret"])
-  assert.ok(chatPage.refused?.some((entry) => entry.external_id === "private-chats" && /1 private chat or group left out; direct_list/.test(entry.detail ?? "")))
+  assert.ok(chatPage.refused?.some((entry) => entry.external_id === "private-chats" && /1 private chat or group left out; use direct_list/.test(entry.detail ?? "")))
 
   const folderRuntime = runtimeFor(undefined, { provider: port, now: () => NOW, eventsFolders: ["personal/2"] })
   const folderPage = (await run(
@@ -201,15 +204,17 @@ test("message previews split long text into up to 4 changes entries of at most 5
   assert.equal(PERSONAL_USER.id, "1000001")
 })
 
-test("file_read description says it asks before fetching, and the private reads ask", () => {
+test("file_read description says it asks before fetching, and pure reads run without asking", () => {
   const description = fileReadHandler(runtimeFor(undefined, { provider: fakeTelegram() })).description
   assert.match(description, /Asks before fetching/)
   assert.doesNotMatch(description, /Denied until a rule allows it/)
   assert.equal(manifest.methods.events_list?.effect, undefined)
-  for (const name of ["chat_read", "search", "thread_read", "scheduled_list", "poll_read"] as const) {
-    assert.equal(manifest.methods[name]?.effect, "ask", name)
+  for (const name of ["chat_read", "search", "thread_read", "scheduled_list", "poll_read", "direct_list", "mentions_list"] as const) {
+    assert.equal(manifest.methods[name]?.effect, undefined, name)
   }
+  assert.equal(manifest.methods.file_read?.effect, "ask")
   assert.equal(manifest.methods.commit_invite?.class, "share")
+  assert.equal(manifest.actions.find((action) => action.id === "telegram.react")?.appliesTo?.events?.[0]?.promptField, "emoji")
 })
 
 test("a folder or chat named for one account opens nothing in another, and an id alone needs a single account", async () => {
@@ -227,4 +232,165 @@ test("a folder or chat named for one account opens nothing in another, and an id
 
 test("a channel's direct messages are private for events_list", () => {
   assert.equal(isPublicOrChannel({ ...BROADCAST_CHANNEL, restricted: true }), false)
+})
+
+test("secret screening catches raw, NUL-split, and past-4096 secrets and fitPageItems enforces strict byte budgets", () => {
+  const token = ["ghp", "A".repeat(36)].join("_")
+  const split = `${"x".repeat(4200)} ${token.slice(0, 6)}\u0000${token.slice(6)}`
+  assert.match(screenedText(token), /^\[redacted: possible /)
+  assert.match(screenedText(split), /^\[redacted: possible /)
+  assert.equal(screenedText("ordinary hello"), "ordinary hello")
+
+  const msg: TelegramMessage = {
+    id: 42,
+    chatId: BROADCAST_CHANNEL.id,
+    date: Math.floor(NOW / 1000) - 60,
+    out: false,
+    text: split,
+    files: [],
+    mentioned: false,
+  }
+  assert.match(String(messageOf(msg)["text"]), /^\[redacted: possible /)
+
+  const ev = messageEvent("chats", "personal", msg, true, BROADCAST_CHANNEL)
+  const screened = screenMessageEvents([{ message: msg, event: ev }])
+  assert.equal(screened.events.length, 0)
+  assert.equal(screened.refused.length, 1)
+
+  // Short (<= 4096) message with NUL word boundary must still be caught on raw text before makeEvent strips NULs.
+  const awsBoundary = `${["AKIA", "1234567890ABCDEF"].join("")}\u0000x`
+  const awsMsg: TelegramMessage = { ...msg, id: 46, text: awsBoundary }
+  const awsEv = messageEvent("chats", "personal", awsMsg, true, BROADCAST_CHANNEL)
+  const awsScreened = screenMessageEvents([{ message: awsMsg, event: awsEv }])
+  assert.equal(awsScreened.events.length, 0)
+  assert.equal(awsScreened.refused.length, 1)
+
+  // Refused entries are capped at EVENT_LIMITS.refused (500) including extraRefused.
+  const manyRefused = Array.from({ length: 505 }, (_, i) => {
+    const m: TelegramMessage = { ...msg, id: 1000 + i, text: token }
+    const e = messageEvent("chats", "personal", m, true, BROADCAST_CHANNEL)
+    return { message: m, event: e }
+  })
+  const manyScreened = screenMessageEvents(manyRefused)
+  const cappedRefused = fitPageItems(manyRefused, manyScreened.refusedById, 500, 65536, "events_list", [
+    { external_id: "private-chats", reason: "owner", detail: "1 left out" },
+  ])
+  assert.equal(cappedRefused.refused.length, 499)
+  assert.equal(cappedRefused.consumed, 499)
+
+  const bigMsg: TelegramMessage = { ...msg, id: 43, text: "y".repeat(4000) }
+  const bigEv = messageEvent("chats", "personal", bigMsg, true, BROADCAST_CHANNEL)
+  assert.throws(
+    () => fitPageItems([{ event: bigEv }], new Map(), 10, 200, "events_list"),
+    (error: unknown) => error instanceof SourceError && error.code === "TOO_LARGE",
+  )
+
+  const smallMsg: TelegramMessage = { ...msg, id: 44, text: "hi" }
+  const smallEv = messageEvent("chats", "personal", smallMsg, true, BROADCAST_CHANNEL)
+  const extraRefused = [{ external_id: "pad:1", reason: "secret" as const, detail: "d".repeat(500) }]
+  const smallBytes = Buffer.byteLength(JSON.stringify({ events: [smallEv], refused: [] }), "utf8")
+  assert.throws(
+    () => fitPageItems([{ event: smallEv }], new Map(), 10, smallBytes + 50, "events_list", extraRefused, Number.POSITIVE_INFINITY, 0),
+    (error: unknown) => error instanceof SourceError && error.code === "TOO_LARGE",
+  )
+
+  // Trailing refused item is not consumed once events.length reaches limit.
+  const secretMsg: TelegramMessage = { ...msg, id: 45, text: token }
+  const secretEv = messageEvent("chats", "personal", secretMsg, true, BROADCAST_CHANNEL)
+  const screenedPair = screenMessageEvents([
+    { message: smallMsg, event: smallEv },
+    { message: secretMsg, event: secretEv },
+  ])
+  const capped = fitPageItems(
+    [{ event: smallEv }, { event: secretEv }],
+    screenedPair.refusedById,
+    1,
+    65536,
+    "events_list",
+  )
+  assert.equal(capped.events.length, 1)
+  assert.equal(capped.refused.length, 0)
+  assert.equal(capped.consumed, 1)
+
+  // Default envelope headroom leaves space for eventsListResult wrapper fields under 65536 bytes.
+  assert.throws(
+    () => fitPageItems([{ event: smallEv }], new Map(), 1, smallBytes + PAGE_ENVELOPE_RESERVE - 10, "events_list"),
+    (error: unknown) => error instanceof SourceError && error.code === "TOO_LARGE",
+  )
+})
+
+test("poll_read, scheduled_list, and full events_list pages redact secrets and stay under 65536 bytes", async () => {
+  const token = ["ghp", "B".repeat(36)].join("_")
+  const split = `${token.slice(0, 6)}\u0000${token.slice(6)}`
+  const port = fakeTelegram()
+  const baseScheduled = port.scheduled
+  port.scheduled = async (account, input, signal) => {
+    if (input.chat === BROADCAST_CHANNEL.id) {
+      return [{ id: 99, chatId: BROADCAST_CHANNEL.id, sendAt: Math.floor(NOW / 1000) + 600, out: true, text: split, files: [] }]
+    }
+    return baseScheduled(account, input, signal)
+  }
+  const basePoll = port.poll
+  port.poll = async (account, input, signal) => {
+    if (input.chat === BROADCAST_CHANNEL.id) {
+      return {
+        question: split,
+        options: [{ text: token, voters: 1 }],
+        totalVoters: 1,
+        closed: false,
+        multiple: false,
+        anonymous: true,
+        quiz: false,
+      }
+    }
+    return basePoll(account, input, signal)
+  }
+  const baseChat = port.chat
+  port.chat = async (account, target, signal) =>
+    "id" in target && target.id === BROADCAST_CHANNEL.id ? BROADCAST_CHANNEL : baseChat(account, target, signal)
+  const baseChats = port.chats
+  port.chats = async (account, input, signal) => {
+    const listed = await baseChats(account, input, signal)
+    return {
+      ...listed,
+      chats: [BROADCAST_CHANNEL, ...listed.chats],
+    }
+  }
+  const baseMessage = port.message
+  port.message = async (account, input, signal) => {
+    if (input.chat === BROADCAST_CHANNEL.id) {
+      return { id: input.id, chatId: BROADCAST_CHANNEL.id, date: Math.floor(NOW / 1000) - 60, out: false, text: "", files: [], mentioned: false }
+    }
+    return baseMessage(account, input, signal)
+  }
+  const baseNewer = port.newer
+  port.newer = async (account, input, signal) => {
+    if (input.chat === BROADCAST_CHANNEL.id) {
+      return Array.from({ length: 40 }, (_, index) => ({
+        id: index + 1,
+        chatId: BROADCAST_CHANNEL.id,
+        date: Math.floor(NOW / 1000) - 1000 + index,
+        out: false,
+        text: `Message ${index} ${"a".repeat(2500)}`,
+        files: [],
+        mentioned: false,
+      }))
+    }
+    return baseNewer(account, input, signal)
+  }
+  const runtime = runtimeFor(undefined, { provider: port, now: () => NOW })
+  const schedOut = (await run(runtime, "scheduled_list", { chat: BROADCAST_CHANNEL.id }, "personal")) as {
+    readonly scheduled: readonly { readonly text?: string }[]
+  }
+  assert.match(String(schedOut.scheduled.at(-1)?.text), /^\[redacted: possible /)
+  const pollOut = (await run(runtime, "poll_read", { chat: BROADCAST_CHANNEL.id, message: 1 }, "personal")) as {
+    readonly question: string
+    readonly options: readonly { readonly text: string }[]
+  }
+  assert.match(pollOut.question, /^\[redacted: possible /)
+  assert.match(pollOut.options[0]?.text ?? "", /^\[redacted: possible /)
+
+  const page = await run(runtime, "events_list", { scope: { chats: [BROADCAST_CHANNEL.id] }, since: SINCE, limit: 40 }, "personal")
+  const totalBytes = Buffer.byteLength(JSON.stringify(page), "utf8")
+  assert.ok(totalBytes <= 65536, `full events_list page exceeded 65536 bytes: ${totalBytes}`)
 })

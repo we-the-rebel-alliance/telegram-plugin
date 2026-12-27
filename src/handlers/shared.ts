@@ -236,7 +236,7 @@ export function privateChatsRefusal(count: number): { readonly external_id: stri
   return {
     external_id: "private-chats",
     reason: "owner",
-    detail: `${count} private ${count === 1 ? "chat or group" : "chats or groups"} left out; direct_list reads private chats with a question.`,
+    detail: `${count} private ${count === 1 ? "chat or group" : "chats or groups"} left out; use direct_list or name them in eventsChats or eventsFolders.`,
   }
 }
 

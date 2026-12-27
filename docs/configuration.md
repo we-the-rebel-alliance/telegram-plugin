@@ -26,8 +26,8 @@ The options and their defaults, generated from `capabilities.options`.
 ```
 
 - `access` is the ceiling. `all` runs every method, `ask-changes` asks before a non-read and `read-only` refuses one.
-  Thirteen reads and the twelve plans are class `read`, and `file_read` is class `export`; `chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and `file_read` declare `effect: "ask"`, so they ask freshly every time while `read-only` refuses
-  `file_read` as a change.
+  Thirteen reads and the twelve plans are class `read`, and `file_read` is class `export`; `file_read` declares `effect: "ask"`, so it asks freshly every time while `read-only` refuses
+  `file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`.
   `commit_send`, `commit_reply`,
   `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class `delete`, and
   `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and
