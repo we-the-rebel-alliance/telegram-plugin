@@ -334,7 +334,7 @@ connector broker, and stays in memory only for its stated life and never more th
 credential file and its clients use memory storage. Every read asks the
 port at the call, and every caller cursor is bound to its plugin, source or method; the real adapter keeps its stored
 cursors in process memory, at most 256 tokens bound to their alias and operation, so a restart makes them
-`CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps the whole preview, with message text and whatever the question shortens, and no sign-in token or key, in a local file, `opencode/plugin-data/telegram/execution.sqlite` in the user's data folder (`$XDG_DATA_HOME`, otherwise `~/.local/share`). A plan can be committed for 15 minutes, also after a restart; an uncommitted preview is deleted at the next preview after its 15 minutes, but a restart or a late commit attempt can keep it for seven more days, finished ones go after seven days, and uncertain outcomes stay so nothing is sent twice. `status` reads each alias from the
+`CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps the whole preview, with message text and whatever the question shortens, and no sign-in token or key, in a local file, `opencode/plugin-data/telegram/execution.sqlite` in the user's data folder (`$XDG_DATA_HOME`, otherwise `~/.local/share`). A plan can be committed for 15 minutes, also after a restart; a preview's content is deleted when its commit ends, or at the next preview or start after its 15 minutes if nobody commits it; its ids and times and the answer of a successful commit stay for at least seven days, and a commit with an unknown outcome stays on record without the content, so nothing is sent twice. `status` reads each alias from the
 Telegram port on demand and never reads content. Reads never mark anything read, message reads and feeds carry files as
 metadata only, and `file_read` alone fetches one file's bytes into the working folder and answers a relative path inside
 it. A send plan stores each attached file's relative path, name, size and SHA-256, never its bytes or an absolute path.
@@ -366,7 +366,7 @@ There are no runtime dependencies. `dist/index.js` inlines these packages, and `
 
 | Package | Version | Licence |
 |---|---|---|
-| `@we-the-rebel-alliance/plugin-contract` | 0.0.0-beta.1 | MIT |
+| `@we-the-rebel-alliance/plugin-contract` | 0.0.0-beta.2 | MIT |
 | `yaml` | 2.9.1 | ISC |
 | `zod` | 4.6.7 | MIT |
 | `@fuman/io` | 0.0.24 | MIT |
