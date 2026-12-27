@@ -4,7 +4,7 @@
 A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, fourteen reads, three events sources and twelve previewed actions.
 </p>
 
-Telegram is an OpenCode plugin on plugin-contract v0.0.0-beta.1. It works with a person's own Telegram account through one OpenCode
+Telegram is an OpenCode plugin on plugin-contract v0.0.0-beta.2. It works with a person's own Telegram account through one OpenCode
 integration per account alias. It declares thirty-eight methods: fourteen reads (`status`, `accounts_list`, `probe`, and
 eleven content reads: `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`,
 `mentions_list`, `scheduled_list`, `poll_read` and `file_read`, with `file_read` class `export` and `effect: "ask"`) and

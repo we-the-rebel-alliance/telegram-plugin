@@ -36,7 +36,7 @@ plugin-contract · personal accounts · integration accounts · plain-data port
 <!-- header:end -->
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
-v0.0.0-beta.1. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
+v0.0.0-beta.2. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
 and answers fourteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
 `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and
 `file_read`. Each account signs in from OpenCode's sign-in screen with the method `Phone number and login code`; there
@@ -174,9 +174,9 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
-  version 2, on plugin-contract v0.0.0-beta.1), its `conformance.json` and `SHA256SUMS`; nothing to npm.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.1, at commit
-  `db6f0b6c3d407022e0ec8527df9063589a33fc10` (`package-lock.json` resolves the same commit); OpenCode's `@opencode/plugin`
+  version 2, on plugin-contract v0.0.0-beta.2), its `conformance.json` and `SHA256SUMS`; nothing to npm.
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.2, at commit
+  `e6eb2d0715665d27fbe5f921171c5de224d2c3bd` (`package-lock.json` resolves the same commit); OpenCode's `@opencode/plugin`
   and `@opencode/sdk` 2.6.7, pinned exactly in `devDependencies`. It has no runtime dependency: the contract modules
   and the bundled client library packages are inlined into `dist/index.js`.
 - **Run by:** the OpenCode hosts that install it; `deploy` does not run it.
@@ -185,7 +185,7 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 
 Hosts can load `./package.json` and `./presentation.v1.json` from the installed package without starting the plugin.
 Use `./icon.svg`, `./icon-128.png` or `./icon-256.png` for the plugin. Supply your own product name, logo and theme through
-[the presentation API](https://github.com/we-the-rebel-alliance/plugin-contract/blob/v0.0.0-beta.1/docs/reference/presentation.md).
+[the presentation API](https://github.com/we-the-rebel-alliance/plugin-contract/blob/v0.0.0-beta.2/docs/reference/presentation.md).
 The host chooses an available account method and verifies the selected account after approval. Review shows only the
 requested scopes; connected shows only verified granted scopes from a fresh observation whose host, subject, workspace,
 provider, alias and attempt match the target. A mismatch is a failure with no account or access. The plugin requests no
@@ -196,7 +196,7 @@ closed (see [security](docs/security.md#integration-boundaries)).
 
 ## Highlights
 
-- **No runtime dependency.** The committed `dist/index.js` inlines `@we-the-rebel-alliance/plugin-contract` 0.0.0-beta.1,
+- **No runtime dependency.** The committed `dist/index.js` inlines `@we-the-rebel-alliance/plugin-contract` 0.0.0-beta.2,
   `yaml` 2.9.1, `zod` 4.6.7, `@fuman/io` 0.0.24, `@fuman/net` 0.0.24, `@fuman/node` 0.0.24, `@fuman/utils` 0.0.24,
   `@mtcute/core` 0.32.9, `@mtcute/file-id` 0.32.9, `@mtcute/tl-runtime` 0.32.9 and `long` 5.3.2 under MIT, ISC and
   Apache-2.0 licences; `NOTICE` carries each licence text. An install builds nothing.
@@ -243,7 +243,7 @@ closed (see [security](docs/security.md#integration-boundaries)).
 ## 30-second start
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0-beta
+opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0-beta.1
 opencode
 ```
 
@@ -398,7 +398,7 @@ python3 -m venv .venv
 ```
 
 `package.json` pins the contract to
-`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.1`: move the pin to the contract's next release
+`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.2`: move the pin to the contract's next release
 tag, and never follow a branch. [CONTRIBUTING.md](CONTRIBUTING.md) has the layout, the conventions and the pull request
 rules, and [AGENTS.md](AGENTS.md) is the working guide.
 
