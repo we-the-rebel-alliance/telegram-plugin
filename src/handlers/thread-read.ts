@@ -13,7 +13,6 @@ import {
   PAGE_SCHEMA,
   SourceError,
   eventsListResult,
-  screenEvents,
   type PageExtras,
   type Scope,
 } from "@we-the-rebel-alliance/plugin-contract/events"
@@ -32,6 +31,7 @@ import {
   isPlainObject,
   messageEvent,
   pageExtras,
+  screenMessageEvents,
 } from "./events.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { checkKeys, inputObject, optionalText } from "./inputs.ts"
@@ -317,8 +317,11 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
         }
       }
 
-      const screened = screenEvents(
-        pageMessages.map((message) => messageEvent(CHATS_SOURCE, call.account, message, true, threadChat)),
+      const screened = screenMessageEvents(
+        pageMessages.map((message) => ({
+          message,
+          event: messageEvent(CHATS_SOURCE, call.account, message, true, threadChat),
+        })),
       )
       const pageScope: Scope | undefined = scopeNamed ? parsedScope.given : undefined
       const extras: PageExtras = pageExtras(packageName, now, pageScope, screened.refused)

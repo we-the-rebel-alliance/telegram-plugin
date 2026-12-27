@@ -243,7 +243,7 @@ closed (see [security](docs/security.md#integration-boundaries)).
 ## 30-second start
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0-beta.2
+opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0-beta.3
 opencode
 ```
 

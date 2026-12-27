@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.0-beta.3 (2026-12-27)
+
+- **Secret screening on every read:** adds raw and NUL-stripped secret screening (`secretKindsOf` / `screenedText`) to `chat_read`, `search`, `scheduled_list`, and `poll_read`, and screens full raw message text before `EVENT_LIMITS.text` slicing across `events_list`, `folder-feed`, `direct_list`, `mentions_list`, and `thread_read`.
+- **Direct read access for pure reads:** removes `effect: "ask"` from the seven pure reads (`chat_read`, `search`, `thread_read`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read`) while keeping `effect: "ask"` on `file_read` (which writes up to 20 MB to disk) and keeping Telegram service chat `777000` unconditionally hidden.
+- **Strict page byte budgets:** replaces the `fitPage` loop across `events_list`, `folder-feed`, `direct_list`, and `mentions_list` with `fitPageItems`, enforcing both `limit` and the combined 65,536-byte UTF-8 JSON budget of `events` and `refused` and refusing with `TOO_LARGE` when the first item does not fit.
+- **Card bindings and connection notice:** adds `promptField: "emoji"` to `telegram.react` on `message` events and clarifies in `presentation.v1.json` that connecting reads chats, mentions, direct messages, and threads into the person's own private space only.
+
 ## 0.0.0-beta.2 (2026-12-27)
 
 - **Contract:** moves to `plugin-contract` v0.0.0-beta.3, commit `adf52f959f68bab604d8a28c457f7d60a1517986`.

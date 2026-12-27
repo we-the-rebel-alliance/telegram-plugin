@@ -201,7 +201,7 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
   assert.equal(manifest.methods.commit_invite?.effect, "ask")
   assert.deepEqual(manifest.methods.commit_invite?.operations, ["account.read", "chats.list", "members.invite"])
   for (const name of ["chat_read", "search", "thread_read", "scheduled_list", "poll_read", "direct_list", "mentions_list"] as const) {
-    assert.equal(manifest.methods[name]?.effect, "ask", name)
+    assert.equal(manifest.methods[name]?.effect, undefined, name)
   }
   assert.equal(manifest.methods.events_list?.effect, undefined)
   assert.equal(manifest.methods.file_read?.class, "export")

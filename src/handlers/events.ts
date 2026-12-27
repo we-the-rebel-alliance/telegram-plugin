@@ -8,6 +8,8 @@ import {
   SourceError,
   makeEvent,
   parseEventsListInput,
+  screenEvents,
+  secretKinds,
   type EventsListRequest,
   type PageExtras,
   type ParseOptions,
@@ -302,4 +304,85 @@ export function pageExtras(
     ...(scope === undefined ? {} : { scope }),
     ...(refused.length === 0 ? {} : { refused }),
   }
+}
+
+/** Secret kinds found in `value`, checked both raw and with NUL bytes removed. */
+export function secretKindsOf(value: string): readonly string[] {
+  const raw = secretKinds(value)
+  if (!value.includes("\u0000")) return raw
+  const stripped = secretKinds(value.replaceAll("\u0000", ""))
+  return [...new Set([...raw, ...stripped])]
+}
+
+/** Redact free text when it carries a possible secret (raw or NUL-split). */
+export function screenedText(value: string): string {
+  const kinds = secretKindsOf(value)
+  return kinds.length === 0 ? value : `[redacted: possible ${kinds[0]}]`
+}
+
+/**
+ * Screen listed message events on both the formatted event and the full raw message text (raw and NUL-stripped)
+ * before `EVENT_LIMITS.text` slicing can drop part of a secret.
+ */
+export function screenMessageEvents<T extends { readonly message: TelegramMessage; readonly event: SourceEvent }>(
+  listed: readonly T[],
+): { readonly events: SourceEvent[]; readonly refused: RefusedEvent[]; readonly refusedById: Map<string, RefusedEvent> } {
+  const screenedClean = screenEvents(listed.map((item) => item.event))
+  const screenedRaw = screenEvents(listed.map((item) => ({ ...item.event, text: item.message.text })))
+  const screenedStripped = screenEvents(
+    listed.map((item) => ({ ...item.event, text: item.message.text.replaceAll("\u0000", "") })),
+  )
+  const refusedById = new Map<string, RefusedEvent>([
+    ...screenedRaw.refused.map((entry) => [entry.external_id, entry] as const),
+    ...screenedStripped.refused.map((entry) => [entry.external_id, entry] as const),
+    ...screenedClean.refused.map((entry) => [entry.external_id, entry] as const),
+  ])
+  const events: SourceEvent[] = []
+  const refused: RefusedEvent[] = []
+  for (const item of listed) {
+    const drop = refusedById.get(item.event.external_id)
+    if (drop === undefined) events.push(item.event)
+    else refused.push(drop)
+  }
+  return { events, refused, refusedById }
+}
+
+/**
+ * Select a page prefix keeping `events.length <= limit` and the combined UTF-8 JSON size of `events`, `refused`, and
+ * `extraRefused` strictly within `maxBytes`. Never silently overflows when the first event does not fit.
+ */
+export function fitPageItems<T extends { readonly event: SourceEvent }>(
+  listed: readonly T[],
+  refusedById: ReadonlyMap<string, RefusedEvent>,
+  limit: number,
+  maxBytes: number,
+  method: string,
+  extraRefused: readonly RefusedEvent[] = [],
+  maxConsumed = Number.POSITIVE_INFINITY,
+): { readonly events: SourceEvent[]; readonly refused: RefusedEvent[]; readonly consumed: number } {
+  const events: SourceEvent[] = []
+  const refused: RefusedEvent[] = []
+  let consumed = 0
+  const fits = (nextEvents: readonly SourceEvent[], nextRefused: readonly RefusedEvent[]): boolean =>
+    Buffer.byteLength(JSON.stringify({ events: nextEvents, refused: [...nextRefused, ...extraRefused] }), "utf8") <= maxBytes
+  for (const item of listed) {
+    if (consumed >= maxConsumed || events.length >= limit) break
+    const drop = refusedById.get(item.event.external_id)
+    if (drop === undefined) {
+      if (!fits([...events, item.event], refused)) break
+      events.push(item.event)
+    } else {
+      if (!fits(events, [...refused, drop])) break
+      refused.push(drop)
+    }
+    consumed += 1
+  }
+  if (consumed === 0 && listed.length > 0) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `the first item from ${method} does not fit within the ${maxBytes}-byte page limit`,
+      next: "Read the message individually with chat_read, or reduce the page limit.",
+    })
+  }
+  return { events, refused, consumed }
 }

@@ -11,6 +11,7 @@ import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import { failure } from "../errors.ts"
 import { noMessage } from "../provider/telegram.ts"
+import { screenedText } from "./events.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { resolveChat } from "./chats.ts"
 import { checkKeys, cutText, inputObject, requiredText } from "./inputs.ts"
@@ -113,11 +114,11 @@ export function pollReadHandler(runtime: HandlerRuntime): MethodHandler {
           ...(username === "" ? {} : { username }),
         },
         message_id: message,
-        question: poll.question,
+        question: screenedText(poll.question),
         options: poll.options.map((option) => {
           const voters = voterCountOf(option.voters)
           return {
-            text: option.text,
+            text: screenedText(option.text),
             ...(voters === undefined ? {} : { voters }),
           }
         }),

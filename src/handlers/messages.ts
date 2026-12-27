@@ -1,5 +1,6 @@
 /** The message answer shape every content read shares, and the thread key helpers. */
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
+import { screenedText } from "./events.ts"
 import type { FileKind, TelegramFile, TelegramMessage } from "../provider/port.ts"
 
 const FILE_KINDS: readonly FileKind[] = ["photo", "document", "audio", "voice", "video", "video_note", "sticker", "animation"]
@@ -102,7 +103,7 @@ export function messageOf(message: TelegramMessage): Record<string, unknown> {
             ...(username === undefined ? {} : { username }),
           },
         }),
-    text: message.text,
+    text: screenedText(message.text),
     ...(message.replyToId === undefined ? {} : { replyTo: message.replyToId }),
     ...(topId === undefined ? {} : { thread: threadKey(message.chatId, topId) }),
     ...(message.replies === undefined ? {} : { replies: message.replies }),

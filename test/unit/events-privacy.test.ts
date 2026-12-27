@@ -4,8 +4,11 @@
  */
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { manifest } from "../../src/manifest.ts"
+import { fitPageItems, messageEvent, screenedText, screenMessageEvents } from "../../src/handlers/events.ts"
 import { fileReadHandler } from "../../src/handlers/file-read.ts"
+import { messageOf } from "../../src/handlers/messages.ts"
 import { LINK_PREVIEW_LINE, eventsOptionsOf, hasLink, isPublicOrChannel, messageChangeLines } from "../../src/handlers/shared.ts"
 import type { TelegramChat, TelegramMessage, TelegramPort } from "../../src/provider/port.ts"
 import { fakeTelegram, PERSONAL, PERSONAL_USER } from "../support/fake.ts"
@@ -201,15 +204,17 @@ test("message previews split long text into up to 4 changes entries of at most 5
   assert.equal(PERSONAL_USER.id, "1000001")
 })
 
-test("file_read description says it asks before fetching, and the private reads ask", () => {
+test("file_read description says it asks before fetching, and pure reads run without asking", () => {
   const description = fileReadHandler(runtimeFor(undefined, { provider: fakeTelegram() })).description
   assert.match(description, /Asks before fetching/)
   assert.doesNotMatch(description, /Denied until a rule allows it/)
   assert.equal(manifest.methods.events_list?.effect, undefined)
-  for (const name of ["chat_read", "search", "thread_read", "scheduled_list", "poll_read"] as const) {
-    assert.equal(manifest.methods[name]?.effect, "ask", name)
+  for (const name of ["chat_read", "search", "thread_read", "scheduled_list", "poll_read", "direct_list", "mentions_list"] as const) {
+    assert.equal(manifest.methods[name]?.effect, undefined, name)
   }
+  assert.equal(manifest.methods.file_read?.effect, "ask")
   assert.equal(manifest.methods.commit_invite?.class, "share")
+  assert.equal(manifest.actions.find((action) => action.id === "telegram.react")?.appliesTo?.events?.[0]?.promptField, "emoji")
 })
 
 test("a folder or chat named for one account opens nothing in another, and an id alone needs a single account", async () => {
@@ -227,4 +232,44 @@ test("a folder or chat named for one account opens nothing in another, and an id
 
 test("a channel's direct messages are private for events_list", () => {
   assert.equal(isPublicOrChannel({ ...BROADCAST_CHANNEL, restricted: true }), false)
+})
+
+test("secret screening catches raw, NUL-split, and past-4096 secrets and fitPageItems enforces strict byte budgets", () => {
+  const token = ["ghp", "A".repeat(36)].join("_")
+  const split = `${"x".repeat(4200)} ${token.slice(0, 6)}\u0000${token.slice(6)}`
+  assert.match(screenedText(token), /^\[redacted: possible /)
+  assert.match(screenedText(split), /^\[redacted: possible /)
+  assert.equal(screenedText("ordinary hello"), "ordinary hello")
+
+  const msg: TelegramMessage = {
+    id: 42,
+    chatId: BROADCAST_CHANNEL.id,
+    date: Math.floor(NOW / 1000) - 60,
+    out: false,
+    text: split,
+    files: [],
+    mentioned: false,
+  }
+  assert.match(String(messageOf(msg)["text"]), /^\[redacted: possible /)
+
+  const ev = messageEvent("chats", "personal", msg, true, BROADCAST_CHANNEL)
+  const screened = screenMessageEvents([{ message: msg, event: ev }])
+  assert.equal(screened.events.length, 0)
+  assert.equal(screened.refused.length, 1)
+
+  const bigMsg: TelegramMessage = { ...msg, id: 43, text: "y".repeat(4000) }
+  const bigEv = messageEvent("chats", "personal", bigMsg, true, BROADCAST_CHANNEL)
+  assert.throws(
+    () => fitPageItems([{ event: bigEv }], new Map(), 10, 200, "events_list"),
+    (error: unknown) => error instanceof SourceError && error.code === "TOO_LARGE",
+  )
+
+  const smallMsg: TelegramMessage = { ...msg, id: 44, text: "hi" }
+  const smallEv = messageEvent("chats", "personal", smallMsg, true, BROADCAST_CHANNEL)
+  const extraRefused = [{ external_id: "pad:1", reason: "secret" as const, detail: "d".repeat(500) }]
+  const smallBytes = Buffer.byteLength(JSON.stringify({ events: [smallEv], refused: [] }), "utf8")
+  assert.throws(
+    () => fitPageItems([{ event: smallEv }], new Map(), 10, smallBytes + 50, "events_list", extraRefused),
+    (error: unknown) => error instanceof SourceError && error.code === "TOO_LARGE",
+  )
 })

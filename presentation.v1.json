@@ -25,6 +25,6 @@
   ],
   "connection": {
     "accountLabel": "Personal Telegram account",
-    "instructions": "Sign in with your phone number and the login code Telegram sends. You may also need your two-step password, and your own Telegram registration when the deployment supplies no shared one."
+    "instructions": "Sign in with your phone number and the login code Telegram sends (you may also need your two-step password, and your own Telegram registration when the deployment supplies no shared one). Connecting lets this plugin read your chats, mentions, direct messages, and threads into your own private space only; file downloads still ask each time, and you can disconnect anytime."
   }
 }

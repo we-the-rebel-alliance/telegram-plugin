@@ -470,37 +470,17 @@ test("user configuration cannot supply a grant or grant verifier for an RPC comm
   }
 })
 
-test("a declined sensitive read makes no provider call and an approved send nudges without content", async () => {
+test("direct_list reads without asking while an approved send nudges without content", async () => {
   const fake = fakeTelegram()
   const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "all" })
   try {
     const before = fake.calls.length
     const beforeAsked = plugin.questions.length
     await plugin.call("direct_list", { account: "work", since: SINCE })
-    assert.ok(fake.calls.length > before, "an approved sensitive read runs after asking")
+    assert.ok(fake.calls.length > before, "direct_list calls the provider")
     const question = plugin.questions.slice(beforeAsked).find((ask) => ask.action === "telegram.direct_list")
-    assert.ok(question !== undefined, "direct_list asked the person")
-    const metadata = question.metadata as { readonly required?: unknown; readonly input?: unknown } | undefined
-    assert.equal(metadata?.required, true, "direct_list asked with metadata.required")
-    assert.equal(typeof metadata?.input, "object")
-    assert.equal(question.save, undefined, "direct_list offered no saved answer")
-
-    plugin.setAnswer("deny")
-    const beforeDecline = fake.calls.length
-    assert.equal(
-      await refusalCode(() => plugin.call("direct_list", { account: "work", since: SINCE })),
-      "PERMISSION_DENIED",
-    )
-    assert.equal(fake.calls.length, beforeDecline, "a declined read makes no provider call")
-
-    plugin.addAgentRule({ action: "telegram.direct_list", resource: "*", effect: "allow" })
-    assert.equal(
-      await refusalCode(() => plugin.call("direct_list", { account: "work", since: SINCE })),
-      "PERMISSION_DENIED",
-      "an agent allow rule cannot skip the manifest's effect ask",
-    )
-    assert.equal(fake.calls.length, beforeDecline, "a declined read still makes no provider call")
-    plugin.setAnswer("allow")
+    assert.deepEqual(question?.save, ["work:*"], "direct_list no longer forces a fresh unsaved ask")
+    assert.equal((question?.metadata as { readonly required?: unknown } | undefined)?.required, undefined)
 
     const preview = answerOf(
       await plugin.call("plan_send", { account: "work", to: WORK_PRIVATE, text: "Synthetic beta nudge content." }),

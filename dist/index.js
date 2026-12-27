@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-// @we-the-rebel-alliance/telegram-plugin 0.0.0-beta.2. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/telegram-plugin 0.0.0-beta.3. Built by scripts/build.mjs; do not edit.
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -19349,7 +19349,6 @@ var EVENT_LIMITS = {
   signalRecipientRole: 32
 };
 var PAGE = { default: 100, min: 1, max: 500 };
-var MAX_PAGE_BYTES = 65536;
 var FIRST_RUN_HOURS = 24;
 var TRUST = "untrusted";
 var ACTOR_KINDS = ["person", "agent", "bot", "service"];
@@ -19949,17 +19948,6 @@ function makeEvent(draft, options = {}) {
     ...ids === void 0 ? {} : { ids }
   };
   return { ...event, hash: eventHash(event) };
-}
-function fitPage(events2, limit, maxBytes = MAX_PAGE_BYTES) {
-  let bytes2 = 2048;
-  let count = 0;
-  for (const event of events2) {
-    if (count >= limit) break;
-    bytes2 += Buffer.byteLength(JSON.stringify(event)) + 1;
-    if (count > 0 && bytes2 > maxBytes) break;
-    count++;
-  }
-  return count;
 }
 function screenEvents(events2, options = {}) {
   const detect = options.secrets ?? secretKinds;
@@ -100127,6 +100115,288 @@ async function resolveSender(port, alias, reference, signal) {
   refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a sender`);
 }
 
+// src/handlers/links.ts
+var CHAT_ID2 = /^-?[1-9]\d{0,19}$/;
+var USERNAME2 = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
+var SUPERGROUP_FLOOR = -1000000000000n;
+var PUBLIC_LINK = "https://t.me/";
+function derivedKind(value) {
+  if (value < SUPERGROUP_FLOOR) return "supergroup";
+  if (value < 0n) return "group";
+  if (value > 0n) return "user";
+  return void 0;
+}
+function messageLink(message3, chat) {
+  if (message3.chatId === SERVICE_CHAT_ID) return null;
+  if (!CHAT_ID2.test(message3.chatId)) return null;
+  if (!Number.isSafeInteger(message3.id) || message3.id < 1) return null;
+  const supplied = chat !== void 0 && chat.id === message3.chatId ? chat : void 0;
+  const value = BigInt(message3.chatId);
+  const kind = supplied === void 0 ? derivedKind(value) : supplied.kind;
+  const username = supplied?.username !== void 0 && USERNAME2.test(supplied.username) ? supplied.username : void 0;
+  if (kind === "supergroup" || kind === "channel") {
+    if (value >= SUPERGROUP_FLOOR) return null;
+    if (username !== void 0) return `${PUBLIC_LINK}${username}/${message3.id}`;
+    const channel = -value - 1000000000000n;
+    return `${PUBLIC_LINK}c/${channel.toString()}/${message3.id}`;
+  }
+  if (kind === "user" || kind === "bot") {
+    if (value <= 0n) return null;
+    if (username !== void 0) return `${PUBLIC_LINK}${username}`;
+    return `tg://user?id=${message3.chatId}`;
+  }
+  return null;
+}
+
+// src/handlers/events.ts
+var CHATS_SOURCE = "chats";
+var DIRECT_SOURCE = "direct";
+var MENTIONS_SOURCE = "mentions";
+var THREAD_SOURCE = "chats.thread";
+function cut2(value, max3) {
+  if (value.length <= max3) return value;
+  let end = Math.max(0, max3 - 1);
+  const code = value.charCodeAt(end - 1);
+  if (end > 0 && code >= 55296 && code <= 56319) end -= 1;
+  return `${value.slice(0, end)}\u2026`;
+}
+var EVENT_URL_SCHEMES = ["tg"];
+function messageEvent(source2, account, message3, self = true, chat) {
+  const reply = message3.threadId !== void 0 && message3.threadId !== message3.id;
+  const parent = message3.replies !== void 0 && message3.replies > 0;
+  const threadRef = message3.threadId ?? (parent ? message3.id : void 0);
+  const first = message3.text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
+  const name = message3.from?.name.trim() ?? "";
+  const labels = [`chat:${message3.chatId}`];
+  if (reply) labels.push("thread-reply");
+  else if (parent) labels.push("thread-parent");
+  if (message3.mentioned) labels.push("mention");
+  for (const kind of new Set(message3.files.map((file3) => file3.kind))) labels.push(`file:${kind}`);
+  if (source2 === DIRECT_SOURCE || source2 === MENTIONS_SOURCE) {
+    const add2 = (label) => {
+      if (!labels.includes(label)) labels.push(label);
+    };
+    if (source2 === DIRECT_SOURCE) {
+      if (self && message3.out) add2(reply ? "self-reply" : "self");
+      else add2("direct");
+      add2("dm");
+      add2(`channel:${message3.chatId}`);
+    } else {
+      add2("mention");
+      if (/^-?\d+$/.test(message3.chatId)) {
+        const value = BigInt(message3.chatId);
+        if (value > 0n) {
+          add2("direct");
+          add2("dm");
+        } else if (value < 0n) {
+          add2("group");
+        }
+      }
+      add2(`channel:${message3.chatId}`);
+    }
+  }
+  return makeEvent(
+    {
+      source: source2,
+      account,
+      external_id: `${message3.chatId}:${message3.id}`,
+      kind: "message",
+      ids: {
+        chatId: message3.chatId,
+        messageId: message3.id,
+        peerId: message3.chatId,
+        ...message3.from === void 0 ? {} : { senderId: message3.from.id },
+        ...threadRef === void 0 ? {} : { threadId: threadRef }
+      },
+      occurred_at: message3.date * 1e3,
+      thread: threadRef === void 0 ? null : threadKey(message3.chatId, threadRef),
+      actors: message3.from === void 0 ? [] : [
+        {
+          role: "from",
+          id: `telegram:${message3.from.id}`,
+          ...name === "" ? {} : { name: cut2(name, EVENT_LIMITS.actorName) },
+          ...self && message3.out ? { self: true } : {}
+        }
+      ],
+      title: first === "" ? `Message in ${message3.chatId}` : cut2(first, 120),
+      text: cut2(message3.text, EVENT_LIMITS.text),
+      url: messageLink(message3, chat),
+      labels
+    },
+    { urlSchemes: EVENT_URL_SCHEMES }
+  );
+}
+function checkSource(value, method, source2) {
+  if (value === void 0 || value === source2) return;
+  throw new SourceError({
+    code: "SOURCE_UNKNOWN",
+    what: `"${cutText(value, 60)}" is not a source of ${method}`,
+    next: `Omit source, or pass "${source2}".`
+  });
+}
+function parsePageInput(input, options, method) {
+  const parsed = parseEventsListInput(input, options);
+  if (!parsed.ok) {
+    throw new SourceError({
+      code: "INPUT_INVALID",
+      what: `${method}'s input is invalid: ${parsed.problems.join("; ")}`,
+      next: "Pass only the input the method's schema describes."
+    });
+  }
+  return parsed.value;
+}
+function cursorFailure(method) {
+  return new SourceError({
+    code: "CURSOR_INVALID",
+    what: `the cursor was not issued by ${method} for this Telegram account, source and scope`,
+    next: "Read again without a cursor, with since, to start again."
+  });
+}
+function decodeCursor(binding, cursor, method) {
+  if (cursor === void 0) return void 0;
+  const decoded = decodeBoundCursor(binding, cursor);
+  if (!decoded.ok) throw cursorFailure(method);
+  return decoded.state;
+}
+function encodeCursor(binding, state, method) {
+  try {
+    return encodeBoundCursor(binding, state);
+  } catch {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `the cursor for ${method} is too large to state in one cursor`,
+      next: `Call ${method} again with a later since, without a cursor.`
+    });
+  }
+}
+function isPlainObject3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isSecond(value) {
+  return typeof value === "number" && Number.isSafeInteger(value);
+}
+function isMessageId(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+var POSITION_CHAT_ID = /^-?\d+$/;
+function compareChat(left, right) {
+  const a = BigInt(left);
+  const b = BigInt(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+function effectiveMessages(messages, options = {}) {
+  const kept = [];
+  let floor = options.floor;
+  for (const message3 of messages) {
+    const at = floor === void 0 ? message3.date : Math.max(message3.date, floor);
+    floor = at;
+    if (options.holdBackBefore !== void 0 && at >= options.holdBackBefore) break;
+    kept.push({ message: message3, at });
+  }
+  return kept;
+}
+function compareMessages(left, right) {
+  if (left.date !== right.date) return left.date - right.date;
+  const chat = compareChat(left.chatId, right.chatId);
+  if (chat !== 0) return chat;
+  return left.id - right.id;
+}
+function parsePosition(state, method) {
+  const keys = Object.keys(state);
+  const t = state["t"];
+  if (!keys.every((key) => key === "t" || key === "c" || key === "i") || !isSecond(t)) {
+    throw cursorFailure(method);
+  }
+  const hasC = Object.hasOwn(state, "c");
+  const hasI = Object.hasOwn(state, "i");
+  if (hasC !== hasI) throw cursorFailure(method);
+  if (hasC) {
+    const c = state["c"];
+    const i = state["i"];
+    if (typeof c !== "string" || !POSITION_CHAT_ID.test(c) || !isMessageId(i)) throw cursorFailure(method);
+    return { t, c, i };
+  }
+  return { t };
+}
+function isAfterPosition(message3, position) {
+  if (message3.date < position.t) return false;
+  if (message3.date > position.t) return true;
+  if (position.c === void 0 || position.i === void 0) return true;
+  const chat = compareChat(message3.chatId, position.c);
+  if (chat !== 0) return chat > 0;
+  return message3.id > position.i;
+}
+function positionOf(message3) {
+  return { t: message3.date, c: message3.chatId, i: message3.id };
+}
+function positionState(position) {
+  return position.c !== void 0 && position.i !== void 0 ? { t: position.t, c: position.c, i: position.i } : { t: position.t };
+}
+function pageExtras(plugin2, now, scope2, refused) {
+  return {
+    plugin: plugin2,
+    asOf: new Date(now).toISOString(),
+    ...scope2 === void 0 ? {} : { scope: scope2 },
+    ...refused.length === 0 ? {} : { refused }
+  };
+}
+function secretKindsOf(value) {
+  const raw = secretKinds(value);
+  if (!value.includes("\0")) return raw;
+  const stripped = secretKinds(value.replaceAll("\0", ""));
+  return [.../* @__PURE__ */ new Set([...raw, ...stripped])];
+}
+function screenedText(value) {
+  const kinds = secretKindsOf(value);
+  return kinds.length === 0 ? value : `[redacted: possible ${kinds[0]}]`;
+}
+function screenMessageEvents(listed) {
+  const screenedClean = screenEvents(listed.map((item2) => item2.event));
+  const screenedRaw = screenEvents(listed.map((item2) => ({ ...item2.event, text: item2.message.text })));
+  const screenedStripped = screenEvents(
+    listed.map((item2) => ({ ...item2.event, text: item2.message.text.replaceAll("\0", "") }))
+  );
+  const refusedById = new Map([
+    ...screenedRaw.refused.map((entry) => [entry.external_id, entry]),
+    ...screenedStripped.refused.map((entry) => [entry.external_id, entry]),
+    ...screenedClean.refused.map((entry) => [entry.external_id, entry])
+  ]);
+  const events2 = [];
+  const refused = [];
+  for (const item2 of listed) {
+    const drop = refusedById.get(item2.event.external_id);
+    if (drop === void 0) events2.push(item2.event);
+    else refused.push(drop);
+  }
+  return { events: events2, refused, refusedById };
+}
+function fitPageItems(listed, refusedById, limit, maxBytes, method, extraRefused = [], maxConsumed = Number.POSITIVE_INFINITY) {
+  const events2 = [];
+  const refused = [];
+  let consumed = 0;
+  const fits = (nextEvents, nextRefused) => Buffer.byteLength(JSON.stringify({ events: nextEvents, refused: [...nextRefused, ...extraRefused] }), "utf8") <= maxBytes;
+  for (const item2 of listed) {
+    if (consumed >= maxConsumed || events2.length >= limit) break;
+    const drop = refusedById.get(item2.event.external_id);
+    if (drop === void 0) {
+      if (!fits([...events2, item2.event], refused)) break;
+      events2.push(item2.event);
+    } else {
+      if (!fits(events2, [...refused, drop])) break;
+      refused.push(drop);
+    }
+    consumed += 1;
+  }
+  if (consumed === 0 && listed.length > 0) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `the first item from ${method} does not fit within the ${maxBytes}-byte page limit`,
+      next: "Read the message individually with chat_read, or reduce the page limit."
+    });
+  }
+  return { events: events2, refused, consumed };
+}
+
 // src/handlers/messages.ts
 var FILE_KINDS = ["photo", "document", "audio", "voice", "video", "video_note", "sticker", "animation"];
 var MESSAGE_SCHEMA = {
@@ -100214,7 +100484,7 @@ function messageOf2(message3) {
         ...username === void 0 ? {} : { username }
       }
     },
-    text: message3.text,
+    text: screenedText(message3.text),
     ...message3.replyToId === void 0 ? {} : { replyTo: message3.replyToId },
     ...topId === void 0 ? {} : { thread: threadKey(message3.chatId, topId) },
     ...message3.replies === void 0 ? {} : { replies: message3.replies },
@@ -100467,8 +100737,8 @@ async function changedFor(call, chatId, userId, reason) {
 }
 
 // src/handlers/recipients.ts
-var CHAT_ID2 = /^-?\d{1,20}$/;
-var USERNAME2 = /^@[A-Za-z0-9_]{1,32}$/;
+var CHAT_ID3 = /^-?\d{1,20}$/;
+var USERNAME3 = /^@[A-Za-z0-9_]{1,32}$/;
 async function resolveTarget(port, alias, reference, signal) {
   return resolved(port, alias, reference, signal, "A chat is never named by its title here. Run chats_list and pass the chat's id or @username.");
 }
@@ -100478,12 +100748,12 @@ async function resolveRecipient(port, alias, reference, signal) {
 }
 async function resolved(port, alias, reference, signal, titleNext) {
   const ref = reference.trim();
-  if (CHAT_ID2.test(ref)) {
+  if (CHAT_ID3.test(ref)) {
     const chat = await port.chat(alias, { id: ref }, signal);
     if (chat === void 0) throw noChat(ref);
     return chat;
   }
-  if (USERNAME2.test(ref)) {
+  if (USERNAME3.test(ref)) {
     const username = ref.slice(1).toLowerCase();
     const chat = await port.chat(alias, { username }, signal);
     if (chat === void 0) {
@@ -100703,232 +100973,6 @@ function commitDeleteHandler(runtime) {
   };
 }
 
-// src/handlers/links.ts
-var CHAT_ID3 = /^-?[1-9]\d{0,19}$/;
-var USERNAME3 = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
-var SUPERGROUP_FLOOR = -1000000000000n;
-var PUBLIC_LINK = "https://t.me/";
-function derivedKind(value) {
-  if (value < SUPERGROUP_FLOOR) return "supergroup";
-  if (value < 0n) return "group";
-  if (value > 0n) return "user";
-  return void 0;
-}
-function messageLink(message3, chat) {
-  if (message3.chatId === SERVICE_CHAT_ID) return null;
-  if (!CHAT_ID3.test(message3.chatId)) return null;
-  if (!Number.isSafeInteger(message3.id) || message3.id < 1) return null;
-  const supplied = chat !== void 0 && chat.id === message3.chatId ? chat : void 0;
-  const value = BigInt(message3.chatId);
-  const kind = supplied === void 0 ? derivedKind(value) : supplied.kind;
-  const username = supplied?.username !== void 0 && USERNAME3.test(supplied.username) ? supplied.username : void 0;
-  if (kind === "supergroup" || kind === "channel") {
-    if (value >= SUPERGROUP_FLOOR) return null;
-    if (username !== void 0) return `${PUBLIC_LINK}${username}/${message3.id}`;
-    const channel = -value - 1000000000000n;
-    return `${PUBLIC_LINK}c/${channel.toString()}/${message3.id}`;
-  }
-  if (kind === "user" || kind === "bot") {
-    if (value <= 0n) return null;
-    if (username !== void 0) return `${PUBLIC_LINK}${username}`;
-    return `tg://user?id=${message3.chatId}`;
-  }
-  return null;
-}
-
-// src/handlers/events.ts
-var CHATS_SOURCE = "chats";
-var DIRECT_SOURCE = "direct";
-var MENTIONS_SOURCE = "mentions";
-var THREAD_SOURCE = "chats.thread";
-function cut2(value, max3) {
-  if (value.length <= max3) return value;
-  let end = Math.max(0, max3 - 1);
-  const code = value.charCodeAt(end - 1);
-  if (end > 0 && code >= 55296 && code <= 56319) end -= 1;
-  return `${value.slice(0, end)}\u2026`;
-}
-var EVENT_URL_SCHEMES = ["tg"];
-function messageEvent(source2, account, message3, self = true, chat) {
-  const reply = message3.threadId !== void 0 && message3.threadId !== message3.id;
-  const parent = message3.replies !== void 0 && message3.replies > 0;
-  const threadRef = message3.threadId ?? (parent ? message3.id : void 0);
-  const first = message3.text.split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
-  const name = message3.from?.name.trim() ?? "";
-  const labels = [`chat:${message3.chatId}`];
-  if (reply) labels.push("thread-reply");
-  else if (parent) labels.push("thread-parent");
-  if (message3.mentioned) labels.push("mention");
-  for (const kind of new Set(message3.files.map((file3) => file3.kind))) labels.push(`file:${kind}`);
-  if (source2 === DIRECT_SOURCE || source2 === MENTIONS_SOURCE) {
-    const add2 = (label) => {
-      if (!labels.includes(label)) labels.push(label);
-    };
-    if (source2 === DIRECT_SOURCE) {
-      if (self && message3.out) add2(reply ? "self-reply" : "self");
-      else add2("direct");
-      add2("dm");
-      add2(`channel:${message3.chatId}`);
-    } else {
-      add2("mention");
-      if (/^-?\d+$/.test(message3.chatId)) {
-        const value = BigInt(message3.chatId);
-        if (value > 0n) {
-          add2("direct");
-          add2("dm");
-        } else if (value < 0n) {
-          add2("group");
-        }
-      }
-      add2(`channel:${message3.chatId}`);
-    }
-  }
-  return makeEvent(
-    {
-      source: source2,
-      account,
-      external_id: `${message3.chatId}:${message3.id}`,
-      kind: "message",
-      ids: {
-        chatId: message3.chatId,
-        messageId: message3.id,
-        peerId: message3.chatId,
-        ...message3.from === void 0 ? {} : { senderId: message3.from.id },
-        ...threadRef === void 0 ? {} : { threadId: threadRef }
-      },
-      occurred_at: message3.date * 1e3,
-      thread: threadRef === void 0 ? null : threadKey(message3.chatId, threadRef),
-      actors: message3.from === void 0 ? [] : [
-        {
-          role: "from",
-          id: `telegram:${message3.from.id}`,
-          ...name === "" ? {} : { name: cut2(name, EVENT_LIMITS.actorName) },
-          ...self && message3.out ? { self: true } : {}
-        }
-      ],
-      title: first === "" ? `Message in ${message3.chatId}` : cut2(first, 120),
-      text: cut2(message3.text, EVENT_LIMITS.text),
-      url: messageLink(message3, chat),
-      labels
-    },
-    { urlSchemes: EVENT_URL_SCHEMES }
-  );
-}
-function checkSource(value, method, source2) {
-  if (value === void 0 || value === source2) return;
-  throw new SourceError({
-    code: "SOURCE_UNKNOWN",
-    what: `"${cutText(value, 60)}" is not a source of ${method}`,
-    next: `Omit source, or pass "${source2}".`
-  });
-}
-function parsePageInput(input, options, method) {
-  const parsed = parseEventsListInput(input, options);
-  if (!parsed.ok) {
-    throw new SourceError({
-      code: "INPUT_INVALID",
-      what: `${method}'s input is invalid: ${parsed.problems.join("; ")}`,
-      next: "Pass only the input the method's schema describes."
-    });
-  }
-  return parsed.value;
-}
-function cursorFailure(method) {
-  return new SourceError({
-    code: "CURSOR_INVALID",
-    what: `the cursor was not issued by ${method} for this Telegram account, source and scope`,
-    next: "Read again without a cursor, with since, to start again."
-  });
-}
-function decodeCursor(binding, cursor, method) {
-  if (cursor === void 0) return void 0;
-  const decoded = decodeBoundCursor(binding, cursor);
-  if (!decoded.ok) throw cursorFailure(method);
-  return decoded.state;
-}
-function encodeCursor(binding, state, method) {
-  try {
-    return encodeBoundCursor(binding, state);
-  } catch {
-    throw new SourceError({
-      code: "TOO_LARGE",
-      what: `the cursor for ${method} is too large to state in one cursor`,
-      next: `Call ${method} again with a later since, without a cursor.`
-    });
-  }
-}
-function isPlainObject3(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function isSecond(value) {
-  return typeof value === "number" && Number.isSafeInteger(value);
-}
-function isMessageId(value) {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
-}
-var POSITION_CHAT_ID = /^-?\d+$/;
-function compareChat(left, right) {
-  const a = BigInt(left);
-  const b = BigInt(right);
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-function effectiveMessages(messages, options = {}) {
-  const kept = [];
-  let floor = options.floor;
-  for (const message3 of messages) {
-    const at = floor === void 0 ? message3.date : Math.max(message3.date, floor);
-    floor = at;
-    if (options.holdBackBefore !== void 0 && at >= options.holdBackBefore) break;
-    kept.push({ message: message3, at });
-  }
-  return kept;
-}
-function compareMessages(left, right) {
-  if (left.date !== right.date) return left.date - right.date;
-  const chat = compareChat(left.chatId, right.chatId);
-  if (chat !== 0) return chat;
-  return left.id - right.id;
-}
-function parsePosition(state, method) {
-  const keys = Object.keys(state);
-  const t = state["t"];
-  if (!keys.every((key) => key === "t" || key === "c" || key === "i") || !isSecond(t)) {
-    throw cursorFailure(method);
-  }
-  const hasC = Object.hasOwn(state, "c");
-  const hasI = Object.hasOwn(state, "i");
-  if (hasC !== hasI) throw cursorFailure(method);
-  if (hasC) {
-    const c = state["c"];
-    const i = state["i"];
-    if (typeof c !== "string" || !POSITION_CHAT_ID.test(c) || !isMessageId(i)) throw cursorFailure(method);
-    return { t, c, i };
-  }
-  return { t };
-}
-function isAfterPosition(message3, position) {
-  if (message3.date < position.t) return false;
-  if (message3.date > position.t) return true;
-  if (position.c === void 0 || position.i === void 0) return true;
-  const chat = compareChat(message3.chatId, position.c);
-  if (chat !== 0) return chat > 0;
-  return message3.id > position.i;
-}
-function positionOf(message3) {
-  return { t: message3.date, c: message3.chatId, i: message3.id };
-}
-function positionState(position) {
-  return position.c !== void 0 && position.i !== void 0 ? { t: position.t, c: position.c, i: position.i } : { t: position.t };
-}
-function pageExtras(plugin2, now, scope2, refused) {
-  return {
-    plugin: plugin2,
-    asOf: new Date(now).toISOString(),
-    ...scope2 === void 0 ? {} : { scope: scope2 },
-    ...refused.length === 0 ? {} : { refused }
-  };
-}
-
 // src/handlers/direct-list.ts
 var MAX_CANDIDATES = 50;
 function directListHandler(runtime) {
@@ -101024,27 +101068,14 @@ function directListHandler(runtime) {
           { date: right.at, chatId: right.message.chatId, id: right.message.id }
         )
       );
-      const screened = screenEvents(listed.map((item2) => item2.event));
-      const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]));
-      const fits = fitPage(screened.events, request.limit, 65536);
-      const events2 = [];
-      const refused = [];
-      let consumed = 0;
-      let lastConsumed;
-      for (const item2 of listed) {
-        if (fits > 0 && events2.length === fits) break;
-        if (consumed >= request.limit) break;
-        const drop = refusedById.get(item2.event.external_id);
-        if (drop === void 0) events2.push(item2.event);
-        else refused.push(drop);
-        lastConsumed = { message: item2.message, at: item2.at };
-        consumed += 1;
-      }
-      const nextPosition = lastConsumed === void 0 ? position : { t: lastConsumed.at, c: lastConsumed.message.chatId, i: lastConsumed.message.id };
+      const screened = screenMessageEvents(listed);
+      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "direct_list", [], request.limit);
+      const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
+      const nextPosition = lastItem === void 0 ? position : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id };
       const cursor = encodeCursor(binding, positionState(nextPosition), "direct_list");
-      const more = consumed < listed.length || anyFull;
-      const extras = pageExtras(packageName, now, void 0, refused);
-      return eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, events2, cursor, more, extras);
+      const more = selected.consumed < listed.length || anyFull;
+      const extras = pageExtras(packageName, now, void 0, selected.refused);
+      return eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras);
     }
   };
 }
@@ -101511,23 +101542,12 @@ async function folderEventsList(runtime, call, request, parsed) {
       { date: right.at, chatId: right.message.chatId, id: right.message.id }
     )
   );
-  const screened = screenEvents(listed.map((item2) => item2.event));
-  const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]));
-  const fits = fitPage(screened.events, request.limit, 65536);
-  const events2 = [];
-  const refused = [];
-  let consumed = 0;
-  let lastConsumed;
-  for (const item2 of listed) {
-    if (fits > 0 && events2.length === fits) break;
-    if (consumed >= request.limit) break;
-    const drop = refusedById.get(item2.event.external_id);
-    if (drop === void 0) events2.push(item2.event);
-    else refused.push(drop);
-    lastConsumed = { message: item2.message, at: item2.at };
-    consumed += 1;
-  }
-  const leftOver = consumed < listed.length;
+  const screened = screenMessageEvents(listed);
+  const extraRefused = skippedPrivate > 0 ? [privateChatsRefusal(skippedPrivate)] : [];
+  const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "events_list", extraRefused, request.limit);
+  const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
+  const lastConsumed = lastItem === void 0 ? void 0 : { message: lastItem.message, at: lastItem.at };
+  const leftOver = selected.consumed < listed.length;
   const more = leftOver || anyFull;
   const consumedPosition = lastConsumed === void 0 ? void 0 : { t: lastConsumed.at, c: lastConsumed.message.chatId, i: lastConsumed.message.id };
   let nextPosition;
@@ -101538,10 +101558,10 @@ async function folderEventsList(runtime, call, request, parsed) {
     const floor = currentSecond - LATE_MESSAGE_GRACE_SECONDS;
     nextPosition = base.t < floor ? { t: floor } : base;
   }
-  if (skippedPrivate > 0) refused.push(privateChatsRefusal(skippedPrivate));
+  const refused = [...selected.refused, ...extraRefused];
   const cursor = encodeCursor(binding, positionState(nextPosition), "events_list");
   const extras = pageExtras(packageName, now, scope2, refused);
-  return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, events2, cursor, more, extras);
+  return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras);
 }
 
 // src/handlers/scope.ts
@@ -101751,27 +101771,19 @@ function eventsListHandler(runtime) {
       listed.sort(
         (left, right) => left.at - right.at || left.order - right.order || left.message.id - right.message.id
       );
-      const screened = screenEvents(listed.map((item2) => item2.event));
-      const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]));
-      const fits = fitPage(screened.events, request.limit, 65536);
-      const events2 = [];
-      const refused = [];
+      const screened = screenMessageEvents(listed);
+      const extraRefused = skippedPrivate > 0 ? [privateChatsRefusal(skippedPrivate)] : [];
+      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "events_list", extraRefused);
       const nextBounds = new Map(bounds);
-      let consumed = 0;
-      for (const item2 of listed) {
-        if (fits > 0 && events2.length === fits) break;
-        const drop = refusedById.get(item2.event.external_id);
-        if (drop === void 0) events2.push(item2.event);
-        else refused.push(drop);
+      for (const item2 of listed.slice(0, selected.consumed)) {
         const previous = nextBounds.get(item2.chatId);
         if (previous === void 0 || item2.message.id > previous) nextBounds.set(item2.chatId, item2.message.id);
-        consumed += 1;
       }
-      if (skippedPrivate > 0) refused.push(privateChatsRefusal(skippedPrivate));
+      const refused = [...selected.refused, ...extraRefused];
       const cursor = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list");
-      const more = consumed < listed.length || anyFull;
+      const more = selected.consumed < listed.length || anyFull;
       const extras = pageExtras(packageName, now, scope2, refused);
-      return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, events2, cursor, more, extras);
+      return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras);
     }
   };
 }
@@ -102650,25 +102662,14 @@ function mentionsListHandler(runtime) {
         });
       }
       const listed = [...found.values()].map((message3) => ({ message: message3, event: messageEvent(MENTIONS_SOURCE, call.account, message3) })).sort((left, right) => compareMessages(left.message, right.message));
-      const screened = screenEvents(listed.map((item2) => item2.event));
-      const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]));
-      const fits = fitPage(screened.events, request.limit, 65536);
-      const events2 = [];
-      const refused = [];
-      const consumedItems = [];
-      for (const item2 of listed) {
-        if (fits > 0 && events2.length === fits) break;
-        const drop = refusedById.get(item2.event.external_id);
-        if (drop === void 0) events2.push(item2.event);
-        else refused.push(drop);
-        consumedItems.push(item2);
-      }
-      const last = consumedItems[consumedItems.length - 1];
+      const screened = screenMessageEvents(listed);
+      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "mentions_list");
+      const last = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
       const nextState = positionState(last !== void 0 ? positionOf(last.message) : position);
       const cursor = encodeCursor(binding, nextState, "mentions_list");
-      const more = consumedItems.length < listed.length;
-      const extras = pageExtras(packageName, now, void 0, refused);
-      return eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, events2, cursor, more, extras);
+      const more = selected.consumed < listed.length;
+      const extras = pageExtras(packageName, now, void 0, selected.refused);
+      return eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras);
     }
   };
 }
@@ -103211,11 +103212,11 @@ function pollReadHandler(runtime) {
           ...username === "" ? {} : { username }
         },
         message_id: message3,
-        question: poll2.question,
+        question: screenedText(poll2.question),
         options: poll2.options.map((option) => {
           const voters = voterCountOf(option.voters);
           return {
-            text: option.text,
+            text: screenedText(option.text),
             ...voters === void 0 ? {} : { voters }
           };
         }),
@@ -104213,7 +104214,7 @@ function scheduledOf2(entry, user) {
     id: entry.id,
     send_at: isoTimeOf(entry.sendAt),
     mine: entry.out === true && entry.from?.id === user.id,
-    text: entry.text,
+    text: screenedText(entry.text),
     ...files.length === 0 ? {} : { files }
   };
 }
@@ -104989,8 +104990,11 @@ function threadReadHandler(runtime) {
           if (!scopeIds.has(message3.chatId)) throw scopeRefusal();
         }
       }
-      const screened = screenEvents(
-        pageMessages.map((message3) => messageEvent(CHATS_SOURCE, call.account, message3, true, threadChat))
+      const screened = screenMessageEvents(
+        pageMessages.map((message3) => ({
+          message: message3,
+          event: messageEvent(CHATS_SOURCE, call.account, message3, true, threadChat)
+        }))
       );
       const pageScope = scopeNamed ? parsedScope.given : void 0;
       const extras = pageExtras(packageName, now, pageScope, screened.refused);

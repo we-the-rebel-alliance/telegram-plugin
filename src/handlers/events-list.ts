@@ -11,8 +11,6 @@ import {
   PAGE_SCHEMA,
   SourceError,
   eventsListResult,
-  fitPage,
-  screenEvents,
   startTime,
   type RefusedEvent,
   type Scope,
@@ -29,12 +27,14 @@ import {
   decodeCursor,
   effectiveMessages,
   encodeCursor,
+  fitPageItems,
   isMessageId,
   isPlainObject,
   isSecond,
   messageEvent,
   pageExtras,
   parsePageInput,
+  screenMessageEvents,
 } from "./events.ts"
 import { folderEventsList } from "./folder-feed.ts"
 import type { HandlerRuntime } from "./index.ts"
@@ -145,27 +145,19 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
           left.order - right.order ||
           left.message.id - right.message.id,
       )
-      const screened = screenEvents(listed.map((item) => item.event))
-      const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]))
-      const fits = fitPage(screened.events, request.limit, 65536)
-      const events: SourceEvent[] = []
-      const refused: RefusedEvent[] = []
+      const screened = screenMessageEvents(listed)
+      const extraRefused: RefusedEvent[] = skippedPrivate > 0 ? [privateChatsRefusal(skippedPrivate)] : []
+      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "events_list", extraRefused)
       const nextBounds = new Map(bounds)
-      let consumed = 0
-      for (const item of listed) {
-        if (fits > 0 && events.length === fits) break
-        const drop = refusedById.get(item.event.external_id)
-        if (drop === undefined) events.push(item.event)
-        else refused.push(drop)
+      for (const item of listed.slice(0, selected.consumed)) {
         const previous = nextBounds.get(item.chatId)
         if (previous === undefined || item.message.id > previous) nextBounds.set(item.chatId, item.message.id)
-        consumed += 1
       }
-      if (skippedPrivate > 0) refused.push(privateChatsRefusal(skippedPrivate))
+      const refused: RefusedEvent[] = [...selected.refused, ...extraRefused]
       const cursor = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list")
-      const more = consumed < listed.length || anyFull
+      const more = selected.consumed < listed.length || anyFull
       const extras = pageExtras(packageName, now, scope, refused)
-      return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, events, cursor, more, extras)
+      return eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras)
     },
   }
 }

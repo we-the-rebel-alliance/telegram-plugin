@@ -13,10 +13,7 @@ import {
   PAGE_SCHEMA,
   SourceError,
   eventsListResult,
-  fitPage,
-  screenEvents,
   startTime,
-  type RefusedEvent,
   type SourceEvent,
 } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -28,6 +25,7 @@ import {
   compareMessages,
   decodeCursor,
   encodeCursor,
+  fitPageItems,
   isAfterPosition,
   messageEvent,
   pageExtras,
@@ -35,6 +33,7 @@ import {
   parsePosition,
   positionOf,
   positionState,
+  screenMessageEvents,
   type Position,
 } from "./events.ts"
 import type { HandlerRuntime } from "./index.ts"
@@ -98,25 +97,14 @@ export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
       const listed: Array<{ readonly message: TelegramMessage; readonly event: SourceEvent }> = [...found.values()]
         .map((message) => ({ message, event: messageEvent(MENTIONS_SOURCE, call.account, message) }))
         .sort((left, right) => compareMessages(left.message, right.message))
-      const screened = screenEvents(listed.map((item) => item.event))
-      const refusedById = new Map(screened.refused.map((entry) => [entry.external_id, entry]))
-      const fits = fitPage(screened.events, request.limit, 65536)
-      const events: SourceEvent[] = []
-      const refused: RefusedEvent[] = []
-      const consumedItems: Array<{ readonly message: TelegramMessage; readonly event: SourceEvent }> = []
-      for (const item of listed) {
-        if (fits > 0 && events.length === fits) break
-        const drop = refusedById.get(item.event.external_id)
-        if (drop === undefined) events.push(item.event)
-        else refused.push(drop)
-        consumedItems.push(item)
-      }
-      const last = consumedItems[consumedItems.length - 1]
+      const screened = screenMessageEvents(listed)
+      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "mentions_list")
+      const last = selected.consumed > 0 ? listed[selected.consumed - 1] : undefined
       const nextState = positionState(last !== undefined ? positionOf(last.message) : position)
       const cursor = encodeCursor(binding, nextState, "mentions_list")
-      const more = consumedItems.length < listed.length
-      const extras = pageExtras(packageName, now, undefined, refused)
-      return eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, events, cursor, more, extras)
+      const more = selected.consumed < listed.length
+      const extras = pageExtras(packageName, now, undefined, selected.refused)
+      return eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras)
     },
   }
 }
