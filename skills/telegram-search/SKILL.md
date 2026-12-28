@@ -54,11 +54,13 @@ comments; include that group in scope or the read is refused with `PERMISSION_DE
 
 ## Follow a feed
 
-`events_list` lists messages in confirmed chats and folders after a cursor, oldest first, as a page. Pass
-`scope.chats` with 1 to 16 chat ids from `chats_list`, `scope.folders` with 1 to 16 folder ids from `folders_list`,
-or both; a folder means the chats in it at each read. Page with `limit` and the page's `cursor`; without a cursor it
-starts at `since`, or 24 hours before now. `source` is `chats`.
-It runs without a question, so it leaves out private chats, private groups and the direct messages of a channel, and counts them in `refused`; the person names the ones it may read in the plugin options `eventsChats` and `eventsFolders`.
+`events_list` lists messages after a cursor, oldest first, as a page. Without a scope, it reads up to the 50 most
+recently active unarchived, unmuted groups, supergroups (including private groups), and channels, excluding direct
+messages (read by `direct_list`) and any chats listed in `eventsExcludeChats`. With a scope, pass `scope.chats` with 1
+to 16 chat ids from `chats_list`, `scope.folders` with 1 to 16 folder ids from `folders_list`, or both; a folder means
+the chats in it at each read. Page with `limit` and the page's `cursor`; without a cursor it starts at `since`, or 24
+hours before now. `source` is `chats`.
+With an explicit scope, it leaves out private chats, private groups and the direct messages of a channel, and counts them in `refused`; the person names the ones it may read in the plugin options `eventsChats` and `eventsFolders`.
 Never change those options for the person.
 
 An `events_list`, `direct_list` or `thread_read` event carries `https://t.me/<username>/<message id>` for a supergroup

@@ -1137,13 +1137,12 @@ test("feed methods accept their own source and refuse another before calling the
 
 test("malformed feed input is INPUT_INVALID", async () => {
   const runtime = runtimeWith()
-  const missingScope = await refusalOf(() => run(runtime, "events_list", { since: TIE_SINCE }, "personal"))
-  assert.equal(missingScope.code, "INPUT_INVALID")
-  assert.equal(missingScope.what, "events_list needs the chats or folders to read")
-  assert.equal(
-    missingScope.next,
-    "Pass scope.chats with chat ids from chats_list, or scope.folders with folder ids from folders_list.",
-  )
+  const emptyChats = await refusalOf(() => run(runtime, "events_list", { scope: { chats: [] }, since: TIE_SINCE }, "personal"))
+  assert.equal(emptyChats.code, "INPUT_INVALID")
+  assert.equal(emptyChats.what, '"scope.chats" must name at least one chat id')
+  const emptyFolders = await refusalOf(() => run(runtime, "events_list", { scope: { folders: [] }, since: TIE_SINCE }, "personal"))
+  assert.equal(emptyFolders.code, "INPUT_INVALID")
+  assert.equal(emptyFolders.what, '"scope.folders" must name at least one folder id')
 
   const seventeen = Array.from({ length: 17 }, (_, index) => String(2001000 + index))
   const cases: ReadonlyArray<readonly [Method, Readonly<Record<string, unknown>>, string]> = [

@@ -240,12 +240,13 @@ export function privateChatsRefusal(count: number): { readonly external_id: stri
   }
 }
 
-/** Validate `options.eventsChats` and `options.eventsFolders` from plugin options. */
+/** Validate `options.eventsChats`, `options.eventsFolders`, and `options.eventsExcludeChats` from plugin options. */
 export function eventsOptionsOf(options: Readonly<Record<string, unknown>>): {
   readonly eventsChats: readonly string[]
   readonly eventsFolders: readonly string[]
+  readonly eventsExcludeChats: readonly string[]
 } {
-  const readList = (key: "eventsChats" | "eventsFolders"): readonly string[] => {
+  const readList = (key: "eventsChats" | "eventsFolders" | "eventsExcludeChats"): readonly string[] => {
     const raw = options[key]
     if (raw === undefined) return []
     if (!Array.isArray(raw) || raw.some((entry) => typeof entry !== "string" || entry.trim() === "")) {
@@ -253,5 +254,9 @@ export function eventsOptionsOf(options: Readonly<Record<string, unknown>>): {
     }
     return raw.map((entry) => (entry as string).trim())
   }
-  return { eventsChats: readList("eventsChats"), eventsFolders: readList("eventsFolders") }
+  return {
+    eventsChats: readList("eventsChats"),
+    eventsFolders: readList("eventsFolders"),
+    eventsExcludeChats: readList("eventsExcludeChats"),
+  }
 }

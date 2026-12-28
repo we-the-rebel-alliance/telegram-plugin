@@ -6,6 +6,7 @@
  * chats the folders show are resolved at each call and read through the shared position cursor in `folder-feed.ts`.
  * A message holding a secret is refused for good and the cursor moves past it.
  */
+import { createHash } from "node:crypto"
 import {
   EVENTS_LIST_INPUT_SCHEMA,
   PAGE_SCHEMA,
@@ -24,6 +25,7 @@ import {
   CHATS_SOURCE,
   assertPageFits,
   checkSource,
+  compareChat,
   cursorFailure,
   decodeCursor,
   effectiveMessages,
@@ -35,19 +37,42 @@ import {
   messageEvent,
   pageExtras,
   parsePageInput,
+  parsePosition,
   screenMessageEvents,
+  type Position,
 } from "./events.ts"
-import { folderEventsList } from "./folder-feed.ts"
+import { folderEventsList, walkChatsByPosition } from "./folder-feed.ts"
 import type { HandlerRuntime } from "./index.ts"
 import { SCOPE_KEYS, parseScopeKeys, refuseEmptyScopeKeys } from "./scope.ts"
 import { isPublicOrChannel, namedForEvents, ownerOf, privateChatsRefusal } from "./shared.ts"
 
 const CHAT_ID = /^-?\d+$/
+const MAX_DEFAULT_CHATS = 50
+const MAX_DEFAULT_CHAT_PAGES = 5
 
-/** `events_list`: the messages of the named chats or folders after a cursor, oldest first. */
+function isDefaultChat(chat: TelegramChat): boolean {
+  if (chat.restricted === true) return false
+  if (chat.archived === true || chat.muted === true) return false
+  return chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel"
+}
+
+function excludedDigestFor(list: readonly string[] | undefined, accounts: number, account: string): string | undefined {
+  if (list === undefined || list.length === 0) return undefined
+  const prefix = `${account}/`
+  const matched = new Set<string>()
+  for (const entry of list) {
+    if (entry.startsWith(prefix)) matched.add(entry.slice(prefix.length))
+    else if (accounts === 1) matched.add(entry)
+  }
+  if (matched.size === 0) return undefined
+  const canonical = [...matched].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0)).join(",")
+  return createHash("sha256").update(canonical).digest("hex").slice(0, 16)
+}
+
+/** `events_list`: the messages of the named chats or folders, or default active chats when no scope is given, oldest first. */
 export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "List Telegram messages in confirmed chats or folders after a cursor, oldest first. Inputs: scope.chats or scope.folders (or both); optional source (chats), cursor, since, limit, account. Not Slack, Messaging or GWS.",
+    description: "List Telegram messages in confirmed chats or folders after a cursor, oldest first. Without a scope, reads up to the 50 most recently active unarchived, unmuted groups, supergroups (including private groups), and channels, excluding direct messages and eventsExcludeChats. Optional: scope.chats, scope.folders, source (chats), cursor, since, limit, account. Not Slack, Messaging or GWS.",
     input: EVENTS_LIST_INPUT_SCHEMA,
     output: PAGE_SCHEMA,
     async run(input, call) {
@@ -56,14 +81,75 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
       const rawInput = isPlainObject(input) ? input : {}
       const rawScope = isPlainObject(rawInput["scope"]) ? rawInput["scope"] : undefined
       const parsedScope = parseScopeKeys(rawScope, "events_list")
+      refuseEmptyScopeKeys(parsedScope)
       if (parsedScope.chats.length === 0 && parsedScope.folders.length === 0) {
-        throw new SourceError({
-          code: "INPUT_INVALID",
-          what: "events_list needs the chats or folders to read",
-          next: "Pass scope.chats with chat ids from chats_list, or scope.folders with folder ids from folders_list.",
+        if (Object.hasOwn(rawInput, "scope") && rawInput["scope"] !== undefined) {
+          throw new SourceError({
+            code: "INPUT_INVALID",
+            what: '"scope" must name at least one chat or folder id',
+            next: "Omit scope to read default active chats, or pass scope.chats or scope.folders.",
+          })
+        }
+        const now = (runtime.now ?? Date.now)()
+        const scope = request.scope
+        const binding = {
+          plugin: runtime.manifest.plugin.name,
+          source: CHATS_SOURCE,
+          account: call.account,
+          ...(scope === undefined ? {} : { scope }),
+        }
+        const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, runtime.accounts.length, call.account)
+        const state = decodeCursor(binding, request.cursor, "events_list")
+        let position: Position
+        if (state === undefined) {
+          position = { t: Math.floor(startTime(request, now) / 1000) }
+        } else {
+          const hasX = Object.hasOwn(state, "x")
+          if (excludeDigest === undefined ? hasX : !hasX || state["x"] !== excludeDigest) {
+            throw cursorFailure("events_list")
+          }
+          const positionOnly = hasX
+            ? Object.fromEntries(Object.entries(state).filter(([key]) => key !== "x"))
+            : state
+          position = parsePosition(positionOnly, "events_list")
+        }
+        const eligible = new Map<string, TelegramChat>()
+        let offset: string | undefined
+        for (let pages = 0; pages < MAX_DEFAULT_CHAT_PAGES; pages += 1) {
+          const answer = await runtime.provider.chats(
+            call.account,
+            { limit: 100, ...(offset === undefined ? {} : { offset }) },
+            call.signal,
+          )
+          for (const chat of answer.chats) {
+            if (!isDefaultChat(chat)) continue
+            if (chat.lastMessageAt === undefined) continue
+            if (namedForEvents(runtime.eventsExcludeChats, runtime.accounts.length, call.account, chat.id)) continue
+            if (!eligible.has(chat.id)) eligible.set(chat.id, chat)
+          }
+          if (answer.next === undefined) break
+          offset = answer.next
+        }
+        const readable = [...eligible.values()]
+          .sort(
+            (left, right) =>
+              (right.lastMessageAt ?? -1) - (left.lastMessageAt ?? -1) ||
+              compareChat(left.id, right.id),
+          )
+          .slice(0, MAX_DEFAULT_CHATS)
+        return walkChatsByPosition({
+          runtime,
+          call,
+          request,
+          binding,
+          position,
+          now,
+          readable,
+          skippedPrivate: 0,
+          scope,
+          ...(excludeDigest === undefined ? {} : { extraCursorState: { x: excludeDigest } }),
         })
       }
-      refuseEmptyScopeKeys(parsedScope)
       if (parsedScope.folders.length > 0) {
         return folderEventsList(runtime, call, request, parsedScope)
       }

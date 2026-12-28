@@ -99,15 +99,18 @@ function makeFixturePort() {
   return { port, newerCalls }
 }
 
-test("eventsOptionsOf validates eventsChats and eventsFolders strictly", () => {
-  assert.deepEqual(eventsOptionsOf({}), { eventsChats: [], eventsFolders: [] })
-  assert.deepEqual(eventsOptionsOf({ eventsChats: [" 123 "], eventsFolders: ["1"] }), {
+test("eventsOptionsOf validates eventsChats, eventsFolders, and eventsExcludeChats strictly", () => {
+  assert.deepEqual(eventsOptionsOf({}), { eventsChats: [], eventsFolders: [], eventsExcludeChats: [] })
+  assert.deepEqual(eventsOptionsOf({ eventsChats: [" 123 "], eventsFolders: ["1"], eventsExcludeChats: [" -100456 "] }), {
     eventsChats: ["123"],
     eventsFolders: ["1"],
+    eventsExcludeChats: ["-100456"],
   })
   assert.throws(() => eventsOptionsOf({ eventsChats: "123" }), /OPTIONS_INVALID/)
   assert.throws(() => eventsOptionsOf({ eventsChats: [""] }), /OPTIONS_INVALID/)
   assert.throws(() => eventsOptionsOf({ eventsFolders: [1] }), /OPTIONS_INVALID/)
+  assert.throws(() => eventsOptionsOf({ eventsExcludeChats: "123" }), /OPTIONS_INVALID/)
+  assert.throws(() => eventsOptionsOf({ eventsExcludeChats: ["   "] }), /OPTIONS_INVALID/)
 })
 
 test("isPublicOrChannel allows channels and groups with usernames, never DMs or private groups", () => {
@@ -393,4 +396,104 @@ test("poll_read, scheduled_list, and full events_list pages redact secrets and s
   const page = await run(runtime, "events_list", { scope: { chats: [BROADCAST_CHANNEL.id] }, since: SINCE, limit: 40 }, "personal")
   const totalBytes = Buffer.byteLength(JSON.stringify(page), "utf8")
   assert.ok(totalBytes <= 65536, `full events_list page exceeded 65536 bytes: ${totalBytes}`)
+})
+
+test("events_list without a scope reads unarchived, unmuted non-direct chats including private groups", async () => {
+  const activeTime = Math.floor(Date.parse("2026-11-19T10:00:00Z") / 1000)
+  const chats: TelegramChat[] = [
+    { ...PRIVATE_USER, lastMessageAt: activeTime },
+    { id: "5009", kind: "bot", title: "Helper Bot", unread: 0, mentions: 0, lastMessageAt: activeTime },
+    { id: "1000001", kind: "self", title: "Saved Messages", unread: 0, mentions: 0, lastMessageAt: activeTime },
+    { ...BROADCAST_CHANNEL, id: "-1000000500000010", title: "Channel DM", restricted: true, lastMessageAt: activeTime },
+    { ...PRIVATE_GROUP, lastMessageAt: activeTime },
+    { id: "-5004", kind: "group", title: "Family Group", unread: 0, mentions: 0, lastMessageAt: activeTime },
+    { ...PUBLIC_GROUP, lastMessageAt: activeTime },
+    { ...BROADCAST_CHANNEL, lastMessageAt: activeTime },
+    { id: "-5005", kind: "supergroup", title: "Archived Group", archived: true, unread: 0, mentions: 0, lastMessageAt: activeTime },
+    { id: "-5006", kind: "supergroup", title: "Muted Group", muted: true, unread: 0, mentions: 0, lastMessageAt: activeTime },
+    { id: "-5007", kind: "supergroup", title: "Excluded Group", unread: 0, mentions: 0, lastMessageAt: activeTime },
+    { id: "-5008", kind: "supergroup", title: "Empty Group", unread: 0, mentions: 0 },
+  ]
+  const messages: Record<string, readonly TelegramMessage[]> = Object.fromEntries(
+    chats.map((chat) => [chat.id, chat.id === "-5008" ? [] : [makeMsg(chat.id, 1, `msg:${chat.title}`)]]),
+  )
+  const newerCalls: string[] = []
+  const base = fakeTelegram({ data: { personal: { ...PERSONAL, chats, messages } } })
+  const port: TelegramPort = {
+    ...base,
+    async newer(alias, request, signal) {
+      newerCalls.push(request.chat)
+      return base.newer(alias, request, signal)
+    },
+  }
+  const runtime = runtimeFor(undefined, { provider: port, now: () => NOW, eventsExcludeChats: ["personal/-5007"] })
+  const page = (await run(runtime, "events_list", { since: SINCE, limit: 100 }, "personal")) as {
+    readonly events: readonly { readonly text?: string }[]
+    readonly cursor: string
+    readonly more: boolean
+  }
+  assert.deepEqual(
+    page.events.map((event) => event.text).sort(),
+    ["msg:Announcements", "msg:Family Group", "msg:Public Forum", "msg:Secret Team"],
+  )
+  assert.deepEqual(newerCalls.sort(), [BROADCAST_CHANNEL.id, PRIVATE_GROUP.id, PUBLIC_GROUP.id, "-5004"].sort())
+
+  // Cursor continues in a fresh runtime with zero duplicates.
+  const fresh = runtimeFor(undefined, { provider: port, now: () => NOW, eventsExcludeChats: ["personal/-5007"] })
+  const page2 = (await run(fresh, "events_list", { cursor: page.cursor, limit: 100 }, "personal")) as {
+    readonly events: readonly unknown[]
+    readonly more: boolean
+  }
+  assert.deepEqual(page2.events, [])
+  assert.equal(page2.more, false)
+
+  // Changing eventsExcludeChats invalidates the previous default-scope cursor.
+  const changed = runtimeFor(undefined, { provider: port, now: () => NOW, eventsExcludeChats: [] })
+  await assert.rejects(
+    () => run(changed, "events_list", { cursor: page.cursor, limit: 100 }, "personal"),
+    (error: unknown) => error instanceof SourceError && error.code === "CURSOR_INVALID",
+  )
+
+  // Single-account bare id exclusion works too.
+  const single = runtimeFor({ accounts: { personal: {} } }, { provider: port, now: () => NOW, eventsExcludeChats: ["-5007"] })
+  const singlePage = (await run(single, "events_list", { since: SINCE, limit: 100 }, "personal")) as {
+    readonly events: readonly { readonly text?: string }[]
+  }
+  assert.equal(singlePage.events.some((event) => event.text === "msg:Excluded Group"), false)
+  assert.equal(singlePage.events.length, 4)
+})
+
+test("events_list without a scope caps at the 50 newest active eligible chats even when dialogs are unsorted", async () => {
+  const baseTime = Math.floor(Date.parse("2026-11-19T10:00:00Z") / 1000)
+  // 55 private/public groups returned oldest-first (simulating pinned older dialogs ahead of newer ones).
+  const chats: TelegramChat[] = Array.from({ length: 55 }, (_, i) => ({
+    id: String(-6000 - i),
+    kind: "supergroup" as const,
+    title: `Group ${i}`,
+    unread: 0,
+    mentions: 0,
+    lastMessageAt: baseTime + i,
+  }))
+  const messages: Record<string, readonly TelegramMessage[]> = Object.fromEntries(
+    chats.map((chat, i) => [chat.id, [{ ...makeMsg(chat.id, 1, `g${i}`), date: baseTime + i }]]),
+  )
+  const newerCalls: string[] = []
+  const base = fakeTelegram({ data: { personal: { ...PERSONAL, chats, messages } } })
+  const port: TelegramPort = {
+    ...base,
+    async newer(alias, request, signal) {
+      newerCalls.push(request.chat)
+      return base.newer(alias, request, signal)
+    },
+  }
+  const runtime = runtimeFor(undefined, { provider: port, now: () => NOW })
+  const page = (await run(runtime, "events_list", { since: SINCE, limit: 100 }, "personal")) as {
+    readonly events: readonly { readonly text?: string }[]
+  }
+  assert.equal(newerCalls.length, 50)
+  assert.equal(page.events.length, 50)
+  // Oldest 5 groups (0..4) are excluded; newest 50 (5..54) are read.
+  const texts = new Set(page.events.map((event) => event.text))
+  for (let i = 0; i < 5; i += 1) assert.equal(texts.has(`g${i}`), false)
+  for (let i = 5; i < 55; i += 1) assert.equal(texts.has(`g${i}`), true)
 })

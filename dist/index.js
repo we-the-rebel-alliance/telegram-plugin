@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-// @we-the-rebel-alliance/telegram-plugin 0.0.0-beta.3. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/telegram-plugin 0.0.0-beta.4. Built by scripts/build.mjs; do not edit.
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -7374,7 +7374,7 @@ var require_dist = __commonJS({
 // src/index.ts
 import { Plugin } from "@opencode/plugin";
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KFRO6QMO.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-VQY7U5CB.js
 import { randomBytes } from "node:crypto";
 var SUBJECT_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device"];
 var PSEUDONYM_KINDS = ["tenant", "acct", "org", "host", "agent", "session", "turn", "call", "routine", "device", "ip", "ref"];
@@ -7424,14 +7424,136 @@ function traceHeaders(trace) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-RDVGWKTA.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-5V4PAK6V.js
+var PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
+var SHAPED = Object.freeze([
+  // At a word start, with a key-like tail: 20 or more key characters, letters and digits.
+  ["api key", /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/g, (match) => /\d/.test(match.slice(3)) && /[A-Za-z]/.test(match.slice(3))],
+  ["api key", /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}/g],
+  ["api key", /\bAIza[0-9A-Za-z_-]{30,}/g],
+  ["api key", /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
+  ["api key", /\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,}={0,2}/g],
+  ["token", /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}/g],
+  ["token", /\bgithub_pat_[A-Za-z0-9_]{20,}/g],
+  ["token", /\bglpat-[A-Za-z0-9_-]{16,}/g],
+  ["token", /\bxox[bpars]-[A-Za-z0-9-]{10,}/g],
+  ["token", /\bnpm_[A-Za-z0-9]{30,}/g],
+  ["token", /\bhf_[A-Za-z0-9]{30,}/g],
+  ["token", /\bdop_v1_[A-Za-z0-9]{40,}/g],
+  ["token", /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9_/-]{20,}/g],
+  ["token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g]
+]);
+var BEARER = /\bBearer\s+([A-Za-z0-9._~+/=-]+)/gi;
+var AUTH_HEADER = /\b(?:authorization|x-api-key)\b["']?\s*[:=]\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s,;]+(?:[ \t]+[^\s,;]+)?))/gi;
+var CONNECTION = /\b[a-z][a-z0-9+.-]*:\/\/([^\s:@/]+):([^\s/]*)@[^\s@/]+/gi;
+var CREDENTIAL_KEYS = "api[_-]?key|apikey|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|passphrase|password|passwd|pwd|token|secret";
+var ASSIGNMENT = new RegExp(
+  String.raw`(?<![A-Za-z0-9])([A-Za-z0-9_.-]*?(${CREDENTIAL_KEYS}))["']?((?:[ \t]+(?:is|was))?[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?)(?:"([^"\n]*)"|'([^'\n]*)'|` + "`([^`\\n]*)`" + String.raw`|([^\s,;&]+))`,
+  "gi"
+);
+var PLACEHOLDER = /^(?:\[[^\]]*\]|<[^>]*>|\{\{.*\}\}|\$\{?[A-Za-z_][\w.]*\}?|%[A-Za-z_]\w*%|\*+|x{3,}|\.{2,}|…|-+|true|false|null|nil|none|undefined|string|str|number|int|bool|required|optional|env|secret|password|token|redacted|placeholder|changeme|example|your[_-]?\w*|(?:process\.env|os\.environ|env)\b.*)$/i;
+var JWT_IO_SAMPLE = /eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ|SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c/;
+var TOKENISH = /^[A-Za-z0-9._~+/=!@#$%^&*()\-:]+$/;
+function documentation(value) {
+  const v = String(value ?? "").trim();
+  return PLACEHOLDER.test(v) || /example/i.test(v) || /x{4,}/i.test(v) || /<[^>]*>/.test(v) || /\byour[-_][\w-]*here\b/i.test(v) || /\$\{|\{\{/.test(v) || JWT_IO_SAMPLE.test(v) || /[…]|\.{3}$/.test(v);
+}
+function codeValue(value) {
+  const v = String(value ?? "").trim();
+  return (
+    // `session.accessToken`, `config.secretKey`: identifiers, not a random token with digits in it.
+    /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+;?$/.test(v) && (v.match(/\d/g) ?? []).length <= 2 || /^(?:await\s+)?[A-Za-z_$][\w$.]*\(/.test(v) || /^(?:~|\.{1,2})?\/[\w./-]*$/.test(v) || /^(?:process\.env|os\.environ|import\.meta\.env)\b/.test(v)
+  );
+}
+function entropy(value) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const char of value) counts.set(char, (counts.get(char) ?? 0) + 1);
+  let bits = 0;
+  for (const count of counts.values()) {
+    const p = count / value.length;
+    bits -= p * Math.log2(p);
+  }
+  return bits;
+}
+function tokenShaped(value, min3 = 12) {
+  const v = String(value ?? "").trim();
+  return v.length >= min3 && TOKENISH.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v) && entropy(v) >= 3 && !documentation(v) && !codeValue(v);
+}
+var PROSE_WORDS = new Set(
+  "a an the is are was were be been must should shall will can may not no never always every each at least most of to in on for and or with by from via see use uses used set stored managed rotated rotate required policy characters chars minimum maximum change changed expires expire reset same as one this that it its".split(" ")
+);
+function passphrase(rest) {
+  const line = String(rest ?? "").trim();
+  if (line.length < 16 || /[.!?]$/.test(line)) return false;
+  const words = line.split(/\s+/);
+  return words.length >= 3 && words.length <= 8 && words.every((word) => /^[A-Za-z][A-Za-z'-]*$/.test(word) && !PROSE_WORDS.has(word.toLowerCase()));
+}
+function credentialValue(value, quoted, key, query) {
+  const v = String(value ?? "").trim();
+  if (!v || documentation(v)) return false;
+  if (query) return tokenShaped(v, 16);
+  const loose = /^(?:token|secret)$/i.test(key);
+  if (quoted) return v.length >= (loose ? 8 : 4) && !/^\d+(?:\.\d+)?$/.test(v) && !/^[A-Za-z_$][\w$.]*\(|^\$\{/.test(v);
+  if (codeValue(v) || !TOKENISH.test(v) || /^\d+(?:\.\d+)?$/.test(v)) return false;
+  if (v.length < (loose ? 8 : 6)) return false;
+  return /\d/.test(v) || /[^A-Za-z0-9]/.test(v) || /.[A-Z]/.test(v);
+}
+function secretFindings(text3) {
+  const value = String(text3 ?? "");
+  const findings = [];
+  const add2 = (kind, index, assignment) => {
+    findings.push(assignment === void 0 ? { kind, index } : { kind, index, assignment });
+  };
+  const privateKey = new RegExp(PRIVATE_KEY_BLOCK.source).exec(value);
+  if (privateKey) add2("private key", privateKey.index);
+  for (const [kind, pattern, valid] of SHAPED) {
+    for (const match of value.matchAll(pattern)) if (!documentation(match[0]) && (!valid || valid(match[0]))) add2(kind, match.index);
+  }
+  for (const match of value.matchAll(BEARER)) if (tokenShaped(match[1])) add2("token", match.index);
+  for (const match of value.matchAll(AUTH_HEADER)) {
+    const v = String(match[1] ?? match[2] ?? match[3] ?? "").trim().replace(/^(?:Bearer|Basic|Token|Bot)\s+/i, "");
+    if (tokenShaped(v)) add2("token", match.index);
+  }
+  for (const match of value.matchAll(CONNECTION)) if (match[2].length >= 3 && !documentation(match[2])) add2("connection string", match.index);
+  for (const match of value.matchAll(ASSIGNMENT)) {
+    const key = match[2];
+    const quoted = match[4] ?? match[5] ?? match[6];
+    const bare = match[7];
+    const crossed = /\n/.test(match[3]);
+    if (crossed && bare !== void 0 && /^[A-Za-z_][\w.-]*[:=]/.test(bare)) continue;
+    const query = /[?&]/.test(value[match.index - 1] ?? "");
+    const password = /pass|pwd/i.test(key);
+    let credential = credentialValue(quoted ?? bare, quoted !== void 0, key, query);
+    if (!credential && password && quoted === void 0 && !query) {
+      const start2 = match.index + match[0].length - (bare ?? "").length;
+      const end = value.indexOf("\n", start2);
+      credential = passphrase(value.slice(start2, end === -1 ? value.length : end));
+    }
+    if (!credential) continue;
+    const written = quoted ?? bare ?? "";
+    const quote = quoted === void 0 ? void 0 : match[4] !== void 0 ? '"' : match[5] !== void 0 ? "'" : "`";
+    const valueIndex = match.index + match[0].length - written.length - (quote === void 0 ? 0 : 1);
+    add2(password ? "password" : /token/i.test(key) ? "token" : "api key", match.index, { separator: match[3], quote, valueIndex, value: written });
+  }
+  return findings;
+}
+var SECRET_SCAN_LIMIT = 4096;
+function boundedSecretKinds(text3, limit = SECRET_SCAN_LIMIT, detect = secretKinds) {
+  if (typeof text3 !== "string") return detect(text3);
+  return detect(text3.length <= limit ? text3 : text3.slice(0, limit));
+}
+function secretKinds(text3) {
+  return [...new Set(secretFindings(text3).map((finding) => finding.kind))];
+}
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-DI2KXSJK.js
 var __defProp2 = Object.defineProperty;
 var __export2 = (target, all) => {
   for (var name in all)
     __defProp2(target, name, { get: all[name], enumerable: true });
 };
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-BN5BMOGI.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-PJKF65IU.js
 var schemas_exports2 = {};
 __export2(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -16056,7 +16178,7 @@ function preprocess(fn, schema) {
   });
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-465AIM7J.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-J66ECIF7.js
 var iso_exports = {};
 __export2(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -16812,7 +16934,7 @@ function fromJSONSchema(schema, params) {
   return convertSchema(normalized2, ctx);
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KRVQZ75B.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4POW5ETC.js
 import { createHash } from "node:crypto";
 function canonicalJson(value) {
   return write(value, /* @__PURE__ */ new Set());
@@ -17424,129 +17546,7 @@ function validator(name, schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-ETEMOAFC.js
-var PRIVATE_KEY_BLOCK = /-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?(?:-----END (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----|$)/g;
-var SHAPED = Object.freeze([
-  // At a word start, with a key-like tail: 20 or more key characters, letters and digits.
-  ["api key", /(?<![A-Za-z0-9_-])sk-[A-Za-z0-9_-]{20,}/g, (match) => /\d/.test(match.slice(3)) && /[A-Za-z]/.test(match.slice(3))],
-  ["api key", /\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}/g],
-  ["api key", /\bAIza[0-9A-Za-z_-]{30,}/g],
-  ["api key", /\b(?:AKIA|ASIA)[A-Z0-9]{16}\b/g],
-  ["api key", /\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/]{20,}={0,2}/g],
-  ["token", /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{8,}/g],
-  ["token", /\bgithub_pat_[A-Za-z0-9_]{20,}/g],
-  ["token", /\bglpat-[A-Za-z0-9_-]{16,}/g],
-  ["token", /\bxox[bpars]-[A-Za-z0-9-]{10,}/g],
-  ["token", /\bnpm_[A-Za-z0-9]{30,}/g],
-  ["token", /\bhf_[A-Za-z0-9]{30,}/g],
-  ["token", /\bdop_v1_[A-Za-z0-9]{40,}/g],
-  ["token", /https:\/\/hooks\.slack\.com\/(?:services|workflows|triggers)\/[A-Za-z0-9_/-]{20,}/g],
-  ["token", /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g]
-]);
-var BEARER = /\bBearer\s+([A-Za-z0-9._~+/=-]+)/gi;
-var AUTH_HEADER = /\b(?:authorization|x-api-key)\b["']?\s*[:=]\s*(?:"([^"\n]*)"|'([^'\n]*)'|([^\s,;]+(?:[ \t]+[^\s,;]+)?))/gi;
-var CONNECTION = /\b[a-z][a-z0-9+.-]*:\/\/([^\s:@/]+):([^\s/]*)@[^\s@/]+/gi;
-var CREDENTIAL_KEYS = "api[_-]?key|apikey|access[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret[_-]?key|private[_-]?key|passphrase|password|passwd|pwd|token|secret";
-var ASSIGNMENT = new RegExp(
-  String.raw`(?<![A-Za-z0-9])([A-Za-z0-9_.-]*?(${CREDENTIAL_KEYS}))["']?((?:[ \t]+(?:is|was))?[ \t]*[:=][ \t]*(?:\r?\n[ \t]*)?)(?:"([^"\n]*)"|'([^'\n]*)'|` + "`([^`\\n]*)`" + String.raw`|([^\s,;&]+))`,
-  "gi"
-);
-var PLACEHOLDER = /^(?:\[[^\]]*\]|<[^>]*>|\{\{.*\}\}|\$\{?[A-Za-z_][\w.]*\}?|%[A-Za-z_]\w*%|\*+|x{3,}|\.{2,}|…|-+|true|false|null|nil|none|undefined|string|str|number|int|bool|required|optional|env|secret|password|token|redacted|placeholder|changeme|example|your[_-]?\w*|(?:process\.env|os\.environ|env)\b.*)$/i;
-var JWT_IO_SAMPLE = /eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ|SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c/;
-var TOKENISH = /^[A-Za-z0-9._~+/=!@#$%^&*()\-:]+$/;
-function documentation(value) {
-  const v = String(value ?? "").trim();
-  return PLACEHOLDER.test(v) || /example/i.test(v) || /x{4,}/i.test(v) || /<[^>]*>/.test(v) || /\byour[-_][\w-]*here\b/i.test(v) || /\$\{|\{\{/.test(v) || JWT_IO_SAMPLE.test(v) || /[…]|\.{3}$/.test(v);
-}
-function codeValue(value) {
-  const v = String(value ?? "").trim();
-  return (
-    // `session.accessToken`, `config.secretKey`: identifiers, not a random token with digits in it.
-    /^[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+;?$/.test(v) && (v.match(/\d/g) ?? []).length <= 2 || /^(?:await\s+)?[A-Za-z_$][\w$.]*\(/.test(v) || /^(?:~|\.{1,2})?\/[\w./-]*$/.test(v) || /^(?:process\.env|os\.environ|import\.meta\.env)\b/.test(v)
-  );
-}
-function entropy(value) {
-  const counts = /* @__PURE__ */ new Map();
-  for (const char of value) counts.set(char, (counts.get(char) ?? 0) + 1);
-  let bits = 0;
-  for (const count of counts.values()) {
-    const p = count / value.length;
-    bits -= p * Math.log2(p);
-  }
-  return bits;
-}
-function tokenShaped(value, min3 = 12) {
-  const v = String(value ?? "").trim();
-  return v.length >= min3 && TOKENISH.test(v) && /\d/.test(v) && /[A-Za-z]/.test(v) && entropy(v) >= 3 && !documentation(v) && !codeValue(v);
-}
-var PROSE_WORDS = new Set(
-  "a an the is are was were be been must should shall will can may not no never always every each at least most of to in on for and or with by from via see use uses used set stored managed rotated rotate required policy characters chars minimum maximum change changed expires expire reset same as one this that it its".split(" ")
-);
-function passphrase(rest) {
-  const line = String(rest ?? "").trim();
-  if (line.length < 16 || /[.!?]$/.test(line)) return false;
-  const words = line.split(/\s+/);
-  return words.length >= 3 && words.length <= 8 && words.every((word) => /^[A-Za-z][A-Za-z'-]*$/.test(word) && !PROSE_WORDS.has(word.toLowerCase()));
-}
-function credentialValue(value, quoted, key, query) {
-  const v = String(value ?? "").trim();
-  if (!v || documentation(v)) return false;
-  if (query) return tokenShaped(v, 16);
-  const loose = /^(?:token|secret)$/i.test(key);
-  if (quoted) return v.length >= (loose ? 8 : 4) && !/^\d+(?:\.\d+)?$/.test(v) && !/^[A-Za-z_$][\w$.]*\(|^\$\{/.test(v);
-  if (codeValue(v) || !TOKENISH.test(v) || /^\d+(?:\.\d+)?$/.test(v)) return false;
-  if (v.length < (loose ? 8 : 6)) return false;
-  return /\d/.test(v) || /[^A-Za-z0-9]/.test(v) || /.[A-Z]/.test(v);
-}
-function secretFindings(text3) {
-  const value = String(text3 ?? "");
-  const findings = [];
-  const add2 = (kind, index, assignment) => {
-    findings.push(assignment === void 0 ? { kind, index } : { kind, index, assignment });
-  };
-  const privateKey = new RegExp(PRIVATE_KEY_BLOCK.source).exec(value);
-  if (privateKey) add2("private key", privateKey.index);
-  for (const [kind, pattern, valid] of SHAPED) {
-    for (const match of value.matchAll(pattern)) if (!documentation(match[0]) && (!valid || valid(match[0]))) add2(kind, match.index);
-  }
-  for (const match of value.matchAll(BEARER)) if (tokenShaped(match[1])) add2("token", match.index);
-  for (const match of value.matchAll(AUTH_HEADER)) {
-    const v = String(match[1] ?? match[2] ?? match[3] ?? "").trim().replace(/^(?:Bearer|Basic|Token|Bot)\s+/i, "");
-    if (tokenShaped(v)) add2("token", match.index);
-  }
-  for (const match of value.matchAll(CONNECTION)) if (match[2].length >= 3 && !documentation(match[2])) add2("connection string", match.index);
-  for (const match of value.matchAll(ASSIGNMENT)) {
-    const key = match[2];
-    const quoted = match[4] ?? match[5] ?? match[6];
-    const bare = match[7];
-    const crossed = /\n/.test(match[3]);
-    if (crossed && bare !== void 0 && /^[A-Za-z_][\w.-]*[:=]/.test(bare)) continue;
-    const query = /[?&]/.test(value[match.index - 1] ?? "");
-    const password = /pass|pwd/i.test(key);
-    let credential = credentialValue(quoted ?? bare, quoted !== void 0, key, query);
-    if (!credential && password && quoted === void 0 && !query) {
-      const start2 = match.index + match[0].length - (bare ?? "").length;
-      const end = value.indexOf("\n", start2);
-      credential = passphrase(value.slice(start2, end === -1 ? value.length : end));
-    }
-    if (!credential) continue;
-    const written = quoted ?? bare ?? "";
-    const quote = quoted === void 0 ? void 0 : match[4] !== void 0 ? '"' : match[5] !== void 0 ? "'" : "`";
-    const valueIndex = match.index + match[0].length - written.length - (quote === void 0 ? 0 : 1);
-    add2(password ? "password" : /token/i.test(key) ? "token" : "api key", match.index, { separator: match[3], quote, valueIndex, value: written });
-  }
-  return findings;
-}
-var SECRET_SCAN_LIMIT = 4096;
-function boundedSecretKinds(text3, limit = SECRET_SCAN_LIMIT, detect = secretKinds) {
-  if (typeof text3 !== "string") return detect(text3);
-  return detect(text3.length <= limit ? text3 : text3.slice(0, limit));
-}
-function secretKinds(text3) {
-  return [...new Set(secretFindings(text3).map((finding) => finding.kind))];
-}
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-J3HS4SWA.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-JIHNFHOA.js
 import { createHash as createHash2 } from "node:crypto";
 import { isIPv4, isIPv6 } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -18970,7 +18970,7 @@ function createEventLog(options) {
 }
 var SUBJECT_SET = new Set(SUBJECT_KINDS);
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-EOWEDH3E.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-MBOISVE3.js
 var plain = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function paramSchemaOf(spec) {
   if (!plain(spec)) return void 0;
@@ -18991,59 +18991,7 @@ function paramSchemaProblems(spec, what) {
   return [];
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-UEUGWN5L.js
-var CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
-var ACCOUNT_ALIAS = /^[a-z][a-z0-9_]{0,31}$/;
-var KID = /^[A-Za-z0-9._:-]{1,64}$/;
-var JTI = /^[A-Za-z0-9._:-]{1,128}$/;
-var HASH = /^sha256:[0-9a-f]{64}$/;
-function isPlainObject2(value) {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
-function surrogateProblem(text3) {
-  for (let index = 0; index < text3.length; index++) {
-    const unit = text3.charCodeAt(index);
-    if (unit >= 55296 && unit <= 56319) {
-      const next = text3.charCodeAt(index + 1);
-      if (!(next >= 56320 && next <= 57343)) return "holds a lone surrogate";
-      index++;
-    } else if (unit >= 56320 && unit <= 57343) {
-      return "holds a lone surrogate";
-    }
-  }
-  return void 0;
-}
-function textProblem(value, what, max3 = 200) {
-  if (typeof value !== "string") return `${what} is not a string`;
-  if (value.length === 0) return `${what} is empty`;
-  if (value.length > max3) return `${what} is over ${max3} characters`;
-  if (CONTROL.test(value)) return `${what} holds a control character`;
-  const surrogate = surrogateProblem(value);
-  if (surrogate !== void 0) return `${what} ${surrogate}`;
-  return void 0;
-}
-function accountProblem(value) {
-  const text3 = textProblem(value, "the account", 32);
-  if (text3 !== void 0) return text3;
-  return ACCOUNT_ALIAS.test(value) ? void 0 : "the account is not an alias: lowercase letters, digits and underscores, starting with a letter";
-}
-function kidProblem(value) {
-  const text3 = textProblem(value, "the key id", 64);
-  if (text3 !== void 0) return text3;
-  return KID.test(value) ? void 0 : "the key id holds a character other than letters, digits, dot, underscore, colon or hyphen";
-}
-function jtiProblem(value) {
-  const text3 = textProblem(value, "the grant id", 128);
-  if (text3 !== void 0) return text3;
-  return JTI.test(value) ? void 0 : "the grant id holds a character other than letters, digits, dot, underscore, colon or hyphen";
-}
-function hashProblem(value, what) {
-  return typeof value === "string" && HASH.test(value) ? void 0 : `${what} is not a sha256:<64 lowercase hex digits> hash`;
-}
-
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-3R2R42SD.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-H2QBSH25.js
 var MANIFEST_VERSION = 2;
 var OPENCODE_RANGE = "2.6.7";
 var TESTED_OPENCODE = OPENCODE_RANGE;
@@ -19090,7 +19038,7 @@ var SCOPE_KEY_KINDS = ["set", "scalar", "opaque"];
 var DETAIL_FIELDS = ["external_id", "kind", "occurred_at", "url", "thread", "actors", "labels", "hash"];
 var ACTION_EVENT_FIELDS = [...DETAIL_FIELDS, "source", "account", "reply_to", "audience", "domains"];
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-GQ4E253R.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-RMWT4FOP.js
 import { createHash as createHash3 } from "node:crypto";
 var MAX_CURSOR_LENGTH = 1024;
 var CURSOR_VERSION = 2;
@@ -19137,7 +19085,7 @@ function decodeBoundCursor(binding, cursor) {
   return { ok: true, state };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-PIETNHOO.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-I4YWFD4K.js
 import { createHash as createHash4 } from "node:crypto";
 var URL_SCHEME_PATTERN = /^[a-z][a-z0-9+.-]{0,31}$/;
 var URL_SCHEMES_MAX = 8;
@@ -20019,7 +19967,7 @@ function eventsListResult(identity, events2, cursor, more, extras = {}) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-EEMZU3TA.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-CCAJWFXS.js
 var text2 = (max3) => string2().max(max3);
 var httpsUrl = string2().max(2048).refine((value) => {
   try {
@@ -20210,7 +20158,59 @@ function inlineOutputSchema(schema) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-647MOLW4.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-5NCAFGDD.js
+var CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+var ACCOUNT_ALIAS = /^[a-z][a-z0-9_]{0,31}$/;
+var KID = /^[A-Za-z0-9._:-]{1,64}$/;
+var JTI = /^[A-Za-z0-9._:-]{1,128}$/;
+var HASH = /^sha256:[0-9a-f]{64}$/;
+function isPlainObject2(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+function surrogateProblem(text3) {
+  for (let index = 0; index < text3.length; index++) {
+    const unit = text3.charCodeAt(index);
+    if (unit >= 55296 && unit <= 56319) {
+      const next = text3.charCodeAt(index + 1);
+      if (!(next >= 56320 && next <= 57343)) return "holds a lone surrogate";
+      index++;
+    } else if (unit >= 56320 && unit <= 57343) {
+      return "holds a lone surrogate";
+    }
+  }
+  return void 0;
+}
+function textProblem(value, what, max3 = 200) {
+  if (typeof value !== "string") return `${what} is not a string`;
+  if (value.length === 0) return `${what} is empty`;
+  if (value.length > max3) return `${what} is over ${max3} characters`;
+  if (CONTROL.test(value)) return `${what} holds a control character`;
+  const surrogate = surrogateProblem(value);
+  if (surrogate !== void 0) return `${what} ${surrogate}`;
+  return void 0;
+}
+function accountProblem(value) {
+  const text3 = textProblem(value, "the account", 32);
+  if (text3 !== void 0) return text3;
+  return ACCOUNT_ALIAS.test(value) ? void 0 : "the account is not an alias: lowercase letters, digits and underscores, starting with a letter";
+}
+function kidProblem(value) {
+  const text3 = textProblem(value, "the key id", 64);
+  if (text3 !== void 0) return text3;
+  return KID.test(value) ? void 0 : "the key id holds a character other than letters, digits, dot, underscore, colon or hyphen";
+}
+function jtiProblem(value) {
+  const text3 = textProblem(value, "the grant id", 128);
+  if (text3 !== void 0) return text3;
+  return JTI.test(value) ? void 0 : "the grant id holds a character other than letters, digits, dot, underscore, colon or hyphen";
+}
+function hashProblem(value, what) {
+  return typeof value === "string" && HASH.test(value) ? void 0 : `${what} is not a sha256:<64 lowercase hex digits> hash`;
+}
+
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-EYQ3ES6H.js
 var plain2 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var METHOD_NAME = /^[a-z][a-z0-9_]*$/;
 var MCP_METHOD_NAME = /^mcp:(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}|\*)$/;
@@ -21145,7 +21145,7 @@ var MANIFEST_SCHEMA = {
   }
 };
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-OOE5BMZ2.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-UDGINCEK.js
 import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { resolve as resolve2 } from "node:path";
@@ -21950,7 +21950,7 @@ function resolveCredential(profile, env = process.env) {
   return { ok: false, problems: [`options.accounts.${profile.alias}.credential.kind: must be "env" or "pasted"`] };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-MEXJPRED.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-U5ANLSOW.js
 import { hostname as hostname3, userInfo } from "node:os";
 import { homedir as homedir2 } from "node:os";
 import { join } from "node:path";
@@ -21984,21 +21984,21 @@ function profileSchema(manifest2) {
   const additional = accounts["additionalProperties"];
   return plain4(additional) || typeof additional === "boolean" ? additional : void 0;
 }
-function profileProblems(schema, profile, alias) {
-  if (schema === void 0) return [`options.accounts.${alias}: the manifest declares no profile schema`];
+function profileProblems(schema, profile, alias, prefix = `options.accounts.${alias}`) {
+  if (schema === void 0) return [`${prefix}: the manifest declares no profile schema`];
   let validator2;
   try {
     validator2 = fromJSONSchema(schema);
   } catch {
-    return [`options.accounts.${alias}: the manifest's profile schema is not a JSON Schema this package can check`];
+    return [`${prefix}: the manifest's profile schema is not a JSON Schema this package can check`];
   }
   const result = validator2.safeParse(profile);
   if (result.success) return [];
   return result.error.issues.flatMap((issue2) => {
     if (issue2.code === "unrecognized_keys") {
-      return issue2.keys.map((key) => `options.accounts.${alias}.${[...issue2.path, key].join(".")}: is not a profile field the plugin declares`);
+      return issue2.keys.map((key) => `${prefix}.${[...issue2.path, key].join(".")}: is not a profile field the plugin declares`);
     }
-    return [`options.accounts.${alias}${issue2.path.length === 0 ? "" : `.${issue2.path.join(".")}`}: ${issue2.message}`];
+    return [`${prefix}${issue2.path.length === 0 ? "" : `.${issue2.path.join(".")}`}: ${issue2.message}`];
   });
 }
 function accountsOf(manifest2, options = {}) {
@@ -22038,14 +22038,40 @@ async function registerAccounts(context, request) {
   if (!checked2.ok) return { mechanism: void 0, accounts: [], problems: checked2.problems };
   const plan = accountsOf(request.manifest, request.options ?? {});
   if (!plan.ok) return { mechanism: request.manifest.accounts?.via, accounts: [], problems: plan.problems };
-  const { mechanism, accounts } = plan.value;
+  const { mechanism } = plan.value;
   if (mechanism === void 0) return { mechanism, accounts: [], problems: [] };
-  const registered = accounts.map((account) => ({ alias: account.alias, name: accountName(plan.value.plugin, account.alias) }));
-  if (mechanism === "local") return { mechanism, accounts: registered, problems: [] };
+  const accounts = [...plan.value.accounts];
+  const activeAliases = new Set(accounts.map((account) => account.alias));
   const problems = [];
+  if (request.dynamic !== void 0 && request.dynamic.length > 0) {
+    if (mechanism === "local") {
+      problems.push("accounts: a local plugin has one account, named default");
+    } else {
+      for (const entry of request.dynamic) {
+        if (!isAlias(entry.alias)) {
+          problems.push(aliasProblem(entry.alias, `accounts.${String(entry.alias)}`) ?? `accounts.${String(entry.alias)}: is not an account alias`);
+          continue;
+        }
+        if (activeAliases.has(entry.alias)) continue;
+        activeAliases.add(entry.alias);
+        accounts.push(entry);
+      }
+    }
+  }
+  const toRemove = [];
+  const seenRemoved = /* @__PURE__ */ new Set();
+  if (request.removed !== void 0 && mechanism !== "local") {
+    for (const alias of request.removed) {
+      if (!isAlias(alias) || activeAliases.has(alias) || seenRemoved.has(alias)) continue;
+      seenRemoved.add(alias);
+      toRemove.push(alias);
+    }
+  }
+  const registered = accounts.map((account) => ({ alias: account.alias, name: accountName(plan.value.plugin, account.alias) }));
+  if (mechanism === "local") return { mechanism, accounts: registered, problems };
   if (mechanism === "integration") {
     if (request.auth === void 0) {
-      return { mechanism, accounts: registered, problems: ["accounts: the integration mechanism needs auth methods for each alias"] };
+      return { mechanism, accounts: registered, problems: [...problems, "accounts: the integration mechanism needs auth methods for each alias"] };
     }
     try {
       await context.integration.transform((raw) => {
@@ -22063,6 +22089,14 @@ async function registerAccounts(context, request) {
             problems.push(`accounts.${account.alias}: the integration ${id} could not be registered: ${message(error2)}`);
           }
         }
+        for (const alias of toRemove) {
+          const id = accountName(plan.value.plugin, alias);
+          try {
+            editor.remove?.(id);
+          } catch (error2) {
+            problems.push(`accounts.${alias}: the integration ${id} could not be removed: ${message(error2)}`);
+          }
+        }
       });
     } catch (error2) {
       problems.push(`accounts: the integration transform failed: ${message(error2)}`);
@@ -22070,7 +22104,7 @@ async function registerAccounts(context, request) {
     return { mechanism, accounts: registered, problems };
   }
   if (request.server === void 0) {
-    return { mechanism, accounts: registered, problems: ["accounts: the mcp mechanism needs a server config for each alias"] };
+    return { mechanism, accounts: registered, problems: [...problems, "accounts: the mcp mechanism needs a server config for each alias"] };
   }
   try {
     await context.mcp.transform((raw) => {
@@ -22083,12 +22117,60 @@ async function registerAccounts(context, request) {
           problems.push(`accounts.${account.alias}: the MCP server ${name} could not be registered: ${message(error2)}`);
         }
       }
+      for (const alias of toRemove) {
+        const name = accountName(plan.value.plugin, alias);
+        try {
+          editor.remove?.(name);
+        } catch (error2) {
+          problems.push(`accounts.${alias}: the MCP server ${name} could not be removed: ${message(error2)}`);
+        }
+      }
     });
   } catch (error2) {
     problems.push(`accounts: the MCP transform failed: ${message(error2)}`);
   }
   return { mechanism, accounts: registered, problems };
 }
+var ACCOUNTS_ADD_SCHEMA = {
+  type: "object",
+  properties: {
+    alias: {
+      type: "string",
+      pattern: ALIAS_PATTERN.source,
+      description: "Optional account alias: one lowercase letter, then up to 31 lowercase letters or digits (never default)."
+    },
+    profile: {
+      type: "object",
+      additionalProperties: true,
+      description: "Optional account profile matching the manifest's profile schema."
+    },
+    label: {
+      type: "string",
+      minLength: 1,
+      maxLength: 160,
+      description: "Optional display label for the account."
+    },
+    ownerId: {
+      type: "string",
+      minLength: 1,
+      maxLength: 320,
+      description: "Optional owner identifier associated with the account."
+    }
+  },
+  additionalProperties: false
+};
+var ACCOUNTS_REMOVE_SCHEMA = {
+  type: "object",
+  properties: {
+    alias: {
+      type: "string",
+      pattern: ALIAS_PATTERN.source,
+      description: "Alias of the dynamic account to remove."
+    }
+  },
+  required: ["alias"],
+  additionalProperties: false
+};
 function resolveAccount(accounts, input = {}) {
   const aliases = accounts.map((account) => account.alias);
   const named = input.account;
@@ -22513,15 +22595,96 @@ function createAccountTelemetry(manifest2, wiring) {
     }
   };
 }
+var OAUTH_CLIENT_OPTIONS_SCHEMA = Object.freeze({
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    clientId: {
+      type: "string",
+      minLength: 1,
+      format: "uri",
+      description: "HTTPS Client ID Metadata Document URL (<app>/oauth/client.json). Omit for dynamic registration."
+    },
+    redirectUri: {
+      type: "string",
+      minLength: 1,
+      format: "uri",
+      description: "HTTPS redirect URI (<app>/connected) with no explicit port."
+    }
+  },
+  required: ["redirectUri"]
+});
+var UTF8_ENCODER = new TextEncoder();
+async function safeDispose(stop) {
+  if (stop === void 0) return;
+  try {
+    await stop();
+  } catch {
+  }
+}
+async function createQuietSurface(options) {
+  if (typeof options.register !== "function") {
+    throw new TypeError("createQuietSurface: register must be a function");
+  }
+  let active = false;
+  let disposed = false;
+  let teardown;
+  let queue = Promise.resolve();
+  const apply = async (connected) => {
+    if (disposed) return;
+    if (connected && !active) {
+      const result = await options.register();
+      if (disposed) {
+        if (typeof result === "function") await safeDispose(result);
+        return;
+      }
+      teardown = typeof result === "function" ? result : void 0;
+      active = true;
+      return;
+    }
+    if (!connected && active) {
+      const stop = teardown;
+      teardown = void 0;
+      active = false;
+      await safeDispose(stop);
+    }
+  };
+  const enqueue = (task) => {
+    const next = queue.then(task, task);
+    queue = next.catch(() => void 0);
+    return next;
+  };
+  if (options.connected) {
+    await enqueue(() => apply(true));
+  }
+  return {
+    get active() {
+      return active;
+    },
+    setConnected(connected) {
+      return enqueue(() => apply(Boolean(connected)));
+    },
+    dispose() {
+      return enqueue(async () => {
+        if (disposed) return;
+        disposed = true;
+        const stop = teardown;
+        teardown = void 0;
+        active = false;
+        await safeDispose(stop);
+      });
+    }
+  };
+}
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-PQIOWKCY.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-W5GP3YIJ.js
 var SEGMENT = "[A-Za-z0-9_$-]+(?:\\[\\])?";
 var PICK_PATH = new RegExp(`^${SEGMENT}(?:\\.${SEGMENT})*$`);
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-2ZPHTZPO.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-6RJ2CGCN.js
 var DAY_MINUTES = 24 * 60;
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-4HVQOCX6.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-PERGDJN7.js
 var plain5 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function shortfallOf(value) {
   if (!plain5(value)) return void 0;
@@ -22542,7 +22705,7 @@ function failure2(code, what, next, retryAfterSec) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-IFBY2TBY.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-MJOUHKUN.js
 function evaluate(rules, action2, resource = "*") {
   return rules.findLast((rule) => wildcard(rule.action, action2) && wildcard(rule.resource, resource))?.effect ?? "ask";
 }
@@ -22553,12 +22716,60 @@ var wildcard = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]
 function sameRule(held, rule) {
   return held.action === rule.action && held.resource === rule.resource && held.effect === rule.effect;
 }
+var EXPLICIT_ACTIONS = ["artifact_publish"];
+function hasWildcard(pattern) {
+  return pattern.includes("*") || pattern.includes("?");
+}
+function wildcardIgnoreCase(pattern, value) {
+  const collapsed = pattern.replace(/\*+/g, "*");
+  const body = collapsed.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  return new RegExp(`^${body}$`, "isu").test(value);
+}
+function matchesAnyPlatform(pattern, value) {
+  if (wildcardIgnoreCase(pattern, value)) return true;
+  if (pattern.endsWith(" *") && wildcardIgnoreCase(pattern.slice(0, -2), value)) return true;
+  return false;
+}
+function patternsOverlap(left, right) {
+  if (left === "*" || right === "*") return true;
+  const lw = hasWildcard(left);
+  const rw = hasWildcard(right);
+  if (!lw && !rw) return left.toLowerCase() === right.toLowerCase() || wildcardIgnoreCase(left, right);
+  if (lw && !rw) return matchesAnyPlatform(left, right);
+  if (!lw && rw) return matchesAnyPlatform(right, left);
+  return true;
+}
+function isExplicitAction(action2) {
+  return EXPLICIT_ACTIONS.some((name) => action2.toLowerCase() === name || matchesAnyPlatform(action2, name));
+}
+function isRedundantAllow(prior, rule) {
+  if (rule.effect !== "allow") return false;
+  if (isExplicitAction(rule.action)) return false;
+  if (evaluate(prior, rule.action, rule.resource) !== "allow") return false;
+  for (const earlier of prior) {
+    if (earlier.effect === "allow") continue;
+    if (patternsOverlap(earlier.action, rule.action) && patternsOverlap(earlier.resource, rule.resource)) {
+      return false;
+    }
+  }
+  return true;
+}
 function withRules(permissions, additions) {
   const missing = additions.filter((addition) => !permissions.some((held) => sameRule(held, addition)));
   if (missing.length === 0) return [...permissions];
   const base = permissions.findIndex((rule) => rule.action === "*" && rule.resource === "*" && rule.effect === "allow");
+  if (base === -1) return [...missing, ...permissions];
   const at = base + 1;
-  return [...permissions.slice(0, at), ...missing, ...permissions.slice(at)];
+  const prefix = permissions.slice(0, at);
+  const suffix = permissions.slice(at);
+  const kept = [];
+  const keptSoFar = [...prefix];
+  for (const rule of missing) {
+    if (isRedundantAllow(keptSoFar, rule)) continue;
+    kept.push(rule);
+    keptSoFar.push(rule);
+  }
+  return [...prefix, ...kept, ...suffix];
 }
 var rank = (effect) => effect === "allow" ? 2 : effect === "ask" ? 1 : 0;
 var concrete = (action2) => action2.replaceAll("*", "x").replaceAll("?", "x");
@@ -22618,7 +22829,7 @@ async function applyAccess(context, request) {
   };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-US2W54CZ.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KMKARJCT.js
 var plain6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function reject(code, what, next) {
   return { ok: false, code, what, next };
@@ -22780,7 +22991,7 @@ function parseHostCostCeiling(value) {
   return { ok: true, micros: value };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-BO5IJ6DY.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-SU2V7YTT.js
 import { createHash as createHash5 } from "node:crypto";
 var GRANT_TYP = "plugin-contract-act+jwt";
 var GRANT_ALG = "Ed25519";
@@ -22921,7 +23132,7 @@ function canonicalScope2(scope2) {
   return out;
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-HNHKGJFX.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KJQR2FT2.js
 import { createPrivateKey, createPublicKey, sign } from "node:crypto";
 import { TextDecoder as TextDecoder2 } from "node:util";
 import { verify as verifySignature } from "node:crypto";
@@ -23352,7 +23563,7 @@ async function verify(request, requireStore) {
   return { ok: true, kid, claims: verified };
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-KK3IGSV2.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-W4S23JAG.js
 import { createHash as createHash6, randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
 import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
@@ -25061,11 +25272,16 @@ var RegisterError = class extends Error {
     this.refusal = refusal22;
   }
 };
+function validRetryAfterSec(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value === 0 ? 0 : value : void 0;
+}
 function carried(code, details) {
-  if (code !== "SCOPE_MISSING") return {};
+  const retryAfterSec = validRetryAfterSec(details.retryAfterSec);
+  const retry = retryAfterSec === void 0 ? {} : { retryAfterSec };
+  if (code !== "SCOPE_MISSING") return retry;
   const account = typeof details.account === "string" && details.account !== "" ? details.account : void 0;
   const shortfall = shortfallOf(details.shortfall);
-  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall } };
+  return { ...account === void 0 ? {} : { account }, ...shortfall === void 0 ? {} : { shortfall }, ...retry };
 }
 var DECLINED_NEXT_STEP = "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done.";
 var NOTHING_WRITTEN = /* @__PURE__ */ Symbol.for("@we-the-rebel-alliance/plugin-contract/refusal/nothingWritten");
@@ -25093,12 +25309,18 @@ function refusalOf(error2) {
     const own2 = error2.refusal;
     const ownRecord = own2;
     const errRecord = error2;
-    if (errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true) {
-      if (isNothingWritten(own2) && ownRecord["nothingWritten"] === void 0) return own2;
+    const ownRetry = validRetryAfterSec(own2.retryAfterSec);
+    const ownRetryChanged = own2.retryAfterSec !== void 0 && (ownRetry === void 0 || !Object.is(own2.retryAfterSec, ownRetry));
+    const extraRetry = validRetryAfterSec(errRecord["retryAfterSec"]);
+    const needsNothingWritten = errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true || isNothingWritten(own2);
+    const needsRebuild = ownRetryChanged || extraRetry !== void 0 && ownRetry === void 0 || (errRecord["nothingWritten"] === true || ownRecord["nothingWritten"] === true) && !isNothingWritten(own2);
+    if (needsRebuild) {
+      const retryAfterSec2 = ownRetry ?? extraRetry;
       return refusal(own2.code, own2.what, own2.next, {
         ...own2.account === void 0 ? {} : { account: own2.account },
         ...own2.shortfall === void 0 ? {} : { shortfall: own2.shortfall },
-        nothingWritten: true
+        ...retryAfterSec2 === void 0 ? {} : { retryAfterSec: retryAfterSec2 },
+        ...needsNothingWritten ? { nothingWritten: true } : {}
       });
     }
     return own2;
@@ -25119,10 +25341,12 @@ function refusalOf(error2) {
   if (step === void 0 || step.trim() === "") return void 0;
   const account = typeof data["account"] === "string" ? data["account"] : typeof record3["account"] === "string" ? record3["account"] : void 0;
   const shortfall = shortfallOf(data["shortfall"] ?? record3["shortfall"]);
+  const retryAfterSec = validRetryAfterSec(record3["retryAfterSec"]) ?? validRetryAfterSec(data["retryAfterSec"]) ?? validRetryAfterSec(nestedRefusal?.["retryAfterSec"]);
   const nothingWritten = record3["nothingWritten"] === true || data["nothingWritten"] === true || record3[NOTHING_WRITTEN] === true || nestedRefusal !== void 0 && (nestedRefusal["nothingWritten"] === true || nestedRefusal[NOTHING_WRITTEN] === true);
   return refusal(code, redactReason(what), redactReason(step), {
     ...account === void 0 ? {} : { account },
     ...shortfall === void 0 ? {} : { shortfall },
+    ...retryAfterSec === void 0 ? {} : { retryAfterSec },
     ...nothingWritten ? { nothingWritten: true } : {}
   });
 }
@@ -25149,11 +25373,18 @@ function withFrictionNudge(target, options = {}) {
   const trimmedNext = target.next.trimEnd();
   const separator = trimmedNext === "" ? "" : /[.!?]$/.test(trimmedNext) ? " " : ". ";
   const next = `${trimmedNext}${separator}${nudge}`;
+  const retryAfterSec = validRetryAfterSec(target.retryAfterSec);
+  const nothingWritten = isNothingWritten(target);
   const updated = refusal(
     target.code,
     target.what,
     next,
-    target.account === void 0 && target.shortfall === void 0 ? {} : { account: target.account, shortfall: target.shortfall }
+    target.account === void 0 && target.shortfall === void 0 && retryAfterSec === void 0 && !nothingWritten ? {} : {
+      ...target.account === void 0 ? {} : { account: target.account },
+      ...target.shortfall === void 0 ? {} : { shortfall: target.shortfall },
+      ...retryAfterSec === void 0 ? {} : { retryAfterSec },
+      ...nothingWritten ? { nothingWritten: true } : {}
+    }
   );
   const problem = inputProblems.get(target);
   if (problem !== void 0) inputProblems.set(updated, problem);
@@ -25278,7 +25509,7 @@ async function authorizeHostExecution(provider, request) {
   return validateHostExecutionGrant(grant);
 }
 
-// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-X32MFXKI.js
+// node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-AUJPH6MS.js
 var BUS_EVENTS = ["changed", "status", "account"];
 var BUS_STATES = ["ready", "needs_sign_in", "error"];
 var REASON_MAX2 = 160;
@@ -25356,9 +25587,11 @@ function checkBusData(name, event, value) {
 }
 
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/register.js
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { existsSync as existsSync3 } from "node:fs";
 import { randomUUID as randomUUID22 } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 import { randomUUID as randomUUID32 } from "node:crypto";
 async function rejectPendingAsk(context, call) {
@@ -26077,9 +26310,14 @@ function shapes(name, method, item2, handler) {
     refuse2("OPTIONS_INVALID", `${name}.${method}: ${error2 instanceof Error ? error2.message : String(error2)}`, "Fix the handler's schema.");
   }
 }
+var stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
 var scopeStorage = new AsyncLocalStorage();
 async function runWithMethodAllowance(scope2, run) {
-  const live = { ...scope2, active: true };
+  const declaredOperations = /* @__PURE__ */ new Set();
+  for (const operation of scope2.methodOperations ?? []) {
+    declaredOperations.add(normalizeToolName(stripMcp(operation)));
+  }
+  const live = { ...scope2, active: true, declaredOperations };
   try {
     return await scopeStorage.run(live, run);
   } finally {
@@ -26093,12 +26331,18 @@ function methodAllowanceCovers(scope2, call) {
   if (scope2 === void 0 || !scope2.active) return false;
   if (call.plugin !== scope2.plugin) return false;
   if (call.vendorSpending === true) return false;
-  if (typeof call.sessionID === "string" && call.sessionID !== scope2.sessionID) return false;
-  if (typeof call.agent === "string" && call.agent !== scope2.agent) return false;
+  if (typeof call.sessionID !== "string" || call.sessionID !== scope2.sessionID) return false;
+  if (typeof call.agent !== "string" || call.agent !== scope2.agent) return false;
   if (scope2.asked) return call.vendorClass === "read" || call.vendorClass === scope2.methodClass;
-  return call.vendorClass === "read" && !call.vendorForced;
+  if (call.vendorClass !== "read") return false;
+  if (!call.vendorForced) return true;
+  if (call.vendorExplicitAskOnly !== true) return false;
+  if (scope2.account === void 0 || call.account !== scope2.account) return false;
+  if (typeof call.vendorToolName !== "string" || scope2.declaredOperations.size === 0) return false;
+  return scope2.declaredOperations.has(normalizeToolName(stripMcp(call.vendorToolName)));
 }
 var plain23 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var validRetryAfterSec2 = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value === 0 ? 0 : value : void 0;
 function stripReportedUsage(value) {
   if (!plain23(value) || !Object.hasOwn(value, "usage")) return value;
   const copy = {};
@@ -26232,13 +26476,14 @@ function replaceSecretsInValue(value, secrets, mark = "[redacted]") {
   }
   return changed ? copy : value;
 }
-function prepare(manifest2, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false, planSecrets = /* @__PURE__ */ new Map()) {
+function prepare(manifest2, handlers, accounts, access, agents, telemetry, telemetryWiring, options, integration, principal, hostTools, execution, executionPackage, hostExecution, authenticateInvocation, localMachine = false, planSecrets = /* @__PURE__ */ new Map(), getAccounts) {
   return {
     name: manifest2.plugin.name,
     manifest: manifest2,
     hash: manifestHash(manifest2),
     entries: methodEntries(manifest2, handlers),
     accounts,
+    ...getAccounts === void 0 ? {} : { getAccounts },
     execution,
     executionPackage,
     hostExecution,
@@ -26515,6 +26760,9 @@ async function resolveHostExecutionGrant(environment, entry, account, authorizat
   }
   return checked2.value;
 }
+function currentAccounts(environment) {
+  return environment.getAccounts === void 0 ? environment.accounts : environment.getAccounts();
+}
 async function prepareCall(environment, entry, raw, authorization, forceExecutionBinding = false) {
   let executionInput;
   try {
@@ -26523,6 +26771,7 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
     throw new RegisterError(refusal("INPUT_INVALID", `${entry.name} takes a JSON object as its input`, "Pass the input its schema describes."));
   }
   const { input, account, intent } = checkedInput(entry, raw);
+  const accounts = currentAccounts(environment);
   if (entry.item.commits !== void 0) {
     const planId = typeof input["planId"] === "string" ? input["planId"] : "";
     const storedAccount = environment.execution.accountOf(planId);
@@ -26532,7 +26781,16 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
     if (environment.execution.planOwner(planId) !== "door") {
       throw new RegisterError(refusal("PLAN_INVALID", `the plan '${planId}' is owned by another execution route`, "Preview through this registered plugin so its door owns the plan and commit."));
     }
-    const resolved22 = environment.accounts.length === 0 ? { ok: true, alias: storedAccount } : resolveAccount(environment.accounts, { account: storedAccount });
+    if (accounts.length === 0 && environment.getAccounts !== void 0 && environment.manifest.accounts !== void 0) {
+      throw new RegisterError(
+        refusal(
+          "ACCOUNT_UNKNOWN",
+          `${environment.name} no longer has account "${storedAccount}"`,
+          "Connect an account before retrying."
+        )
+      );
+    }
+    const resolved22 = accounts.length === 0 ? { ok: true, alias: storedAccount } : resolveAccount(accounts, { account: storedAccount });
     if (!resolved22.ok) throw new RegisterError(refusal(resolved22.code, resolved22.what, resolved22.next));
     const host2 = await resolveHostExecutionGrant(environment, entry, resolved22.alias, authorization, { input: executionInput, planId });
     const binding = bindingFor(environment, entry, resolved22.alias, authorization, host2);
@@ -26562,7 +26820,7 @@ async function prepareCall(environment, entry, raw, authorization, forceExecutio
       ...plan.reservation.replay ? { replay: true } : {}
     };
   }
-  const resolved2 = entry.item.accounts === "optional" ? resolveAccount(environment.accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
+  const resolved2 = entry.item.accounts === "optional" ? resolveAccount(accounts, { account }) : { ok: true, alias: DEFAULT_ALIAS };
   if (!resolved2.ok) throw new RegisterError(refusal(resolved2.code, resolved2.what, resolved2.next));
   let executionBinding;
   if (forceExecutionBinding || entry.item.plans === true || entry.item.class !== "read") {
@@ -26587,6 +26845,8 @@ function withoutSecrets(error2, secrets) {
   const clean2 = (value) => replaceSecretsInValue(value, secrets, "redacted");
   if (error2 instanceof RegisterError) {
     const own2 = error2.refusal;
+    const extraRetry = validRetryAfterSec2(error2["retryAfterSec"]);
+    const ownRetryValid = validRetryAfterSec2(own2.retryAfterSec) ?? extraRetry;
     const nothingWritten = isNothingWritten(own2) || error2["nothingWritten"] === true || own2["nothingWritten"] === true;
     const cleaned = clean2({ what: own2.what, next: own2.next, account: own2.account, shortfall: own2.shortfall });
     if (!secretsContainMatch({ what: own2.what, next: own2.next, account: own2.account, shortfall: own2.shortfall }, secrets)) return error2;
@@ -26595,9 +26855,10 @@ function withoutSecrets(error2, secrets) {
         own2.code,
         cleaned.what,
         cleaned.next,
-        cleaned.account === void 0 && cleaned.shortfall === void 0 && !nothingWritten ? void 0 : {
+        cleaned.account === void 0 && cleaned.shortfall === void 0 && ownRetryValid === void 0 && !nothingWritten ? void 0 : {
           ...cleaned.account === void 0 ? {} : { account: cleaned.account },
           ...cleaned.shortfall === void 0 ? {} : { shortfall: cleaned.shortfall },
+          ...ownRetryValid === void 0 ? {} : { retryAfterSec: ownRetryValid },
           ...nothingWritten ? { nothingWritten: true } : {}
         }
       )
@@ -26613,6 +26874,10 @@ function withoutSecrets(error2, secrets) {
       const kept = {};
       for (const key of ["code", "what", "next", "account"]) if (typeof held[key] === "string") kept[key] = clean2(held[key]);
       if (held["nothingWritten"] === true) kept["nothingWritten"] = true;
+      const retryAfterSec = held["retryAfterSec"];
+      if (typeof retryAfterSec === "number" && Number.isFinite(retryAfterSec) && retryAfterSec >= 0) {
+        kept["retryAfterSec"] = retryAfterSec === 0 ? 0 : retryAfterSec;
+      }
       const rawShortfall = held["shortfall"];
       if (plain23(rawShortfall) && typeof rawShortfall["what"] === "string") {
         const shortfall = shortfallOf({ ...rawShortfall, what: clean2(rawShortfall["what"]) });
@@ -26625,6 +26890,10 @@ function withoutSecrets(error2, secrets) {
     const data = record3["data"];
     const copied = Object.assign(new Error(clean2(message3)), fieldsOf(record3), plain23(data) ? { data: fieldsOf(data) } : {});
     if (own2 !== void 0 && isNothingWritten(own2)) copied["nothingWritten"] = true;
+    if (own2 !== void 0 && own2.retryAfterSec !== void 0 && copied["retryAfterSec"] === void 0) {
+      ;
+      copied["retryAfterSec"] = own2.retryAfterSec;
+    }
     return copied;
   } catch {
     return new Error("the handler failed with an error that cannot be read");
@@ -26666,7 +26935,19 @@ function failureOf(entry, error2, secret) {
     if (secret !== void 0 && secret !== "" && (own2.message.includes(secret) || own2.what.includes(secret) || own2.next.includes(secret))) {
       const safeWhat = own2.what.split(secret).join("redacted");
       const safeNext = own2.next.split(secret).join("redacted");
-      return refusal(own2.code, safeWhat, safeNext, own2.account === void 0 && own2.shortfall === void 0 ? void 0 : { account: own2.account, shortfall: own2.shortfall });
+      const retryAfterSec = validRetryAfterSec2(own2.retryAfterSec);
+      const nothingWritten = isNothingWritten(own2);
+      return refusal(
+        own2.code,
+        safeWhat,
+        safeNext,
+        own2.account === void 0 && own2.shortfall === void 0 && retryAfterSec === void 0 && !nothingWritten ? void 0 : {
+          ...own2.account === void 0 ? {} : { account: own2.account },
+          ...own2.shortfall === void 0 ? {} : { shortfall: own2.shortfall },
+          ...retryAfterSec === void 0 ? {} : { retryAfterSec },
+          ...nothingWritten ? { nothingWritten: true } : {}
+        }
+      );
     }
     return own2;
   }
@@ -26769,7 +27050,24 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
     );
   }
   let resolvedCredential;
-  const accountProfile = environment.accounts.find((profile) => profile.alias === prepared.account);
+  const liveAccounts = currentAccounts(environment);
+  const accountProfile = liveAccounts.find((profile) => profile.alias === prepared.account);
+  const requiresLiveAccount = entry.item.accounts === "optional" || entry.item.commits !== void 0 && environment.manifest.accounts !== void 0;
+  if (accountProfile === void 0 && environment.getAccounts !== void 0 && requiresLiveAccount) {
+    if (prepared.reservation !== void 0) {
+      try {
+        environment.execution.release(prepared.reservation);
+      } catch {
+      }
+    }
+    throw new RegisterError(
+      refusal(
+        "ACCOUNT_UNKNOWN",
+        `${environment.name} no longer has account "${prepared.account}"`,
+        liveAccounts.length === 0 ? "Connect an account before retrying." : `Retry with one of: ${liveAccounts.map((profile) => profile.alias).join(", ")}.`
+      )
+    );
+  }
   if (accountProfile !== void 0) {
     const cred = resolveCredential(accountProfile);
     if (!cred.ok) {
@@ -26915,7 +27213,9 @@ async function execute(environment, entry, prepared, call, bus, hostPrincipal, a
         asked: options?.asked === true,
         sessionID: call.sessionID,
         agent: call.agent,
-        messageID: call.messageID
+        messageID: call.messageID,
+        account: entry.item.accounts === "none" && environment.manifest.accounts !== void 0 ? void 0 : prepared.account,
+        methodOperations: entry.item.operations
       },
       () => entry.handler.run(prepared.input, handlerCall)
     );
@@ -27118,7 +27418,7 @@ function requestIdFrom(carriers, fallbackId) {
     const normalized2 = fallbackId.replace(/[^A-Za-z0-9_-]/g, "_");
     if (REQUEST_ID_RE.test(normalized2) && secretKinds(normalized2).length === 0) return normalized2;
   }
-  return `req_${randomUUID4().replaceAll("-", "")}`;
+  return `req_${randomUUID5().replaceAll("-", "")}`;
 }
 function resolveCallTrace(defaults, _wiring, carriers, fallbackCallId) {
   const { traceparent, tracestate } = extractTraceFields(carriers);
@@ -27492,6 +27792,7 @@ var FAILED = {
   properties: {
     code: { type: "string" },
     next: { type: "string" },
+    retryAfterSec: { type: "number", minimum: 0 },
     account: { type: "string", minLength: 1 },
     shortfall: {
       type: "object",
@@ -27839,6 +28140,7 @@ async function invoke(context, environment, level, entry, wiring, raw, rpc, fres
     return rpc.error("failed", failure5.message, {
       code: failure5.code,
       next: failure5.next,
+      ...failure5.retryAfterSec === void 0 ? {} : { retryAfterSec: failure5.retryAfterSec },
       ...failure5.account === void 0 ? {} : { account: failure5.account },
       ...failure5.shortfall === void 0 ? {} : { shortfall: failure5.shortfall }
     });
@@ -28036,7 +28338,7 @@ var STRICT_CLASSES = /* @__PURE__ */ new Set(["send", "share", "delete", "admin"
 var RESOURCES = ["*"];
 var UNDECLARED_ITEM = { class: "write", accounts: "none" };
 var isRecord3 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
-var stripMcp = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
+var stripMcp2 = (operation) => operation.startsWith("mcp:") ? operation.slice("mcp:".length) : operation;
 var cleanSentence = (value) => value.trim().replace(/[.\s]+$/, "");
 function forcedScopeOf(sessionID, action2, resources = RESOURCES) {
   return `${sessionID ?? ""}\0${action2}\0${[...resources].sort().join("\0")}`;
@@ -28174,11 +28476,11 @@ function buildModel(manifest2, accounts, options) {
   for (const action2 of manifest2.actions) {
     if (!action2.effects.includes("spend")) continue;
     const held = manifest2.methods[action2.commit];
-    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
+    for (const operation of held?.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
   for (const source2 of manifest2.sources) {
     if (source2.cost.class !== "metered" && source2.cost.class !== "billed") continue;
-    for (const operation of source2.operations ?? []) spendOps.add(normalizeToolName(stripMcp(String(operation))));
+    for (const operation of source2.operations ?? []) spendOps.add(normalizeToolName(stripMcp2(String(operation))));
   }
   const actionPlans = /* @__PURE__ */ new Map();
   for (const action2 of manifest2.actions) {
@@ -28186,7 +28488,7 @@ function buildModel(manifest2, accounts, options) {
     for (const methodName2 of [action2.preview, action2.commit]) {
       const held = manifest2.methods[methodName2];
       for (const operation of held?.operations ?? []) {
-        const bare = normalizeToolName(stripMcp(String(operation)));
+        const bare = normalizeToolName(stripMcp2(String(operation)));
         const list2 = actionPlans.get(bare) ?? [];
         if (!list2.some((entry) => entry.preview === plan.preview && entry.commit === plan.commit)) list2.push(plan);
         actionPlans.set(bare, list2);
@@ -28195,7 +28497,7 @@ function buildModel(manifest2, accounts, options) {
   }
   const spendingFor = (item2, toolName) => {
     const normalized22 = normalizeToolName(toolName);
-    return item2.class !== "read" && (spendOps.has(normalized22) || (item2.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp(String(operation))))));
+    return spendOps.has(normalized22) || (item2.operations ?? []).some((operation) => spendOps.has(normalizeToolName(stripMcp2(String(operation)))));
   };
   const classifyRow = (row, toolName, action2) => {
     const normalized22 = normalizeToolName(toolName);
@@ -28269,11 +28571,11 @@ function buildModel(manifest2, accounts, options) {
       const classified = classifyMcpCall(matched.toolName, input);
       if (typeof classified === "string" && METHOD_CLASSES.includes(classified)) {
         cls = classified;
-        classOverridden = true;
+        classOverridden = cls !== item2.class;
       } else if (isRecord3(classified)) {
         if (typeof classified["class"] === "string" && METHOD_CLASSES.includes(classified["class"])) {
           cls = classified["class"];
-          classOverridden = true;
+          classOverridden = cls !== item2.class;
         }
         if (typeof classified["forced"] === "boolean") forcedOverride = classified["forced"];
       }
@@ -28285,6 +28587,7 @@ function buildModel(manifest2, accounts, options) {
     const spending = matched.spending;
     const localForced = cls === "send" || cls === "share" || cls === "delete" || cls === "admin" || spending;
     let forced = false;
+    let explicitAskOnly = false;
     if (matched.actionBacked || accessLevel2 === "ask-changes" && mutating) {
       forced = true;
     } else if (localMachine) {
@@ -28294,8 +28597,9 @@ function buildModel(manifest2, accounts, options) {
       const explicitAsk = item2.effect === "ask" && !classOverridden && cls !== "write";
       const baseForced = strict || spending || explicitAsk;
       forced = strict || spending || (forcedOverride !== void 0 ? forcedOverride : baseForced);
+      explicitAskOnly = forced && !strict && !spending && explicitAsk && forcedOverride !== true;
     }
-    return { denied: false, forced, effectiveClass: cls };
+    return { denied: false, forced, effectiveClass: cls, ...explicitAskOnly ? { explicitAskOnly: true } : {} };
   };
   const canWrap = (matched) => {
     if (matched.undeclared) return true;
@@ -28329,8 +28633,32 @@ function annotateForcedMetadata(event, spending) {
   }
 }
 async function installMcpGuard(context, manifest2, accounts, options) {
-  const model = buildModel(manifest2, accounts, options);
-  if (!model.active) {
+  const initialAliases = new Set(
+    manifest2.accounts === void 0 || accounts.length === 0 ? ["default"] : accounts.map((account) => account.alias)
+  );
+  const knownAliases = /* @__PURE__ */ new Map();
+  for (const account of accounts) knownAliases.set(account.alias, account);
+  if (options.getAccounts !== void 0) {
+    for (const account of options.getAccounts()) {
+      if (!knownAliases.has(account.alias)) knownAliases.set(account.alias, account);
+    }
+  }
+  const snapshotKey = () => JSON.stringify([...knownAliases.keys()].sort());
+  let cachedAliases = snapshotKey();
+  let cachedModel = buildModel(manifest2, [...knownAliases.values()], options);
+  const currentModel = () => {
+    if (options.getAccounts === void 0) return cachedModel;
+    for (const account of options.getAccounts()) {
+      if (!knownAliases.has(account.alias)) knownAliases.set(account.alias, account);
+    }
+    const nextAliases = snapshotKey();
+    if (nextAliases !== cachedAliases) {
+      cachedAliases = nextAliases;
+      cachedModel = buildModel(manifest2, [...knownAliases.values()], options);
+    }
+    return cachedModel;
+  };
+  if (!cachedModel.active && options.getAccounts === void 0) {
     return { async dispose() {
     } };
   }
@@ -28338,6 +28666,7 @@ async function installMcpGuard(context, manifest2, accounts, options) {
   const approvedCalls = /* @__PURE__ */ new Set();
   const forcedScopes = /* @__PURE__ */ new Map();
   const wrapped = new AsyncLocalStorage2();
+  const wrappedTools = /* @__PURE__ */ new WeakSet();
   const holdForced = (scope2) => {
     forcedScopes.set(scope2, (forcedScopes.get(scope2) ?? 0) + 1);
   };
@@ -28348,6 +28677,8 @@ async function installMcpGuard(context, manifest2, accounts, options) {
   };
   const evaluate2 = (event) => {
     if (typeof event.action !== "string") return;
+    const model = currentModel();
+    if (!model.active) return;
     const matched = model.match(event.action);
     if (matched === void 0) return;
     const { row } = matched;
@@ -28369,12 +28700,15 @@ async function installMcpGuard(context, manifest2, accounts, options) {
       event.effect = "allow";
       return;
     }
-    if (!matched.actionBacked && methodAllowanceCovers(currentMethodAllowance(), {
+    if (!matched.actionBacked && !matched.undeclared && methodAllowanceCovers(currentMethodAllowance(), {
       plugin: model.plugin,
       sessionID: event.sessionID,
       agent: event.agent,
+      account: row.alias,
+      vendorToolName: matched.toolName,
       vendorClass: decision.effectiveClass,
       vendorForced: decision.forced,
+      vendorExplicitAskOnly: decision.explicitAskOnly,
       vendorSpending: matched.spending
     })) {
       event.effect = "allow";
@@ -28384,6 +28718,8 @@ async function installMcpGuard(context, manifest2, accounts, options) {
     if (decision.forced || forcedScopes.has(scope2)) {
       event.effect = "ask";
       annotateForcedMetadata(event, matched.spending);
+    } else if (!options.localMachine && !matched.undeclared && !initialAliases.has(row.alias) && row.item.effect === "ask" && decision.effectiveClass === "write" && event.effect === "allow") {
+      event.effect = "ask";
     }
   };
   const hook = await context.permission.hook("evaluate", (event) => evaluate2(event));
@@ -28410,6 +28746,8 @@ async function installMcpGuard(context, manifest2, accounts, options) {
   let registration;
   try {
     registration = await context.tool.transform((raw) => {
+      const model = currentModel();
+      if (!model.active) return;
       const editor = raw;
       for (const entry of editor.list()) {
         if (entry.options?.permission !== void 0) continue;
@@ -28418,7 +28756,8 @@ async function installMcpGuard(context, manifest2, accounts, options) {
         if (matched === void 0 || !model.canWrap(matched)) continue;
         editor.update(entry.id, (tool) => {
           const original = tool.execute;
-          tool.execute = async (input, call) => {
+          if (wrappedTools.has(original)) return;
+          const guarded2 = async (input, call) => {
             const decision = model.decision(matched, input);
             if (decision.denied) {
               throw new Error(`Permission denied: ${decision.message ?? `${model.plugin} refuses ${matched.toolName}.`}`);
@@ -28433,6 +28772,8 @@ async function installMcpGuard(context, manifest2, accounts, options) {
               approvedCalls.delete(approvedCall);
             }
           };
+          wrappedTools.add(guarded2);
+          tool.execute = guarded2;
         });
       }
     });
@@ -28539,6 +28880,58 @@ function assertNoSpoofedPrincipal(name, wiring) {
 async function register(context, manifest2, handlers, wiring = {}) {
   return registerWithCapability(context, manifest2, handlers, wiring, void 0);
 }
+function createLazyExecutionJournal(open4, meta3) {
+  let inner;
+  let closed = false;
+  const ensure = () => {
+    if (closed) {
+      throw new Error("UNAVAILABLE: execution journal is closed after plugin dispose. Next step: reload the plugin before calling it again.");
+    }
+    if (inner === void 0) inner = open4();
+    return inner;
+  };
+  return {
+    get path() {
+      return inner?.path ?? meta3.path;
+    },
+    get workerId() {
+      return inner?.workerId ?? meta3.workerId;
+    },
+    get now() {
+      return inner?.now ?? meta3.now;
+    },
+    grantStore: {
+      async consume(claims) {
+        return ensure().grantStore.consume(claims);
+      }
+    },
+    recordPlan: (record3) => ensure().recordPlan(record3),
+    joinPlan: (record3, options) => ensure().joinPlan(record3, options),
+    planOwner: (planId) => ensure().planOwner(planId),
+    reserve: (planId, context) => ensure().reserve(planId, context),
+    accountOf: (planId) => ensure().accountOf(planId),
+    planHasSecret: (planId) => ensure().planHasSecret(planId),
+    check: (planId, context) => ensure().check(planId, context),
+    release: (reservation) => ensure().release(reservation),
+    claim: (reservation, options) => ensure().claim(reservation, options),
+    measurementRequest: (claim2, phase) => ensure().measurementRequest(claim2, phase),
+    beginDispatch: (claim2, options) => ensure().beginDispatch(claim2, options),
+    complete: (claim2, result, options) => ensure().complete(claim2, result, options),
+    fail: (claim2, error2, options) => ensure().fail(claim2, error2, options),
+    beginDirect: (record3) => ensure().beginDirect(record3),
+    consumeGrant: (claims) => ensure().consumeGrant(claims),
+    recover: (options) => ensure().recover(options),
+    status: (planId, context) => ensure().status(planId, context),
+    prune: (options) => ensure().prune(options),
+    close() {
+      closed = true;
+      if (inner !== void 0) {
+        inner.close();
+        inner = void 0;
+      }
+    }
+  };
+}
 async function registerWithCapability(context, manifest2, handlers, wiring, hostCapability) {
   manifest2 = MANIFEST_SCHEMA.parse(manifest2);
   const name = manifest2.plugin.name;
@@ -28551,6 +28944,20 @@ async function registerWithCapability(context, manifest2, handlers, wiring, host
   if (access.problems.length > 0) {
     await access.dispose();
     throw new Error(access.problems.join("\n"));
+  }
+  const classifyMcpCall = classifyMcpCallOf(wiring);
+  let mcpGuard;
+  try {
+    mcpGuard = await installMcpGuard(context, manifest2, accounts, {
+      wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
+      accessLevel: access.level,
+      localMachine,
+      ...classifyMcpCall === void 0 ? {} : { classifyMcpCall },
+      ...wiring.getAccounts === void 0 ? {} : { getAccounts: wiring.getAccounts }
+    });
+  } catch (error2) {
+    await access.dispose().catch(() => void 0);
+    throw error2;
   }
   let journal;
   let ownsJournal = false;
@@ -28571,34 +28978,49 @@ async function registerWithCapability(context, manifest2, handlers, wiring, host
       journal = wiring.execution.journal;
     } else {
       const executionPath = wiring.execution?.path ?? defaultExecutionPath(name);
-      try {
-        journal = openExecutionJournal({
-          path: executionPath,
-          ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
-          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
-          ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
-          ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
-          ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
-          ...wiring.execution?.workerId === void 0 ? {} : { workerId: wiring.execution.workerId }
-        });
-        journal.prune();
-        if (wiring.execution?.recover !== false) journal.recover();
+      const workerId = wiring.execution?.workerId ?? randomUUID4();
+      const openDefaultJournal = () => {
+        let opened;
+        try {
+          opened = openExecutionJournal({
+            path: executionPath,
+            ...wiring.execution?.path === void 0 ? { hardenDir: true } : {},
+            ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now },
+            ...wiring.execution?.planTtlMs === void 0 ? {} : { planTtlMs: wiring.execution.planTtlMs },
+            ...wiring.execution?.resultMaxBytes === void 0 ? {} : { resultMaxBytes: wiring.execution.resultMaxBytes },
+            ...wiring.execution?.tombstoneMs === void 0 ? {} : { tombstoneMs: wiring.execution.tombstoneMs },
+            workerId
+          });
+          opened.prune();
+          if (wiring.execution?.recover !== false) opened.recover();
+          return opened;
+        } catch (openError) {
+          opened?.close();
+          const message3 = openError instanceof Error ? openError.message : String(openError);
+          const locked = /database is locked|SQLITE_BUSY/i.test(message3);
+          return openUnavailableExecutionJournal(
+            executionPath,
+            locked ? "another OpenCode window is using it, try again" : message3.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
+            locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
+          );
+        }
+      };
+      if (wiring.execution?.recover === true || existsSync3(executionPath)) {
+        journal = openDefaultJournal();
         ownsJournal = true;
-      } catch (openError) {
-        journal?.close();
-        journal = void 0;
-        const message3 = openError instanceof Error ? openError.message : String(openError);
-        const locked = /database is locked|SQLITE_BUSY/i.test(message3);
-        journal = openUnavailableExecutionJournal(
-          executionPath,
-          locked ? "another OpenCode window is using it, try again" : message3.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 160),
-          locked ? "Close or wait for the other OpenCode window and try again." : "Fix or remove the damaged journal path and restart OpenCode."
-        );
+      } else {
+        journal = createLazyExecutionJournal(openDefaultJournal, {
+          path: executionPath,
+          workerId,
+          ...wiring.execution?.now === void 0 ? {} : { now: wiring.execution.now }
+        });
+        ownsJournal = true;
       }
     }
     if (wiring.execution?.recover === true && !ownsJournal) journal.recover();
   } catch (error2) {
     closeJournal();
+    await mcpGuard.dispose().catch(() => void 0);
     await access.dispose().catch(() => void 0);
     throw error2;
   }
@@ -28606,11 +29028,11 @@ async function registerWithCapability(context, manifest2, handlers, wiring, host
   const executionJournal = journal;
   const executionPackage = wiring.execution?.package ?? wiring.grant?.audience ?? name;
   const planSecrets = /* @__PURE__ */ new Map();
-  return withCleanup([() => {
+  return withCleanup([() => access.dispose(), () => mcpGuard.dispose(), () => {
     clearPlanSecrets(planSecrets);
     closeJournal();
     return Promise.resolve();
-  }, () => access.dispose()], async () => {
+  }], async () => {
     const telemetry = createRegisterTelemetry(manifest2, wiring.telemetry);
     const toolList = context.tool.list;
     const hostTools = toolList === void 0 ? void 0 : () => toolList.call(context.tool);
@@ -28631,34 +29053,39 @@ async function registerWithCapability(context, manifest2, handlers, wiring, host
       hostExecution,
       hostCapability?.authenticateInvocation,
       localMachine,
-      planSecrets
+      planSecrets,
+      wiring.getAccounts
     );
     let bus;
     const writer = () => bus;
     const rpc = await installRpc(context, environment, access.level, wiring.grant, writer);
     bus = createBus(name, rpc);
     return withCleanup([() => rpc.dispose()], async () => {
-      const tools = await installTools(context, environment, writer);
-      return withCleanup([() => tools.dispose()], async () => {
-        const classifyMcpCall = classifyMcpCallOf(wiring);
-        const mcpGuard = await installMcpGuard(context, manifest2, accounts, {
-          wiring: wiring.mcpGuard ?? wiring.mcpAllowance,
-          accessLevel: access.level,
-          localMachine,
-          ...classifyMcpCall === void 0 ? {} : { classifyMcpCall }
-        });
-        return {
+      const toolSurface = await createQuietSurface({
+        connected: wiring.connected !== false,
+        register: async () => {
+          const tools = await installTools(context, environment, writer);
+          return () => tools.dispose();
+        }
+      });
+      return withCleanup([() => toolSurface.dispose()], async () => {
+        const registration = {
           name,
           bus,
           async dispose() {
-            await mcpGuard.dispose().catch(() => void 0);
+            await toolSurface.dispose().catch(() => void 0);
             await rpc.dispose().catch(() => void 0);
-            await tools.dispose().catch(() => void 0);
+            await mcpGuard.dispose().catch(() => void 0);
             await access.dispose().catch(() => void 0);
             clearPlanSecrets(planSecrets);
             closeJournal();
           }
         };
+        Object.defineProperty(registration, "setConnected", {
+          value: (connected) => toolSurface.setConnected(connected),
+          enumerable: false
+        });
+        return registration;
       });
     });
   });
@@ -86061,12 +86488,16 @@ function chatOfPeer(peer, dialog) {
   const canSend = peer.type === "chat" ? canSendOf(peer) : void 0;
   const canSendFiles = peer.type === "chat" ? canSendFilesOf(peer) : void 0;
   const canInvite = peer.type === "chat" ? canInviteOf(peer) : void 0;
+  const archived = dialog?.isArchived === true;
+  const muted = dialog?.isMuted === true;
   return {
     id: chatIdOf(peer.id),
     kind,
     title: kind === "self" ? "Saved Messages" : peerTitle(peer),
     ...username === void 0 ? {} : { username },
     ...peer.type === "chat" && !OPEN_CHAT_TYPES.has(peer.chatType) ? { restricted: true } : {},
+    ...archived ? { archived: true } : {},
+    ...muted ? { muted: true } : {},
     unread,
     mentions,
     ...lastMessageAt === void 0 ? {} : { lastMessageAt },
@@ -99332,7 +99763,11 @@ function eventsOptionsOf(options) {
     }
     return raw.map((entry) => entry.trim());
   };
-  return { eventsChats: readList("eventsChats"), eventsFolders: readList("eventsFolders") };
+  return {
+    eventsChats: readList("eventsChats"),
+    eventsFolders: readList("eventsFolders"),
+    eventsExcludeChats: readList("eventsExcludeChats")
+  };
 }
 
 // src/manifest.ts
@@ -101471,6 +101906,9 @@ function commitEditHandler(runtime) {
   };
 }
 
+// src/handlers/events-list.ts
+import { createHash as createHash9 } from "node:crypto";
+
 // src/handlers/folder-feed.ts
 var MAX_CANDIDATES2 = 100;
 var LATE_MESSAGE_GRACE_SECONDS = 60;
@@ -101484,9 +101922,7 @@ async function folderEventsList(runtime, call, request, parsed) {
   };
   const state = decodeCursor(binding, request.cursor, "events_list");
   const now = (runtime.now ?? Date.now)();
-  const currentSecond = Math.floor(now / 1e3);
   const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "events_list");
-  const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
   const chatNamed = (id) => namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, id);
   const allChats = /* @__PURE__ */ new Map();
   const explicitlyAllowed = /* @__PURE__ */ new Set();
@@ -101520,6 +101956,22 @@ async function folderEventsList(runtime, call, request, parsed) {
       skippedPrivate += 1;
     }
   }
+  return walkChatsByPosition({
+    runtime,
+    call,
+    request,
+    binding,
+    position,
+    now,
+    readable,
+    skippedPrivate,
+    scope: scope2
+  });
+}
+async function walkChatsByPosition(input) {
+  const { runtime, call, request, binding, position, now, readable, skippedPrivate, scope: scope2, extraCursorState } = input;
+  const currentSecond = Math.floor(now / 1e3);
+  const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
   const ownCursorChat = position.c !== void 0 && position.i !== void 0 ? position.c : void 0;
   const candidates = readable.filter(
     (chat) => chat.id === ownCursorChat || chat.lastMessageAt === void 0 || chat.lastMessageAt >= position.t
@@ -101585,7 +102037,8 @@ async function folderEventsList(runtime, call, request, parsed) {
     nextPosition = base.t < floor ? { t: floor } : base;
   }
   const refused = [...selected.refused, ...extraRefused];
-  const cursor = encodeCursor(binding, positionState(nextPosition), "events_list");
+  const cursorState2 = extraCursorState === void 0 ? positionState(nextPosition) : { ...positionState(nextPosition), ...extraCursorState };
+  const cursor = encodeCursor(binding, cursorState2, "events_list");
   const extras = pageExtras(packageName, now, scope2, refused);
   return assertPageFits(
     eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
@@ -101714,9 +102167,28 @@ async function resolveScopeChats(provider, alias, parsed, options) {
 
 // src/handlers/events-list.ts
 var CHAT_ID5 = /^-?\d+$/;
+var MAX_DEFAULT_CHATS = 50;
+var MAX_DEFAULT_CHAT_PAGES = 5;
+function isDefaultChat(chat) {
+  if (chat.restricted === true) return false;
+  if (chat.archived === true || chat.muted === true) return false;
+  return chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel";
+}
+function excludedDigestFor(list2, accounts, account) {
+  if (list2 === void 0 || list2.length === 0) return void 0;
+  const prefix = `${account}/`;
+  const matched = /* @__PURE__ */ new Set();
+  for (const entry of list2) {
+    if (entry.startsWith(prefix)) matched.add(entry.slice(prefix.length));
+    else if (accounts === 1) matched.add(entry);
+  }
+  if (matched.size === 0) return void 0;
+  const canonical = [...matched].sort((left, right) => left < right ? -1 : left > right ? 1 : 0).join(",");
+  return createHash9("sha256").update(canonical).digest("hex").slice(0, 16);
+}
 function eventsListHandler(runtime) {
   return {
-    description: "List Telegram messages in confirmed chats or folders after a cursor, oldest first. Inputs: scope.chats or scope.folders (or both); optional source (chats), cursor, since, limit, account. Not Slack, Messaging or GWS.",
+    description: "List Telegram messages in confirmed chats or folders after a cursor, oldest first. Without a scope, reads up to the 50 most recently active unarchived, unmuted groups, supergroups (including private groups), and channels, excluding direct messages and eventsExcludeChats. Optional: scope.chats, scope.folders, source (chats), cursor, since, limit, account. Not Slack, Messaging or GWS.",
     input: EVENTS_LIST_INPUT_SCHEMA,
     output: PAGE_SCHEMA,
     async run(input, call) {
@@ -101725,14 +102197,69 @@ function eventsListHandler(runtime) {
       const rawInput = isPlainObject3(input) ? input : {};
       const rawScope = isPlainObject3(rawInput["scope"]) ? rawInput["scope"] : void 0;
       const parsedScope = parseScopeKeys(rawScope, "events_list");
+      refuseEmptyScopeKeys(parsedScope);
       if (parsedScope.chats.length === 0 && parsedScope.folders.length === 0) {
-        throw new SourceError({
-          code: "INPUT_INVALID",
-          what: "events_list needs the chats or folders to read",
-          next: "Pass scope.chats with chat ids from chats_list, or scope.folders with folder ids from folders_list."
+        if (Object.hasOwn(rawInput, "scope") && rawInput["scope"] !== void 0) {
+          throw new SourceError({
+            code: "INPUT_INVALID",
+            what: '"scope" must name at least one chat or folder id',
+            next: "Omit scope to read default active chats, or pass scope.chats or scope.folders."
+          });
+        }
+        const now2 = (runtime.now ?? Date.now)();
+        const scope3 = request.scope;
+        const binding2 = {
+          plugin: runtime.manifest.plugin.name,
+          source: CHATS_SOURCE,
+          account: call.account,
+          ...scope3 === void 0 ? {} : { scope: scope3 }
+        };
+        const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, runtime.accounts.length, call.account);
+        const state2 = decodeCursor(binding2, request.cursor, "events_list");
+        let position;
+        if (state2 === void 0) {
+          position = { t: Math.floor(startTime(request, now2) / 1e3) };
+        } else {
+          const hasX = Object.hasOwn(state2, "x");
+          if (excludeDigest === void 0 ? hasX : !hasX || state2["x"] !== excludeDigest) {
+            throw cursorFailure("events_list");
+          }
+          const positionOnly = hasX ? Object.fromEntries(Object.entries(state2).filter(([key]) => key !== "x")) : state2;
+          position = parsePosition(positionOnly, "events_list");
+        }
+        const eligible = /* @__PURE__ */ new Map();
+        let offset;
+        for (let pages = 0; pages < MAX_DEFAULT_CHAT_PAGES; pages += 1) {
+          const answer = await runtime.provider.chats(
+            call.account,
+            { limit: 100, ...offset === void 0 ? {} : { offset } },
+            call.signal
+          );
+          for (const chat of answer.chats) {
+            if (!isDefaultChat(chat)) continue;
+            if (chat.lastMessageAt === void 0) continue;
+            if (namedForEvents(runtime.eventsExcludeChats, runtime.accounts.length, call.account, chat.id)) continue;
+            if (!eligible.has(chat.id)) eligible.set(chat.id, chat);
+          }
+          if (answer.next === void 0) break;
+          offset = answer.next;
+        }
+        const readable = [...eligible.values()].sort(
+          (left, right) => (right.lastMessageAt ?? -1) - (left.lastMessageAt ?? -1) || compareChat(left.id, right.id)
+        ).slice(0, MAX_DEFAULT_CHATS);
+        return walkChatsByPosition({
+          runtime,
+          call,
+          request,
+          binding: binding2,
+          position,
+          now: now2,
+          readable,
+          skippedPrivate: 0,
+          scope: scope3,
+          ...excludeDigest === void 0 ? {} : { extraCursorState: { x: excludeDigest } }
         });
       }
-      refuseEmptyScopeKeys(parsedScope);
       if (parsedScope.folders.length > 0) {
         return folderEventsList(runtime, call, request, parsedScope);
       }
@@ -101827,7 +102354,7 @@ import { lstat, mkdir, open as open3, realpath as realpath2, unlink } from "node
 import path2 from "node:path";
 
 // src/handlers/folder.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 import { constants } from "node:fs";
 import { open as open2, realpath, stat } from "node:fs/promises";
 import os from "node:os";
@@ -101964,7 +102491,7 @@ async function fileInFolder(root, given, limit, position = 1) {
     }
     const bytes2 = await readAtMost(handle, info.size);
     if (bytes2 === void 0) return notAFile(position);
-    const sha256 = createHash9("sha256").update(bytes2).digest("hex");
+    const sha256 = createHash10("sha256").update(bytes2).digest("hex");
     return { path: relative, name, size: info.size, sha256, bytes: bytes2 };
   } finally {
     await handle.close().catch(() => void 0);
@@ -102004,7 +102531,7 @@ async function plannedFile(root, entry) {
     if (info.size === 0 || info.size !== entry.size) throw refuse3();
     const bytes2 = await readAtMost(handle, entry.size);
     if (bytes2 === void 0) throw refuse3();
-    if (createHash9("sha256").update(bytes2).digest("hex") !== entry.sha256) throw refuse3();
+    if (createHash10("sha256").update(bytes2).digest("hex") !== entry.sha256) throw refuse3();
     return bytes2;
   } finally {
     await handle.close().catch(() => void 0);
@@ -105421,7 +105948,7 @@ var src_default = Plugin.define({
     let accountRegistration;
     let wired;
     let skillRegistration;
-    const safeDispose = async (disposeFn) => {
+    const safeDispose2 = async (disposeFn) => {
       if (disposeFn === void 0) return;
       try {
         await disposeFn();
@@ -105465,7 +105992,8 @@ var src_default = Plugin.define({
           accountTelemetry: createAccountTelemetry(manifest, { version: version2 }),
           workingFolder: context.location?.directory,
           eventsChats: eventsOptions.eventsChats,
-          eventsFolders: eventsOptions.eventsFolders
+          eventsFolders: eventsOptions.eventsFolders,
+          eventsExcludeChats: eventsOptions.eventsExcludeChats
         },
         {
           ...wiring === void 0 ? {} : { grant: wiring },
@@ -105502,10 +106030,10 @@ var src_default = Plugin.define({
       };
     } catch (error2) {
       reloadGate.close();
-      await safeDispose(() => skillRegistration?.dispose());
-      await safeDispose(() => wired?.dispose());
-      await safeDispose(() => accountRegistration?.dispose());
-      await safeDispose(() => telegram?.dispose());
+      await safeDispose2(() => skillRegistration?.dispose());
+      await safeDispose2(() => wired?.dispose());
+      await safeDispose2(() => accountRegistration?.dispose());
+      await safeDispose2(() => telegram?.dispose());
       shared.dispose();
       throw error2;
     }

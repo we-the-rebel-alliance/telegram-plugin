@@ -16,8 +16,10 @@ table below is generated from the manifest.
 
 `telegram.chats` is read by `events_list`, `telegram.direct` by `direct_list` and `telegram.mentions` by
 `mentions_list`. Their fixed input selects `source: "chats"`, `source: "direct"` and `source: "mentions"`; the suggested
-cadences are 2, 2 and 5 minutes, and all three signal `bus`. `events_list` takes `scope.chats` from `chats_list`,
-`scope.folders` from `folders_list` or both; a folder means the chats in it at each read. `scope.suggest` lists chats
+cadences are 2, 2 and 5 minutes, and all three signal `bus`. Without a scope, `events_list` reads up to the 50 most
+recently active unarchived, unmuted groups, supergroups (including private groups), and channels, excluding direct
+messages and any chats listed in `eventsExcludeChats`. With a scope, `events_list` takes `scope.chats` from
+`chats_list`, `scope.folders` from `folders_list` or both; a folder means the chats in it at each read. `scope.suggest` lists chats
 only, while folder ids come from `folders_list`. `file_read` declares
 `effect: "ask"`, so it asks freshly every time with `metadata.required: true` and no saved answer under `all` and
 `ask-changes`, and `read-only` refuses it as a change; the other thirteen reads do not declare `effect: "ask"`.

@@ -92,7 +92,10 @@ test("personal sources answer from fake chats, direct and mentions with exact co
     assert.equal(String(event["external_id"]).split(":")[0], WORK_GROUP, "the exact confirmed chat is the only target")
     assert.equal(event["account"], "work")
   }
-  assert.equal(await refusalCode(() => run(runtime, "events_list", { since: SINCE }, "work")), "INPUT_INVALID")
+  const defaultChats = answerOf(await run(runtime, "events_list", { since: SINCE, limit: 100 }, "work"))
+  assert.equal(defaultChats["source"], "chats")
+  assert.ok((defaultChats["events"] as readonly unknown[]).length > 0)
+  assert.equal(await refusalCode(() => run(runtime, "events_list", { scope: {}, since: SINCE }, "work")), "INPUT_INVALID")
 
   const direct = answerOf(await run(runtime, "direct_list", { since: SINCE, limit: 100 }, "work"))
   assert.equal(direct["source"], "direct")

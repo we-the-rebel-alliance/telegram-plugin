@@ -393,12 +393,16 @@ function chatOfPeer(peer: Peer, dialog?: Dialog): TelegramChat {
   const canSend = peer.type === "chat" ? canSendOf(peer) : undefined
   const canSendFiles = peer.type === "chat" ? canSendFilesOf(peer) : undefined
   const canInvite = peer.type === "chat" ? canInviteOf(peer) : undefined
+  const archived = dialog?.isArchived === true
+  const muted = dialog?.isMuted === true
   return {
     id: chatIdOf(peer.id),
     kind,
     title: kind === "self" ? "Saved Messages" : peerTitle(peer),
     ...(username === undefined ? {} : { username }),
     ...(peer.type === "chat" && !OPEN_CHAT_TYPES.has(peer.chatType) ? { restricted: true as const } : {}),
+    ...(archived ? { archived: true as const } : {}),
+    ...(muted ? { muted: true as const } : {}),
     unread,
     mentions,
     ...(lastMessageAt === undefined ? {} : { lastMessageAt }),

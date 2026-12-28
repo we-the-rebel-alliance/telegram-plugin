@@ -93,6 +93,7 @@ export default Plugin.define({
           workingFolder: context.location?.directory,
           eventsChats: eventsOptions.eventsChats,
           eventsFolders: eventsOptions.eventsFolders,
+          eventsExcludeChats: eventsOptions.eventsExcludeChats,
         },
         {
           ...(wiring === undefined ? {} : { grant: wiring }),

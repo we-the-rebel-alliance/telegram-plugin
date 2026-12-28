@@ -15,6 +15,10 @@ export type ChatKind = "self" | "user" | "bot" | "group" | "supergroup" | "chann
 export interface TelegramChat {
   /** True for a chat that is private whatever its kind says, such as the direct messages of a channel. */
   readonly restricted?: true
+  /** True when the chat is archived. */
+  readonly archived?: true
+  /** True when the chat is muted. */
+  readonly muted?: true
   /** The signed decimal chat id: a user id as it is, a basic group as `-<id>`, and a supergroup or channel as `-(1000000000000 + id)`. */
   readonly id: string
   /** The chat's kind. */
