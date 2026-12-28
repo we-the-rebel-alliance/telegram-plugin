@@ -51,7 +51,7 @@ const DIGIT = /^\p{Nd}$/u
 const LETTER = /^\p{L}$/u
 const DOUBLE_QUOTES =
   /["\u02ba\u05f4\u201a\u201c\u201d\u201e\u201f\u00ab\u00bb\u2036\u2039\u203a\u2033\u275d\u275e\u3003\u301d\u301e\u301f\uff02]/g
-const NEXT_STEP = /\b(next\s+step)\s*:+\s*/gi
+const NEXT_STEP = /\b(next\s+step)[ :\u2236]*[\u2236:][ :\u2236]*/gi
 const LONG_RUN = /[A-Za-z0-9_+/=-]{24,}/g
 
 function isDigit(char: string): boolean {
@@ -140,28 +140,21 @@ function maskNumbers(text: string): string {
   return out + text.slice(copied)
 }
 
-const SCREEN_LIMIT = 4096
-
-function screenNotice(text: string): string {
-  if (text.length <= SCREEN_LIMIT) return screenedText(text)
-  const head = text.slice(0, SCREEN_LIMIT)
-  const screened = screenedText(head)
-  return screened === head ? text : screened
-}
-
 /**
- * Clean one service-notification sentence for a refusal: no invisible format controls, one line, normalised quotes
- * and next-step markers, secrets screened, long digit-bearing runs removed, digit sequences masked, screened again,
- * and at most 200 characters without splitting a surrogate pair.
+ * Clean one service-notification sentence for a refusal. The raw notice is first cut to 4096 characters with
+ * `cutText`; the remaining text is then made one line without invisible format controls, normalised for quotes,
+ * next-step markers and digits, screened whole for secrets, long digit-bearing runs removed, digit sequences masked,
+ * screened whole again, and cut to at most 200 characters without splitting a surrogate pair.
  */
 export function cleanNotice(value: string): string {
-  const invisible = value.replace(INVISIBLE, "")
+  const bounded = cutText(value, 4096)
+  const invisible = bounded.replace(INVISIBLE, "")
   const flattened = oneLine(invisible, Number.MAX_SAFE_INTEGER)
   const normalized = normaliseNotice(flattened)
-  const first = screenNotice(normalized)
+  const first = screenedText(normalized)
   if (first !== normalized) return cutText(first, 200)
   const masked = maskNumbers(removeLongRuns(normalized))
-  return cutText(screenNotice(masked), 200)
+  return cutText(screenedText(masked), 200)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -600,10 +593,7 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
       const mapOpenFailure = (error: unknown): SourceError => phoneForBegin(error, fail(error, signal, kind))
       const mapFailure = (error: unknown): SourceError => {
         const name = rpcNameOf(error)
-        const base = fail(error, signal, kind)
-        if (name === "PHONE_NUMBER_INVALID" && base.code === "INPUT_INVALID" && base.what === badPhone().what) {
-          return phoneNumberInvalid()
-        }
+        const base = phoneForBegin(error, fail(error, signal, kind))
         return namedRefusal(base, beginRpcName(name))
       }
       const handleUpdates = (updates: unknown): void => {
@@ -738,6 +728,168 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
       void Promise.resolve(opened).then(onOpen, onOpenError)
     })
 
+  const makeAttempt = (
+    client: LibraryClient,
+    phone: string,
+    phoneCodeHash: string,
+    delivery: CodeDelivery,
+    kind: "own" | "shared",
+    signal: AbortSignal | undefined,
+  ): { readonly attempt: SignInAttempt; readonly detach: () => void } => {
+    const state: AttemptState = {
+      client,
+      phone,
+      phoneCodeHash,
+      delivery,
+      registrationKind: kind,
+      active: new Set(),
+      closing: undefined,
+      closed: false,
+      cancelled: false,
+      authenticated: false,
+      signOutStarted: false,
+      signOutTask: undefined,
+      inFlight: 0,
+      cancelPending: false,
+      graceTimer: undefined,
+      forcedClose: false,
+      detach: undefined,
+    }
+    attempts.add(state)
+    states.add(state)
+    const stopAttempt = (): void => {
+      if (state.closed) return
+      state.closed = true
+      state.cancelled = true
+      attempts.delete(state)
+      const detach = state.detach
+      state.detach = undefined
+      detach?.()
+      for (const waiter of [...state.active]) waiter(attemptExpired())
+      state.active.clear()
+      requestStop(state)
+    }
+    const onAttemptAbort = (): void => {
+      stopAttempt()
+    }
+    const detach = (): void => {
+      if (signal !== undefined) signal.removeEventListener("abort", onAttemptAbort)
+      state.detach = undefined
+    }
+    if (signal !== undefined) {
+      signal.addEventListener("abort", onAttemptAbort, { once: true })
+      state.detach = detach
+      if (aborted(signal)) onAttemptAbort()
+    }
+    const attempt: SignInAttempt = {
+      delivery,
+      async finish(answer, finishSignal) {
+        if (state.closed || disposed) throw attemptExpired()
+        if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
+        let user: User
+        try {
+          user = await watchServerCall(
+            state,
+            client.signIn({
+              phone: state.phone,
+              phoneCodeHash: state.phoneCodeHash,
+              phoneCode: answer.code,
+              ...(finishSignal === undefined ? {} : { abortSignal: finishSignal }),
+            }),
+            finishSignal,
+          )
+        } catch (error) {
+          if (state.closed || state.cancelled) {
+            if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
+            throw attemptExpired()
+          }
+          const name = rpcNameOf(error)
+          const twoStep =
+            name === "SESSION_PASSWORD_NEEDED" ||
+            (error instanceof RefusalError &&
+              error.code === "INPUT_INVALID" &&
+              error.what === passwordNeeded().what)
+          if (twoStep) {
+            if (answer.password === undefined || answer.password === "") {
+              state.closed = true
+              attempts.delete(state)
+              await close(state)
+              throw passwordNeeded()
+            }
+            try {
+              user = await watchServerCall(
+                state,
+                client.checkPassword({
+                  password: answer.password,
+                  ...(finishSignal === undefined ? {} : { abortSignal: finishSignal }),
+                }),
+                finishSignal,
+              )
+            } catch (passwordError) {
+              if (state.closed || state.cancelled) {
+                if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
+                throw attemptExpired()
+              }
+              const mapped = fail(passwordError, finishSignal, state.registrationKind)
+              state.closed = true
+              attempts.delete(state)
+              await close(state)
+              throw mapped
+            }
+          } else {
+            const mapped = fail(error, finishSignal, state.registrationKind)
+            const wrong = (name !== undefined && WRONG_CODE_NAMES.has(name)) || isWrongCode(error)
+            if (wrong && !state.closed) throw mapped
+            state.closed = true
+            attempts.delete(state)
+            await close(state)
+            throw mapped
+          }
+        }
+        if (state.closed || state.cancelled || disposed) throw attemptExpired()
+        try {
+          await client.stopUpdatesLoop()
+        } catch {
+          // The sign-in client's updates loop must not run; stopping it never fails the sign-in.
+        }
+        if (state.closed || state.cancelled || disposed) throw attemptExpired()
+        let session: string
+        try {
+          session = await watchServerCall(state, client.exportSession(), finishSignal)
+        } catch (error) {
+          if (state.closed || state.cancelled) {
+            if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
+            throw attemptExpired()
+          }
+          const mapped = fail(error, finishSignal, state.registrationKind)
+          state.closed = true
+          attempts.delete(state)
+          await close(state)
+          throw mapped
+        }
+        if (state.closed || state.cancelled || disposed) throw attemptExpired()
+        let plainUser: ReturnType<typeof userOf>
+        try {
+          plainUser = userOf(user)
+        } catch (error) {
+          const mapped = fail(error, finishSignal, state.registrationKind)
+          state.closed = true
+          attempts.delete(state)
+          await close(state)
+          throw mapped
+        }
+        state.closed = true
+        attempts.delete(state)
+        await close(state)
+        return { session, user: plainUser }
+      },
+      async cancel() {
+        stopAttempt()
+      },
+    }
+    return { attempt, detach }
+  }
+
   const signIn: TelegramSignIn = {
     async begin(input, signal) {
       if (disposed) throw shuttingDown()
@@ -751,171 +903,29 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         throw failureOf(error, { signIn: true, ...(signal === undefined ? {} : { signal }) })
       }
       const kind = input.kind ?? "own"
+      let detachSignal = (): void => undefined
       const attempt = await startSignIn(
         phone,
         registration,
         kind,
         signal,
         (client, phoneCodeHash, delivery) => {
-      const state: AttemptState = {
-        client,
-        phone,
-        phoneCodeHash,
-        delivery,
-        registrationKind: kind,
-        active: new Set(),
-        closing: undefined,
-        closed: false,
-        cancelled: false,
-        authenticated: false,
-        signOutStarted: false,
-        signOutTask: undefined,
-        inFlight: 0,
-        cancelPending: false,
-        graceTimer: undefined,
-        forcedClose: false,
-        detach: undefined,
-      }
-      attempts.add(state)
-      states.add(state)
-      const stopAttempt = (): void => {
-        if (state.closed) return
-        state.closed = true
-        state.cancelled = true
-        attempts.delete(state)
-        const detach = state.detach
-        state.detach = undefined
-        detach?.()
-        for (const waiter of [...state.active]) waiter(attemptExpired())
-        state.active.clear()
-        requestStop(state)
-      }
-      const onAttemptAbort = (): void => {
-        stopAttempt()
-      }
-      if (signal !== undefined) {
-        signal.addEventListener("abort", onAttemptAbort, { once: true })
-        state.detach = () => {
-          signal.removeEventListener("abort", onAttemptAbort)
-        }
-        if (aborted(signal)) onAttemptAbort()
-      }
-      return {
-        delivery,
-        async finish(answer, finishSignal) {
-          if (state.closed || disposed) throw attemptExpired()
-          if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
-          let user: User
-          try {
-            user = await watchServerCall(
-              state,
-              client.signIn({
-                phone: state.phone,
-                phoneCodeHash: state.phoneCodeHash,
-                phoneCode: answer.code,
-                ...(finishSignal === undefined ? {} : { abortSignal: finishSignal }),
-              }),
-              finishSignal,
-            )
-          } catch (error) {
-            if (state.closed || state.cancelled) {
-              if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
-              throw attemptExpired()
-            }
-            const name = rpcNameOf(error)
-            const twoStep =
-              name === "SESSION_PASSWORD_NEEDED" ||
-              (error instanceof RefusalError &&
-                error.code === "INPUT_INVALID" &&
-                error.what === passwordNeeded().what)
-            if (twoStep) {
-              if (answer.password === undefined || answer.password === "") {
-                state.closed = true
-                attempts.delete(state)
-                await close(state)
-                throw passwordNeeded()
-              }
-              try {
-                user = await watchServerCall(
-                  state,
-                  client.checkPassword({
-                    password: answer.password,
-                    ...(finishSignal === undefined ? {} : { abortSignal: finishSignal }),
-                  }),
-                  finishSignal,
-                )
-              } catch (passwordError) {
-                if (state.closed || state.cancelled) {
-                  if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
-                  throw attemptExpired()
-                }
-                const mapped = fail(passwordError, finishSignal, state.registrationKind)
-                state.closed = true
-                attempts.delete(state)
-                await close(state)
-                throw mapped
-              }
-            } else {
-              const mapped = fail(error, finishSignal, state.registrationKind)
-              const wrong = (name !== undefined && WRONG_CODE_NAMES.has(name)) || isWrongCode(error)
-              if (wrong && !state.closed) throw mapped
-              state.closed = true
-              attempts.delete(state)
-              await close(state)
-              throw mapped
-            }
-          }
-          if (state.closed || state.cancelled || disposed) throw attemptExpired()
-          try {
-            await client.stopUpdatesLoop()
-          } catch {
-            // The sign-in client's updates loop must not run; stopping it never fails the sign-in.
-          }
-          if (state.closed || state.cancelled || disposed) throw attemptExpired()
-          let session: string
-          try {
-            session = await watchServerCall(state, client.exportSession(), finishSignal)
-          } catch (error) {
-            if (state.closed || state.cancelled) {
-              if (aborted(finishSignal)) throw stoppedFailure(finishSignal)
-              throw attemptExpired()
-            }
-            const mapped = fail(error, finishSignal, state.registrationKind)
-            state.closed = true
-            attempts.delete(state)
-            await close(state)
-            throw mapped
-          }
-          if (state.closed || state.cancelled || disposed) throw attemptExpired()
-          let plainUser: ReturnType<typeof userOf>
-          try {
-            plainUser = userOf(user)
-          } catch (error) {
-            const mapped = fail(error, finishSignal, state.registrationKind)
-            state.closed = true
-            attempts.delete(state)
-            await close(state)
-            throw mapped
-          }
-          state.closed = true
-          attempts.delete(state)
-          await close(state)
-          return { session, user: plainUser }
-        },
-        async cancel() {
-          stopAttempt()
-        },
-      }
+          const started = makeAttempt(client, phone, phoneCodeHash, delivery, kind, signal)
+          detachSignal = started.detach
+          return started.attempt
         },
       )
       if (disposed) {
+        detachSignal()
         await attempt.cancel()
         throw shuttingDown()
       }
       if (aborted(signal)) {
+        detachSignal()
         await attempt.cancel()
         throw stoppedFailure(signal)
       }
+      detachSignal()
       return attempt
     },
 

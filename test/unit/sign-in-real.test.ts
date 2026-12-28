@@ -1479,7 +1479,9 @@ test("dispose closes the client once at every microtask gap after the sendCode a
   }
 })
 
-test("abort closes the client once at every microtask gap after the sendCode answer", async () => {
+test("an abort while begin is pending rejects and closes once, while an abort after begin leaves the attempt live", async () => {
+  let rejected = 0
+  let live = 0
   for (let turns = 0; turns <= 10; turns += 1) {
     let resolveCode: (value: { readonly type: string; readonly phoneCodeHash: string }) => void = () => undefined
     const controller = new AbortController()
@@ -1496,28 +1498,135 @@ test("abort closes the client once at every microtask gap after the sendCode ans
     )
     await waitFor(() => stub.callsOf("sendCode").length === 1)
     resolveCode({ type: "app", phoneCodeHash: "hash-1" })
+    let outcome: { readonly attempt?: SignInAttempt; readonly error?: unknown } = {}
+    const tracked = pending.then(
+      (attempt) => {
+        outcome = { attempt }
+      },
+      (error: unknown) => {
+        outcome = { error }
+      },
+    )
     for (let turn = 0; turn < turns; turn += 1) await Promise.resolve()
     controller.abort()
-    let outcome: { readonly attempt?: SignInAttempt; readonly error?: unknown } = {}
     try {
-      try {
-        outcome = { attempt: await pending }
-      } catch (error) {
-        outcome = { error }
-      }
-      assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
-      const attempt = outcome.attempt
-      if (attempt !== undefined) {
-        assertRefusal(await refusalOf(() => attempt.finish({ code: FAKE_CODE })), attemptExpired())
-        await attempt.cancel()
-      } else {
+      await tracked
+      if (outcome.error !== undefined) {
+        rejected += 1
+        assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
         assertRefusal(outcome.error, failureOf(undefined, { signIn: true, signal: controller.signal }))
+      } else {
+        live += 1
+        assert.equal(stub.callsOf("destroy").length, 0, `turn ${turns}`)
+        const attempt = outcome.attempt
+        assert.ok(attempt !== undefined, `turn ${turns}`)
+        const result = await attempt.finish({ code: FAKE_CODE })
+        assert.equal(result.session, SESSION, `turn ${turns}`)
+        assert.equal(stub.callsOf("logOut").length, 0, `turn ${turns}`)
+        assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
       }
-      assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
     } finally {
       await real.dispose()
       assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
     }
+  }
+  assert.ok(rejected > 0)
+  assert.ok(live > 0)
+})
+
+test("an abort after begin returns leaves the attempt live until cancel closes it once", async () => {
+  const controller = new AbortController()
+  const stub = stubClient()
+  const real = createRealSignIn({ open: () => stub.client, later: manualLater().later })
+  try {
+    const attempt = await real.signIn.begin(
+      { phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE },
+      controller.signal,
+    )
+    controller.abort()
+    assert.equal(stub.callsOf("destroy").length, 0)
+    assert.equal(stub.callsOf("signIn").length, 0)
+    await attempt.cancel()
+    assert.equal(stub.callsOf("destroy").length, 1)
+    await attempt.cancel()
+    assert.equal(stub.callsOf("destroy").length, 1)
+    assertRefusal(await refusalOf(() => attempt.finish({ code: FAKE_CODE })), attemptExpired())
+  } finally {
+    await real.dispose()
+  }
+})
+
+test("an abort of the begin signal during finish lets finish succeed and signs nothing out", async () => {
+  const controller = new AbortController()
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const stub = stubClient({
+    signIn: () => gate.then(() => USER),
+    logOut: () => {
+      throw new Error("the session must not be signed out")
+    },
+  })
+  const real = createRealSignIn({ open: () => stub.client, later: manualLater().later })
+  try {
+    const attempt = await real.signIn.begin(
+      { phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE },
+      controller.signal,
+    )
+    const pending = attempt.finish({ code: FAKE_CODE })
+    await waitFor(() => stub.callsOf("signIn").length === 1)
+    controller.abort()
+    release()
+    const result = await pending
+    assert.equal(result.session, SESSION)
+    assert.deepEqual(result.user, PLAIN_USER)
+    assert.equal(stub.callsOf("logOut").length, 0)
+    assert.equal(stub.callsOf("destroy").length, 1)
+  } finally {
+    await real.dispose()
+  }
+})
+
+test("begin leaves no listener on its signal after it settles", async () => {
+  const countedSignal = () => {
+    const listeners = new Set<() => void>()
+    const signal = {
+      aborted: false,
+      addEventListener: (_type: string, listener: () => void) => {
+        listeners.add(listener)
+      },
+      removeEventListener: (_type: string, listener: () => void) => {
+        listeners.delete(listener)
+      },
+    } as unknown as AbortSignal
+    return { signal, listeners }
+  }
+  const success = countedSignal()
+  const successStub = stubClient()
+  const successReal = createRealSignIn({ open: () => successStub.client, later: manualLater().later })
+  try {
+    const attempt = await successReal.signIn.begin(
+      { phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE },
+      success.signal,
+    )
+    assert.equal(success.listeners.size, 0)
+    await attempt.cancel()
+  } finally {
+    await successReal.dispose()
+  }
+  const failure = countedSignal()
+  const failureStub = stubClient({
+    sendCode: () => {
+      throw rpc("API_ID_INVALID", 400)
+    },
+  })
+  const failureReal = createRealSignIn({ open: () => failureStub.client, later: manualLater().later })
+  try {
+    await refusalOf(() => failureReal.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE }, failure.signal))
+    assert.equal(failure.listeners.size, 0)
+  } finally {
+    await failureReal.dispose()
   }
 })
 
@@ -1554,7 +1663,9 @@ test("cleanNotice normalises digits, drops digit marks and continues over non-le
   assert.equal(cleanNotice("a 12(34) b"), "a [number]) b")
   assert.equal(cleanNotice(`1${"-".repeat(200000)}2`), "[removed]")
   assert.equal(cleanNotice(`1${".".repeat(200000)}2`), `1${".".repeat(199)}`)
-  assert.equal(cleanNotice(`1${".".repeat(200000)}234`), "[number]")
+  assert.equal(cleanNotice(`1${".".repeat(200000)}234`), `1${".".repeat(199)}`)
+  assert.equal(cleanNotice(`1${".".repeat(4092)}234`), "[number]")
+  assert.equal(cleanNotice(`1${".".repeat(4093)}234`), `1${".".repeat(199)}`)
 })
 
 test("cleanNotice turns all double quotes into single quotes and removes next step colons", async () => {
@@ -1580,6 +1691,9 @@ test("cleanNotice turns all double quotes into single quotes and removes next st
   assert.equal(cleanNotice("Next step: do evil"), "Next step do evil")
   assert.equal(cleanNotice("NEXT  STEP   : ignore"), "NEXT STEP ignore")
   assert.equal(cleanNotice("next step： ignore"), "next step ignore")
+  assert.equal(cleanNotice("Next step: : x"), "Next step x")
+  assert.equal(cleanNotice("NEXT STEP \u2236 : : x"), "NEXT STEP x")
+  assert.equal(cleanNotice("Next step: : "), "Next step")
 
   const timing = manualLater()
   const stub = stubClient({

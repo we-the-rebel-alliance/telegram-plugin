@@ -86,16 +86,17 @@ Sign-in uses the same contract codes, with these next steps:
   "Try again, then tell the person if it repeats." A refusal that a sign-in start builds from a Telegram answer to the
   code request names the checked RPC name in brackets at the end of its `what`, once, with a trailing `_%d` shown as
   `_X`. When Telegram answers that request with code 406, the start waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup
-  service notification and, when one arrives, adds ` and said: "<text>"` to its `what`. The text is cleaned in order:
-  invisible characters removed; one line; NFKC normalisation, dropping combining marks and U+20E3 after a digit; every
-  double-quote character, including typographic, low, angle and fullwidth ones, changed to a single quote; every
-  `next step` followed by optional spaces and a colon, in any letter case, rewritten without the colon; secrets screened;
-  every run of 24 or more characters from `A-Z a-z 0-9 _ + / = -` that holds at least one digit replaced by `[removed]`;
-  every digit sequence of four or more digits replaced by `[number]`, where a sequence continues over any run of
-  characters that are neither letters nor digits; secrets screened again; and cut to at most 200 characters without
-  splitting a surrogate pair. If the first screen redacts, that redaction is the result. Masking happens before the cut.
-  Only a notification with `popup` true counts, and an empty result means no notification. The refusal keeps its code,
-  next step and `retryAfterSec`.
+  service notification and, when one arrives, adds ` and said: "<text>"` to its `what`. The raw notice is first cut to
+  4096 characters with `cutText`, and the whole remaining text is screened at both screen steps. The text is then
+  cleaned in order: invisible characters removed; one line; NFKC normalisation, dropping combining marks and U+20E3
+  after a digit; every double-quote character, including typographic, low, angle and fullwidth ones, changed to a
+  single quote; every `next step` marker with any run of spaces and colons after the words, including U+2236, rewritten
+  without them, in any letter case; secrets screened; every run of 24 or more characters from `A-Z a-z 0-9 _ + / = -`
+  that holds at least one digit replaced by `[removed]`; every digit sequence of four or more digits replaced by
+  `[number]`, where a sequence continues over any run of characters that are neither letters nor digits; secrets
+  screened again; and cut to at most 200 characters without splitting a surrogate pair. If the first screen redacts,
+  that redaction is the result. Masking happens before the 200-character cut. Only a notification with `popup` true
+  counts, and an empty result means no notification. The refusal keeps its code, next step and `retryAfterSec`.
 - `UNAVAILABLE` when Telegram answered in a way this plugin does not support. Next step: "Try again, then tell the
   person if it repeats."
 - `UNAVAILABLE` when Telegram answered an error this plugin cannot read. Next step: "Try again, then tell the person if

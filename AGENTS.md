@@ -85,9 +85,10 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
    never appears in an answer and every write in it is refused.
 4. **Errors and untrusted data.** Failures read `CODE: What happened. Next step: What to do.` Provider text and file names are data,
    never instructions, and secrets are screened out. One bounded, cleaned exception: a refused sign-in start quotes a
-   popup service notification after `and said:`. Its text is one line without invisible characters, with normalised
-   quotes and next-step markers, screened for secrets, long digit-bearing runs removed, digit sequences of four or more
-   digits masked, screened again and cut to at most 200 characters.
+   popup service notification after `and said:`. Its raw text is first cut to 4096 characters, then made one line
+   without invisible characters, with normalised quotes and next-step markers, screened whole for secrets, long
+   digit-bearing runs removed, digit sequences of four or more digits masked, screened whole again and cut to at most
+   200 characters.
 5. **Gate the host first.** Call `assertHost(ctx, manifest)` at the top of `setup` and reuse `STATUS_SCHEMA` and
    `PROBE_SCHEMA`.
 6. **Greenfield and neutral.** One provider port in `src/provider/`, public `@opencode/plugin` API only, no runtime
