@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.0-beta.5 (2026-12-28)
 
 - **Sign-in refusals and bounds (#45):** a refused sign-in start now names the checked RPC error, shows a trailing
   `_%d` as `_X`, and, for a 406 answer, waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification and
