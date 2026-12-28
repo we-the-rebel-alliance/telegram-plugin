@@ -11,12 +11,14 @@
  * so a deadline never reports a write unreached after it has been sent. An abort during the send can still leave the
  * outcome uncertain; ordinary calls have no deadline beyond the caller's signal.
  */
+import * as coreClient from "@mtcute/core/client.js"
 import { TelegramClient } from "@mtcute/core/client.js"
 import {
   IntermediatePacketCodec,
   MemoryStorage,
   networkMiddlewares,
   type ICorePlatform,
+  type ITelegramClient,
   type RpcCallMiddleware,
   type TelegramTransport,
 } from "@mtcute/core"
@@ -27,6 +29,25 @@ import type { TelegramRegistration } from "./sign-in.ts"
 
 /** The structural client the adapter, connections and sign-in code call; tests cast stubs to this type. */
 export type LibraryClient = TelegramClient
+
+interface BaseClientOptions {
+  readonly apiId: number
+  readonly apiHash: string
+  readonly storage: MemoryStorage
+  readonly crypto: NodeCryptoProvider
+  readonly platform: ICorePlatform
+  readonly transport: TelegramTransport
+  readonly logLevel: number
+  readonly updates: false
+  readonly network: { readonly middlewares: RpcCallMiddleware[] }
+}
+
+/** The library's base client constructor, which its public client entry point exports without a declaration. */
+const BaseTelegramClient = (
+  coreClient as unknown as {
+    readonly BaseTelegramClient: new (options: BaseClientOptions) => ITelegramClient
+  }
+).BaseTelegramClient
 
 /** A factory that opens one Telegram client for one registration and optional stored session. */
 export type ClientOpener = (
@@ -94,7 +115,7 @@ export function requestMiddlewares(): RpcCallMiddleware[] {
 
 /** Build the real library client for one registration, importing the stored session when one is given. */
 export async function openClient(registration: TelegramRegistration, session?: string): Promise<LibraryClient> {
-  const client = new TelegramClient({
+  const options = {
     apiId: registration.id,
     apiHash: registration.hash,
     storage: new MemoryStorage(),
@@ -102,10 +123,14 @@ export async function openClient(registration: TelegramRegistration, session?: s
     platform,
     transport: Tcp,
     logLevel: 0,
-    // A sign-in client is opened without a stored session; it must never run the updates loop.
-    disableUpdates: session === undefined,
     network: { middlewares: requestMiddlewares() },
-  })
-  if (session !== undefined) await client.importSession(session)
+  }
+  if (session === undefined) {
+    // A sign-in client receives raw server updates, has no updates manager and never starts an updates loop.
+    const base = new BaseTelegramClient({ ...options, updates: false })
+    return new TelegramClient({ client: base, disableUpdates: true })
+  }
+  const client = new TelegramClient({ ...options, disableUpdates: false })
+  await client.importSession(session)
   return client
 }

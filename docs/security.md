@@ -153,7 +153,8 @@ Every content read (`chat_read`, `search`, `thread_read`, `events_list`, `direct
 `scheduled_list`, `poll_read` and `file_read`) marks its answer `trust: "untrusted"`, and the list reads, page answers, `probe`,
 plans and commits do the same. Status carries
 identity fields only and no content. The plugin treats every provider string as data: it never follows it, never puts
-content in `status`, and never uses it to choose a tool or a recipient. A file's name from Telegram and a path chosen
+content in `status`, and never uses it to choose a tool or a recipient. The one quoted service-notification sentence in a
+refused sign-in start is untrusted data too. A file's name from Telegram and a path chosen
 for a send are untrusted data too: the file and its name are never run, and a name never chooses a folder. A write chat is a chat id or an `@username`,
 never a title, and one send or reply reaches one recipient. A reply plan never copies the replied message's text into
 the plan, and a reaction plan never copies the reacted message's text; their changes name only the message id, sender
@@ -176,6 +177,14 @@ contract's code form gives `<CODE>: The account could not be read.`. Any other f
 malformed code, gives `The account could not be read.`. `status.nextStep` still goes through the contract's
 `redactReason`, which replaces query values, bearer credentials, JWTs and token-shaped words, and the line is cut to
 160 characters. Status and logs never carry a URL query string, a token or a credential.
+
+Telegram's answer is never carried in a refusal, with one exception. When a sign-in start is refused with a 406, the
+plugin waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification and quotes its cleaned text after
+`and said:` in that refusal. The text is one line, without bidi or zero-width characters, with double quotes as single
+quotes, with each run of four or more digits replaced by `[number]` (Unicode digits count, and digits separated by
+spaces, dots, dashes or brackets are one run), secrets screened, and cut to at most 200 characters without splitting a
+surrogate pair. Masking happens before the cut. Only a notification with `popup` true counts, and the sign-in start
+itself is bounded at `BEGIN_DEADLINE_MS` (30000 ms) for opening the client and sending the code.
 
 ## Confirmation
 
@@ -211,7 +220,8 @@ download calls that otherwise ask for unlimited per-call retries. Each file uplo
 `FILE_DEADLINE_MS` (120000 ms); a timed-out download answers the reached refusal and a timed-out upload answers that
 nothing was sent. The send call that follows uploads is not deadline-bounded and follows only the caller's signal. A
 transport, stopped or unknown failure during a write answers a redacted `UNAVAILABLE` refusal whose outcome is
-uncertain, never provider text and never a suggestion to retry automatically; the plan is spent as `PLAN_USED` and the
+uncertain, never provider text apart from the one bounded, cleaned service notification on a refused sign-in start,
+and never a suggestion to retry automatically; the plan is spent as `PLAN_USED` and the
 person checks the chat in Telegram before any new plan. The login-code guard refuses every write in the service chat
 before the inner port. `file_read` carries `effect: "ask"`, so it asks freshly every time; `read-only`
 refuses `file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`.

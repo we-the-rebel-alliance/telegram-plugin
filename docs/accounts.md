@@ -23,6 +23,23 @@ when the account has one. When neither the environment nor the host's connector 
 registration, the form also asks for the person's own `api_id` and `api_hash` from my.telegram.org. OpenCode then asks
 for the login code Telegram sends; the attempt's instructions say where the code went.
 
+The client opened for sign-in receives raw server updates and has no updates loop. A start is bounded at
+`BEGIN_DEADLINE_MS` (30000 ms) while it opens the client and sends the code; at the deadline it refuses with the fixed
+could-not-be-reached refusal and closes the client. When Telegram refuses the code request with code 406, the plugin
+waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification and, when one arrives, adds
+` and said: "<text>"` to the refusal. A notification that arrived before the refusal is handled counts at once. The text
+is cleaned: one line, without bidi or zero-width characters, double quotes as single quotes, every run of four or more
+digits replaced by `[number]` (Unicode digits count, and digits separated by spaces, dots, dashes or brackets are one
+run), secrets screened, and cut to at most 200 characters without splitting a surrogate pair. Masking happens before the
+cut, and an empty result means no notification. Only a notification with `popup` true counts. Any other rejection, and
+any success, does not wait. Every refusal that a start builds from a Telegram answer to the code request names the
+checked RPC name in brackets at the end of its `what`, once. A phone number Telegram answers with `PHONE_NUMBER_INVALID`
+refuses with `INPUT_INVALID`: `Telegram refused that phone number (PHONE_NUMBER_INVALID)`, whose next step is `Check that
+it is the number of the Telegram account. If it is right, wait a few minutes and start the sign-in again.` The local
+phone check before calling Telegram keeps its own refusal. Abort during a start, including the notification wait,
+refuses promptly as stopped; dispose refuses promptly as shutting down; both close the client once, and dispose waits
+for that close.
+
 A Telegram registration is **shared** when the deployment supplies one through `TELEGRAM_API_ID` and
 `TELEGRAM_API_HASH` or through the host's connector broker. The environment comes first, as the explicit local
 override: both variables set and valid means the broker is never asked, and a half-set or malformed pair reports the

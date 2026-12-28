@@ -1,7 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import { openClient } from "../../src/provider/client.ts"
 import { createTelegram } from "../../src/provider/telegram.ts"
+import { FAKE_REGISTRATION_ONE } from "../support/sign-in.ts"
 
 const provider = createTelegram({
   sessions: async () => undefined,
@@ -79,3 +81,29 @@ async function refusalForWith(made: ReturnType<typeof createTelegram>, alias: st
   }
   assert.fail(`the Telegram port answered for ${alias}`)
 }
+
+test("a sign-in client receives raw server updates with no updates manager and no loop", async () => {
+  const client = await openClient(FAKE_REGISTRATION_ONE)
+  try {
+    const base = client._client
+    assert.equal("updates" in base ? (base as { readonly updates?: unknown }).updates : undefined, undefined)
+    assert.notEqual((base as unknown as { readonly params: { readonly disableUpdates?: boolean } }).params.disableUpdates, true)
+    const seen: unknown[] = []
+    const listener = (update: unknown): void => {
+      seen.push(update)
+    }
+    client.onServerUpdate.add(listener)
+    const update = {
+      _: "updateShort",
+      update: { _: "updateServiceNotification", popup: true, type: "X", message: "hello" },
+      date: 0,
+    }
+    base.onServerUpdate.emit(update as never)
+    assert.deepEqual(seen, [update])
+    client.onServerUpdate.remove(listener)
+    base.onServerUpdate.emit(update as never)
+    assert.deepEqual(seen, [update])
+  } finally {
+    await client.destroy()
+  }
+})

@@ -97374,6 +97374,7 @@ var NodeCryptoProvider = class extends BaseCryptoProvider {
 };
 
 // src/provider/client.ts
+var BaseTelegramClient2 = BaseTelegramClient;
 var platform = {
   beforeExit: () => () => void 0,
   log: () => void 0,
@@ -97420,7 +97421,7 @@ function requestMiddlewares() {
   ];
 }
 async function openClient(registration, session) {
-  const client = new TelegramClient({
+  const options = {
     apiId: registration.id,
     apiHash: registration.hash,
     storage: new MemoryStorage(),
@@ -97428,11 +97429,14 @@ async function openClient(registration, session) {
     platform,
     transport: Tcp,
     logLevel: 0,
-    // A sign-in client is opened without a stored session; it must never run the updates loop.
-    disableUpdates: session === void 0,
     network: { middlewares: requestMiddlewares() }
-  });
-  if (session !== void 0) await client.importSession(session);
+  };
+  if (session === void 0) {
+    const base = new BaseTelegramClient2({ ...options, updates: false });
+    return new TelegramClient({ client: base, disableUpdates: true });
+  }
+  const client = new TelegramClient({ ...options, disableUpdates: false });
+  await client.importSession(session);
   return client;
 }
 
@@ -97764,6 +97768,18 @@ function createConnections(options) {
   return { use, watch, closeSession, dispose };
 }
 
+// src/handlers/screen.ts
+function secretKindsOf(value) {
+  const raw = secretKinds(value);
+  if (!value.includes("\0")) return raw;
+  const stripped = secretKinds(value.replaceAll("\0", ""));
+  return [.../* @__PURE__ */ new Set([...raw, ...stripped])];
+}
+function screenedText(value) {
+  const kinds = secretKindsOf(value);
+  return kinds.length === 0 ? value : `[redacted: possible ${kinds[0]}]`;
+}
+
 // src/provider/sign-in.ts
 var SIGN_IN_METHOD_ID = "telegram-code";
 var SIGN_IN_LABEL = "Phone number and login code";
@@ -97961,6 +97977,146 @@ function isRecord4(value) {
 
 // src/provider/sign-in-real.ts
 var CANCEL_GRACE_MS = 30 * 1e3;
+var NOTICE_WAIT_MS = 3 * 1e3;
+var BEGIN_DEADLINE_MS = 30 * 1e3;
+var INVISIBLE = new RegExp("\\p{Cf}", "gu");
+var DIGIT = new RegExp("^\\p{Nd}$", "u");
+var NUMBER_SEPARATOR = /^[\s.()[\]{}\-\u2010-\u2015\u2212]$/u;
+var OPENING = "([{";
+var CLOSING = ")]}";
+function isDigit(char) {
+  return DIGIT.test(char);
+}
+function isSeparator(char) {
+  return NUMBER_SEPARATOR.test(char);
+}
+function isOpening(char) {
+  return OPENING.includes(char);
+}
+function isClosing(char) {
+  return CLOSING.includes(char);
+}
+function maskNumbers(text3) {
+  const chars = [...text3];
+  const out = [];
+  let index = 0;
+  while (index < chars.length) {
+    const char = chars[index];
+    if (char === void 0 || !isDigit(char)) {
+      if (char !== void 0) out.push(char);
+      index += 1;
+      continue;
+    }
+    let digits = 1;
+    let end = index + 1;
+    let scan = end;
+    while (scan < chars.length) {
+      const next = chars[scan] ?? "";
+      if (isDigit(next)) {
+        digits += 1;
+        scan += 1;
+        end = scan;
+        continue;
+      }
+      if (!isSeparator(next)) break;
+      let after = scan;
+      while (after < chars.length && isSeparator(chars[after] ?? "")) after += 1;
+      const following = chars[after];
+      if (following === void 0 || !isDigit(following)) break;
+      scan = after;
+    }
+    if (digits < 4) {
+      out.push(...chars.slice(index, end));
+      index = end;
+      continue;
+    }
+    let start2 = index;
+    let opens = 0;
+    while (start2 > 0 && isOpening(chars[start2 - 1] ?? "")) {
+      start2 -= 1;
+      opens += 1;
+    }
+    for (let count = 0; count < opens; count += 1) out.pop();
+    for (let at = start2; at < end; at += 1) {
+      const part = chars[at] ?? "";
+      if (isOpening(part)) opens += 1;
+      else if (isClosing(part)) opens = Math.max(0, opens - 1);
+    }
+    while (end < chars.length && opens > 0 && isClosing(chars[end] ?? "")) {
+      end += 1;
+      opens -= 1;
+    }
+    out.push("[number]");
+    index = end;
+  }
+  return out.join("");
+}
+function cleanNotice(value) {
+  const flattened = oneLine2(value.replace(INVISIBLE, ""), Number.MAX_SAFE_INTEGER);
+  const quoted = flattened.replaceAll('"', "'");
+  const masked = maskNumbers(quoted);
+  return cutText(screenedText(masked), 200);
+}
+function isRecord5(value) {
+  return typeof value === "object" && value !== null;
+}
+function updatesIn(container) {
+  if (!isRecord5(container)) return [];
+  switch (container["_"]) {
+    case "updateServiceNotification":
+      return [container];
+    case "updateShort":
+      return [container["update"]];
+    case "updates":
+    case "updatesCombined": {
+      const updates = container["updates"];
+      return Array.isArray(updates) ? updates : [];
+    }
+    default:
+      return [];
+  }
+}
+function noticeIn(container) {
+  for (const update of updatesIn(container)) {
+    if (!isRecord5(update)) continue;
+    if (update["_"] !== "updateServiceNotification") continue;
+    if (update["popup"] !== true) continue;
+    const message3 = update["message"];
+    if (typeof message3 !== "string") continue;
+    const text3 = cleanNotice(message3);
+    if (text3 !== "") return text3;
+  }
+  return void 0;
+}
+function restate(error2, what) {
+  const details = {};
+  if (error2.retryAfterSec !== void 0) details.retryAfterSec = error2.retryAfterSec;
+  if (error2 instanceof RefusalError) {
+    if (error2.account !== void 0) details.account = error2.account;
+    if (error2.shortfall !== void 0) details.shortfall = error2.shortfall;
+  }
+  const next = failure4(error2.code, what, error2.next, details);
+  if (error2.gap !== void 0) Object.defineProperty(next, "gap", { value: error2.gap, enumerable: true });
+  return next;
+}
+function namedRefusal(error2, rpcName) {
+  const safe = rpcName === void 0 ? void 0 : safeRpcName(rpcName);
+  if (safe === void 0) return error2;
+  const suffix = ` (${safe})`;
+  if (error2.what.endsWith(suffix)) return error2;
+  return restate(error2, `${error2.what}${suffix}`);
+}
+function withNotice(error2, notice) {
+  return restate(error2, `${error2.what} and said: "${notice}"`);
+}
+function errorCodeOf2(error2) {
+  if (!isRecord5(error2)) return void 0;
+  for (const key of ["code", "errorCode"]) {
+    const value = error2[key];
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+  }
+  return void 0;
+}
 function defaultLater(fn, ms) {
   const timer = setTimeout(fn, ms);
   timer.unref();
@@ -98013,6 +98169,7 @@ function createRealSignIn(options = {}) {
   const later = options.later ?? defaultLater;
   const attempts = /* @__PURE__ */ new Set();
   const states = /* @__PURE__ */ new Set();
+  const begins = /* @__PURE__ */ new Set();
   const stopping = /* @__PURE__ */ new Set();
   let disposed = false;
   let disposal;
@@ -98173,6 +98330,203 @@ function createRealSignIn(options = {}) {
       );
     });
   };
+  const startSignIn = (phone, registration, kind, signal) => new Promise((resolve3, reject3) => {
+    let settled = false;
+    let client;
+    let closeRequested = false;
+    let closing;
+    let deadlineCancel;
+    let noticeCancel;
+    let noticeListener;
+    let notice;
+    let waiting;
+    let control;
+    const clearDeadline = () => {
+      const cancel = deadlineCancel;
+      deadlineCancel = void 0;
+      cancel?.();
+    };
+    const clearNoticeTimer = () => {
+      const cancel = noticeCancel;
+      noticeCancel = void 0;
+      cancel?.();
+    };
+    const removeListener = () => {
+      const listener = noticeListener;
+      noticeListener = void 0;
+      if (listener !== void 0 && client !== void 0) client.onServerUpdate.remove(listener);
+    };
+    const detachAbort = () => {
+      if (signal !== void 0) signal.removeEventListener("abort", onAbort);
+    };
+    const requestClose = () => {
+      closeRequested = true;
+      if (closing !== void 0) return closing;
+      if (client === void 0) return Promise.resolve();
+      const task = destroyNow(client);
+      closing = task;
+      watchStop(task);
+      return task;
+    };
+    const removeControl = () => {
+      if (control !== void 0) begins.delete(control);
+    };
+    const failBegin = (error2) => {
+      if (settled) return;
+      settled = true;
+      waiting = void 0;
+      clearDeadline();
+      clearNoticeTimer();
+      removeListener();
+      detachAbort();
+      removeControl();
+      void requestClose();
+      reject3(error2);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      failBegin(stoppedFailure2(signal));
+    };
+    const complete = (value) => {
+      if (settled) return;
+      settled = true;
+      waiting = void 0;
+      clearDeadline();
+      clearNoticeTimer();
+      removeListener();
+      detachAbort();
+      removeControl();
+      resolve3(value);
+    };
+    const mapFailure = (error2) => {
+      const base = fail2(error2, signal, kind);
+      return namedRefusal(base, rpcNameOf(error2));
+    };
+    const handleUpdates = (updates) => {
+      const text3 = noticeIn(updates);
+      if (text3 === void 0 || notice !== void 0) return;
+      notice = text3;
+      const finish = waiting;
+      if (finish !== void 0) {
+        waiting = void 0;
+        finish(text3);
+      }
+    };
+    const waitForNotice = (base) => {
+      const settleWait = (text3) => {
+        if (settled) return;
+        waiting = void 0;
+        clearNoticeTimer();
+        failBegin(text3 === void 0 ? base : withNotice(base, text3));
+      };
+      if (notice !== void 0) {
+        settleWait(notice);
+        return;
+      }
+      waiting = settleWait;
+      noticeCancel = later(() => {
+        noticeCancel = void 0;
+        if (settled) return;
+        settleWait(void 0);
+      }, NOTICE_WAIT_MS);
+    };
+    const handleReject = (error2) => {
+      if (settled) return;
+      clearDeadline();
+      const refusal3 = mapFailure(error2);
+      if (errorCodeOf2(error2) !== 406) {
+        removeListener();
+        failBegin(refusal3);
+        return;
+      }
+      waitForNotice(refusal3);
+    };
+    const handleSent = (opened2, sent) => {
+      if (settled) return;
+      clearDeadline();
+      removeListener();
+      if (disposed) {
+        failBegin(shuttingDown());
+        return;
+      }
+      if (aborted3(signal)) {
+        failBegin(stoppedFailure2(signal));
+        return;
+      }
+      try {
+        if (!isSentCode(sent)) throw unsupportedStep();
+        const phoneCodeHash = sent.phoneCodeHash;
+        const delivery = deliveryOf(sent);
+        complete({ client: opened2, phoneCodeHash, delivery });
+      } catch (error2) {
+        failBegin(fail2(error2, signal, kind));
+      }
+    };
+    const onOpenError = (error2) => {
+      if (settled) return;
+      failBegin(fail2(error2, signal, kind));
+    };
+    const onOpen = (opened2) => {
+      client = opened2;
+      if (settled || closeRequested) {
+        void requestClose();
+        return;
+      }
+      if (disposed) {
+        failBegin(shuttingDown());
+        return;
+      }
+      if (aborted3(signal)) {
+        failBegin(stoppedFailure2(signal));
+        return;
+      }
+      noticeListener = handleUpdates;
+      opened2.onServerUpdate.add(handleUpdates);
+      let sending2;
+      try {
+        sending2 = opened2.sendCode({ phone, ...signal === void 0 ? {} : { abortSignal: signal } });
+      } catch (error2) {
+        handleReject(error2);
+        return;
+      }
+      void Promise.resolve(sending2).then(
+        (sent) => {
+          handleSent(opened2, sent);
+        },
+        (error2) => {
+          handleReject(error2);
+        }
+      );
+    };
+    control = {
+      shutdown: () => {
+        failBegin(shuttingDown());
+      }
+    };
+    begins.add(control);
+    if (signal !== void 0) signal.addEventListener("abort", onAbort, { once: true });
+    deadlineCancel = later(() => {
+      deadlineCancel = void 0;
+      if (settled) return;
+      failBegin(connectionFailure());
+    }, BEGIN_DEADLINE_MS);
+    if (disposed) {
+      failBegin(shuttingDown());
+      return;
+    }
+    if (aborted3(signal)) {
+      failBegin(stoppedFailure2(signal));
+      return;
+    }
+    let opened;
+    try {
+      opened = open4(registration);
+    } catch (error2) {
+      failBegin(fail2(error2, signal, kind));
+      return;
+    }
+    void Promise.resolve(opened).then(onOpen, onOpenError);
+  });
   const signIn2 = {
     async begin(input, signal) {
       if (disposed) throw shuttingDown();
@@ -98186,45 +98540,7 @@ function createRealSignIn(options = {}) {
         throw failureOf2(error2, { signIn: true, ...signal === void 0 ? {} : { signal } });
       }
       const kind = input.kind ?? "own";
-      let client;
-      try {
-        client = await open4(registration);
-      } catch (error2) {
-        throw fail2(error2, signal, kind);
-      }
-      if (disposed) {
-        await destroyNow(client);
-        throw shuttingDown();
-      }
-      if (aborted3(signal)) {
-        await destroyNow(client);
-        throw stoppedFailure2(signal);
-      }
-      let sent;
-      try {
-        sent = await client.sendCode({ phone, ...signal === void 0 ? {} : { abortSignal: signal } });
-      } catch (error2) {
-        await destroyNow(client);
-        throw fail2(error2, signal, kind);
-      }
-      if (disposed) {
-        await destroyNow(client);
-        throw shuttingDown();
-      }
-      if (aborted3(signal)) {
-        await destroyNow(client);
-        throw stoppedFailure2(signal);
-      }
-      let phoneCodeHash;
-      let delivery;
-      try {
-        if (!isSentCode(sent)) throw unsupportedStep();
-        phoneCodeHash = sent.phoneCodeHash;
-        delivery = deliveryOf(sent);
-      } catch (error2) {
-        await destroyNow(client);
-        throw fail2(error2, signal, kind);
-      }
+      const { client, phoneCodeHash, delivery } = await startSignIn(phone, registration, kind, signal);
       const state = {
         client,
         phone,
@@ -98419,6 +98735,9 @@ function createRealSignIn(options = {}) {
     if (disposal !== void 0) return disposal;
     disposed = true;
     disposal = (async () => {
+      const openBegins = [...begins];
+      begins.clear();
+      for (const begin of openBegins) begin.shutdown();
       const openStates = [...states];
       attempts.clear();
       const waits = [];
@@ -98691,6 +99010,13 @@ function badPhone() {
     code: "INPUT_INVALID",
     what: "that is not a phone number Telegram accepts",
     next: "Enter the number in international format, with the country code."
+  });
+}
+function phoneNumberInvalid() {
+  return refusal2({
+    code: "INPUT_INVALID",
+    what: "Telegram refused that phone number (PHONE_NUMBER_INVALID)",
+    next: "Check that it is the number of the Telegram account. If it is right, wait a few minutes and start the sign-in again."
   });
 }
 function phoneRefused() {
@@ -98979,7 +99305,7 @@ function changeFailure(context) {
   );
 }
 var SIGN_IN_NAMES = {
-  PHONE_NUMBER_INVALID: () => badPhone(),
+  PHONE_NUMBER_INVALID: () => phoneNumberInvalid(),
   PHONE_NUMBER_BANNED: () => phoneRefused(),
   PHONE_NUMBER_APP_SIGNUP_FORBIDDEN: () => phoneRefused(),
   PHONE_NUMBER_UNOCCUPIED: () => noTelegramAccount(),
@@ -99211,11 +99537,11 @@ function defaultLater2(fn, ms) {
   };
   return Object.assign(cancel, { handle: timer });
 }
-function isRecord5(value) {
+function isRecord6(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function validAttempt(value) {
-  if (!isRecord5(value)) return false;
+  if (!isRecord6(value)) return false;
   const delivery = value["delivery"];
   if (delivery !== "telegram" && delivery !== "sms" && delivery !== "call" && delivery !== "email" && delivery !== "other") {
     return false;
@@ -99283,7 +99609,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
   const authorizeFor = (alias) => {
     const authorize = async (answer) => {
       if (disposed) throw attemptExpired();
-      const input = isRecord5(answer) ? answer : {};
+      const input = isRecord6(answer) ? answer : {};
       const phone = phoneOf(input.phone);
       const rawPassword = input.password;
       const password = typeof rawPassword === "string" && rawPassword !== "" ? rawPassword : void 0;
@@ -99632,11 +99958,11 @@ var PARTY = {
   required: ["id"],
   additionalProperties: false
 };
-var isRecord6 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isRecord7 = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 function hasExactKeys(record3, keys) {
   return Object.keys(record3).length === keys.length && keys.every((key) => Object.hasOwn(record3, key));
 }
-var INVISIBLE = /[\s\u200B-\u200D\u2060\uFEFF]/g;
+var INVISIBLE2 = /[\s\u200B-\u200D\u2060\uFEFF]/g;
 function wordsOf(value, noun = "message", emptyNext = `Pass the ${noun}'s text.`) {
   if (value === void 0) refuseInput(['"text" is required']);
   if (typeof value !== "string") refuseInput(['"text" must be text']);
@@ -99647,7 +99973,7 @@ function wordsOf(value, noun = "message", emptyNext = `Pass the ${noun}'s text.`
       `Shorten the ${noun}, then plan it again.`
     );
   }
-  if (value.replace(INVISIBLE, "") === "") {
+  if (value.replace(INVISIBLE2, "") === "") {
     throw failure4("INPUT_INVALID", `the ${noun}'s text is empty`, emptyNext);
   }
   return value.trim();
@@ -99884,14 +100210,14 @@ function defaultLater3(fn, ms) {
     clearTimeout(timer);
   };
 }
-function isRecord7(value) {
+function isRecord8(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function interpret(raw) {
-  if (!isRecord7(raw)) return { kind: "unavailable" };
+  if (!isRecord8(raw)) return { kind: "unavailable" };
   if (raw["ok"] === true) {
     const value = raw["value"];
-    if (!isRecord7(value)) return { kind: "unavailable" };
+    if (!isRecord8(value)) return { kind: "unavailable" };
     if (value["source"] !== "host") return { kind: "absent" };
     const accessToken = value["accessToken"];
     if (typeof accessToken !== "string") return { kind: "malformed" };
@@ -100550,18 +100876,6 @@ async function resolveSender(port, alias, reference, signal) {
   refuseSender(`${JSON.stringify(cutText(ref, 60))} is not a sender`);
 }
 
-// src/handlers/screen.ts
-function secretKindsOf(value) {
-  const raw = secretKinds(value);
-  if (!value.includes("\0")) return raw;
-  const stripped = secretKinds(value.replaceAll("\0", ""));
-  return [.../* @__PURE__ */ new Set([...raw, ...stripped])];
-}
-function screenedText(value) {
-  const kinds = secretKindsOf(value);
-  return kinds.length === 0 ? value : `[redacted: possible ${kinds[0]}]`;
-}
-
 // src/handlers/messages.ts
 var FILE_KINDS = ["photo", "document", "audio", "voice", "video", "video_note", "sticker", "animation"];
 var MESSAGE_SCHEMA = {
@@ -101017,9 +101331,9 @@ var DELETE_PLAN_ANSWER = {
 };
 function planned(value, account) {
   const refuse3 = () => failure4("PLAN_INVALID", "the stored plan is not the preview plan_delete answered", "Plan the delete again, then commit the new planId.");
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output) || !hasExactKeys(output, OUTPUT_KEYS)) throw refuse3();
+  if (!isRecord7(output) || !hasExactKeys(output, OUTPUT_KEYS)) throw refuse3();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const messageId = output["message_id"];
@@ -101594,9 +101908,9 @@ var DRAFT_PLAN_ANSWER = {
 };
 function planned2(value, account) {
   const refuse3 = () => failure4("PLAN_INVALID", "the stored plan is not the preview plan_draft answered", "Plan it again, then commit the new planId.");
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS2)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS2)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output) || !hasExactKeys(output, OUTPUT_KEYS2)) throw refuse3();
+  if (!isRecord7(output) || !hasExactKeys(output, OUTPUT_KEYS2)) throw refuse3();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const text3 = output["text"];
@@ -101765,9 +102079,9 @@ var EDIT_PLAN_ANSWER = {
 };
 function planned3(value, account) {
   const refuse3 = () => failure4("PLAN_INVALID", "the stored plan is not the preview plan_edit answered", "Plan the edit again, then commit the new planId.");
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS3)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS3)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output) || !hasExactKeys(output, OUTPUT_KEYS3)) throw refuse3();
+  if (!isRecord7(output) || !hasExactKeys(output, OUTPUT_KEYS3)) throw refuse3();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const messageId = output["message_id"];
@@ -102648,7 +102962,7 @@ function neverFetched(file3) {
     return `the file is a ${oneLine2(String(file3.kind), 60)} file, and this plugin never fetches voice or video`;
   }
   if (typeof file3.mime !== "string") return void 0;
-  const mime = file3.mime.replace(INVISIBLE, "").trim();
+  const mime = file3.mime.replace(INVISIBLE2, "").trim();
   if (mime.toLowerCase().startsWith("video/")) {
     return `the file is a video (${oneLine2(mime, 60)}), and this plugin never fetches voice or video`;
   }
@@ -102898,9 +103212,9 @@ var INVITE_PLAN_ANSWER = {
 };
 function planned4(value, account) {
   const refuse3 = () => failure4("PLAN_INVALID", "the stored plan is not the preview plan_invite answered", "Plan the invite again, then commit the new planId.");
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS4)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS4)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output) || !hasExactKeys(output, OUTPUT_KEYS4)) throw refuse3();
+  if (!isRecord7(output) || !hasExactKeys(output, OUTPUT_KEYS4)) throw refuse3();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const userId = output["user_id"];
@@ -103071,9 +103385,9 @@ var MARK_READ_PLAN_ANSWER = {
 };
 function planned5(value, account) {
   const refuse3 = () => failure4("PLAN_INVALID", "the stored plan is not the preview plan_mark_read answered", "Plan it again, then commit the new planId.");
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS5)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS5)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output) || !hasExactKeys(output, OUTPUT_KEYS5)) throw refuse3();
+  if (!isRecord7(output) || !hasExactKeys(output, OUTPUT_KEYS5)) throw refuse3();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const upTo = output["up_to"];
@@ -103286,9 +103600,9 @@ var NOTE_PLAN_ANSWER = {
 };
 function planned6(value, account) {
   const refuse3 = () => failure4("PLAN_INVALID", "the stored plan is not the preview plan_note answered", "Plan it again, then commit the new planId.");
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS6)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS6)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output) || !hasExactKeys(output, OUTPUT_KEYS6)) throw refuse3();
+  if (!isRecord7(output) || !hasExactKeys(output, OUTPUT_KEYS6)) throw refuse3();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const text3 = output["text"];
@@ -103548,9 +103862,9 @@ function booleanOf(value, key, fallback) {
 }
 function planned7(value, account) {
   const refuse3 = () => failure4("PLAN_INVALID", "the stored plan is not the preview plan_poll answered", "Plan the poll again, then commit the new planId.");
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS7)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS7)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output) || !hasExactKeys(output, OUTPUT_KEYS7)) throw refuse3();
+  if (!isRecord7(output) || !hasExactKeys(output, OUTPUT_KEYS7)) throw refuse3();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const question = output["question"];
@@ -103667,7 +103981,7 @@ function commitPollHandler(runtime) {
         throw writeRefusal(error2);
       }
       await changedFor(call, plan.chat_id, user.id, "poll");
-      const record3 = isRecord6(sent) ? sent : void 0;
+      const record3 = isRecord7(sent) ? sent : void 0;
       const id = record3?.["id"];
       const messageId = typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= MAX_MESSAGE_ID ? id : void 0;
       const sentAt = isoTextOf(record3?.["date"]);
@@ -103903,9 +104217,9 @@ var REACT_PLAN_ANSWER = {
 };
 function planned8(value, account) {
   const refuse3 = () => failure4("PLAN_INVALID", "the stored plan is not the preview plan_react answered", "Plan it again, then commit the new planId.");
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS8)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS8)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output)) throw refuse3();
+  if (!isRecord7(output)) throw refuse3();
   const hasEmoji = Object.hasOwn(output, "emoji");
   const keys = hasEmoji ? [...BASE_OUTPUT_KEYS, "emoji"] : BASE_OUTPUT_KEYS;
   if (!hasExactKeys(output, keys)) throw refuse3();
@@ -104136,9 +104450,9 @@ var REPLY_PLAN_ANSWER = {
 };
 function planned9(value, account) {
   const refuse3 = () => failure4("PLAN_INVALID", "the stored plan is not the preview plan_reply answered", "Plan the message again, then commit the new planId.");
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS9)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS9)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output)) throw refuse3();
+  if (!isRecord7(output)) throw refuse3();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
@@ -104347,9 +104661,9 @@ function planned10(value, account) {
     "the stored plan is not the preview plan_schedule_cancel answered",
     "Plan the cancellation again, then commit the new planId."
   );
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS10)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS10)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output) || !hasExactKeys(output, OUTPUT_KEYS9)) throw refuse3();
+  if (!isRecord7(output) || !hasExactKeys(output, OUTPUT_KEYS9)) throw refuse3();
   const chatId = output["chat_id"];
   const chat = output["chat"];
   const scheduledId = output["scheduled_id"];
@@ -104571,9 +104885,9 @@ function refuseStoredPlan() {
 }
 function planned11(value, account) {
   const refuse3 = refuseStoredPlan;
-  if (!isRecord6(value) || !hasExactKeys(value, PLAN_KEYS11)) throw refuse3();
+  if (!isRecord7(value) || !hasExactKeys(value, PLAN_KEYS11)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output) || !hasExactKeys(output, OUTPUT_KEYS10)) throw refuse3();
+  if (!isRecord7(output) || !hasExactKeys(output, OUTPUT_KEYS10)) throw refuse3();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
@@ -104688,7 +105002,7 @@ function commitScheduleHandler(runtime) {
         throw writeRefusal(error2);
       }
       await changedFor(call, plan.chat_id, user.id, "schedule");
-      const record3 = isRecord6(sent) ? sent : void 0;
+      const record3 = isRecord7(sent) ? sent : void 0;
       const id = record3?.["id"];
       const scheduledId = typeof id === "number" && Number.isInteger(id) && id >= 1 && id <= MAX_MESSAGE_ID ? id : void 0;
       return {
@@ -105057,7 +105371,7 @@ function plannedFiles(rawFiles, rawOutputFiles) {
   const files = [];
   const seen = /* @__PURE__ */ new Set();
   for (const raw of rawFiles) {
-    if (!isRecord6(raw) || !hasExactKeys(raw, PLAN_FILE_KEYS)) return void 0;
+    if (!isRecord7(raw) || !hasExactKeys(raw, PLAN_FILE_KEYS)) return void 0;
     const relPath = raw["path"];
     const name = raw["name"];
     const size = raw["size"];
@@ -105072,7 +105386,7 @@ function plannedFiles(rawFiles, rawOutputFiles) {
   for (let index = 0; index < files.length; index += 1) {
     const outputFile = rawOutputFiles[index];
     const file3 = files[index];
-    if (file3 === void 0 || !isRecord6(outputFile) || !hasExactKeys(outputFile, ["name", "size"]) || outputFile["name"] !== file3.name || outputFile["size"] !== file3.size) {
+    if (file3 === void 0 || !isRecord7(outputFile) || !hasExactKeys(outputFile, ["name", "size"]) || outputFile["name"] !== file3.name || outputFile["size"] !== file3.size) {
       return void 0;
     }
   }
@@ -105080,11 +105394,11 @@ function plannedFiles(rawFiles, rawOutputFiles) {
 }
 function planned12(value, account) {
   const refuse3 = () => failure4("PLAN_INVALID", "the stored plan is not the preview plan_send answered", "Plan the message again, then commit the new planId.");
-  if (!isRecord6(value)) throw refuse3();
+  if (!isRecord7(value)) throw refuse3();
   const hasFiles = Object.hasOwn(value, "files");
   if (!hasExactKeys(value, hasFiles ? PLAN_KEYS_FILES : PLAN_KEYS12)) throw refuse3();
   const output = value["output"];
-  if (!isRecord6(output) || !hasExactKeys(output, hasFiles ? OUTPUT_KEYS_FILES : OUTPUT_KEYS11)) throw refuse3();
+  if (!isRecord7(output) || !hasExactKeys(output, hasFiles ? OUTPUT_KEYS_FILES : OUTPUT_KEYS11)) throw refuse3();
   const chatId = output["chat_id"];
   const text3 = output["text"];
   const chat = output["chat"];
@@ -105233,7 +105547,7 @@ function commitSendHandler(runtime) {
       if (!plan.chat_id.startsWith("-")) {
         await call.bus.emit("changed", { capability: DIRECT_CAPABILITY, account: call.account, reason: "send" });
       }
-      const record3 = isRecord6(sent) ? sent : void 0;
+      const record3 = isRecord7(sent) ? sent : void 0;
       const sentAt = isoTextOf(record3?.["date"]);
       if (plan.files === void 0) {
         const messageId = messageIdOf2(record3?.["id"]);

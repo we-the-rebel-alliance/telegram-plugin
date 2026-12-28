@@ -358,6 +358,15 @@ export function badPhone(): RefusalError {
   })
 }
 
+/** The refusal for a phone number Telegram answered is invalid, in the contract's one form. */
+export function phoneNumberInvalid(): RefusalError {
+  return refusal({
+    code: "INPUT_INVALID",
+    what: "Telegram refused that phone number (PHONE_NUMBER_INVALID)",
+    next: "Check that it is the number of the Telegram account. If it is right, wait a few minutes and start the sign-in again.",
+  })
+}
+
 /** The refusal for a phone number Telegram does not let sign in, in the contract's one form. */
 export function phoneRefused(): RefusalError {
   return refusal({

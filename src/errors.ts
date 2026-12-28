@@ -2,7 +2,8 @@
  * The plugin's refusals, in the contract's one form (contract §12): `CODE: What happened. Next step: What to do.`
  *
  * Every code is one the contract's table holds; the register maps a thrown `SourceError` to it and redacts both lines.
- * A failure never carries a credential: Telegram's own error code is allowed, its answer is not.
+ * A failure never carries a credential: Telegram's own error code is allowed, and its answer is not, with one
+ * exception. A refused sign-in start may quote the bounded, cleaned text of a popup service notification.
  */
 import type { Shortfall } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { SourceError, type ErrorCode } from "@we-the-rebel-alliance/plugin-contract/events"

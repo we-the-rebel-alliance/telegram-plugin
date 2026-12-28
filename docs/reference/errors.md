@@ -53,8 +53,11 @@ Sign-in uses the same contract codes, with these next steps:
   registration that this deployment no longer sets (telegram-<alias>)`, and its own next step is
   "Sign in to telegram again from OpenCode's sign-in screen." or
   "Sign in to telegram-<alias> again from OpenCode's sign-in screen.".
-- `INPUT_INVALID` for a phone number Telegram does not accept (next step: "Enter the number in international format,
-  with the country code."), a phone number with no Telegram account ("Create the account in Telegram first; this plugin
+- `INPUT_INVALID` for a phone number the plugin rejects before calling Telegram (what `that is not a phone number
+  Telegram accepts`, next step: "Enter the number in international format, with the country code."), a phone number
+  Telegram answers with `PHONE_NUMBER_INVALID` (what `Telegram refused that phone number (PHONE_NUMBER_INVALID)`, next
+  step: "Check that it is the number of the Telegram account. If it is right, wait a few minutes and start the sign-in
+  again."), a phone number with no Telegram account ("Create the account in Telegram first; this plugin
   never creates one."), a wrong login code ("Start the sign-in again and enter the new code Telegram sends. Do not
   guess: Telegram limits wrong tries."; OpenCode ends the attempt on this refusal and does not call the callback
   again), an expired code ("Start the sign-in again to get a new code."), an ended attempt ("Start the sign-in
@@ -73,12 +76,20 @@ Sign-in uses the same contract codes, with these next steps:
   tell the person if it repeats."
 - `SCHEMA_VIOLATION` when this plugin sent Telegram something it would not take. Next step: "Try again, then tell the
   person if it repeats."
-- `UNAVAILABLE` when Telegram could not be reached, including a sign-out whose `logOut` did not settle by
+- `UNAVAILABLE` when Telegram could not be reached, including a sign-in start that reaches `BEGIN_DEADLINE_MS` (30000
+  ms) while opening the client or sending the code, and a sign-out whose `logOut` did not settle by
   `CANCEL_GRACE_MS` and left the session perhaps still signed in at Telegram. Next step: "Check this device's network
   connection, then try again."
 - `UNAVAILABLE` when the call was stopped. Next step: "Try again if you still need it."
 - `UNAVAILABLE` when Telegram refused the call; the answer names the checked RPC name when there is one. Next step:
-  "Try again, then tell the person if it repeats."
+  "Try again, then tell the person if it repeats." A refusal that a sign-in start builds from a Telegram answer to the
+  code request names the checked RPC name in brackets at the end of its `what`, once. When Telegram answers that
+  request with code 406, the start waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification and, when
+  one arrives, adds ` and said: "<text>"` to its `what`. The text is cleaned: one line, without bidi or zero-width
+  characters, double quotes as single quotes, every run of four or more digits replaced by `[number]` (Unicode digits
+  count, and digits separated by spaces, dots, dashes or brackets are one run), secrets screened, and cut to at most 200
+  characters without splitting a surrogate pair. Masking happens before the cut. Only a notification with `popup` true
+  counts, and an empty result means no notification. The refusal keeps its code, next step and `retryAfterSec`.
 - `UNAVAILABLE` when Telegram answered in a way this plugin does not support. Next step: "Try again, then tell the
   person if it repeats."
 - `UNAVAILABLE` when Telegram answered an error this plugin cannot read. Next step: "Try again, then tell the person if
