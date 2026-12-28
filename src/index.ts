@@ -7,9 +7,16 @@
  * does not discover on its own. This file never calls `ctx.tool`, `ctx.rpc` or `ctx.permission` itself.
  */
 import { Plugin } from "@opencode/plugin"
-import { accountName, accountsOf, createAccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import {
+  accountName,
+  accountsOf,
+  createAccountTelemetry,
+  type AccountProfile,
+  type AccountStorage,
+} from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { assertHost, register } from "@we-the-rebel-alliance/plugin-contract/register"
-import { registerTelegramAccounts } from "./accounts.ts"
+import { createTelegramAccountsManager, registerTelegramAccounts, type TelegramAccountsManager } from "./accounts.ts"
+import { failure } from "./errors.ts"
 import { grantWiring } from "./grants.ts"
 import { eventsOptionsOf } from "./handlers/shared.ts"
 import { manifest, packageName, version } from "./manifest.ts"
@@ -30,6 +37,7 @@ export default Plugin.define({
     const plan = accountsOf(manifest, options)
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`)
     const eventsOptions = eventsOptionsOf(options)
+    const storage = (context as { readonly storage?: AccountStorage }).storage
 
     // The plugin holds each account's credential: one integration per alias, named <plugin> or <plugin>-<alias>.
     const reloadGate = createReloadGate(() => context.integration.reload())
@@ -39,7 +47,9 @@ export default Plugin.define({
       changed: () => reloadGate.changed(),
     })
     let telegram: ReturnType<typeof createTelegram> | undefined
+    let accountManager: TelegramAccountsManager | undefined
     let accountRegistration: Awaited<ReturnType<typeof registerTelegramAccounts>> | undefined
+    let dynamicProblems: string[] = []
     let wired: Awaited<ReturnType<typeof wireTelegram>> | undefined
     let skillRegistration: Awaited<ReturnType<typeof registerSkills>> | undefined
     const safeDispose = async (disposeFn: (() => Promise<void> | void) | undefined): Promise<void> => {
@@ -71,10 +81,39 @@ export default Plugin.define({
         shared,
         ended,
       })
-      accountRegistration = await registerTelegramAccounts(context, manifest, options, {
+      const signInWiring = {
         port: telegram.signIn,
         shared,
-      })
+      }
+      let managerTransformed = false
+      if (storage !== undefined) {
+        const trackedIntegration = {
+          ...context.integration,
+          transform: ((fn: Parameters<typeof context.integration.transform>[0]) => {
+            managerTransformed = true
+            return context.integration.transform(fn)
+          }) as typeof context.integration.transform,
+        }
+        accountManager = createTelegramAccountsManager(
+          { ...context, integration: trackedIntegration, storage },
+          manifest,
+          options,
+          signInWiring,
+        )
+      } else {
+        accountRegistration = await registerTelegramAccounts(context, manifest, options, signInWiring)
+      }
+      const liveProfiles = (): readonly AccountProfile[] =>
+        accountManager !== undefined ? accountManager.profiles() : plan.value.accounts
+      const throwDynamicAccountError = (result: { readonly code: string; readonly what: string; readonly next: string }): never => {
+        const mapped =
+          result.code === "ACCOUNT_STATIC"
+            ? "PERMISSION_DENIED"
+            : result.code === "ACCOUNT_UNKNOWN"
+              ? "ACCOUNT_UNKNOWN"
+              : "INPUT_INVALID"
+        throw failure(mapped, result.what, result.next)
+      }
 
       // A host that publishes its action key and keeps durable storage gets a grant verifier, so a commit can run with
       // the grant a person's confirmation signs. A host that publishes neither gets no verifier: the plugin starts, and
@@ -86,27 +125,73 @@ export default Plugin.define({
           manifest,
           version,
           hostVersion: context.app.version,
-          accounts: plan.value.accounts,
+          get accounts() {
+            return liveProfiles()
+          },
           provider: telegram.port,
-          problems: () => [...(accountRegistration?.problems ?? []), ...shared.problems()],
+          problems: () => [...dynamicProblems, ...(accountRegistration?.problems ?? []), ...shared.problems()],
           accountTelemetry: createAccountTelemetry(manifest, { version }),
           workingFolder: context.location?.directory,
           eventsChats: eventsOptions.eventsChats,
           eventsFolders: eventsOptions.eventsFolders,
           eventsExcludeChats: eventsOptions.eventsExcludeChats,
+          bareEventsAccount: plan.value.accounts.length === 1 ? plan.value.accounts[0]?.alias : undefined,
+          accountsAdd: async (input) => {
+            if (accountManager === undefined) {
+              throw failure(
+                "INPUT_INVALID",
+                "dynamic Telegram accounts are unavailable because the host provides no persistent storage",
+                "Configure accounts under options.accounts and reload OpenCode.",
+              )
+            }
+            if (input?.alias === "default") {
+              throw failure(
+                "INPUT_INVALID",
+                'account alias "default" is reserved',
+                "Omit alias to generate one, or choose a non-default alias.",
+              )
+            }
+            const result = await accountManager.add(input)
+            if (!result.ok) return throwDynamicAccountError(result)
+            return result.value
+          },
+          accountsRemove: async (input) => {
+            if (accountManager === undefined) {
+              throw failure(
+                "INPUT_INVALID",
+                "dynamic Telegram accounts are unavailable because the host provides no persistent storage",
+                "Remove static accounts from options.accounts and reload OpenCode.",
+              )
+            }
+            const result = await accountManager.remove(input)
+            if (!result.ok) return throwDynamicAccountError(result)
+            accountManager.cancelAlias(result.value.alias)
+            return result.value
+          },
         },
         {
           ...(wiring === undefined ? {} : { grant: wiring }),
           telemetry: { version },
+          getAccounts: liveProfiles,
         },
         {},
         hostRegister,
       )
+      // Sync dynamic integrations only after `wireTelegram(...)` has installed access rules and handlers.
+      if (accountManager !== undefined) {
+        const synced = await accountManager.sync()
+        dynamicProblems = [...synced.problems]
+        if (!managerTransformed && plan.value.accounts.length > 0 && synced.problems.length > 0) {
+          // Keep statically configured integrations registered even when dynamic storage is unreadable or collides.
+          accountRegistration = await registerTelegramAccounts(context, manifest, options, signInWiring)
+        }
+      }
       skillRegistration = await registerSkills(context, skills)
       reloadGate.ready()
       const registeredSkills = skillRegistration
       const registeredWired = wired
-      const registeredAccounts = accountRegistration
+      const registeredManager = accountManager
+      const registeredStatic = accountRegistration
       const createdTelegram = telegram
       return async () => {
         reloadGate.close()
@@ -117,12 +202,16 @@ export default Plugin.define({
             await registeredWired.dispose()
           } finally {
             try {
-              await registeredAccounts.dispose()
+              await registeredManager?.dispose()
             } finally {
               try {
-                await createdTelegram.dispose()
+                await registeredStatic?.dispose()
               } finally {
-                shared.dispose()
+                try {
+                  await createdTelegram.dispose()
+                } finally {
+                  shared.dispose()
+                }
               }
             }
           }
@@ -132,6 +221,7 @@ export default Plugin.define({
       reloadGate.close()
       await safeDispose(() => skillRegistration?.dispose())
       await safeDispose(() => wired?.dispose())
+      await safeDispose(() => accountManager?.dispose())
       await safeDispose(() => accountRegistration?.dispose())
       await safeDispose(() => telegram?.dispose())
       shared.dispose()

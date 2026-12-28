@@ -84,6 +84,8 @@ function callFor(account: string, unguardedAgents: UnguardedAgentsResult, option
 export type Method =
   | "status"
   | "accounts_list"
+  | "accounts_add"
+  | "accounts_remove"
   | "probe"
   | "chats_list"
   | "folders_list"

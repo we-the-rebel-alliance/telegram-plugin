@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-// @we-the-rebel-alliance/telegram-plugin 0.0.0-beta.4. Built by scripts/build.mjs; do not edit.
+// @we-the-rebel-alliance/telegram-plugin 0.0.0-beta.5. Built by scripts/build.mjs; do not edit.
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -21149,6 +21149,7 @@ var MANIFEST_SCHEMA = {
 import { readFileSync as readFileSync2 } from "node:fs";
 import { homedir } from "node:os";
 import { resolve as resolve2 } from "node:path";
+import { randomBytes as randomBytes2 } from "node:crypto";
 var DEFAULT_ALIAS = "default";
 var ALIAS_PATTERN = /^[a-z][a-z0-9]{0,31}$/;
 function isAlias(value) {
@@ -21158,6 +21159,16 @@ function aliasProblem(value, where = "the account alias") {
   if (typeof value !== "string") return `${where} must be a string`;
   if (!ALIAS_PATTERN.test(value)) return `${where} must match ${ALIAS_PATTERN.source}: one lowercase letter, then up to 31 lowercase letters or digits`;
   return void 0;
+}
+function generateAccountAlias(existing) {
+  const taken = existing === void 0 ? void 0 : Array.isArray(existing) ? new Set(existing) : existing;
+  for (let attempt = 0; attempt < 64; attempt += 1) {
+    const candidate = `a${randomBytes2(6).toString("hex")}`;
+    if (candidate === DEFAULT_ALIAS) continue;
+    if (taken !== void 0 && taken.has(candidate)) continue;
+    return candidate;
+  }
+  throw new Error("accounts: could not generate a unique account alias");
 }
 function accountName(plugin2, alias) {
   if (!isAlias(alias)) throw new Error(`accounts: "${alias}" is not an account alias`);
@@ -22001,6 +22012,9 @@ function profileProblems(schema, profile, alias, prefix = `options.accounts.${al
     return [`${prefix}${issue2.path.length === 0 ? "" : `.${issue2.path.join(".")}`}: ${issue2.message}`];
   });
 }
+function validateAccountProfile(manifest2, profile, alias, prefix) {
+  return profileProblems(profileSchema(manifest2), profile, alias, prefix);
+}
 function accountsOf(manifest2, options = {}) {
   const declared = manifest2.accounts;
   if (declared === void 0) return { ok: true, value: { plugin: manifest2.plugin.name, mechanism: void 0, accounts: [] } };
@@ -22131,6 +22145,7 @@ async function registerAccounts(context, request) {
   }
   return { mechanism, accounts: registered, problems };
 }
+var DYNAMIC_ACCOUNTS_STORAGE_KEY = "accounts.dynamic.v1";
 var ACCOUNTS_ADD_SCHEMA = {
   type: "object",
   properties: {
@@ -22171,6 +22186,565 @@ var ACCOUNTS_REMOVE_SCHEMA = {
   required: ["alias"],
   additionalProperties: false
 };
+var FORBIDDEN_KEYS = /* @__PURE__ */ new Set(["__proto__", "constructor", "prototype"]);
+var RECORD_KEYS = /* @__PURE__ */ new Set(["alias", "profile", "label", "ownerId", "addedAt"]);
+var ADD_KEYS = /* @__PURE__ */ new Set(["alias", "profile", "label", "ownerId"]);
+var REMOVE_KEYS = /* @__PURE__ */ new Set(["alias"]);
+var LABEL_MAX = 160;
+var OWNER_ID_MAX = 320;
+var CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+function hasLoneSurrogate(value) {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 55296 && code <= 56319) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 56320 || next > 57343) return true;
+      i += 1;
+    } else if (code >= 56320 && code <= 57343) {
+      return true;
+    }
+  }
+  return false;
+}
+var errorMessage = (error2) => error2 instanceof Error ? error2.message : String(error2);
+function isPlainObject3(value) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const proto2 = Object.getPrototypeOf(value);
+  return proto2 === Object.prototype || proto2 === null;
+}
+function hasForbiddenKey(value, seen = /* @__PURE__ */ new Set()) {
+  if (typeof value !== "object" || value === null) return false;
+  if (seen.has(value)) return true;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item2 of value) {
+      if (hasForbiddenKey(item2, seen)) return true;
+    }
+    return false;
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_KEYS.has(key)) return true;
+    if (hasForbiddenKey(value[key], seen)) return true;
+  }
+  return false;
+}
+function clonePlainJson(value) {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item2) => clonePlainJson(item2));
+  const out = {};
+  const record3 = value;
+  for (const key of Object.keys(record3)) {
+    if (FORBIDDEN_KEYS.has(key)) continue;
+    out[key] = clonePlainJson(record3[key]);
+  }
+  return out;
+}
+function isIsoTime(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value) && Number.isFinite(Date.parse(value));
+}
+function nonEmptyTextProblem(value, where, max3) {
+  if (typeof value !== "string") return `${where} must be a string`;
+  if (value.trim().length === 0) return `${where} must not be empty`;
+  if (value.length > max3) return `${where} must be at most ${max3} characters`;
+  if (CONTROL_CHARS.test(value) || hasLoneSurrogate(value)) return `${where} must be a single line of valid text with no control characters`;
+  return void 0;
+}
+function aliasSetOf(input) {
+  if (input === void 0) return void 0;
+  return Array.isArray(input) ? new Set(input) : input;
+}
+function toProfiles(records) {
+  return records.map((record3) => ({
+    alias: record3.alias,
+    ...record3.profile === void 0 ? {} : { profile: record3.profile }
+  }));
+}
+function mergeProfiles(staticAccounts, dynamicRecords) {
+  const merged = [...staticAccounts];
+  const seen = new Set(staticAccounts.map((account) => account.alias));
+  for (const record3 of dynamicRecords) {
+    if (seen.has(record3.alias)) continue;
+    seen.add(record3.alias);
+    merged.push({
+      alias: record3.alias,
+      ...record3.profile === void 0 ? {} : { profile: record3.profile }
+    });
+  }
+  return merged;
+}
+function timestampOf(now) {
+  const raw = now === void 0 ? /* @__PURE__ */ new Date() : now();
+  if (raw instanceof Date) return raw.toISOString();
+  if (typeof raw === "string" && isIsoTime(raw)) return raw;
+  return (/* @__PURE__ */ new Date()).toISOString();
+}
+async function loadDynamicAccounts(storage, manifest2, options = {}) {
+  const key = options.key ?? DYNAMIC_ACCOUNTS_STORAGE_KEY;
+  let raw;
+  try {
+    raw = await storage.get(key);
+  } catch (error2) {
+    return { records: [], problems: [`${key}: could not read stored dynamic accounts: ${errorMessage(error2)}`], unreadable: true };
+  }
+  if (raw === void 0 || raw === null) return { records: [], problems: [] };
+  if (!Array.isArray(raw)) {
+    return { records: [], problems: [`${key}: stored dynamic accounts must be an array`], unreadable: true };
+  }
+  const staticAliases = aliasSetOf(options.staticAliases);
+  const seen = /* @__PURE__ */ new Set();
+  const records = [];
+  const problems = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const entry = raw[index];
+    const where = `${key}[${index}]`;
+    if (!isPlainObject3(entry)) {
+      problems.push(`${where}: record must be a plain object`);
+      continue;
+    }
+    if (hasForbiddenKey(entry)) {
+      problems.push(`${where}: record contains a reserved prototype key`);
+      continue;
+    }
+    let badKey = false;
+    for (const field of Object.keys(entry)) {
+      if (!RECORD_KEYS.has(field)) {
+        problems.push(`${where}.${field}: is not a dynamic account record field`);
+        badKey = true;
+      }
+    }
+    if (badKey) continue;
+    if (!Object.hasOwn(entry, "alias")) {
+      problems.push(`${where}.alias: is required`);
+      continue;
+    }
+    const alias = entry["alias"];
+    const aliasIssue = aliasProblem(alias, `${where}.alias`);
+    if (aliasIssue !== void 0) {
+      problems.push(aliasIssue);
+      continue;
+    }
+    if (typeof alias !== "string" || !isAlias(alias)) {
+      problems.push(`${where}.alias: must be a valid alias`);
+      continue;
+    }
+    if (FORBIDDEN_KEYS.has(alias)) {
+      problems.push(`${where}.alias: "${alias}" is a reserved key and cannot be an account alias`);
+      continue;
+    }
+    if (alias === DEFAULT_ALIAS) {
+      problems.push(`${where}.alias: "${DEFAULT_ALIAS}" is reserved for the default account`);
+      continue;
+    }
+    if (staticAliases !== void 0 && staticAliases.has(alias)) {
+      problems.push(`${where}.alias: "${alias}" duplicates a configured static account`);
+      continue;
+    }
+    if (seen.has(alias)) {
+      problems.push(`${where}.alias: "${alias}" is stored more than once`);
+      continue;
+    }
+    if (!Object.hasOwn(entry, "addedAt") || !isIsoTime(entry["addedAt"])) {
+      problems.push(`${where}.addedAt: must be an ISO 8601 date-time string`);
+      continue;
+    }
+    const addedAt = entry["addedAt"];
+    let label;
+    if (Object.hasOwn(entry, "label") && entry["label"] !== void 0) {
+      const issue2 = nonEmptyTextProblem(entry["label"], `${where}.label`, LABEL_MAX);
+      if (issue2 !== void 0) {
+        problems.push(issue2);
+        continue;
+      }
+      label = entry["label"];
+    }
+    let ownerId;
+    if (Object.hasOwn(entry, "ownerId") && entry["ownerId"] !== void 0) {
+      const issue2 = nonEmptyTextProblem(entry["ownerId"], `${where}.ownerId`, OWNER_ID_MAX);
+      if (issue2 !== void 0) {
+        problems.push(issue2);
+        continue;
+      }
+      ownerId = entry["ownerId"];
+    }
+    let profile;
+    if (Object.hasOwn(entry, "profile") && entry["profile"] !== void 0) {
+      const rawProfile = entry["profile"];
+      if (!isPlainObject3(rawProfile)) {
+        problems.push(`${where}.profile: must be a plain object`);
+        continue;
+      }
+      if (hasForbiddenKey(rawProfile)) {
+        problems.push(`${where}.profile: contains a reserved prototype key`);
+        continue;
+      }
+      const profileIssues = validateAccountProfile(manifest2, rawProfile, alias, `${where}.profile`);
+      if (profileIssues.length > 0) {
+        problems.push(...profileIssues);
+        continue;
+      }
+      profile = clonePlainJson(rawProfile);
+    }
+    seen.add(alias);
+    records.push({
+      alias,
+      ...profile === void 0 ? {} : { profile },
+      ...label === void 0 ? {} : { label },
+      ...ownerId === void 0 ? {} : { ownerId },
+      addedAt
+    });
+  }
+  return { records, problems };
+}
+function createDynamicAccountsManager(context, request) {
+  const key = request.key ?? DYNAMIC_ACCOUNTS_STORAGE_KEY;
+  const removed = /* @__PURE__ */ new Set();
+  const activeDynamic = /* @__PURE__ */ new Set();
+  let liveProfiles = (() => {
+    const plan = accountsOf(request.manifest, request.options ?? {});
+    return plan.ok ? plan.value.accounts : [];
+  })();
+  let queue = Promise.resolve();
+  const enqueue = (task) => {
+    const next = queue.then(task, task);
+    queue = next.then(
+      () => void 0,
+      () => void 0
+    );
+    return next;
+  };
+  const registerRequest = (records) => ({
+    manifest: request.manifest,
+    ...request.options === void 0 ? {} : { options: request.options },
+    ...request.auth === void 0 ? {} : { auth: request.auth },
+    ...request.server === void 0 ? {} : { server: request.server },
+    dynamic: toProfiles(records),
+    ...removed.size === 0 ? {} : { removed: [...removed] }
+  });
+  const reloadHost = async (mechanism, problems) => {
+    if (mechanism === "integration") {
+      try {
+        await context.integration.reload?.();
+      } catch (error2) {
+        problems.push(`accounts: integration reload failed: ${errorMessage(error2)}`);
+      }
+    } else if (mechanism === "mcp") {
+      try {
+        await context.mcp.reload?.();
+      } catch (error2) {
+        problems.push(`accounts: MCP reload failed: ${errorMessage(error2)}`);
+      }
+    }
+  };
+  const runAdd = async (input) => {
+    const checked2 = checkManifest(request.manifest);
+    if (!checked2.ok) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: checked2.problems.join("; "), next: "Fix the plugin manifest before adding accounts." };
+    }
+    const plan = accountsOf(request.manifest, request.options ?? {});
+    if (!plan.ok) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: plan.problems.join("; "), next: "Fix options.accounts before adding dynamic accounts." };
+    }
+    const { mechanism, plugin: plugin2, accounts: staticAccounts } = plan.value;
+    if (mechanism === "local") {
+      return {
+        ok: false,
+        code: "UNSUPPORTED",
+        what: "a local plugin uses the machine's single identity and cannot add dynamic accounts",
+        next: "Use the default account."
+      };
+    }
+    if (mechanism === void 0) {
+      return {
+        ok: false,
+        code: "UNSUPPORTED",
+        what: "this plugin declares no accounts and cannot add dynamic accounts",
+        next: "Declare accounts in the plugin manifest before adding accounts."
+      };
+    }
+    const raw = input === void 0 ? {} : input;
+    if (!isPlainObject3(raw)) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: "account input must be an object", next: "Pass { alias?, profile?, label?, ownerId? }." };
+    }
+    if (hasForbiddenKey(raw)) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: "account input contains a reserved prototype key", next: "Remove reserved keys and try again." };
+    }
+    for (const field of Object.keys(raw)) {
+      if (!ADD_KEYS.has(field)) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field}" in accounts_add input`, next: "Pass only alias, profile, label and ownerId." };
+      }
+    }
+    const staticAliases = new Set(staticAccounts.map((account) => account.alias));
+    const loaded = await loadDynamicAccounts(context.storage, request.manifest, { key, staticAliases });
+    if (loaded.unreadable === true || loaded.problems.length > 0) {
+      return {
+        ok: false,
+        code: "ACCOUNT_INVALID",
+        what: loaded.problems.join("; "),
+        next: "Repair or restore dynamic account storage before adding accounts."
+      };
+    }
+    const existing = /* @__PURE__ */ new Set([...staticAliases, ...loaded.records.map((record22) => record22.alias)]);
+    let alias;
+    if (Object.hasOwn(raw, "alias") && raw["alias"] !== void 0) {
+      const candidate = raw["alias"];
+      const issue2 = aliasProblem(candidate, "alias");
+      if (issue2 !== void 0 || typeof candidate !== "string") {
+        return {
+          ok: false,
+          code: "ACCOUNT_INVALID",
+          what: issue2 ?? "alias must be a valid account alias",
+          next: "Use a lowercase letter followed by up to 31 lowercase letters or digits."
+        };
+      }
+      if (FORBIDDEN_KEYS.has(candidate)) {
+        return {
+          ok: false,
+          code: "ACCOUNT_INVALID",
+          what: `"${candidate}" is a reserved key and cannot be used as an account alias`,
+          next: "Choose a different alias or omit it to generate one."
+        };
+      }
+      if (candidate === DEFAULT_ALIAS) {
+        return {
+          ok: false,
+          code: "ACCOUNT_INVALID",
+          what: `"${DEFAULT_ALIAS}" is reserved for the default account`,
+          next: "Choose a different alias or omit it to generate one."
+        };
+      }
+      if (existing.has(candidate)) {
+        return {
+          ok: false,
+          code: "ACCOUNT_DUPLICATE",
+          what: `account "${candidate}" already exists`,
+          next: "Choose a different alias or omit it to generate one."
+        };
+      }
+      alias = candidate;
+    } else {
+      alias = generateAccountAlias(existing);
+    }
+    let label;
+    if (Object.hasOwn(raw, "label") && raw["label"] !== void 0) {
+      const issue2 = nonEmptyTextProblem(raw["label"], "label", LABEL_MAX);
+      if (issue2 !== void 0) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: issue2, next: `Pass a non-empty label of at most ${LABEL_MAX} characters.` };
+      }
+      label = raw["label"];
+    }
+    let ownerId;
+    if (Object.hasOwn(raw, "ownerId") && raw["ownerId"] !== void 0) {
+      const issue2 = nonEmptyTextProblem(raw["ownerId"], "ownerId", OWNER_ID_MAX);
+      if (issue2 !== void 0) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: issue2, next: `Pass a non-empty ownerId of at most ${OWNER_ID_MAX} characters.` };
+      }
+      ownerId = raw["ownerId"];
+    }
+    let profile;
+    if (Object.hasOwn(raw, "profile") && raw["profile"] !== void 0) {
+      const rawProfile = raw["profile"];
+      if (!isPlainObject3(rawProfile)) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: "profile must be an object", next: "Pass a profile matching the manifest's profile schema." };
+      }
+      if (hasForbiddenKey(rawProfile)) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: "profile contains a reserved prototype key", next: "Remove reserved keys and try again." };
+      }
+      const profileIssues = validateAccountProfile(request.manifest, rawProfile, alias, `accounts.${alias}.profile`);
+      if (profileIssues.length > 0) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: profileIssues.join("; "), next: "Fix the profile to match the manifest's profile schema." };
+      }
+      profile = clonePlainJson(rawProfile);
+    }
+    const addedAt = timestampOf(request.now);
+    const record3 = {
+      alias,
+      ...profile === void 0 ? {} : { profile },
+      ...label === void 0 ? {} : { label },
+      ...ownerId === void 0 ? {} : { ownerId },
+      addedAt
+    };
+    const nextRecords = [...loaded.records, record3];
+    await context.storage.set(key, nextRecords);
+    removed.delete(alias);
+    activeDynamic.add(alias);
+    liveProfiles = mergeProfiles(staticAccounts, nextRecords);
+    const registration = await registerAccounts(context, registerRequest(nextRecords));
+    const problems = [...loaded.problems, ...registration.problems];
+    await reloadHost(mechanism, problems);
+    const name = accountName(plugin2, alias);
+    return {
+      ok: true,
+      value: {
+        alias,
+        name,
+        addedAt,
+        ...label === void 0 ? {} : { label },
+        ...ownerId === void 0 ? {} : { ownerId },
+        problems
+      }
+    };
+  };
+  const runRemove = async (input) => {
+    const checked2 = checkManifest(request.manifest);
+    if (!checked2.ok) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: checked2.problems.join("; "), next: "Fix the plugin manifest before removing accounts." };
+    }
+    const plan = accountsOf(request.manifest, request.options ?? {});
+    if (!plan.ok) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: plan.problems.join("; "), next: "Fix options.accounts before removing dynamic accounts." };
+    }
+    const { mechanism, plugin: plugin2, accounts: staticAccounts } = plan.value;
+    if (mechanism === "local") {
+      return {
+        ok: false,
+        code: "UNSUPPORTED",
+        what: "a local plugin uses the machine's single identity and cannot remove dynamic accounts",
+        next: "Use the default account."
+      };
+    }
+    if (mechanism === void 0) {
+      return {
+        ok: false,
+        code: "UNSUPPORTED",
+        what: "this plugin declares no accounts and cannot remove dynamic accounts",
+        next: "Declare accounts in the plugin manifest."
+      };
+    }
+    if (!isPlainObject3(input)) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: "account input must be an object", next: "Pass { alias }." };
+    }
+    if (hasForbiddenKey(input)) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: "account input contains a reserved prototype key", next: "Remove reserved keys and try again." };
+    }
+    for (const field of Object.keys(input)) {
+      if (!REMOVE_KEYS.has(field)) {
+        return { ok: false, code: "ACCOUNT_INVALID", what: `unknown field "${field}" in accounts_remove input`, next: "Pass only alias." };
+      }
+    }
+    if (!Object.hasOwn(input, "alias")) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: "alias is required", next: "Pass the alias of the dynamic account to remove." };
+    }
+    const alias = input["alias"];
+    const aliasIssue = aliasProblem(alias, "alias");
+    if (aliasIssue !== void 0 || typeof alias !== "string" || FORBIDDEN_KEYS.has(alias)) {
+      return { ok: false, code: "ACCOUNT_INVALID", what: aliasIssue ?? "alias is not valid", next: "Pass a valid dynamic account alias." };
+    }
+    const staticAliases = new Set(staticAccounts.map((account) => account.alias));
+    if (staticAliases.has(alias)) {
+      return {
+        ok: false,
+        code: "ACCOUNT_STATIC",
+        what: `account "${alias}" is configured in options.accounts and cannot be removed dynamically`,
+        next: "Remove it from plugin configuration (options.accounts) instead."
+      };
+    }
+    const loaded = await loadDynamicAccounts(context.storage, request.manifest, { key, staticAliases });
+    if (loaded.unreadable === true || loaded.problems.length > 0) {
+      return {
+        ok: false,
+        code: "ACCOUNT_INVALID",
+        what: loaded.problems.join("; "),
+        next: "Repair or restore dynamic account storage before removing accounts."
+      };
+    }
+    if (!loaded.records.some((record3) => record3.alias === alias)) {
+      return {
+        ok: false,
+        code: "ACCOUNT_UNKNOWN",
+        what: `this plugin has no dynamic account "${alias}"`,
+        next: loaded.records.length === 0 ? "Add a dynamic account first." : `Pass one of: ${loaded.records.map((record3) => record3.alias).join(", ")}.`
+      };
+    }
+    const nextRecords = loaded.records.filter((record3) => record3.alias !== alias);
+    await context.storage.set(key, nextRecords);
+    activeDynamic.delete(alias);
+    removed.add(alias);
+    liveProfiles = mergeProfiles(staticAccounts, nextRecords);
+    const registration = await registerAccounts(context, registerRequest(nextRecords));
+    const problems = [...loaded.problems, ...registration.problems];
+    await reloadHost(mechanism, problems);
+    return {
+      ok: true,
+      value: {
+        alias,
+        name: accountName(plugin2, alias),
+        removed: true,
+        problems
+      }
+    };
+  };
+  const runList = async () => {
+    const plan = accountsOf(request.manifest, request.options ?? {});
+    if (!plan.ok || plan.value.mechanism === void 0) return [];
+    const { mechanism, plugin: plugin2, accounts: staticAccounts } = plan.value;
+    const staticEntries = staticAccounts.map((account) => ({
+      source: "static",
+      alias: account.alias,
+      name: accountName(plugin2, account.alias)
+    }));
+    if (mechanism === "local") return staticEntries;
+    const staticAliases = new Set(staticAccounts.map((account) => account.alias));
+    const loaded = await loadDynamicAccounts(context.storage, request.manifest, { key, staticAliases });
+    const dynamicEntries = loaded.records.map((record3) => ({
+      source: "dynamic",
+      alias: record3.alias,
+      name: accountName(plugin2, record3.alias),
+      ...record3.label === void 0 ? {} : { label: record3.label },
+      ...record3.ownerId === void 0 ? {} : { ownerId: record3.ownerId }
+    }));
+    return [...staticEntries, ...dynamicEntries];
+  };
+  const runSync = async () => {
+    const plan = accountsOf(request.manifest, request.options ?? {});
+    if (!plan.ok) {
+      return { mechanism: request.manifest.accounts?.via, accounts: [], problems: plan.problems };
+    }
+    const { mechanism, accounts: staticAccounts } = plan.value;
+    if (mechanism === void 0 || mechanism === "local") {
+      liveProfiles = [...staticAccounts];
+      return registerAccounts(context, {
+        manifest: request.manifest,
+        ...request.options === void 0 ? {} : { options: request.options },
+        ...request.auth === void 0 ? {} : { auth: request.auth },
+        ...request.server === void 0 ? {} : { server: request.server }
+      });
+    }
+    const staticAliases = new Set(staticAccounts.map((account) => account.alias));
+    const loaded = await loadDynamicAccounts(context.storage, request.manifest, { key, staticAliases });
+    if (loaded.unreadable === true || loaded.problems.length > 0) {
+      return {
+        mechanism,
+        accounts: liveProfiles.map((account) => ({ alias: account.alias, name: accountName(plan.value.plugin, account.alias) })),
+        problems: [...loaded.problems]
+      };
+    }
+    const currentDynamic = new Set(loaded.records.map((record3) => record3.alias));
+    for (const previous of activeDynamic) {
+      if (!currentDynamic.has(previous) && !staticAliases.has(previous)) removed.add(previous);
+    }
+    activeDynamic.clear();
+    for (const alias of currentDynamic) {
+      activeDynamic.add(alias);
+      removed.delete(alias);
+    }
+    liveProfiles = mergeProfiles(staticAccounts, loaded.records);
+    const registration = await registerAccounts(context, registerRequest(loaded.records));
+    const problems = [...loaded.problems, ...registration.problems];
+    await reloadHost(registration.mechanism, problems);
+    return {
+      mechanism: registration.mechanism,
+      accounts: registration.accounts,
+      problems
+    };
+  };
+  return {
+    add: (input) => enqueue(() => runAdd(input)),
+    remove: (input) => enqueue(() => runRemove(input)),
+    list: () => enqueue(() => runList()),
+    profiles: () => liveProfiles,
+    sync: () => enqueue(() => runSync())
+  };
+}
 function resolveAccount(accounts, input = {}) {
   const aliases = accounts.map((account) => account.alias);
   const named = input.account;
@@ -23564,7 +24138,7 @@ async function verify(request, requireStore) {
 }
 
 // node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-W4S23JAG.js
-import { createHash as createHash6, randomBytes as randomBytes2, randomUUID as randomUUID3 } from "node:crypto";
+import { createHash as createHash6, randomBytes as randomBytes3, randomUUID as randomUUID3 } from "node:crypto";
 import { chmodSync, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync3 } from "node:fs";
 import { dirname as dirname2 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -23789,7 +24363,7 @@ function previewDigestOf(answer) {
   return digestValue(publicView);
 }
 function mintPlanId() {
-  return randomBytes2(PLAN_ID_BYTES).toString("base64url");
+  return randomBytes3(PLAN_ID_BYTES).toString("base64url");
 }
 function inputDigestOf(value) {
   try {
@@ -24424,7 +24998,7 @@ function openExecutionJournal(options) {
   const now = options.now ?? Date.now;
   const workerId = options.workerId ?? randomUUID3();
   const journalInstance = randomUUID3();
-  const writeOnlyKey = randomBytes2(32);
+  const writeOnlyKey = randomBytes3(32);
   const planTtlMs = Math.min(options.planTtlMs ?? PLAN_TTL_MS, PLAN_TTL_MS);
   const resultMaxBytes = Math.min(options.resultMaxBytes ?? RESULT_MAX_BYTES, 1048576);
   const tombstoneMs = Math.max(options.tombstoneMs ?? DEFAULT_TOMBSTONE_MS, 0);
@@ -99225,11 +99799,12 @@ function validAttempt(value) {
 function refusalFor(error2) {
   return error2 instanceof RefusalError ? error2 : signInUnavailable();
 }
-async function registerTelegramAccounts(context, manifest2, options, signIn2) {
+function createSignInRuntime(signIn2) {
   const now = signIn2.now ?? Date.now;
   const later = signIn2.later ?? defaultLater2;
   const attempts = /* @__PURE__ */ new Map();
   const generations = /* @__PURE__ */ new Map();
+  const removals = /* @__PURE__ */ new Map();
   const inFlight = /* @__PURE__ */ new Set();
   let nextGeneration = 0;
   let disposed = false;
@@ -99264,9 +99839,9 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       )
     );
   };
-  const signOutFresh = async (registration2, session, kind) => {
+  const signOutFresh = async (registration, session, kind) => {
     try {
-      await signIn2.port.signOut({ session, registration: registration2, kind });
+      await signIn2.port.signOut({ session, registration, kind });
     } catch {
     }
   };
@@ -99288,14 +99863,15 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       const rawPassword = input.password;
       const password = typeof rawPassword === "string" && rawPassword !== "" ? rawPassword : void 0;
       if (password !== void 0 && hasControl2(password)) throw badPassword();
-      let registration2;
+      const removedBefore = removals.get(alias) ?? 0;
+      let registration;
       let own2;
       const source2 = signIn2.shared;
       const expectedBefore = source2?.expected() === true;
       const resolved2 = source2 === void 0 ? void 0 : await source2.resolve();
-      if (disposed) throw attemptExpired();
+      if (disposed || (removals.get(alias) ?? 0) !== removedBefore) throw attemptExpired();
       if (resolved2?.registration !== void 0) {
-        registration2 = resolved2.registration;
+        registration = resolved2.registration;
         own2 = false;
       } else {
         const apiId = input.api_id;
@@ -99308,7 +99884,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
         if (typeof apiId !== "string" || !API_ID_PATTERN2.test(apiId) || Number(apiId) <= 0 || typeof apiHash !== "string" || !API_HASH_PATTERN2.test(apiHash)) {
           throw badRegistration("own");
         }
-        registration2 = { id: Number(apiId), hash: apiHash.toLowerCase() };
+        registration = { id: Number(apiId), hash: apiHash.toLowerCase() };
         own2 = true;
       }
       const generation = nextGeneration + 1;
@@ -99318,7 +99894,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       if (previous !== void 0) endAttempt(alias, previous);
       const beginning = track(
         Promise.resolve().then(
-          () => signIn2.port.begin({ phone, registration: registration2, kind: own2 ? "own" : "shared" })
+          () => signIn2.port.begin({ phone, registration, kind: own2 ? "own" : "shared" })
         )
       );
       const attempt = await beginning;
@@ -99330,7 +99906,7 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
         attempt,
         endsAt: now() + ATTEMPT_MS,
         own: own2,
-        registration: registration2,
+        registration,
         generation,
         password,
         timer: void 0,
@@ -99420,20 +99996,20 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
     try {
       const stored = storedOf(credential);
       if (stored === void 0) return;
-      let registration2 = stored.registration;
+      let registration = stored.registration;
       let kind = "own";
-      if (registration2 === void 0) {
+      if (registration === void 0) {
         const resolved2 = await signIn2.shared?.resolve();
         if (resolved2 === void 0) return;
         if (resolved2.registration === void 0) {
           if (resolved2.reason === "unavailable" || resolved2.reason === "malformed") throw connectionFailure();
           return;
         }
-        registration2 = resolved2.registration;
+        registration = resolved2.registration;
         kind = "shared";
       }
       const task = track(
-        Promise.resolve().then(() => signIn2.port.signOut({ session: stored.session, registration: registration2, kind }))
+        Promise.resolve().then(() => signIn2.port.signOut({ session: stored.session, registration, kind }))
       );
       let timedOut = false;
       let fireTimeout;
@@ -99456,24 +100032,28 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
       throw refusalFor(error2);
     }
   };
-  const registration = await registerAccounts(context, {
-    manifest: manifest2,
-    options,
-    auth: (account, integrationID) => [
-      {
-        integrationID,
-        method: {
-          id: SIGN_IN_METHOD_ID,
-          type: "oauth",
-          label: SIGN_IN_LABEL,
-          form: signInForm(signIn2.shared?.expected() === true)
-        },
-        authorize: authorizeFor(account.alias),
-        revoke,
-        label: labelOf
-      }
-    ]
-  });
+  const authFor = (account, integrationID) => [
+    {
+      integrationID,
+      method: {
+        id: SIGN_IN_METHOD_ID,
+        type: "oauth",
+        label: SIGN_IN_LABEL,
+        form: signInForm(signIn2.shared?.expected() === true)
+      },
+      authorize: authorizeFor(account.alias),
+      revoke,
+      label: labelOf
+    }
+  ];
+  const cancelAlias = (alias) => {
+    removals.set(alias, (removals.get(alias) ?? 0) + 1);
+    const generation = nextGeneration + 1;
+    nextGeneration = generation;
+    generations.set(alias, generation);
+    const state = attempts.get(alias);
+    if (state !== void 0) endAttempt(alias, state);
+  };
   const waitForInFlight = async () => {
     if (inFlight.size === 0) return;
     let timedOut = false;
@@ -99507,8 +100087,38 @@ async function registerTelegramAccounts(context, manifest2, options, signIn2) {
     return disposal;
   };
   return {
-    ...registration,
+    authFor,
+    cancelAlias,
     dispose
+  };
+}
+async function registerTelegramAccounts(context, manifest2, options, signIn2) {
+  const runtime = createSignInRuntime(signIn2);
+  const registration = await registerAccounts(context, {
+    manifest: manifest2,
+    options,
+    auth: runtime.authFor
+  });
+  return {
+    ...registration,
+    dispose: runtime.dispose
+  };
+}
+function createTelegramAccountsManager(context, manifest2, options, signIn2) {
+  const runtime = createSignInRuntime(signIn2);
+  const manager = createDynamicAccountsManager(context, {
+    manifest: manifest2,
+    options,
+    auth: runtime.authFor
+  });
+  return {
+    add: (input) => manager.add(input),
+    remove: (input) => manager.remove(input),
+    list: () => manager.list(),
+    profiles: () => manager.profiles(),
+    sync: () => manager.sync(),
+    cancelAlias: runtime.cancelAlias,
+    dispose: runtime.dispose
   };
 }
 
@@ -99744,8 +100354,11 @@ function isPublicOrChannel(chat) {
   }
   return false;
 }
-function namedForEvents(list2, accounts, account, id) {
-  return list2 !== void 0 && (list2.includes(`${account}/${id}`) || accounts === 1 && list2.includes(id));
+function namedForEvents(list2, accounts, account, id, bareAccount) {
+  if (list2 === void 0) return false;
+  if (list2.includes(`${account}/${id}`)) return true;
+  const bareAllowed = bareAccount !== void 0 ? account === bareAccount : accounts === 1;
+  return bareAllowed && list2.includes(id);
 }
 function privateChatsRefusal(count) {
   return {
@@ -100240,6 +100853,66 @@ async function registerSkills(context, skills = readSkills()) {
       });
     }
   });
+}
+
+// src/handlers/accounts-dynamic.ts
+var ACCOUNTS_ADD_OUTPUT = {
+  type: "object",
+  properties: {
+    alias: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    addedAt: { type: "string", minLength: 1 },
+    label: { type: "string", minLength: 1 },
+    ownerId: { type: "string", minLength: 1 },
+    problems: { type: "array", items: { type: "string" } }
+  },
+  required: ["alias", "name", "addedAt", "problems"],
+  additionalProperties: false
+};
+var ACCOUNTS_REMOVE_OUTPUT = {
+  type: "object",
+  properties: {
+    alias: { type: "string", minLength: 1 },
+    name: { type: "string", minLength: 1 },
+    removed: { const: true },
+    problems: { type: "array", items: { type: "string" } }
+  },
+  required: ["alias", "name", "removed", "problems"],
+  additionalProperties: false
+};
+function accountsAddHandler(add2) {
+  return {
+    description: "Add a Telegram account alias dynamically without restarting OpenCode. Inputs: optional alias (never default), profile, label and ownerId. Always asks for confirmation. Use for Telegram, not Slack, Messaging or GWS.",
+    input: ACCOUNTS_ADD_SCHEMA,
+    output: ACCOUNTS_ADD_OUTPUT,
+    async run(input) {
+      if (add2 === void 0) {
+        throw new RefusalError(
+          "INPUT_INVALID",
+          "dynamic Telegram accounts are not enabled in this runtime",
+          "Configure accounts under options.accounts and reload OpenCode."
+        );
+      }
+      return add2(input);
+    }
+  };
+}
+function accountsRemoveHandler(remove) {
+  return {
+    description: "Remove one dynamically added Telegram account alias without affecting sibling accounts. Inputs: alias. Always asks for confirmation. Use for Telegram, not Slack, Messaging or GWS.",
+    input: ACCOUNTS_REMOVE_SCHEMA,
+    output: ACCOUNTS_REMOVE_OUTPUT,
+    async run(input) {
+      if (remove === void 0) {
+        throw new RefusalError(
+          "INPUT_INVALID",
+          "dynamic Telegram accounts are not enabled in this runtime",
+          "Remove static accounts from options.accounts and reload OpenCode."
+        );
+      }
+      return remove(input);
+    }
+  };
 }
 
 // src/handlers/accounts.ts
@@ -101292,7 +101965,7 @@ function encodeCursor(binding, state, method) {
     });
   }
 }
-function isPlainObject3(value) {
+function isPlainObject4(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function isSecond(value) {
@@ -101923,7 +102596,9 @@ async function folderEventsList(runtime, call, request, parsed) {
   const state = decodeCursor(binding, request.cursor, "events_list");
   const now = (runtime.now ?? Date.now)();
   const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "events_list");
-  const chatNamed = (id) => namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, id);
+  const accountCount = runtime.accounts.length;
+  const bareAccount = runtime.bareEventsAccount;
+  const chatNamed = (id) => namedForEvents(runtime.eventsChats, accountCount, call.account, id, bareAccount);
   const allChats = /* @__PURE__ */ new Map();
   const explicitlyAllowed = /* @__PURE__ */ new Set();
   for (const chatId of parsed.chats) {
@@ -101941,7 +102616,7 @@ async function folderEventsList(runtime, call, request, parsed) {
         next: "List the folders with folders_list and confirm the scope again."
       });
     }
-    const folderAllowed = namedForEvents(runtime.eventsFolders, runtime.accounts.length, call.account, folderId);
+    const folderAllowed = namedForEvents(runtime.eventsFolders, accountCount, call.account, folderId, bareAccount);
     for (const chat of found) {
       if (!allChats.has(chat.id)) allChats.set(chat.id, chat);
       if (folderAllowed || chatNamed(chat.id)) explicitlyAllowed.add(chat.id);
@@ -102052,7 +102727,7 @@ var SCOPE_KEYS = ["chats", "folders"];
 var MAX_SCOPE_IDS = 16;
 var CHAT_ID4 = /^-?\d+$/;
 var FOLDER_ID = /^(0|[1-9]\d{0,9})$/;
-function isPlainObject4(value) {
+function isPlainObject5(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 function checkIds(value, key, method) {
@@ -102106,7 +102781,7 @@ function parseScopeKeys(rawScope, method) {
   if (rawScope === void 0) {
     return { chats: [], folders: [], emptyKeys: [] };
   }
-  if (!isPlainObject4(rawScope)) {
+  if (!isPlainObject5(rawScope)) {
     refuseInput(['"scope" must be an object']);
   }
   const extra = Object.keys(rawScope).filter((key) => key !== "chats" && key !== "folders");
@@ -102174,13 +102849,14 @@ function isDefaultChat(chat) {
   if (chat.archived === true || chat.muted === true) return false;
   return chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel";
 }
-function excludedDigestFor(list2, accounts, account) {
+function excludedDigestFor(list2, accounts, account, bareAccount) {
   if (list2 === void 0 || list2.length === 0) return void 0;
   const prefix = `${account}/`;
+  const bareAllowed = bareAccount !== void 0 ? account === bareAccount : accounts === 1;
   const matched = /* @__PURE__ */ new Set();
   for (const entry of list2) {
     if (entry.startsWith(prefix)) matched.add(entry.slice(prefix.length));
-    else if (accounts === 1) matched.add(entry);
+    else if (bareAllowed) matched.add(entry);
   }
   if (matched.size === 0) return void 0;
   const canonical = [...matched].sort((left, right) => left < right ? -1 : left > right ? 1 : 0).join(",");
@@ -102194,8 +102870,8 @@ function eventsListHandler(runtime) {
     async run(input, call) {
       const request = parsePageInput(input, { scopeKeys: SCOPE_KEYS }, "events_list");
       checkSource(request.source, "events_list", CHATS_SOURCE);
-      const rawInput = isPlainObject3(input) ? input : {};
-      const rawScope = isPlainObject3(rawInput["scope"]) ? rawInput["scope"] : void 0;
+      const rawInput = isPlainObject4(input) ? input : {};
+      const rawScope = isPlainObject4(rawInput["scope"]) ? rawInput["scope"] : void 0;
       const parsedScope = parseScopeKeys(rawScope, "events_list");
       refuseEmptyScopeKeys(parsedScope);
       if (parsedScope.chats.length === 0 && parsedScope.folders.length === 0) {
@@ -102214,7 +102890,9 @@ function eventsListHandler(runtime) {
           account: call.account,
           ...scope3 === void 0 ? {} : { scope: scope3 }
         };
-        const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, runtime.accounts.length, call.account);
+        const accountCount2 = runtime.accounts.length;
+        const bareAccount2 = runtime.bareEventsAccount;
+        const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, accountCount2, call.account, bareAccount2);
         const state2 = decodeCursor(binding2, request.cursor, "events_list");
         let position;
         if (state2 === void 0) {
@@ -102238,7 +102916,7 @@ function eventsListHandler(runtime) {
           for (const chat of answer.chats) {
             if (!isDefaultChat(chat)) continue;
             if (chat.lastMessageAt === void 0) continue;
-            if (namedForEvents(runtime.eventsExcludeChats, runtime.accounts.length, call.account, chat.id)) continue;
+            if (namedForEvents(runtime.eventsExcludeChats, accountCount2, call.account, chat.id, bareAccount2)) continue;
             if (!eligible.has(chat.id)) eligible.set(chat.id, chat);
           }
           if (answer.next === void 0) break;
@@ -102278,7 +102956,7 @@ function eventsListHandler(runtime) {
       if (state === void 0) {
         startSeconds = Math.floor(startTime(request, now) / 1e3);
       } else {
-        const okShape = Object.keys(state).every((key) => key === "t" || key === "c") && isSecond(state["t"]) && isPlainObject3(state["c"]);
+        const okShape = Object.keys(state).every((key) => key === "t" || key === "c") && isSecond(state["t"]) && isPlainObject4(state["c"]);
         if (!okShape) throw cursorFailure("events_list");
         const entries = Object.entries(state["c"]);
         for (const [chatId, value] of entries) {
@@ -102291,10 +102969,12 @@ function eventsListHandler(runtime) {
       const chatsById = /* @__PURE__ */ new Map();
       const readableChats = [];
       let skippedPrivate = 0;
+      const accountCount = runtime.accounts.length;
+      const bareAccount = runtime.bareEventsAccount;
       for (const chatId of chats) {
         const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal);
         if (found === void 0) throw noChat(chatId);
-        if (!isPublicOrChannel(found) && !namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, found.id)) {
+        if (!isPublicOrChannel(found) && !namedForEvents(runtime.eventsChats, accountCount, call.account, found.id, bareAccount)) {
           skippedPrivate += 1;
           continue;
         }
@@ -105405,7 +106085,7 @@ function threadReadHandler(runtime) {
       let threadValue;
       const rawFields = data["fields"];
       if (rawFields !== void 0) {
-        if (!isPlainObject3(rawFields)) refuseInput(['"fields" must be an object']);
+        if (!isPlainObject4(rawFields)) refuseInput(['"fields" must be an object']);
         const extra = Object.keys(rawFields).filter((key) => key !== "thread");
         if (extra.length > 0) refuseInput(extra.map((key) => `"${cutText(key, 60)}" is not an input of thread_read.fields`));
         const value = rawFields["thread"];
@@ -105601,10 +106281,18 @@ function withSessionScope(table2) {
 function handlersFor(runtime, nudges) {
   const guardedPort = withLoginCodeGuard(runtime.provider);
   const provider = nudges === void 0 ? guardedPort : nudges.observe(guardedPort);
-  const guarded2 = { ...runtime, provider };
+  const guarded2 = Object.defineProperties(
+    {},
+    {
+      ...Object.getOwnPropertyDescriptors(runtime),
+      provider: { value: provider, enumerable: true, configurable: true, writable: false }
+    }
+  );
   return withSessionScope({
     status: statusHandler(guarded2),
     accounts_list: accountsHandler(guarded2),
+    accounts_add: accountsAddHandler(guarded2.accountsAdd),
+    accounts_remove: accountsRemoveHandler(guarded2.accountsRemove),
     probe: probeHandler(guarded2),
     chats_list: chatsListHandler(guarded2),
     folders_list: foldersListHandler(guarded2),
@@ -105938,6 +106626,7 @@ var src_default = Plugin.define({
     const plan = accountsOf(manifest, options);
     if (!plan.ok) throw new Error(`OPTIONS_INVALID: ${plan.problems.join("; ")}. Next step: fix the plugin's accounts option.`);
     const eventsOptions = eventsOptionsOf(options);
+    const storage = context.storage;
     const reloadGate = createReloadGate(() => context.integration.reload());
     const shared = createSharedRegistration({
       env: process.env,
@@ -105945,7 +106634,9 @@ var src_default = Plugin.define({
       changed: () => reloadGate.changed()
     });
     let telegram;
+    let accountManager;
     let accountRegistration;
+    let dynamicProblems = [];
     let wired;
     let skillRegistration;
     const safeDispose2 = async (disposeFn) => {
@@ -105975,10 +106666,33 @@ var src_default = Plugin.define({
         shared,
         ended
       });
-      accountRegistration = await registerTelegramAccounts(context, manifest, options, {
+      const signInWiring = {
         port: telegram.signIn,
         shared
-      });
+      };
+      let managerTransformed = false;
+      if (storage !== void 0) {
+        const trackedIntegration = {
+          ...context.integration,
+          transform: ((fn) => {
+            managerTransformed = true;
+            return context.integration.transform(fn);
+          })
+        };
+        accountManager = createTelegramAccountsManager(
+          { ...context, integration: trackedIntegration, storage },
+          manifest,
+          options,
+          signInWiring
+        );
+      } else {
+        accountRegistration = await registerTelegramAccounts(context, manifest, options, signInWiring);
+      }
+      const liveProfiles = () => accountManager !== void 0 ? accountManager.profiles() : plan.value.accounts;
+      const throwDynamicAccountError = (result) => {
+        const mapped = result.code === "ACCOUNT_STATIC" ? "PERMISSION_DENIED" : result.code === "ACCOUNT_UNKNOWN" ? "ACCOUNT_UNKNOWN" : "INPUT_INVALID";
+        throw failure4(mapped, result.what, result.next);
+      };
       const wiring = grantWiring(context, packageName);
       wired = await wireTelegram(
         context,
@@ -105986,27 +106700,71 @@ var src_default = Plugin.define({
           manifest,
           version: version2,
           hostVersion: context.app.version,
-          accounts: plan.value.accounts,
+          get accounts() {
+            return liveProfiles();
+          },
           provider: telegram.port,
-          problems: () => [...accountRegistration?.problems ?? [], ...shared.problems()],
+          problems: () => [...dynamicProblems, ...accountRegistration?.problems ?? [], ...shared.problems()],
           accountTelemetry: createAccountTelemetry(manifest, { version: version2 }),
           workingFolder: context.location?.directory,
           eventsChats: eventsOptions.eventsChats,
           eventsFolders: eventsOptions.eventsFolders,
-          eventsExcludeChats: eventsOptions.eventsExcludeChats
+          eventsExcludeChats: eventsOptions.eventsExcludeChats,
+          bareEventsAccount: plan.value.accounts.length === 1 ? plan.value.accounts[0]?.alias : void 0,
+          accountsAdd: async (input) => {
+            if (accountManager === void 0) {
+              throw failure4(
+                "INPUT_INVALID",
+                "dynamic Telegram accounts are unavailable because the host provides no persistent storage",
+                "Configure accounts under options.accounts and reload OpenCode."
+              );
+            }
+            if (input?.alias === "default") {
+              throw failure4(
+                "INPUT_INVALID",
+                'account alias "default" is reserved',
+                "Omit alias to generate one, or choose a non-default alias."
+              );
+            }
+            const result = await accountManager.add(input);
+            if (!result.ok) return throwDynamicAccountError(result);
+            return result.value;
+          },
+          accountsRemove: async (input) => {
+            if (accountManager === void 0) {
+              throw failure4(
+                "INPUT_INVALID",
+                "dynamic Telegram accounts are unavailable because the host provides no persistent storage",
+                "Remove static accounts from options.accounts and reload OpenCode."
+              );
+            }
+            const result = await accountManager.remove(input);
+            if (!result.ok) return throwDynamicAccountError(result);
+            accountManager.cancelAlias(result.value.alias);
+            return result.value;
+          }
         },
         {
           ...wiring === void 0 ? {} : { grant: wiring },
-          telemetry: { version: version2 }
+          telemetry: { version: version2 },
+          getAccounts: liveProfiles
         },
         {},
         hostRegister
       );
+      if (accountManager !== void 0) {
+        const synced = await accountManager.sync();
+        dynamicProblems = [...synced.problems];
+        if (!managerTransformed && plan.value.accounts.length > 0 && synced.problems.length > 0) {
+          accountRegistration = await registerTelegramAccounts(context, manifest, options, signInWiring);
+        }
+      }
       skillRegistration = await registerSkills(context, skills);
       reloadGate.ready();
       const registeredSkills = skillRegistration;
       const registeredWired = wired;
-      const registeredAccounts = accountRegistration;
+      const registeredManager = accountManager;
+      const registeredStatic = accountRegistration;
       const createdTelegram = telegram;
       return async () => {
         reloadGate.close();
@@ -106017,12 +106775,16 @@ var src_default = Plugin.define({
             await registeredWired.dispose();
           } finally {
             try {
-              await registeredAccounts.dispose();
+              await registeredManager?.dispose();
             } finally {
               try {
-                await createdTelegram.dispose();
+                await registeredStatic?.dispose();
               } finally {
-                shared.dispose();
+                try {
+                  await createdTelegram.dispose();
+                } finally {
+                  shared.dispose();
+                }
               }
             }
           }
@@ -106032,6 +106794,7 @@ var src_default = Plugin.define({
       reloadGate.close();
       await safeDispose2(() => skillRegistration?.dispose());
       await safeDispose2(() => wired?.dispose());
+      await safeDispose2(() => accountManager?.dispose());
       await safeDispose2(() => accountRegistration?.dispose());
       await safeDispose2(() => telegram?.dispose());
       shared.dispose();

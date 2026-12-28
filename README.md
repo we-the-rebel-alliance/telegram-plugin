@@ -243,7 +243,7 @@ closed (see [security](docs/security.md#integration-boundaries)).
 ## 30-second start
 
 ```sh
-opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0-beta.4
+opencode plugin add github:we-the-rebel-alliance/telegram-plugin#v0.0.0-beta.5
 opencode
 ```
 
@@ -282,6 +282,8 @@ signs in, calls the reads and plans and commits every action.
 |---|---|---|---|
 | `status` | read | none | `account.read` |
 | `accounts_list` | read | none | `account.read` |
+| `accounts_add` | admin | none | none |
+| `accounts_remove` | admin | none | none |
 | `probe` | read | optional | `account.read` |
 | `chats_list` | read | optional | `chats.list` |
 | `folders_list` | read | optional | `folders.list` |

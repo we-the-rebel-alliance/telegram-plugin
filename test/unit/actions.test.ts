@@ -29,10 +29,15 @@ function untitled(schema: unknown, path = "input"): string[] {
 
 test("every write the plugin owns is the commit of a declared action", () => {
   const commits = new Set(manifest.actions.map((action) => action.commit))
+  const ACCOUNT_ADMIN_METHODS = new Set(["accounts_add", "accounts_remove"])
   const missing = Object.entries(manifest.methods)
     .filter(
       ([method, item]) =>
-        !method.startsWith("mcp:") && method !== "file_read" && item.class !== "read" && !commits.has(method),
+        !method.startsWith("mcp:") &&
+        method !== "file_read" &&
+        item.class !== "read" &&
+        !ACCOUNT_ADMIN_METHODS.has(method) &&
+        !commits.has(method),
     )
     .map(([method]) => method)
   assert.deepEqual(missing, [], `own writes without an action: ${missing.join(", ")}`)

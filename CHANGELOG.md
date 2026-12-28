@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.0.0-beta.5 (2026-12-28)
+
+- **Dynamic account management:** adds `accounts_add` and `accounts_remove` (`class: "admin"`, `effect: "ask"`, `accounts: "none"`) backed by `createDynamicAccountsManager` and persistent host storage (`accounts.dynamic.v1`).
+- **Live account resolution and safe removal:** wires `wireTelegram` with live `accounts` and `getAccounts` before calling `manager.sync()`, rejects `default` with `INPUT_INVALID`, maps `ACCOUNT_STATIC` to `PERMISSION_DENIED` and `ACCOUNT_UNKNOWN` to `ACCOUNT_UNKNOWN`, and cancels only the removed alias's active or in-flight sign-in attempt without disturbing siblings.
+- **No-storage fallback:** keeps `registerTelegramAccounts` when the host provides no persistent storage and returns an `INPUT_INVALID` refusal naming missing persistent storage from `accounts_add` and `accounts_remove`.
+
 ## 0.0.0-beta.4 (2026-12-28)
 
 - **Default `telegram.chats` scope:** when `events_list` is called without a scope, it now reads up to the 50 most recently active unarchived, unmuted groups, supergroups (including private groups), and channels, excluding direct messages (`telegram.direct`), Saved Messages, restricted chats, and any chats listed in `eventsExcludeChats`. Explicit `scope: {}`, `scope: { chats: [] }`, or `scope: { folders: [] }` remains `INPUT_INVALID`.

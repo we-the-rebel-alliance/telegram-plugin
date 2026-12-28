@@ -56,13 +56,19 @@ function isDefaultChat(chat: TelegramChat): boolean {
   return chat.kind === "group" || chat.kind === "supergroup" || chat.kind === "channel"
 }
 
-function excludedDigestFor(list: readonly string[] | undefined, accounts: number, account: string): string | undefined {
+function excludedDigestFor(
+  list: readonly string[] | undefined,
+  accounts: number,
+  account: string,
+  bareAccount?: string,
+): string | undefined {
   if (list === undefined || list.length === 0) return undefined
   const prefix = `${account}/`
+  const bareAllowed = bareAccount !== undefined ? account === bareAccount : accounts === 1
   const matched = new Set<string>()
   for (const entry of list) {
     if (entry.startsWith(prefix)) matched.add(entry.slice(prefix.length))
-    else if (accounts === 1) matched.add(entry)
+    else if (bareAllowed) matched.add(entry)
   }
   if (matched.size === 0) return undefined
   const canonical = [...matched].sort((left, right) => (left < right ? -1 : left > right ? 1 : 0)).join(",")
@@ -98,7 +104,9 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
           account: call.account,
           ...(scope === undefined ? {} : { scope }),
         }
-        const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, runtime.accounts.length, call.account)
+        const accountCount = runtime.accounts.length
+        const bareAccount = runtime.bareEventsAccount
+        const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, accountCount, call.account, bareAccount)
         const state = decodeCursor(binding, request.cursor, "events_list")
         let position: Position
         if (state === undefined) {
@@ -124,7 +132,7 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
           for (const chat of answer.chats) {
             if (!isDefaultChat(chat)) continue
             if (chat.lastMessageAt === undefined) continue
-            if (namedForEvents(runtime.eventsExcludeChats, runtime.accounts.length, call.account, chat.id)) continue
+            if (namedForEvents(runtime.eventsExcludeChats, accountCount, call.account, chat.id, bareAccount)) continue
             if (!eligible.has(chat.id)) eligible.set(chat.id, chat)
           }
           if (answer.next === undefined) break
@@ -185,10 +193,12 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
       const chatsById = new Map<string, TelegramChat>()
       const readableChats: string[] = []
       let skippedPrivate = 0
+      const accountCount = runtime.accounts.length
+      const bareAccount = runtime.bareEventsAccount
       for (const chatId of chats) {
         const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal)
         if (found === undefined) throw noChat(chatId)
-        if (!isPublicOrChannel(found) && !namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, found.id)) {
+        if (!isPublicOrChannel(found) && !namedForEvents(runtime.eventsChats, accountCount, call.account, found.id, bareAccount)) {
           skippedPrivate += 1
           continue
         }

@@ -308,6 +308,8 @@ test("malformed input is refused with INPUT_INVALID for every method", async () 
   for (const method of [
     "status",
     "accounts_list",
+    "accounts_add",
+    "accounts_remove",
     "probe",
     "chats_list",
     "folders_list",

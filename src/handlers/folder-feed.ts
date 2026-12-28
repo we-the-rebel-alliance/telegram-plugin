@@ -73,7 +73,9 @@ export async function folderEventsList(
       ? { t: Math.floor(startTime(request, now) / 1000) }
       : parsePosition(state, "events_list")
 
-  const chatNamed = (id: string): boolean => namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, id)
+  const accountCount = runtime.accounts.length
+  const bareAccount = runtime.bareEventsAccount
+  const chatNamed = (id: string): boolean => namedForEvents(runtime.eventsChats, accountCount, call.account, id, bareAccount)
   const allChats = new Map<string, TelegramChat>()
   const explicitlyAllowed = new Set<string>()
   for (const chatId of parsed.chats) {
@@ -91,7 +93,7 @@ export async function folderEventsList(
         next: "List the folders with folders_list and confirm the scope again.",
       })
     }
-    const folderAllowed = namedForEvents(runtime.eventsFolders, runtime.accounts.length, call.account, folderId)
+    const folderAllowed = namedForEvents(runtime.eventsFolders, accountCount, call.account, folderId, bareAccount)
     for (const chat of found) {
       if (!allChats.has(chat.id)) allChats.set(chat.id, chat)
       if (folderAllowed || chatNamed(chat.id)) explicitlyAllowed.add(chat.id)

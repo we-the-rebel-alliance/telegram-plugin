@@ -66,9 +66,11 @@ test("accounts are held through one OpenCode integration per alias", () => {
   assert.equal(profile.properties?.["attribution"]?.["default"], true)
 })
 
-test("the manifest declares the thirteen read methods, file_read and the twelve plans and commits with their operations", () => {
+test("the manifest declares the thirteen read methods, two account admin methods, file_read and the twelve plans and commits with their operations", () => {
   assert.deepEqual(Object.keys(manifest.methods).sort(), [
+    "accounts_add",
     "accounts_list",
+    "accounts_remove",
     "chat_read",
     "chats_list",
     "commit_delete",
@@ -204,6 +206,12 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     assert.equal(manifest.methods[name]?.effect, undefined, name)
   }
   assert.equal(manifest.methods.events_list?.effect, undefined)
+  assert.equal(manifest.methods.accounts_add?.class, "admin")
+  assert.equal(manifest.methods.accounts_add?.effect, "ask")
+  assert.equal(manifest.methods.accounts_add?.accounts, "none")
+  assert.equal(manifest.methods.accounts_remove?.class, "admin")
+  assert.equal(manifest.methods.accounts_remove?.effect, "ask")
+  assert.equal(manifest.methods.accounts_remove?.accounts, "none")
   assert.equal(manifest.methods.file_read?.class, "export")
   assert.equal(manifest.methods.file_read?.accounts, "optional")
   assert.equal(manifest.methods.file_read?.effect, "ask")

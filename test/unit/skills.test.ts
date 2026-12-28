@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import type { Plugin } from "@opencode/plugin"
+import { ACCOUNTS_ADD_SCHEMA, ACCOUNTS_REMOVE_SCHEMA } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { EVENTS_LIST_INPUT_SCHEMA } from "@we-the-rebel-alliance/plugin-contract/events"
 import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -265,6 +266,8 @@ test("the main skill's exact names table matches the real input schemas", () => 
   const readInputs: Readonly<Record<string, JsonSchema>> = {
     status: EMPTY,
     accounts_list: EMPTY,
+    accounts_add: ACCOUNTS_ADD_SCHEMA,
+    accounts_remove: ACCOUNTS_REMOVE_SCHEMA,
     probe: PROBE_INPUT,
     chats_list: CHATS_LIST_INPUT,
     folders_list: FOLDERS_LIST_INPUT,

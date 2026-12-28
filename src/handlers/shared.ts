@@ -226,9 +226,18 @@ export function isPublicOrChannel(chat: TelegramChat): boolean {
   return false
 }
 
-/** True when an option list names an id for this account: `<alias>/<id>`, or the id alone when there is one account. */
-export function namedForEvents(list: readonly string[] | undefined, accounts: number, account: string, id: string): boolean {
-  return list !== undefined && (list.includes(`${account}/${id}`) || (accounts === 1 && list.includes(id)))
+/** True when an option list names an id for this account: `<alias>/<id>`, or the id alone for the configured single account. */
+export function namedForEvents(
+  list: readonly string[] | undefined,
+  accounts: number,
+  account: string,
+  id: string,
+  bareAccount?: string,
+): boolean {
+  if (list === undefined) return false
+  if (list.includes(`${account}/${id}`)) return true
+  const bareAllowed = bareAccount !== undefined ? account === bareAccount : accounts === 1
+  return bareAllowed && list.includes(id)
 }
 
 /** One contract `refused` entry summarizing private chats or groups omitted by `events_list`. */

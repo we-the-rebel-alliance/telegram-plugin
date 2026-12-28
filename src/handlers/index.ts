@@ -5,13 +5,21 @@
  * permission assertions and the answer checks. The Telegram port is the only layer that talks to Telegram, and every
  * handler holds the port only after it is wrapped by the login-code guard.
  */
-import type { AccountProfile, AccountTelemetry } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import type {
+  AccountProfile,
+  AccountTelemetry,
+  DynamicAccountAddInput,
+  DynamicAccountAddOutput,
+  DynamicAccountRemoveInput,
+  DynamicAccountRemoveOutput,
+} from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import type { HandlerTable, MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import type { Nudges } from "../nudges.ts"
 import { runWithSessionID } from "../registration.ts"
 import type { TelegramPort } from "../provider/port.ts"
 import { withLoginCodeGuard } from "../provider/guard.ts"
+import { accountsAddHandler, accountsRemoveHandler } from "./accounts-dynamic.ts"
 import { accountsHandler } from "./accounts.ts"
 import { chatReadHandler } from "./chat-read.ts"
 import { chatsListHandler } from "./chats-list.ts"
@@ -39,7 +47,7 @@ import { commitSendHandler, planSendHandler } from "./send.ts"
 import { statusHandler } from "./status.ts"
 import { threadReadHandler } from "./thread-read.ts"
 
-/** The plugin state the handlers read, built once in `setup`. Nothing here changes after `register` returns. */
+/** The plugin state the handlers read, built once in `setup`; `accounts` and `problems` may be live readers. */
 export interface HandlerRuntime {
   /** The validated manifest: status and the answer shapes come from it. */
   readonly manifest: Manifest
@@ -47,7 +55,7 @@ export interface HandlerRuntime {
   readonly version: string
   /** The OpenCode release the plugin runs on. */
   readonly hostVersion: string
-  /** The accounts the options declare, in their order. */
+  /** The active accounts in order; may be a getter backed by a dynamic account manager. */
   readonly accounts: readonly AccountProfile[]
   readonly provider: TelegramPort
   /** What registering the accounts could not do, for `status.nextStep`, read at each status call when it is a function. */
@@ -64,6 +72,12 @@ export interface HandlerRuntime {
   readonly eventsFolders?: readonly string[]
   /** Chat ids to exclude when `events_list` reads with no scope. */
   readonly eventsExcludeChats?: readonly string[]
+  /** The single statically configured alias that may match unqualified entries in events option lists. */
+  readonly bareEventsAccount?: string | undefined
+  /** Optional handler callback to add a dynamic account alias at runtime. */
+  readonly accountsAdd?: ((input?: DynamicAccountAddInput) => Promise<DynamicAccountAddOutput>) | undefined
+  /** Optional handler callback to remove a dynamic account alias at runtime. */
+  readonly accountsRemove?: ((input: DynamicAccountRemoveInput) => Promise<DynamicAccountRemoveOutput>) | undefined
 }
 
 function withSessionScope(table: HandlerTable): HandlerTable {
@@ -84,10 +98,19 @@ function withSessionScope(table: HandlerTable): HandlerTable {
 export function handlersFor(runtime: HandlerRuntime, nudges?: Nudges): HandlerTable {
   const guardedPort = withLoginCodeGuard(runtime.provider)
   const provider = nudges === undefined ? guardedPort : nudges.observe(guardedPort)
-  const guarded = { ...runtime, provider }
+  // Preserve own property descriptors so live getters such as `get accounts()` are not frozen at registration time.
+  const guarded: HandlerRuntime = Object.defineProperties(
+    {},
+    {
+      ...Object.getOwnPropertyDescriptors(runtime),
+      provider: { value: provider, enumerable: true, configurable: true, writable: false },
+    },
+  ) as HandlerRuntime
   return withSessionScope({
     status: statusHandler(guarded),
     accounts_list: accountsHandler(guarded),
+    accounts_add: accountsAddHandler(guarded.accountsAdd),
+    accounts_remove: accountsRemoveHandler(guarded.accountsRemove),
     probe: probeHandler(guarded),
     chats_list: chatsListHandler(guarded),
     folders_list: foldersListHandler(guarded),

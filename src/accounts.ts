@@ -9,7 +9,14 @@
  * only one live attempt per alias in memory and never writes a session itself.
  */
 import type { Plugin } from "@opencode/plugin"
-import { registerAccounts, type AccountsRegistration } from "@we-the-rebel-alliance/plugin-contract/accounts"
+import {
+  createDynamicAccountsManager,
+  registerAccounts,
+  type AccountProfile,
+  type AccountStorage,
+  type AccountsRegistration,
+  type DynamicAccountsManager,
+} from "@we-the-rebel-alliance/plugin-contract/accounts"
 import type { Manifest } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { RefusalError, failure } from "./errors.ts"
 import { connectionFailure } from "./provider/failures.ts"
@@ -62,6 +69,14 @@ export interface SignInWiring {
 
 /** What account registration answers: the contract's result and a dispose that cancels every open attempt. */
 export interface TelegramAccountsRegistration extends AccountsRegistration {
+  dispose(): Promise<void>
+}
+
+/** A dynamic accounts manager with per-alias sign-in cancellation and dispose. */
+export interface TelegramAccountsManager extends DynamicAccountsManager {
+  /** End any open or pending sign-in attempt for `alias` without touching sibling aliases. */
+  cancelAlias(alias: string): void
+  /** End every open sign-in attempt and wait up to `DISPOSE_WAIT_MS` for in-flight callbacks. */
   dispose(): Promise<void>
 }
 
@@ -124,17 +139,12 @@ function refusalFor(error: unknown): RefusalError {
   return error instanceof RefusalError ? error : signInUnavailable()
 }
 
-/** Register one integration per alias, with its sign-in method, and return what was registered. */
-export async function registerTelegramAccounts(
-  context: AccountsContext,
-  manifest: Manifest,
-  options: Readonly<Record<string, unknown>>,
-  signIn: SignInWiring,
-): Promise<TelegramAccountsRegistration> {
+function createSignInRuntime(signIn: SignInWiring) {
   const now = signIn.now ?? Date.now
   const later: (fn: () => void, ms: number) => () => void = signIn.later ?? defaultLater
   const attempts = new Map<string, AttemptState>()
   const generations = new Map<string, number>()
+  const removals = new Map<string, number>()
   const inFlight = new Set<Promise<unknown>>()
   let nextGeneration = 0
   let disposed = false
@@ -206,12 +216,13 @@ export async function registerTelegramAccounts(
       const password = typeof rawPassword === "string" && rawPassword !== "" ? rawPassword : undefined
       if (password !== undefined && hasControl(password)) throw badPassword()
 
+      const removedBefore = removals.get(alias) ?? 0
       let registration: TelegramRegistration
       let own: boolean
       const source = signIn.shared
       const expectedBefore = source?.expected() === true
       const resolved = source === undefined ? undefined : await source.resolve()
-      if (disposed) throw attemptExpired()
+      if (disposed || (removals.get(alias) ?? 0) !== removedBefore) throw attemptExpired()
       if (resolved?.registration !== undefined) {
         registration = resolved.registration
         own = false
@@ -396,24 +407,29 @@ export async function registerTelegramAccounts(
     }
   }
 
-  const registration = await registerAccounts(context, {
-    manifest,
-    options,
-    auth: (account, integrationID) => [
-      {
-        integrationID,
-        method: {
-          id: SIGN_IN_METHOD_ID,
-          type: "oauth" as const,
-          label: SIGN_IN_LABEL,
-          form: signInForm(signIn.shared?.expected() === true),
-        },
-        authorize: authorizeFor(account.alias),
-        revoke,
-        label: labelOf,
+  const authFor = (account: AccountProfile, integrationID: string) => [
+    {
+      integrationID,
+      method: {
+        id: SIGN_IN_METHOD_ID,
+        type: "oauth" as const,
+        label: SIGN_IN_LABEL,
+        form: signInForm(signIn.shared?.expected() === true),
       },
-    ],
-  })
+      authorize: authorizeFor(account.alias),
+      revoke,
+      label: labelOf,
+    },
+  ]
+
+  const cancelAlias = (alias: string): void => {
+    removals.set(alias, (removals.get(alias) ?? 0) + 1)
+    const generation = nextGeneration + 1
+    nextGeneration = generation
+    generations.set(alias, generation)
+    const state = attempts.get(alias)
+    if (state !== undefined) endAttempt(alias, state)
+  }
 
   const waitForInFlight = async (): Promise<void> => {
     if (inFlight.size === 0) return
@@ -450,7 +466,54 @@ export async function registerTelegramAccounts(
   }
 
   return {
-    ...registration,
+    authFor,
+    cancelAlias,
     dispose,
+  }
+}
+
+/** Register one integration per alias, with its sign-in method, and return what was registered. */
+export async function registerTelegramAccounts(
+  context: AccountsContext,
+  manifest: Manifest,
+  options: Readonly<Record<string, unknown>>,
+  signIn: SignInWiring,
+): Promise<TelegramAccountsRegistration> {
+  const runtime = createSignInRuntime(signIn)
+  const registration = await registerAccounts(context, {
+    manifest,
+    options,
+    auth: runtime.authFor,
+  })
+  return {
+    ...registration,
+    dispose: runtime.dispose,
+  }
+}
+
+/**
+ * Create a dynamic accounts manager backed by persistent host storage (`accounts.dynamic.v1`) so aliases added or
+ * removed at runtime update OpenCode's integrations without restarting the plugin.
+ */
+export function createTelegramAccountsManager(
+  context: AccountsContext & { readonly storage: AccountStorage },
+  manifest: Manifest,
+  options: Readonly<Record<string, unknown>>,
+  signIn: SignInWiring,
+): TelegramAccountsManager {
+  const runtime = createSignInRuntime(signIn)
+  const manager = createDynamicAccountsManager(context, {
+    manifest,
+    options,
+    auth: runtime.authFor,
+  })
+  return {
+    add: (input) => manager.add(input),
+    remove: (input) => manager.remove(input),
+    list: () => manager.list(),
+    profiles: () => manager.profiles(),
+    sync: () => manager.sync(),
+    cancelAlias: runtime.cancelAlias,
+    dispose: runtime.dispose,
   }
 }

@@ -20,12 +20,14 @@ This is the main skill. The `telegram-search` skill is the workflow for finding 
 
 Call only the methods in this table, as `tools.telegram.<method>`. Pass only the arguments in the table, spelled
 exactly. No other method or argument exists, and an unknown argument is refused. Every method except `status`,
-`accounts_list` and the commits also takes the optional `account`.
+`accounts_list`, `accounts_add`, `accounts_remove` and the commits also takes the optional `account`.
 
 | Method | Required | Optional |
 |:--|:--|:--|
 | `status` | none | none |
 | `accounts_list` | none | none |
+| `accounts_add` | none | `alias`, `profile`, `label`, `ownerId` |
+| `accounts_remove` | `alias` | none |
 | `probe` | none | `source` |
 | `chats_list` | none | `limit`, `cursor`, `source` |
 | `folders_list` | none | `source` |
@@ -61,7 +63,7 @@ exactly. No other method or argument exists, and an unknown argument is refused.
 - A commit takes only `planId` from the preview.
 - Do not invent a method name.
 
-The plugin has thirty-eight methods: `status`, `accounts_list`, `probe`, eleven more reads (`chats_list`,
+The plugin has forty methods: `status`, `accounts_list`, `accounts_add`, `accounts_remove`, `probe`, eleven more reads (`chats_list`,
 `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`,
 `poll_read` and `file_read`), and the twelve action pairs
 (`plan_send` and `commit_send`, `plan_reply` and `commit_reply`, `plan_edit` and `commit_edit`, `plan_delete` and
@@ -118,8 +120,8 @@ The plugin serves one account per alias in the `accounts` option, such as `perso
 `tools.telegram.plan_note`, `tools.telegram.plan_react`, `tools.telegram.plan_schedule`,
 `tools.telegram.plan_schedule_cancel`, `tools.telegram.plan_poll` and `tools.telegram.plan_invite`; a call that names
 none is refused with `ACCOUNT_REQUIRED`,
-and the next step lists the aliases. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`. `tools.telegram.status`
-and `tools.telegram.accounts_list` take no account. All twelve `commit_<x>` tools take only `{ planId }`, and the
+and the next step lists the aliases. An alias the plugin does not serve is `ACCOUNT_UNKNOWN`. `tools.telegram.status`,
+`tools.telegram.accounts_list`, `tools.telegram.accounts_add` and `tools.telegram.accounts_remove` take no account. All twelve `commit_<x>` tools take only `{ planId }`, and the
 register runs them as the account the plan named.
 
 ## Feeds and changes
@@ -253,6 +255,12 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
 - `tools.telegram.accounts_list` lists every signed-in alias in the options' order as
   `{ accounts: [{ account, userId, user?, username? }], trust: "untrusted" }`. An alias without a session is left out;
   `status` reports its state.
+- `tools.telegram.accounts_add` adds a dynamic Telegram account alias without restarting OpenCode. Pass optional `alias`
+  (never `default`), `profile`, `label` and `ownerId`. It is class `admin` with `effect: "ask"`, so it always asks for
+  confirmation.
+- `tools.telegram.accounts_remove` removes one dynamically added Telegram account alias without affecting sibling
+  accounts. Pass `alias`. Static accounts configured in `options.accounts` cannot be removed dynamically. It is class
+  `admin` with `effect: "ask"`, so it always asks for confirmation.
 - `tools.telegram.probe` reads one account's owner as `{ account, owner: { id, label }, trust: "untrusted" }`. It reads
   no content. Pass `source` as `chats`, `direct` or `mentions` to probe a declared source, naming it in the answer; any
   other `source` is refused with `SOURCE_UNKNOWN`.
@@ -421,7 +429,8 @@ bound to the plugin, source, account and scope; a cursor from another account, m
 
 ## Access
 
-Thirteen reads and the twelve plans are class `read`, and `file_read` is class `export`; `file_read` declares `effect: "ask"`, so it asks freshly every time; `read-only` refuses
+Thirteen reads and the twelve plans are class `read`, `accounts_add` and `accounts_remove` are class `admin` with
+`effect: "ask"`, and `file_read` is class `export`; `file_read` declares `effect: "ask"`, so it asks freshly every time; `read-only` refuses
 `file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`.
 `commit_send`,
 `commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class
