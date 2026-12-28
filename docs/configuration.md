@@ -10,6 +10,7 @@ The options and their defaults, generated from `capabilities.options`.
 | `allowUntestedHost` | boolean | `false` | Accepted and has no effect; another OpenCode version starts and is reported as untested by status. |
 | `eventsChats` | array | `[]` | Private chats and private groups that events_list may read without asking, each as <alias>/<chat id>, such as work/2100101; the id alone is enough with one account. |
 | `eventsFolders` | array | `[]` | Folders whose private chats and private groups events_list may read without asking, each as <alias>/<folder id>, such as work/2; the id alone is enough with one account. |
+| `eventsExcludeChats` | array | `[]` | Chats or groups to leave out when events_list reads without a scope, each as <alias>/<chat id>, such as work/-1001234567890; the id alone is enough with one account. |
 <!-- /generated:configuration -->
 
 ## Configure two accounts
@@ -42,9 +43,13 @@ The options and their defaults, generated from `capabilities.options`.
   the line. The other account keeps its own profile. Each alias signs in separately through OpenCode with the method
   `Phone number and login code`; see [accounts](accounts.md).
 - `eventsChats` and `eventsFolders` name the private chats, private groups and folders that `events_list` may read
-  without a question, each as `<alias>/<id>`, such as `work/2100101` or `work/2`. The id alone is enough with one
-  account. Both are empty by default, and `events_list` then leaves out private chats, private groups and the direct
-  messages of a channel, and counts them in `refused`. Channels and groups with a public username are read as before.
+  without a question when an explicit scope is given, each as `<alias>/<id>`, such as `work/2100101` or `work/2`. The
+  id alone is enough with one account. Both are empty by default, and an explicit scope in `events_list` then leaves out
+  private chats, private groups and the direct messages of a channel, and counts them in `refused`. Channels and groups
+  with a public username are read as before.
+- `eventsExcludeChats` lists chats or groups to omit when `events_list` runs without a scope, each as `<alias>/<id>`,
+  such as `work/-1001234567890` (or the id alone with one account). Changing this list invalidates previous
+  omitted-scope cursors.
 - Another OpenCode version starts, and `status` reports it as untested; only a missing required host API is refused
   by name. `allowUntestedHost` is accepted and has no effect.
 

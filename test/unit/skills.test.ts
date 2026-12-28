@@ -352,9 +352,9 @@ test("the main skill's exact names table matches the real input schemas", () => 
       assert.equal(row.required, "`chat` with `message`, or `fields.thread`", "thread_read must show both forms")
       assert.equal(row.optional, "`scope.chats`, `scope.folders`, `source`", "thread_read optional names")
     } else if (method === "events_list") {
-      // Pinned by hand: events_list needs scope.chats or scope.folders (or both), and the schema has no required list.
-      assert.equal(row.required, "`scope.chats` or `scope.folders` (or both)", "events_list required names")
-      assert.equal(row.optional, "`source`, `cursor`, `since`, `limit`", "events_list optional names")
+      // Pinned by hand: events_list defaults to up to 50 newest unarchived, unmuted non-direct chats when scope is omitted.
+      assert.equal(row.required, "none", "events_list required names")
+      assert.equal(row.optional, "`scope.chats`, `scope.folders`, `source`, `cursor`, `since`, `limit`", "events_list optional names")
     } else if (method === "plan_react") {
       // Pinned by hand: plan_react takes exactly one of emoji and remove, and the schema requires only chat and message.
       assert.equal(

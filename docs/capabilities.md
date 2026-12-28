@@ -113,23 +113,27 @@ Every method, source, action and bus event the manifest declares.
   65,536 bytes or over 500 replies, whichever comes first, with `TOO_LARGE`. Each comment event keeps its own chat id,
   so comments on a channel post carry the discussion group's id. The page's `scope` extra and cursor binding hold the
   scope the call gave when it gave one; otherwise the cursor binds to the thread's chat under `chats.thread`.
-- **`events_list`** takes an optional account and lists the messages of `scope.chats` (1 to 16 chat ids from
-  `chats_list`, no repeats), `scope.folders` (1 to 16 canonical decimal folder ids from `folders_list`, no repeats),
-  or both, after a cursor, oldest first, as a page. It accepts `source: "chats"`, pages with `limit` and `cursor`, and
-  starts at `since` or 24 hours before now without a cursor. A folder's chats are resolved at each call and are never
-  cached, so a chat that enters the folder is read from the cursor's position on and a chat that leaves is left out;
-  confirming a channel does not confirm its linked discussion group. With chats only the cursor keeps the window start
-  and one bound per chat, and each chat's run is ordered by the same effective date. With a folder each chat is read in
-  ascending message id order: a `since` bound starts at the first message by id dated at or after it, and higher ids
-  follow whatever their dates. Each message gets an effective date, the running maximum of the dates so far in that
-  chat's read, starting from `position.t` for the cursor's own chat and from the first message's own date otherwise.
-  The cursor is a position in the total order of effective date, numeric chat id and message id; effective dates drive
-  the hold-back, the merge and the cursor's `t`, while each event keeps its real `occurred_at`. A message whose effective
-  date is in the current second or later is held back with every later message of that chat, and a drained read keeps a
-  floor 60 seconds behind the clock so a message that becomes visible late is still answered up to 60 seconds after a
-  read that drained, not in the middle of paging. A future `since` keeps `t` where it is. A message holding a secret is
-  listed in `refused`, not `events`, and the cursor moves past it. `scope.suggest` lists chats, and folder ids come from
-  `folders_list`. It runs without a question, so it leaves out private chats, private groups and the direct messages of a channel, and counts them in `refused`; the person names the ones it may read in the plugin options `eventsChats` and `eventsFolders`.
+- **`events_list`** takes an optional account and lists messages after a cursor, oldest first, as a page. Without a
+  scope, it reads up to the 50 most recently active unarchived, unmuted groups, supergroups (including private groups),
+  and channels, excluding direct messages (covered by `direct_list`), restricted chats, and any chats listed in
+  `eventsExcludeChats`. With a scope, it reads `scope.chats` (1 to 16 chat ids from `chats_list`, no repeats),
+  `scope.folders` (1 to 16 canonical decimal folder ids from `folders_list`, no repeats), or both. It accepts
+  `source: "chats"`, pages with `limit` and `cursor`, and starts at `since` or 24 hours before now without a cursor. A
+  folder's chats and the omitted-scope chat list are resolved at each call and are never cached, so a chat that enters
+  is read from the cursor's position on and a chat that leaves is left out; confirming a channel does not confirm its
+  linked discussion group. With chats only the cursor keeps the window start and one bound per chat, and each chat's run
+  is ordered by the same effective date. With a folder or no scope each chat is read in ascending message id order: a
+  `since` bound starts at the first message by id dated at or after it, and higher ids follow whatever their dates. Each
+  message gets an effective date, the running maximum of the dates so far in that chat's read, starting from
+  `position.t` for the cursor's own chat and from the first message's own date otherwise. The cursor is a position in
+  the total order of effective date, numeric chat id and message id; effective dates drive the hold-back, the merge and
+  the cursor's `t`, while each event keeps its real `occurred_at`. A message whose effective date is in the current
+  second or later is held back with every later message of that chat, and a drained read keeps a floor 60 seconds behind
+  the clock so a message that becomes visible late is still answered up to 60 seconds after a read that drained, not in
+  the middle of paging. A future `since` keeps `t` where it is. A message holding a secret is listed in `refused`, not
+  `events`, and the cursor moves past it. `scope.suggest` lists chats, and folder ids come from `folders_list`. With an
+  explicit scope, it leaves out private chats, private groups and the direct messages of a channel, and counts them in
+  `refused`; the person names the ones it may read in the plugin options `eventsChats` and `eventsFolders`.
 - **`direct_list`** takes an optional account and lists the messages of the private chats of kind `user` and `bot`,
   both ways, oldest first, as a page. It takes no scope and accepts `source: "direct"`. Own messages carry
   `actors[0].self: true`; Saved Messages, groups and channels are left out. Each chat is read in message id order and

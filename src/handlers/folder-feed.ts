@@ -13,6 +13,7 @@
  * counting as a candidate. Each chat is read for `limit + 1` messages, and a page consumes at most `limit` messages,
  * counting refused ones, so a full chat is not overtaken and consumed messages stay a prefix by id.
  */
+import type { CursorBinding } from "@we-the-rebel-alliance/plugin-contract/cursor"
 import {
   SourceError,
   eventsListResult,
@@ -67,13 +68,11 @@ export async function folderEventsList(
   }
   const state = decodeCursor(binding, request.cursor, "events_list")
   const now = (runtime.now ?? Date.now)()
-  const currentSecond = Math.floor(now / 1000)
   const position: Position =
     state === undefined
       ? { t: Math.floor(startTime(request, now) / 1000) }
       : parsePosition(state, "events_list")
 
-  const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
   const chatNamed = (id: string): boolean => namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, id)
   const allChats = new Map<string, TelegramChat>()
   const explicitlyAllowed = new Set<string>()
@@ -107,6 +106,35 @@ export async function folderEventsList(
       skippedPrivate += 1
     }
   }
+  return walkChatsByPosition({
+    runtime,
+    call,
+    request,
+    binding,
+    position,
+    now,
+    readable,
+    skippedPrivate,
+    scope,
+  })
+}
+
+/** Shared Position-cursor walk over a dynamically resolved set of chats, oldest first. */
+export async function walkChatsByPosition(input: {
+  readonly runtime: HandlerRuntime
+  readonly call: MethodCall
+  readonly request: EventsListRequest
+  readonly binding: CursorBinding
+  readonly position: Position
+  readonly now: number
+  readonly readable: readonly TelegramChat[]
+  readonly skippedPrivate: number
+  readonly scope: Scope | undefined
+  readonly extraCursorState?: Readonly<Record<string, unknown>>
+}): Promise<EventsListResult> {
+  const { runtime, call, request, binding, position, now, readable, skippedPrivate, scope, extraCursorState } = input
+  const currentSecond = Math.floor(now / 1000)
+  const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
   const ownCursorChat = position.c !== undefined && position.i !== undefined ? position.c : undefined
   const candidates = readable.filter(
     (chat) =>
@@ -178,7 +206,11 @@ export async function folderEventsList(
     nextPosition = base.t < floor ? { t: floor } : base
   }
   const refused: RefusedEvent[] = [...selected.refused, ...extraRefused]
-  const cursor = encodeCursor(binding, positionState(nextPosition), "events_list")
+  const cursorState =
+    extraCursorState === undefined
+      ? positionState(nextPosition)
+      : { ...positionState(nextPosition), ...extraCursorState }
+  const cursor = encodeCursor(binding, cursorState, "events_list")
   const extras = pageExtras(packageName, now, scope, refused)
   return assertPageFits(
     eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),

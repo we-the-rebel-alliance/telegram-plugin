@@ -62,6 +62,8 @@ export interface HandlerRuntime {
   readonly eventsChats?: readonly string[]
   /** Folder ids the person explicitly allowed `events_list` to read without asking. */
   readonly eventsFolders?: readonly string[]
+  /** Chat ids to exclude when `events_list` reads with no scope. */
+  readonly eventsExcludeChats?: readonly string[]
 }
 
 function withSessionScope(table: HandlerTable): HandlerTable {

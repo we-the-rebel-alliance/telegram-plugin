@@ -195,16 +195,21 @@ test("a fake arrival emits changed through the registered RPC events after the t
   }
 })
 
-test("events_list runs with the generated rules and needs its scope", async () => {
+test("events_list runs with the generated rules without a scope and rejects empty scope lists", async () => {
   const fake = fakeTelegram()
   const plugin = await registered(runtimeFor(undefined, { provider: fake, now: () => FIXTURE_NOW }), { access: "all" })
   try {
+    const defaultPage = answerOf(
+      await plugin.call("events_list", { account: "work", since: SINCE }),
+    )
+    assert.equal(defaultPage.source, "chats")
+    assert.ok(defaultPage.events.length > 0)
     await assert.rejects(
-      () => plugin.call("events_list", { account: "work", since: SINCE }),
+      () => plugin.call("events_list", { account: "work", scope: { chats: [] }, since: SINCE }),
       (error: unknown) => {
         assert.ok(error instanceof Error)
         assert.match(error.message, /^INPUT_INVALID:/)
-        assert.match(error.message, /events_list needs the chats or folders to read/)
+        assert.match(error.message, /"scope\.chats" must name at least one chat id/)
         return true
       },
     )

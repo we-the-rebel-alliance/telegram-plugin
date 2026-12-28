@@ -32,7 +32,7 @@ exactly. No other method or argument exists, and an unknown argument is refused.
 | `chat_read` | `chat` | `limit`, `cursor`, `since`, `until`, `from` |
 | `search` | `query` | `chat`, `from`, `since`, `until`, `limit`, `cursor` |
 | `thread_read` | `chat` with `message`, or `fields.thread` | `scope.chats`, `scope.folders`, `source` |
-| `events_list` | `scope.chats` or `scope.folders` (or both) | `source`, `cursor`, `since`, `limit` |
+| `events_list` | none | `scope.chats`, `scope.folders`, `source`, `cursor`, `since`, `limit` |
 | `direct_list` | none | `source`, `cursor`, `since`, `limit` |
 | `mentions_list` | none | `source`, `cursor`, `since`, `limit` |
 | `scheduled_list` | `chat` | none |
@@ -125,10 +125,12 @@ register runs them as the account the plan named.
 ## Feeds and changes
 
 The three sources are `telegram.chats` read by `events_list`, `telegram.direct` read by `direct_list` and
-`telegram.mentions` read by `mentions_list`. `events_list` takes `scope.chats` with 1 to 16 chat ids from `chats_list`,
-`scope.folders` with 1 to 16 folder ids from `folders_list`, or both; a folder means the chats in it at each read. A
-channel confirmed through a folder does not confirm its linked discussion group, so comments appear only when that
-group is also in scope.
+`telegram.mentions` read by `mentions_list`. Without a scope, `events_list` reads up to the 50 most recently active
+unarchived, unmuted groups, supergroups (including private groups), and channels, excluding direct messages (covered by
+`direct_list`) and any chats listed in `eventsExcludeChats`. With a scope, `events_list` takes `scope.chats` with 1 to 16
+chat ids from `chats_list`, `scope.folders` with 1 to 16 folder ids from `folders_list`, or both; a folder means the
+chats in it at each read. A channel confirmed through a folder does not confirm its linked discussion group, so comments
+appear only when that group is also in scope.
 
 A folder scope reads the chats that are in the folder at that call and keeps no membership between calls. Each chat is
 read in ascending message id order: a `since` bound starts at the first message by id dated at or after it, and higher
@@ -272,12 +274,13 @@ lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait time a
   comes first, with `TOO_LARGE`. A call with `scope.chats` or `scope.folders` must hold every chat of the messages the
   thread would answer, or it is refused with `PERMISSION_DENIED` before any provider call when the scope cannot hold
   the thread; a folder's chats are read at each call, and an empty scope object or list is `INPUT_INVALID`.
-- `tools.telegram.events_list` lists the messages of the confirmed chats and folders after a cursor, oldest first, as a
-  page. It needs `scope.chats` with 1 to 16 chat ids from `chats_list`, `scope.folders` with 1 to 16 folder ids from
-  `folders_list`, or both. Page with `limit` and the page's `cursor`, passing the same `scope`; without a cursor it
-  starts at `since`, or 24 hours before now. `source` is `chats`. A message holding a secret is listed in `refused`,
-  not in `events`, and the cursor moves past it. A folder scope reads the chats in the folder at each call and answers
-  each message once.
+- `tools.telegram.events_list` lists messages after a cursor, oldest first, as a page. Without a scope, it reads up to
+  the 50 most recently active unarchived, unmuted groups, supergroups (including private groups), and channels, excluding
+  direct messages and any chats listed in `eventsExcludeChats`. With a scope, pass `scope.chats` with 1 to 16 chat ids
+  from `chats_list`, `scope.folders` with 1 to 16 folder ids from `folders_list`, or both. Page with `limit` and the
+  page's `cursor`, passing the same `scope`; without a cursor it starts at `since`, or 24 hours before now. `source` is
+  `chats`. A message holding a secret is listed in `refused`, not in `events`, and the cursor moves past it. A folder
+  scope or default read resolves its chats at each call and answers each message once.
 - `tools.telegram.direct_list` lists the messages of the person's private chats with people and bots, both ways, oldest
   first, as a page; an own message's first actor carries `self: true` (`actors[0].self`). Its cursor is a position in
   the total order of effective date, numeric chat id and message id, so overlapping per-chat message ids page once and

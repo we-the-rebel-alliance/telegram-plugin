@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.0-beta.4 (2026-12-28)
+
+- **Default `telegram.chats` scope:** when `events_list` is called without a scope, it now reads up to the 50 most recently active unarchived, unmuted groups, supergroups (including private groups), and channels, excluding direct messages (`telegram.direct`), Saved Messages, restricted chats, and any chats listed in `eventsExcludeChats`. Explicit `scope: {}`, `scope: { chats: [] }`, or `scope: { folders: [] }` remains `INPUT_INVALID`.
+- **Chat exclusions option:** adds `eventsExcludeChats` (`<alias>/<chat id>`, or bare `<chat id>` for single-account setups) and binds a SHA-256 digest of excluded chat ids into omitted-scope cursors so changing exclusions invalidates prior cursors with `CURSOR_INVALID`.
+- **Pre-connect notice:** adds a sentence to `presentation.v1.json` explaining what omitted-scope `telegram.chats` reads before connecting.
+- **Contract:** moves to `plugin-contract` v0.0.0-beta.7, commit `3a916c63e9f3696ad9be5793f2ce54d6eda71444`. Keeps the plugin entry loaded so dynamic sign-in forms and broker discovery keep full parity.
+
 ## 0.0.0-beta.3 (2026-12-27)
 
 - **Secret screening on every read:** adds raw and NUL-stripped secret screening (`secretKindsOf` / `screenedText`) to `chat_read`, `search`, `scheduled_list`, and `poll_read`, and screens full raw message text before `EVENT_LIMITS.text` slicing across `events_list` (including folder scopes), `direct_list`, `mentions_list`, and `thread_read`.
