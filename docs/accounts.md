@@ -23,6 +23,31 @@ when the account has one. When neither the environment nor the host's connector 
 registration, the form also asks for the person's own `api_id` and `api_hash` from my.telegram.org. OpenCode then asks
 for the login code Telegram sends; the attempt's instructions say where the code went.
 
+The client opened for sign-in receives raw server updates and has no updates loop. A start is bounded at
+`BEGIN_DEADLINE_MS` (30000 ms) while it opens the client and sends the code; at the deadline it refuses with the fixed
+could-not-be-reached refusal and closes the client. The attempt is registered as soon as the code is accepted, so a
+dispose or abort in the following microtask gap closes the client once and leaves no live attempt. When Telegram refuses
+the code request with code 406, the plugin waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification
+and, when one arrives, adds ` and said: "<text>"` to the refusal. A notification that arrived before the refusal is
+handled counts at once. The raw notice is first cut to 4096 characters with `cutText`, and the whole remaining text is
+screened at both screen steps. The text is then cleaned in this order: invisible characters removed; one line; NFKC
+normalisation, dropping combining marks and U+20E3 after a digit; every double-quote character, including typographic,
+low, angle and fullwidth ones, changed to a single quote; every `next step` marker with any run of spaces and colons
+after the words, including U+2236, rewritten without them, in any letter case; secrets screened; every run of 24 or more
+characters from `A-Z a-z 0-9 _ + / = -` that holds at least one digit replaced by `[removed]`; every digit sequence of
+four or more digits replaced by `[number]`, where a sequence continues over any run of characters that are neither
+letters nor digits; secrets screened again; and cut to at most 200 characters without splitting a surrogate pair. If
+the first screen redacts, that redaction is the result. Masking happens before the 200-character cut, and an empty
+result means no notification. Only a notification with `popup` true counts. Any other rejection, and any success, does
+not wait. Every refusal that a start builds from a Telegram answer to the code request names the checked RPC name in
+brackets at the end of its `what`, once, with a trailing `_%d` shown as `_X`. A phone number Telegram answers with
+`PHONE_NUMBER_INVALID` at a start refuses with
+`INPUT_INVALID`: `Telegram refused that phone number (PHONE_NUMBER_INVALID)`, whose next step is `Check that it is the
+number of the Telegram account. If it is right, wait a few minutes and start the sign-in again.` The local phone check
+before calling Telegram keeps its own refusal. Finish and calls outside sign-in keep the old phone refusal. Abort during
+a start, including the notification wait, refuses promptly as stopped; dispose refuses promptly as shutting down; both
+close the client once, and dispose waits for that close.
+
 A Telegram registration is **shared** when the deployment supplies one through `TELEGRAM_API_ID` and
 `TELEGRAM_API_HASH` or through the host's connector broker. The environment comes first, as the explicit local
 override: both variables set and valid means the broker is never asked, and a half-set or malformed pair reports the

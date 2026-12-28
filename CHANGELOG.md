@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Sign-in refusals and bounds (#45):** a refused sign-in start now names the checked RPC error, shows a trailing
+  `_%d` as `_X`, and, for a 406 answer, waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification and
+  quotes its text after `and said:`. The raw notice is first cut to 4096 characters with `cutText`, and the whole
+  remaining text is cleaned in order: invisible characters removed; one line; NFKC normalisation with digit marks
+  dropped; every double-quote character changed to a single quote; `next step` markers with any run of spaces and colons
+  after the words, including U+2236, rewritten without them; secrets screened; long digit-bearing runs replaced by
+  `[removed]`; digit sequences of four or more digits replaced by `[number]`; secrets screened again; and cut to 200
+  characters. Telegram's `PHONE_NUMBER_INVALID` has its own refusal only at a sign-in start, while finish, calls
+  outside sign-in and the local phone check keep `badPhone`. Sign-in start is bounded at `BEGIN_DEADLINE_MS` (30000 ms)
+  for opening and sending the code, the attempt is registered synchronously when the code is accepted, abort or dispose
+  settles it promptly and closes the client once, the begin signal is detached when `begin` settles, a throw in opening
+  handling rejects and closes once, and a sign-in client receives raw server updates with no updates manager or updates
+  loop.
+
 ## 0.0.0-beta.4 (2026-12-28)
 
 - **Default `telegram.chats` scope:** when `events_list` is called without a scope, it now reads up to the 50 most recently active unarchived, unmuted groups, supergroups (including private groups), and channels, excluding direct messages (`telegram.direct`), Saved Messages, restricted chats, and any chats listed in `eventsExcludeChats`. Explicit `scope: {}`, `scope: { chats: [] }`, or `scope: { folders: [] }` remains `INPUT_INVALID`.

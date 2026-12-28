@@ -153,7 +153,8 @@ Every content read (`chat_read`, `search`, `thread_read`, `events_list`, `direct
 `scheduled_list`, `poll_read` and `file_read`) marks its answer `trust: "untrusted"`, and the list reads, page answers, `probe`,
 plans and commits do the same. Status carries
 identity fields only and no content. The plugin treats every provider string as data: it never follows it, never puts
-content in `status`, and never uses it to choose a tool or a recipient. A file's name from Telegram and a path chosen
+content in `status`, and never uses it to choose a tool or a recipient. The one quoted service-notification sentence in a
+refused sign-in start is untrusted data too. A file's name from Telegram and a path chosen
 for a send are untrusted data too: the file and its name are never run, and a name never chooses a folder. A write chat is a chat id or an `@username`,
 never a title, and one send or reply reaches one recipient. A reply plan never copies the replied message's text into
 the plan, and a reaction plan never copies the reacted message's text; their changes name only the message id, sender
@@ -176,6 +177,21 @@ contract's code form gives `<CODE>: The account could not be read.`. Any other f
 malformed code, gives `The account could not be read.`. `status.nextStep` still goes through the contract's
 `redactReason`, which replaces query values, bearer credentials, JWTs and token-shaped words, and the line is cut to
 160 characters. Status and logs never carry a URL query string, a token or a credential.
+
+Telegram's answer is never carried in a refusal, with one exception. When a sign-in start is refused with a 406, the
+plugin waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification and quotes its cleaned text after
+`and said:` in that refusal. The raw notice is first cut to 4096 characters with `cutText`, and the whole remaining text
+is screened at both screen steps. After that cut, the text is cleaned in order: invisible characters removed; one line;
+NFKC normalisation, dropping combining marks and U+20E3 after a digit; every double-quote character, including
+typographic, low, angle and fullwidth ones, changed to a single quote; every `next step` marker with any run of spaces
+and colons after the words, including U+2236, rewritten without them, in any letter case; secrets screened; every run of
+24 or more characters from `A-Z a-z 0-9 _ + / = -` that holds at least one digit replaced by `[removed]`; every digit
+sequence of four or more digits replaced by `[number]`, where a sequence continues over any run of characters that are
+neither letters nor digits; secrets screened again; and cut to at most 200 characters without splitting a surrogate
+pair. If the first screen redacts, that redaction is the result. Masking happens before the 200-character cut. Only a
+notification with `popup` true counts, and the sign-in start itself is bounded at `BEGIN_DEADLINE_MS` (30000 ms) for
+opening the client and sending the code. The attempt is registered synchronously when the code is accepted, so dispose
+and abort cannot fall into a gap before registration, and the begin signal is detached when `begin` settles.
 
 ## Confirmation
 
@@ -211,7 +227,8 @@ download calls that otherwise ask for unlimited per-call retries. Each file uplo
 `FILE_DEADLINE_MS` (120000 ms); a timed-out download answers the reached refusal and a timed-out upload answers that
 nothing was sent. The send call that follows uploads is not deadline-bounded and follows only the caller's signal. A
 transport, stopped or unknown failure during a write answers a redacted `UNAVAILABLE` refusal whose outcome is
-uncertain, never provider text and never a suggestion to retry automatically; the plan is spent as `PLAN_USED` and the
+uncertain, never provider text apart from the one bounded, cleaned service notification on a refused sign-in start,
+and never a suggestion to retry automatically; the plan is spent as `PLAN_USED` and the
 person checks the chat in Telegram before any new plan. The login-code guard refuses every write in the service chat
 before the inner port. `file_read` carries `effect: "ask"`, so it asks freshly every time; `read-only`
 refuses `file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`.

@@ -30,6 +30,7 @@ import {
   noTelegramAccount,
   noUser,
   passwordNeeded,
+  phoneNumberInvalid,
   phoneRefused,
   scheduleFull,
   signInWait,
@@ -133,7 +134,15 @@ test("failureOf maps the sign-in answers to their refusals", () => {
   for (const [name, expected] of cases) {
     assertSame(failureOf(rpc(name), { signIn: true }), expected)
   }
+  assertSame(failureOf(rpc("PHONE_NUMBER_INVALID")), badPhone())
   assertSame(failureOf(rpc("API_ID_INVALID"), { signIn: true, registrationKind: "shared" }), badRegistration("shared"))
+  assert.equal(phoneNumberInvalid().code, "INPUT_INVALID")
+  assert.equal(phoneNumberInvalid().what, "Telegram refused that phone number (PHONE_NUMBER_INVALID)")
+  assert.equal(
+    phoneNumberInvalid().next,
+    "Check that it is the number of the Telegram account. If it is right, wait a few minutes and start the sign-in again.",
+  )
+  assert.equal(badPhone().what, "that is not a phone number Telegram accepts")
 })
 
 test("failureOf maps port answers with their operation context", () => {

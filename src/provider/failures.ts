@@ -520,7 +520,8 @@ function waitFailure(name: string, error: unknown, context: FailureContext): Sou
   return context.signIn === true ? signInWait(seconds) : mustWait(seconds)
 }
 
-function safeRpcName(name: string): string | undefined {
+/** A Telegram RPC name safe to show, or undefined when it holds anything else. */
+export function safeRpcName(name: string): string | undefined {
   return /^[A-Z][A-Z0-9_]{2,63}$/.test(name) ? name : undefined
 }
 
