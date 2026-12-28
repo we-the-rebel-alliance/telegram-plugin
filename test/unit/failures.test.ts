@@ -111,7 +111,7 @@ test("failureOf turns an ended session into NEEDS_SIGN_IN naming the alias", () 
 
 test("failureOf maps the sign-in answers to their refusals", () => {
   const cases: ReadonlyArray<readonly [string, SourceError]> = [
-    ["PHONE_NUMBER_INVALID", phoneNumberInvalid()],
+    ["PHONE_NUMBER_INVALID", badPhone()],
     ["PHONE_NUMBER_BANNED", phoneRefused()],
     ["PHONE_NUMBER_APP_SIGNUP_FORBIDDEN", phoneRefused()],
     ["PHONE_NUMBER_UNOCCUPIED", noTelegramAccount()],
@@ -134,6 +134,7 @@ test("failureOf maps the sign-in answers to their refusals", () => {
   for (const [name, expected] of cases) {
     assertSame(failureOf(rpc(name), { signIn: true }), expected)
   }
+  assertSame(failureOf(rpc("PHONE_NUMBER_INVALID")), badPhone())
   assertSame(failureOf(rpc("API_ID_INVALID"), { signIn: true, registrationKind: "shared" }), badRegistration("shared"))
   assert.equal(phoneNumberInvalid().code, "INPUT_INVALID")
   assert.equal(phoneNumberInvalid().what, "Telegram refused that phone number (PHONE_NUMBER_INVALID)")

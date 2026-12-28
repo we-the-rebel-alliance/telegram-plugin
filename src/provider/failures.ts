@@ -22,6 +22,7 @@ import {
   alreadyMember,
   attemptExpired,
   badFiles,
+  badPhone,
   badPoll,
   badReaction,
   badRegistration,
@@ -43,7 +44,6 @@ import {
   noTelegramAccount,
   noUser,
   passwordNeeded,
-  phoneNumberInvalid,
   phoneRefused,
   scheduleFull,
   signInWait,
@@ -333,7 +333,7 @@ function changeFailure(context: FailureContext): SourceError {
 }
 
 const SIGN_IN_NAMES: Readonly<Record<string, (context: FailureContext) => SourceError>> = {
-  PHONE_NUMBER_INVALID: () => phoneNumberInvalid(),
+  PHONE_NUMBER_INVALID: () => badPhone(),
   PHONE_NUMBER_BANNED: () => phoneRefused(),
   PHONE_NUMBER_APP_SIGNUP_FORBIDDEN: () => phoneRefused(),
   PHONE_NUMBER_UNOCCUPIED: () => noTelegramAccount(),

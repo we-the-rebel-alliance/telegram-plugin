@@ -180,11 +180,16 @@ malformed code, gives `The account could not be read.`. `status.nextStep` still 
 
 Telegram's answer is never carried in a refusal, with one exception. When a sign-in start is refused with a 406, the
 plugin waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification and quotes its cleaned text after
-`and said:` in that refusal. The text is one line, without bidi or zero-width characters, with double quotes as single
-quotes, with each run of four or more digits replaced by `[number]` (Unicode digits count, and digits separated by
-spaces, dots, dashes or brackets are one run), secrets screened, and cut to at most 200 characters without splitting a
-surrogate pair. Masking happens before the cut. Only a notification with `popup` true counts, and the sign-in start
-itself is bounded at `BEGIN_DEADLINE_MS` (30000 ms) for opening the client and sending the code.
+`and said:` in that refusal. The text is cleaned in order: invisible characters removed; one line; NFKC normalisation,
+dropping combining marks and U+20E3 after a digit; every double-quote character, including typographic, low, angle and
+fullwidth ones, changed to a single quote; every `next step` followed by optional spaces and a colon, in any letter
+case, rewritten without the colon; secrets screened; every run of 24 or more characters from `A-Z a-z 0-9 _ + / = -`
+that holds at least one digit replaced by `[removed]`; every digit sequence of four or more digits replaced by
+`[number]`, where a sequence continues over any run of characters that are neither letters nor digits; secrets screened
+again; and cut to at most 200 characters without splitting a surrogate pair. If the first screen redacts, that redaction
+is the result. Masking happens before the cut. Only a notification with `popup` true counts, and the sign-in start
+itself is bounded at `BEGIN_DEADLINE_MS` (30000 ms) for opening the client and sending the code. The attempt is
+registered synchronously when the code is accepted, so dispose and abort cannot fall into a gap before registration.
 
 ## Confirmation
 

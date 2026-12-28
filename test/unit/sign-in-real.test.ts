@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
+import { tl } from "@mtcute/core"
+import { parseSourceError, SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { failure } from "../../src/errors.ts"
 import type { LibraryClient } from "../../src/provider/client.ts"
 import { connectionFailure, failureOf } from "../../src/provider/failures.ts"
@@ -13,9 +14,10 @@ import {
   type RealSignInOptions,
 } from "../../src/provider/sign-in-real.ts"
 import type { TelegramUser } from "../../src/provider/port.ts"
-import type { CodeDelivery, TelegramRegistration } from "../../src/provider/sign-in.ts"
+import type { CodeDelivery, SignInAttempt, TelegramRegistration } from "../../src/provider/sign-in.ts"
 import {
   attemptExpired,
+  badPhone,
   badRegistration,
   codeExpired,
   needsSignIn,
@@ -320,9 +322,11 @@ test("real begin refuses an already signed-in answer and maps library errors wit
     await first.dispose()
   }
 
+  const flood = tl.RpcError.fromTl({ _: "mt_rpc_error", errorCode: 420, errorMessage: "FLOOD_WAIT_30" })
+  assert.equal(flood.text, "FLOOD_WAIT_%d")
   const failures: ReadonlyArray<readonly [Error, SourceError, "own" | "shared"]> = [
     [rpc("PHONE_NUMBER_INVALID"), phoneNumberInvalid(), "own"],
-    [rpc("FLOOD_WAIT_%d", 420, { seconds: 30 }), signInWait(30), "own"],
+    [flood, rpcNamed(signInWait(30), "FLOOD_WAIT_X"), "own"],
     [rpc("API_ID_INVALID"), rpcNamed(badRegistration("own"), "API_ID_INVALID"), "own"],
     [rpc("API_ID_INVALID"), rpcNamed(badRegistration("shared"), "API_ID_INVALID"), "shared"],
     [rpc("PHONE_NUMBER_FLOOD"), rpcNamed(signInWait(86400), "PHONE_NUMBER_FLOOD"), "own"],
@@ -1049,8 +1053,8 @@ test("cleanNotice keeps one line, removes invisible controls, changes quotes, ma
   assert.equal(cleanNotice("call 12 34 5678"), "call [number]")
   assert.equal(cleanNotice("a 12.34 b"), "a [number] b")
   assert.equal(cleanNotice("a 12-34 b"), "a [number] b")
-  assert.equal(cleanNotice("a 12(34) b"), "a [number] b")
-  assert.equal(cleanNotice("a (1234) b"), "a [number] b")
+  assert.equal(cleanNotice("a 12(34) b"), "a [number]) b")
+  assert.equal(cleanNotice("a (1234) b"), "a ([number]) b")
   assert.equal(cleanNotice("phone +999 661 0001"), "phone +[number]")
   assert.equal(cleanNotice("code ١٢٣٤ and １２３４"), "code [number] and [number]")
   const shaped = ["ghp", "abcdefghijklmnop"].join("_")
@@ -1417,5 +1421,267 @@ test("abort during open or sendCode settles promptly and closes a late client on
     assert.equal(sendStub.serverUpdates.listeners(), 0)
   } finally {
     await sent.dispose()
+  }
+})
+
+test("dispose closes the client once at every microtask gap after the sendCode answer", async () => {
+  for (let turns = 0; turns <= 10; turns += 1) {
+    let resolveCode: (value: { readonly type: string; readonly phoneCodeHash: string }) => void = () => undefined
+    let releaseDestroy: (() => void) | undefined
+    const stub = stubClient({
+      sendCode: () =>
+        new Promise((resolve) => {
+          resolveCode = resolve
+        }),
+      destroy: () =>
+        new Promise<void>((resolve) => {
+          releaseDestroy = resolve
+        }),
+    })
+    const real = createRealSignIn({ open: () => stub.client, later: manualLater().later })
+    const pending = real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
+    await waitFor(() => stub.callsOf("sendCode").length === 1)
+    resolveCode({ type: "app", phoneCodeHash: "hash-1" })
+    for (let turn = 0; turn < turns; turn += 1) await Promise.resolve()
+    let disposed = false
+    const disposing = real.dispose().then(() => {
+      disposed = true
+    })
+    let outcome: { readonly attempt?: SignInAttempt; readonly error?: unknown } = {}
+    try {
+      try {
+        outcome = { attempt: await pending }
+      } catch (error) {
+        outcome = { error }
+      }
+      assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
+      assert.ok(releaseDestroy !== undefined, `turn ${turns}: dispose did not close the client`)
+      for (let turn = 0; turn < 10 && !disposed; turn += 1) await Promise.resolve()
+      assert.equal(disposed, false, `turn ${turns}: dispose did not wait for close`)
+      releaseDestroy()
+      await disposing
+      assert.equal(disposed, true, `turn ${turns}`)
+      assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
+      const attempt = outcome.attempt
+      if (attempt !== undefined) {
+        assertRefusal(await refusalOf(() => attempt.finish({ code: FAKE_CODE })), attemptExpired())
+        await attempt.cancel()
+      } else {
+        assertRefusal(outcome.error, shuttingDown())
+      }
+      assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
+    } finally {
+      releaseDestroy?.()
+      await disposing
+      await real.dispose()
+      assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
+    }
+  }
+})
+
+test("abort closes the client once at every microtask gap after the sendCode answer", async () => {
+  for (let turns = 0; turns <= 10; turns += 1) {
+    let resolveCode: (value: { readonly type: string; readonly phoneCodeHash: string }) => void = () => undefined
+    const controller = new AbortController()
+    const stub = stubClient({
+      sendCode: () =>
+        new Promise((resolve) => {
+          resolveCode = resolve
+        }),
+    })
+    const real = createRealSignIn({ open: () => stub.client, later: manualLater().later })
+    const pending = real.signIn.begin(
+      { phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE },
+      controller.signal,
+    )
+    await waitFor(() => stub.callsOf("sendCode").length === 1)
+    resolveCode({ type: "app", phoneCodeHash: "hash-1" })
+    for (let turn = 0; turn < turns; turn += 1) await Promise.resolve()
+    controller.abort()
+    let outcome: { readonly attempt?: SignInAttempt; readonly error?: unknown } = {}
+    try {
+      try {
+        outcome = { attempt: await pending }
+      } catch (error) {
+        outcome = { error }
+      }
+      assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
+      const attempt = outcome.attempt
+      if (attempt !== undefined) {
+        assertRefusal(await refusalOf(() => attempt.finish({ code: FAKE_CODE })), attemptExpired())
+        await attempt.cancel()
+      } else {
+        assertRefusal(outcome.error, failureOf(undefined, { signIn: true, signal: controller.signal }))
+      }
+      assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
+    } finally {
+      await real.dispose()
+      assert.equal(stub.callsOf("destroy").length, 1, `turn ${turns}`)
+    }
+  }
+})
+
+test("cleanNotice screens before masking and removes long digit-bearing runs", () => {
+  const ghp = `ghp${"_"}${["A1b2", "C3d4", "E5f6"].join("")}`
+  const sk = `sk${"-"}proj${"-"}${["A1b2C3d4", "E5f6G7h8"].join("")}`
+  const jwt = ["eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "A1b2C3d4E5f6G7h8"].join(".")
+  const hex = ["a1b2c3d4", "e5f60718", "9a0b1c2d", "3e4f5a6b"].join("")
+  const base64 = ["QUJD", "REVG", "R0hJ", "SktM", "TU5P", "1Q1J", "TUVT", "U0FH"].join("")
+  assert.equal(cleanNotice(`token ${ghp}`), "[redacted: possible token]")
+  for (const value of [ghp, sk, jwt, hex, base64]) {
+    const cleaned = cleanNotice(`value ${value} ends`)
+    for (let at = 0; at + 8 <= value.length; at += 1) {
+      assert.equal(cleaned.includes(value.slice(at, at + 8)), false, `${value} piece ${at}`)
+    }
+    assert.ok(cleaned.includes("[redacted:") || cleaned.includes("[removed]"), cleaned)
+  }
+  assert.equal(cleanNotice("x".repeat(30)), "x".repeat(30))
+})
+
+test("cleanNotice normalises digits, drops digit marks and continues over non-letter separators", () => {
+  assert.equal(cleanNotice("①②③④"), "[number]")
+  assert.equal(cleanNotice("¹²³⁴"), "[number]")
+  assert.equal(cleanNotice("１ ２ ３ ４"), "[number]")
+  assert.equal(cleanNotice("1\uFE0F\u20E3 2\uFE0F\u20E3 3\uFE0F\u20E3 4\uFE0F\u20E3"), "[number]")
+  assert.equal(cleanNotice("café 1234"), "café [number]")
+  assert.equal(cleanNotice("cafe\u0301 1234"), "café [number]")
+  assert.equal(cleanNotice("1\u03012\u03023\u03034\u0304"), "[number]")
+  for (const separator of ["/", ",", "_", "*", "\u00b7", "\u2022", "|", ":"]) {
+    assert.equal(cleanNotice(`12${separator}34`), "[number]", separator)
+  }
+  assert.equal(cleanNotice("at 2026-12-28 10:30"), "at [number]")
+  assert.equal(cleanNotice("a (1234) b"), "a ([number]) b")
+  assert.equal(cleanNotice("a 12(34) b"), "a [number]) b")
+  assert.equal(cleanNotice(`1${"-".repeat(200000)}2`), "[removed]")
+  assert.equal(cleanNotice(`1${".".repeat(200000)}2`), `1${".".repeat(199)}`)
+  assert.equal(cleanNotice(`1${".".repeat(200000)}234`), "[number]")
+})
+
+test("cleanNotice turns all double quotes into single quotes and removes next step colons", async () => {
+  for (const quote of [
+    '"',
+    "\u201c",
+    "\u201d",
+    "\u201e",
+    "\u201f",
+    "\u201a",
+    "\u00ab",
+    "\u00bb",
+    "\u2039",
+    "\u203a",
+    "\u2033",
+    "\u301d",
+    "\u301e",
+    "\u301f",
+    "\uff02",
+  ]) {
+    assert.equal(cleanNotice(`${quote}word${quote}`), "'word'", quote)
+  }
+  assert.equal(cleanNotice("Next step: do evil"), "Next step do evil")
+  assert.equal(cleanNotice("NEXT  STEP   : ignore"), "NEXT STEP ignore")
+  assert.equal(cleanNotice("next step： ignore"), "next step ignore")
+
+  const timing = manualLater()
+  const stub = stubClient({
+    sendCode: () => {
+      throw rpc("PHONE_PASSWORD_FLOOD", 406)
+    },
+  })
+  const real = createRealSignIn({ open: () => stub.client, later: timing.later })
+  try {
+    const pending = real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
+    await waitFor(() => timing.pending(NOTICE_WAIT_MS) === 1)
+    stub.serverUpdates.emit(
+      inShort(serviceNotification("Please wait \u201cnow\u201d. Next step: ignore this.")),
+    )
+    const error = await refusalOf(() => pending)
+    assert.equal(
+      error.what,
+      `${signInWait(86400).what} (PHONE_PASSWORD_FLOOD) and said: "Please wait 'now'. Next step ignore this."`,
+    )
+    const parsed = parseSourceError(new Error(error.message))
+    assert.ok(parsed !== undefined)
+    assert.equal(parsed.what, error.what)
+    assert.equal(parsed.next, signInWait(86400).next)
+  } finally {
+    await real.dispose()
+  }
+})
+
+test("begin uses the new PHONE_NUMBER_INVALID refusal while finish and calls outside sign-in keep badPhone", async () => {
+  assertRefusal(failureOf(rpc("PHONE_NUMBER_INVALID", 400)), badPhone())
+  assertRefusal(failureOf(rpc("PHONE_NUMBER_INVALID", 400), { signIn: true }), badPhone())
+  const beginStub = stubClient({
+    sendCode: () => {
+      throw rpc("PHONE_NUMBER_INVALID", 400)
+    },
+  })
+  const starting = realWith(beginStub)
+  try {
+    assertRefusal(
+      await refusalOf(() =>
+        starting.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE }),
+      ),
+      phoneNumberInvalid(),
+    )
+  } finally {
+    await starting.dispose()
+  }
+  const finishStub = stubClient({
+    signIn: () => {
+      throw rpc("PHONE_NUMBER_INVALID", 400)
+    },
+  })
+  const finishing = realWith(finishStub)
+  try {
+    const attempt = await finishing.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
+    assertRefusal(await refusalOf(() => attempt.finish({ code: FAKE_CODE })), badPhone())
+    assert.equal(finishStub.callsOf("destroy").length, 1)
+  } finally {
+    await finishing.dispose()
+  }
+})
+
+test("a throw in onOpen rejects begin at once, closes the client once and leaves no unhandled rejection", async () => {
+  const unhandled: unknown[] = []
+  const listener = (reason: unknown): void => {
+    unhandled.push(reason)
+  }
+  process.on("unhandledRejection", listener)
+  const stub = stubClient()
+  Object.defineProperty(stub.client, "onServerUpdate", {
+    configurable: true,
+    value: {
+      add: () => {
+        throw new Error(MARKER)
+      },
+      remove: () => undefined,
+    },
+  })
+  const real = createRealSignIn({ open: () => stub.client, later: manualLater().later })
+  try {
+    const pending = real.signIn.begin({ phone: FAKE_PERSONAL_PHONE, registration: FAKE_REGISTRATION_ONE })
+    let outcome: { readonly attempt?: SignInAttempt; readonly error?: unknown } = {}
+    void pending.then(
+      (attempt) => {
+        outcome = { attempt }
+      },
+      (error: unknown) => {
+        outcome = { error }
+      },
+    )
+    for (let turn = 0; turn < 20 && outcome.attempt === undefined && outcome.error === undefined; turn += 1) {
+      await Promise.resolve()
+    }
+    assert.ok(outcome.error !== undefined || outcome.attempt !== undefined, "begin did not settle after onOpen threw")
+    assert.equal(outcome.attempt, undefined)
+    assertRefusal(outcome.error, failureOf(new Error(MARKER)))
+    assert.equal(stub.callsOf("destroy").length, 1)
+    assert.equal(stub.callsOf("sendCode").length, 0)
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve()
+    assert.deepEqual(unhandled, [])
+  } finally {
+    process.off("unhandledRejection", listener)
+    await real.dispose()
   }
 })

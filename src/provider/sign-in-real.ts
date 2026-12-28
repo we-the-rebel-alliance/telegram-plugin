@@ -8,7 +8,9 @@
  * out once on the still-open client, then closes it. CANCEL_GRACE_MS bounds both that sign-out and the standalone
  * sign-out used by a credential revoke, destroying the client when logOut settles or at the deadline; the standalone
  * sign-out also rejects at that deadline with the could-not-be-reached refusal, because the session may still be signed
- * in at Telegram. No session is exported or returned after a cancel.
+ * in at Telegram. No session is exported or returned after a cancel. BEGIN_DEADLINE_MS bounds opening and sending the
+ * code, NOTICE_WAIT_MS bounds the popup-notification wait after a 406, and the attempt is registered synchronously
+ * when the code is accepted so dispose and abort never miss it.
  */
 import type { SentCode, User } from "@mtcute/core"
 import type { ErrorCode, SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
@@ -25,7 +27,15 @@ import {
   type TelegramRegistration,
   type TelegramSignIn,
 } from "./sign-in.ts"
-import { attemptExpired, isWrongCode, passwordNeeded, shuttingDown, unsupportedStep } from "./telegram.ts"
+import {
+  attemptExpired,
+  badPhone,
+  isWrongCode,
+  passwordNeeded,
+  phoneNumberInvalid,
+  shuttingDown,
+  unsupportedStep,
+} from "./telegram.ts"
 import { userOf } from "./adapter.ts"
 
 /** How long a cancelled attempt waits for its in-flight server call before closing the client anyway, in ms. */
@@ -36,93 +46,122 @@ export const NOTICE_WAIT_MS = 3 * 1000
 export const BEGIN_DEADLINE_MS = 30 * 1000
 
 const INVISIBLE = /\p{Cf}/gu
+const COMBINING = /^\p{M}$/u
 const DIGIT = /^\p{Nd}$/u
-const NUMBER_SEPARATOR = /^[\s.()[\]{}\-\u2010-\u2015\u2212]$/u
-const OPENING = "([{"
-const CLOSING = ")]}"
+const LETTER = /^\p{L}$/u
+const DOUBLE_QUOTES =
+  /["\u02ba\u05f4\u201a\u201c\u201d\u201e\u201f\u00ab\u00bb\u2036\u2039\u203a\u2033\u275d\u275e\u3003\u301d\u301e\u301f\uff02]/g
+const NEXT_STEP = /\b(next\s+step)\s*:+\s*/gi
+const LONG_RUN = /[A-Za-z0-9_+/=-]{24,}/g
 
 function isDigit(char: string): boolean {
   return DIGIT.test(char)
 }
 
-function isSeparator(char: string): boolean {
-  return NUMBER_SEPARATOR.test(char)
+function isLetter(char: string): boolean {
+  return LETTER.test(char)
 }
 
-function isOpening(char: string): boolean {
-  return OPENING.includes(char)
+function readChar(text: string, index: number): { readonly char: string; readonly next: number } {
+  const point = text.codePointAt(index)
+  if (point === undefined) return { char: "", next: text.length }
+  const char = String.fromCodePoint(point)
+  return { char, next: index + char.length }
 }
 
-function isClosing(char: string): boolean {
-  return CLOSING.includes(char)
-}
-
-/** Mask number runs of four or more digits, including runs split by spaces, dots, dashes or brackets. */
-function maskNumbers(text: string): string {
-  const chars = [...text]
-  const out: string[] = []
+function normaliseNotice(value: string): string {
+  const quotedBefore = value.replace(DOUBLE_QUOTES, "'")
+  const normalized = quotedBefore.normalize("NFKC")
+  let withDigits = ""
   let index = 0
-  while (index < chars.length) {
-    const char = chars[index]
-    if (char === undefined || !isDigit(char)) {
-      if (char !== undefined) out.push(char)
-      index += 1
-      continue
+  while (index < normalized.length) {
+    const current = readChar(normalized, index)
+    withDigits += current.char
+    index = current.next
+    if (!isDigit(current.char)) continue
+    while (index < normalized.length) {
+      const next = readChar(normalized, index)
+      if (next.char === "\u20e3" || COMBINING.test(next.char)) index = next.next
+      else break
     }
-    let digits = 1
-    let end = index + 1
-    let scan = end
-    while (scan < chars.length) {
-      const next = chars[scan] ?? ""
-      if (isDigit(next)) {
-        digits += 1
-        scan += 1
-        end = scan
-        continue
-      }
-      if (!isSeparator(next)) break
-      let after = scan
-      while (after < chars.length && isSeparator(chars[after] ?? "")) after += 1
-      const following = chars[after]
-      if (following === undefined || !isDigit(following)) break
-      scan = after
-    }
-    if (digits < 4) {
-      out.push(...chars.slice(index, end))
-      index = end
-      continue
-    }
-    let start = index
-    let opens = 0
-    while (start > 0 && isOpening(chars[start - 1] ?? "")) {
-      start -= 1
-      opens += 1
-    }
-    for (let count = 0; count < opens; count += 1) out.pop()
-    for (let at = start; at < end; at += 1) {
-      const part = chars[at] ?? ""
-      if (isOpening(part)) opens += 1
-      else if (isClosing(part)) opens = Math.max(0, opens - 1)
-    }
-    while (end < chars.length && opens > 0 && isClosing(chars[end] ?? "")) {
-      end += 1
-      opens -= 1
-    }
-    out.push("[number]")
-    index = end
   }
-  return out.join("")
+  const quoted = withDigits.replace(DOUBLE_QUOTES, "'")
+  return quoted.replace(NEXT_STEP, (_match, words: string) => `${words.replace(/\s+/g, " ")} `).trimEnd()
+}
+
+function phoneForBegin(error: unknown, base: SourceError): SourceError {
+  if (rpcNameOf(error) === "PHONE_NUMBER_INVALID" && base.code === "INPUT_INVALID" && base.what === badPhone().what) {
+    return phoneNumberInvalid()
+  }
+  return base
+}
+
+function removeLongRuns(text: string): string {
+  return text.replace(LONG_RUN, (run) => (/\p{Nd}/u.test(run) ? "[removed]" : run))
 }
 
 /**
- * Clean one service-notification sentence for a refusal: one line, no invisible format controls, single quotes,
- * number runs masked, secrets screened, and at most 200 characters without splitting a surrogate pair.
+ * Mask digit sequences of four or more digits. A sequence continues over any run of characters that are neither
+ * letters nor digits, and only the text from its first digit to its last digit is replaced.
+ */
+function maskNumbers(text: string): string {
+  let out = ""
+  let copied = 0
+  let index = 0
+  while (index < text.length) {
+    const first = readChar(text, index)
+    if (!isDigit(first.char)) {
+      index = first.next
+      continue
+    }
+    let digits = 1
+    let lastDigitEnd = first.next
+    let scan = first.next
+    while (scan < text.length) {
+      const next = readChar(text, scan)
+      if (isDigit(next.char)) {
+        digits += 1
+        lastDigitEnd = next.next
+        scan = next.next
+      } else if (isLetter(next.char)) {
+        break
+      } else {
+        scan = next.next
+      }
+    }
+    if (digits >= 4) {
+      out += text.slice(copied, index)
+      out += "[number]"
+      copied = lastDigitEnd
+    }
+    index = scan
+  }
+  if (copied === 0) return text
+  return out + text.slice(copied)
+}
+
+const SCREEN_LIMIT = 4096
+
+function screenNotice(text: string): string {
+  if (text.length <= SCREEN_LIMIT) return screenedText(text)
+  const head = text.slice(0, SCREEN_LIMIT)
+  const screened = screenedText(head)
+  return screened === head ? text : screened
+}
+
+/**
+ * Clean one service-notification sentence for a refusal: no invisible format controls, one line, normalised quotes
+ * and next-step markers, secrets screened, long digit-bearing runs removed, digit sequences masked, screened again,
+ * and at most 200 characters without splitting a surrogate pair.
  */
 export function cleanNotice(value: string): string {
-  const flattened = oneLine(value.replace(INVISIBLE, ""), Number.MAX_SAFE_INTEGER)
-  const quoted = flattened.replaceAll('"', "'")
-  const masked = maskNumbers(quoted)
-  return cutText(screenedText(masked), 200)
+  const invisible = value.replace(INVISIBLE, "")
+  const flattened = oneLine(invisible, Number.MAX_SAFE_INTEGER)
+  const normalized = normaliseNotice(flattened)
+  const first = screenNotice(normalized)
+  if (first !== normalized) return cutText(first, 200)
+  const masked = maskNumbers(removeLongRuns(normalized))
+  return cutText(screenNotice(masked), 200)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -194,6 +233,10 @@ function errorCodeOf(error: unknown): number | undefined {
     if (typeof value === "number" && Number.isFinite(value)) return value
   }
   return undefined
+}
+
+function beginRpcName(name: string | undefined): string | undefined {
+  return name === undefined ? undefined : name.replace(/_%d$/, "_X")
 }
 
 interface BeginControl {
@@ -283,6 +326,7 @@ interface AttemptState {
   cancelPending: boolean
   graceTimer: (() => void) | undefined
   forcedClose: boolean
+  detach: (() => void) | undefined
 }
 
 /** Build the real sign-in adapter. */
@@ -312,6 +356,9 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
 
   const startClose = (state: AttemptState): void => {
     if (state.closing !== undefined) return
+    const detach = state.detach
+    state.detach = undefined
+    detach?.()
     const closing = destroyNow(state.client)
     state.closing = closing
     watchStop(closing)
@@ -474,7 +521,8 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
     registration: TelegramRegistration,
     kind: "own" | "shared",
     signal: AbortSignal | undefined,
-  ): Promise<{ readonly client: LibraryClient; readonly phoneCodeHash: string; readonly delivery: CodeDelivery }> =>
+    accept: (client: LibraryClient, phoneCodeHash: string, delivery: CodeDelivery) => SignInAttempt,
+  ): Promise<SignInAttempt> =>
     new Promise((resolve, reject) => {
       let settled = false
       let client: LibraryClient | undefined
@@ -500,7 +548,12 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
       const removeListener = (): void => {
         const listener = noticeListener
         noticeListener = undefined
-        if (listener !== undefined && client !== undefined) client.onServerUpdate.remove(listener)
+        if (listener === undefined || client === undefined) return
+        try {
+          client.onServerUpdate.remove(listener)
+        } catch {
+          // Removing a listener after a client-side wiring failure never hides the refusal.
+        }
       }
       const detachAbort = (): void => {
         if (signal !== undefined) signal.removeEventListener("abort", onAbort)
@@ -533,11 +586,7 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         if (settled) return
         failBegin(stoppedFailure(signal))
       }
-      const complete = (value: {
-        readonly client: LibraryClient
-        readonly phoneCodeHash: string
-        readonly delivery: CodeDelivery
-      }): void => {
+      const complete = (attempt: SignInAttempt): void => {
         if (settled) return
         settled = true
         waiting = undefined
@@ -546,11 +595,16 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         removeListener()
         detachAbort()
         removeControl()
-        resolve(value)
+        resolve(attempt)
       }
+      const mapOpenFailure = (error: unknown): SourceError => phoneForBegin(error, fail(error, signal, kind))
       const mapFailure = (error: unknown): SourceError => {
+        const name = rpcNameOf(error)
         const base = fail(error, signal, kind)
-        return namedRefusal(base, rpcNameOf(error))
+        if (name === "PHONE_NUMBER_INVALID" && base.code === "INPUT_INVALID" && base.what === badPhone().what) {
+          return phoneNumberInvalid()
+        }
+        return namedRefusal(base, beginRpcName(name))
       }
       const handleUpdates = (updates: unknown): void => {
         const text = noticeIn(updates)
@@ -607,46 +661,52 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
           if (!isSentCode(sent)) throw unsupportedStep()
           const phoneCodeHash = sent.phoneCodeHash
           const delivery = deliveryOf(sent)
-          complete({ client: opened, phoneCodeHash, delivery })
+          const attempt = accept(opened, phoneCodeHash, delivery)
+          complete(attempt)
         } catch (error) {
-          failBegin(fail(error, signal, kind))
+          failBegin(mapOpenFailure(error))
         }
       }
       const onOpenError = (error: unknown): void => {
         if (settled) return
-        failBegin(fail(error, signal, kind))
+        failBegin(mapOpenFailure(error))
       }
       const onOpen = (opened: LibraryClient): void => {
-        client = opened
-        if (settled || closeRequested) {
-          void requestClose()
-          return
-        }
-        if (disposed) {
-          failBegin(shuttingDown())
-          return
-        }
-        if (aborted(signal)) {
-          failBegin(stoppedFailure(signal))
-          return
-        }
-        noticeListener = handleUpdates
-        opened.onServerUpdate.add(handleUpdates)
-        let sending: Promise<SentCode | User>
         try {
-          sending = opened.sendCode({ phone, ...(signal === undefined ? {} : { abortSignal: signal }) })
-        } catch (error) {
-          handleReject(error)
-          return
-        }
-        void Promise.resolve(sending).then(
-          (sent) => {
-            handleSent(opened, sent)
-          },
-          (error: unknown) => {
+          client = opened
+          if (settled || closeRequested) {
+            void requestClose()
+            return
+          }
+          if (disposed) {
+            failBegin(shuttingDown())
+            return
+          }
+          if (aborted(signal)) {
+            failBegin(stoppedFailure(signal))
+            return
+          }
+          noticeListener = handleUpdates
+          opened.onServerUpdate.add(handleUpdates)
+          let sending: Promise<SentCode | User>
+          try {
+            sending = opened.sendCode({ phone, ...(signal === undefined ? {} : { abortSignal: signal }) })
+          } catch (error) {
             handleReject(error)
-          },
-        )
+            return
+          }
+          void Promise.resolve(sending).then(
+            (sent) => {
+              handleSent(opened, sent)
+            },
+            (error: unknown) => {
+              handleReject(error)
+            },
+          )
+        } catch (error) {
+          if (settled) return
+          failBegin(mapOpenFailure(error))
+        }
       }
       control = {
         shutdown: () => {
@@ -672,7 +732,7 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
       try {
         opened = open(registration)
       } catch (error) {
-        failBegin(fail(error, signal, kind))
+        failBegin(mapOpenFailure(error))
         return
       }
       void Promise.resolve(opened).then(onOpen, onOpenError)
@@ -691,7 +751,12 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         throw failureOf(error, { signIn: true, ...(signal === undefined ? {} : { signal }) })
       }
       const kind = input.kind ?? "own"
-      const { client, phoneCodeHash, delivery } = await startSignIn(phone, registration, kind, signal)
+      const attempt = await startSignIn(
+        phone,
+        registration,
+        kind,
+        signal,
+        (client, phoneCodeHash, delivery) => {
       const state: AttemptState = {
         client,
         phone,
@@ -709,10 +774,33 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
         cancelPending: false,
         graceTimer: undefined,
         forcedClose: false,
+        detach: undefined,
       }
       attempts.add(state)
       states.add(state)
-      const attempt: SignInAttempt = {
+      const stopAttempt = (): void => {
+        if (state.closed) return
+        state.closed = true
+        state.cancelled = true
+        attempts.delete(state)
+        const detach = state.detach
+        state.detach = undefined
+        detach?.()
+        for (const waiter of [...state.active]) waiter(attemptExpired())
+        state.active.clear()
+        requestStop(state)
+      }
+      const onAttemptAbort = (): void => {
+        stopAttempt()
+      }
+      if (signal !== undefined) {
+        signal.addEventListener("abort", onAttemptAbort, { once: true })
+        state.detach = () => {
+          signal.removeEventListener("abort", onAttemptAbort)
+        }
+        if (aborted(signal)) onAttemptAbort()
+      }
+      return {
         delivery,
         async finish(answer, finishSignal) {
           if (state.closed || disposed) throw attemptExpired()
@@ -815,14 +903,18 @@ export function createRealSignIn(options: RealSignInOptions = {}): RealSignIn {
           return { session, user: plainUser }
         },
         async cancel() {
-          if (state.closed) return
-          state.closed = true
-          state.cancelled = true
-          attempts.delete(state)
-          for (const waiter of [...state.active]) waiter(attemptExpired())
-          state.active.clear()
-          requestStop(state)
+          stopAttempt()
         },
+      }
+        },
+      )
+      if (disposed) {
+        await attempt.cancel()
+        throw shuttingDown()
+      }
+      if (aborted(signal)) {
+        await attempt.cancel()
+        throw stoppedFailure(signal)
       }
       return attempt
     },

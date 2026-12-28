@@ -82,12 +82,19 @@ async function refusalForWith(made: ReturnType<typeof createTelegram>, alias: st
   assert.fail(`the Telegram port answered for ${alias}`)
 }
 
-test("a sign-in client receives raw server updates with no updates manager and no loop", async () => {
+test("a sign-in client receives raw server updates from the inner mt layer with updates enabled and no updates manager", async () => {
   const client = await openClient(FAKE_REGISTRATION_ONE)
   try {
-    const base = client._client
-    assert.equal("updates" in base ? (base as { readonly updates?: unknown }).updates : undefined, undefined)
-    assert.notEqual((base as unknown as { readonly params: { readonly disableUpdates?: boolean } }).params.disableUpdates, true)
+    const base = client._client as unknown as {
+      readonly updates?: unknown
+      readonly mt: {
+        readonly onUpdate: { emit(value: unknown): void }
+        readonly network: { readonly params: { readonly disableUpdates?: boolean } }
+      }
+    }
+    assert.equal(base.updates, undefined)
+    assert.equal(base.mt.network.params.disableUpdates, false)
+    await client.startUpdatesLoop()
     const seen: unknown[] = []
     const listener = (update: unknown): void => {
       seen.push(update)
@@ -98,10 +105,10 @@ test("a sign-in client receives raw server updates with no updates manager and n
       update: { _: "updateServiceNotification", popup: true, type: "X", message: "hello" },
       date: 0,
     }
-    base.onServerUpdate.emit(update as never)
+    base.mt.onUpdate.emit(update)
     assert.deepEqual(seen, [update])
     client.onServerUpdate.remove(listener)
-    base.onServerUpdate.emit(update as never)
+    base.mt.onUpdate.emit(update)
     assert.deepEqual(seen, [update])
   } finally {
     await client.destroy()

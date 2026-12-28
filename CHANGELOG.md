@@ -2,12 +2,17 @@
 
 ## Unreleased
 
-- **Sign-in refusals and bounds (#45):** a refused sign-in start now names the checked RPC error and, for a 406 answer,
-  waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification and quotes its one-line, cleaned,
-  secret-screened and number-masked text up to 200 characters. Telegram's `PHONE_NUMBER_INVALID` has its own refusal,
-  while the local phone check keeps `badPhone`. Sign-in start is bounded at `BEGIN_DEADLINE_MS` (30000 ms) for opening
-  and sending the code, abort or dispose settles it promptly and closes the client once, and a sign-in client receives
-  raw server updates with no updates manager or updates loop.
+- **Sign-in refusals and bounds (#45):** a refused sign-in start now names the checked RPC error, shows a trailing
+  `_%d` as `_X`, and, for a 406 answer, waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification and
+  quotes its text after `and said:`. The text is cleaned in order: invisible characters removed; one line; NFKC
+  normalisation with digit marks dropped; every double-quote character changed to a single quote; `next step` markers
+  rewritten without a colon; secrets screened; long digit-bearing runs replaced by `[removed]`; digit sequences of four
+  or more digits replaced by `[number]`; secrets screened again; and cut to 200 characters. Telegram's
+  `PHONE_NUMBER_INVALID` has its own refusal only at a sign-in start, while finish, calls outside sign-in and the local
+  phone check keep `badPhone`. Sign-in start is bounded at `BEGIN_DEADLINE_MS` (30000 ms) for opening and sending the
+  code, the attempt is registered synchronously when the code is accepted, abort or dispose settles it promptly and
+  closes the client once, a throw in opening handling rejects and closes once, and a sign-in client receives raw server
+  updates with no updates manager or updates loop.
 
 ## 0.0.0-beta.4 (2026-12-28)
 

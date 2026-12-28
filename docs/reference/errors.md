@@ -53,9 +53,10 @@ Sign-in uses the same contract codes, with these next steps:
   registration that this deployment no longer sets (telegram-<alias>)`, and its own next step is
   "Sign in to telegram again from OpenCode's sign-in screen." or
   "Sign in to telegram-<alias> again from OpenCode's sign-in screen.".
-- `INPUT_INVALID` for a phone number the plugin rejects before calling Telegram (what `that is not a phone number
-  Telegram accepts`, next step: "Enter the number in international format, with the country code."), a phone number
-  Telegram answers with `PHONE_NUMBER_INVALID` (what `Telegram refused that phone number (PHONE_NUMBER_INVALID)`, next
+- `INPUT_INVALID` for a phone number the plugin rejects before calling Telegram, and for `PHONE_NUMBER_INVALID` from
+  finish or any call outside sign-in (what `that is not a phone number Telegram accepts`, next step: "Enter the number
+  in international format, with the country code."), and for a phone number Telegram answers with
+  `PHONE_NUMBER_INVALID` at a sign-in start (what `Telegram refused that phone number (PHONE_NUMBER_INVALID)`, next
   step: "Check that it is the number of the Telegram account. If it is right, wait a few minutes and start the sign-in
   again."), a phone number with no Telegram account ("Create the account in Telegram first; this plugin
   never creates one."), a wrong login code ("Start the sign-in again and enter the new code Telegram sends. Do not
@@ -83,13 +84,18 @@ Sign-in uses the same contract codes, with these next steps:
 - `UNAVAILABLE` when the call was stopped. Next step: "Try again if you still need it."
 - `UNAVAILABLE` when Telegram refused the call; the answer names the checked RPC name when there is one. Next step:
   "Try again, then tell the person if it repeats." A refusal that a sign-in start builds from a Telegram answer to the
-  code request names the checked RPC name in brackets at the end of its `what`, once. When Telegram answers that
-  request with code 406, the start waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup service notification and, when
-  one arrives, adds ` and said: "<text>"` to its `what`. The text is cleaned: one line, without bidi or zero-width
-  characters, double quotes as single quotes, every run of four or more digits replaced by `[number]` (Unicode digits
-  count, and digits separated by spaces, dots, dashes or brackets are one run), secrets screened, and cut to at most 200
-  characters without splitting a surrogate pair. Masking happens before the cut. Only a notification with `popup` true
-  counts, and an empty result means no notification. The refusal keeps its code, next step and `retryAfterSec`.
+  code request names the checked RPC name in brackets at the end of its `what`, once, with a trailing `_%d` shown as
+  `_X`. When Telegram answers that request with code 406, the start waits at most `NOTICE_WAIT_MS` (3000 ms) for a popup
+  service notification and, when one arrives, adds ` and said: "<text>"` to its `what`. The text is cleaned in order:
+  invisible characters removed; one line; NFKC normalisation, dropping combining marks and U+20E3 after a digit; every
+  double-quote character, including typographic, low, angle and fullwidth ones, changed to a single quote; every
+  `next step` followed by optional spaces and a colon, in any letter case, rewritten without the colon; secrets screened;
+  every run of 24 or more characters from `A-Z a-z 0-9 _ + / = -` that holds at least one digit replaced by `[removed]`;
+  every digit sequence of four or more digits replaced by `[number]`, where a sequence continues over any run of
+  characters that are neither letters nor digits; secrets screened again; and cut to at most 200 characters without
+  splitting a surrogate pair. If the first screen redacts, that redaction is the result. Masking happens before the cut.
+  Only a notification with `popup` true counts, and an empty result means no notification. The refusal keeps its code,
+  next step and `retryAfterSec`.
 - `UNAVAILABLE` when Telegram answered in a way this plugin does not support. Next step: "Try again, then tell the
   person if it repeats."
 - `UNAVAILABLE` when Telegram answered an error this plugin cannot read. Next step: "Try again, then tell the person if
