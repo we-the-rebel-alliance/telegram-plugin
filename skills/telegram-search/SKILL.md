@@ -1,6 +1,6 @@
 ---
 name: telegram-search
-description: "The Telegram find and read workflow: list chats and folders, read one chat, search, read a thread, and follow the chats, private-chats or mentions feed with a cursor. Use for Telegram only, not Slack, Messaging or GWS; for accounts, sign-in, access, writes and errors, read the telegram skill."
+description: "The Telegram find and read workflow: list chats, folders, one chat, search, a thread, feeds, and snapshots with a cursor. Use for Telegram only, not Slack, Messaging or GWS; read the telegram skill for accounts, sign-in, access, writes and errors."
 ---
 
 # Telegram find and read
@@ -77,8 +77,11 @@ message's first actor carries `self: true` (`actors[0].self`). Its cursor orders
 message id, so overlapping per-chat ids page once and in order. `mentions_list` lists messages that mention the
 signed-in user across chats, oldest first; own messages are not mentions. Neither takes a scope; both take `limit`,
 `cursor` and `since`, and their `source` is `direct` or `mentions`. `chat_read`, `search`,
-`thread_read`, `direct_list`, `mentions_list`, `scheduled_list` and `poll_read` do not declare `effect: ask`, and run
-under normal host read permissions; if the person declines a read prompt, stop.
+`thread_read`, `direct_list`, `mentions_list`, `scheduled_list` and `poll_read` are class `read`;
+`direct_list` and `mentions_list` do not declare `effect: ask`. Under `options.access: "all"` class-`read` methods
+run without a prompt unless an explicit user OpenCode rule asks or denies, under `ask-changes` they do not prompt
+because they are not mutating, and under `read-only` they are allowed; if an explicit rule or host prompt asks and the
+person declines, stop.
 
 Keep one cursor per source, account and scope. A cursor from another account or scope is refused with
 `CURSOR_INVALID`; read again without a cursor and pass `since` to start again. `refused` entries on a page name what
@@ -88,15 +91,16 @@ was left out, such as a message holding a secret, and the cursor moves past them
 
 Files appear as metadata only in message reads, and as `file:<kind>` labels only in feed and thread events; `file_read`
 and `plan_file_export` with `commit_file_export` fetch one file's bytes into `telegram-files/` inside the working
-folder. `file_read` declares `effect: ask` and class `export`: under `access: "all"` non-denied methods are allowed by
-default unless an OpenCode rule asks or denies, under `ask-changes` mutating methods ask, and under `read-only` mutating
-methods are refused; the `telegram` skill gives its limits.
+folder. `file_read` is class `export` and carries `effect: ask`: it is mutating under plugin-contract v0.8.3, so
+under `options.access: "all"` it is allowed by default unless an explicit OpenCode rule asks or denies, under
+`ask-changes` it prompts before running, and under `read-only` it is refused; the `telegram` skill gives its limits.
 `poll_read` takes `chat` and `message` and answers one poll's question, each option with its `voters` when Telegram
 gives them, `total_voters` when given, and the `closed`, `multiple`, `anonymous` and `quiz` flags, leaving voter
 counts out when Telegram hides them; it never votes. `scheduled_list` takes one `chat` and lists its whole schedule
-queue soonest first with scheduled ids that are not message ids. Snapshot reads `chats_snapshot`, `inbox_snapshot`,
-`folders_snapshot` and `scheduled_snapshot` return contract `table`, `inbox` and `list` snapshots, and `saved_list`
-streams personal Saved Messages.
+queue soonest first with scheduled ids that are not message ids. The four snapshot reads `chats_snapshot` for
+`telegram.chats.list`, `inbox_snapshot` for `telegram.inbox`, `folders_snapshot` for `telegram.folders` and
+`scheduled_snapshot` for `telegram.scheduled` return contract `table`, `inbox` and `list` snapshots, and `saved_list`
+streams personal Saved Messages for `telegram.saved`.
 
 ## What reads never do
 
@@ -107,7 +111,11 @@ a recipient.
 
 ## To change something
 
-Every change is a `plan_<x>` then a `commit_<x>` by `planId` alone. A write recipient is a numeric chat id or an
-`@username` from `chats_list`, never a title; one send reaches one recipient, and the preview names who it reaches.
-Only schedule is reversible, through `plan_schedule_cancel` and `commit_schedule_cancel`; every other action is not
-reversible, and a failed commit is not retried automatically. Read the `telegram` skill before any write.
+Every change is a `plan_<x>` then a `commit_<x>` by `planId` alone. The eighteen actions are send, reply, edit,
+delete, mark read, draft, note, react, schedule, schedule-cancel, poll, invite, forward, pin, unpin, archive,
+poll-close and file-export. A write recipient is a numeric chat id or an `@username` from `chats_list`, never a
+title; one send reaches one recipient, and the preview names who it reaches. For a recipient use a chat id or an
+`@username`, never a title. Under `options.access: "all"` a commit is allowed by default unless an explicit user
+OpenCode `ask` or `deny` rule applies, under `ask-changes` it prompts before running, and under `read-only` it is
+refused. Only schedule is reversible, through `plan_schedule_cancel` and `commit_schedule_cancel`; every other action
+is not reversible, and a failed commit is not retried automatically. Read the `telegram` skill before any write.

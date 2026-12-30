@@ -6,23 +6,31 @@ asks every repository to state the same five lines; this page is the full versio
 
 - **For:** a person who wants OpenCode to work with their own Telegram account. The plugin declares accounts through
   one OpenCode integration per alias with the `Phone number and login code` sign-in method, a plain-data Telegram port
-  with the real adapter behind it, thirty-eight methods: fourteen reads (`status`, `accounts_list`, `probe` and the
-  eleven content reads `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`,
-  `mentions_list`, `scheduled_list`, `poll_read` and `file_read`, with `file_read` class `export` and `effect: "ask"`)
-  and the twelve action pairs (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`,
-  `plan_delete`, `commit_delete`, `plan_mark_read`, `commit_mark_read`, `plan_draft`, `commit_draft`, `plan_note`,
-  `commit_note`, `plan_react`, `commit_react`, `plan_schedule`, `commit_schedule`, `plan_schedule_cancel`,
-  `commit_schedule_cancel`, `plan_poll`, `commit_poll`, `plan_invite` and `commit_invite`), twelve actions, send,
-  reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite a
-  person to a group, and three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, read
-  by `events_list`, `direct_list` and `mentions_list`. The plugin never votes in a poll and never creates, joins or
-  leaves a group.
-  The plugin declares the `changed` bus event and the three sources are bound to their methods. The real adapter is
+  with the real adapter behind it, fifty-five methods: eighteen reads (`status`, `accounts_list`, `probe`, and the
+  fifteen other content reads `chats_list`, `folders_list`, `chat_read`, `search`, `thread_read`, `events_list`,
+  `direct_list`, `mentions_list`, `saved_list`, `chats_snapshot`, `inbox_snapshot`, `folders_snapshot`,
+  `scheduled_snapshot`, `scheduled_list` and `poll_read`), `file_read` in class `export`, and the eighteen action pairs
+  (`plan_send`, `commit_send`, `plan_reply`, `commit_reply`, `plan_edit`, `commit_edit`, `plan_delete`, `commit_delete`,
+  `plan_mark_read`, `commit_mark_read`, `plan_draft`, `commit_draft`, `plan_note`, `commit_note`, `plan_react`,
+  `commit_react`, `plan_schedule`, `commit_schedule`, `plan_schedule_cancel`, `commit_schedule_cancel`, `plan_poll`,
+  `commit_poll`, `plan_invite`, `commit_invite`, `plan_forward`, `commit_forward`, `plan_pin`, `commit_pin`,
+  `plan_unpin`, `commit_unpin`, `plan_archive`, `commit_archive`, `plan_poll_close`, `commit_poll_close`,
+  `plan_file_export` and `commit_file_export`). It declares eighteen actions, send, reply, edit, delete, mark read,
+  draft, note, react, schedule, cancel a scheduled message, create a poll, invite a person to a group, forward a
+  message, pin a message, unpin a message, archive or unarchive a chat, close a poll and export a file attachment, and
+  eight private sources: four events sources (`telegram.chats`, `telegram.direct`, `telegram.mentions` and
+  `telegram.saved`) read by `events_list`, `direct_list`, `mentions_list` and `saved_list`, and four snapshot sources
+  (`telegram.chats.list`, `telegram.inbox`, `telegram.folders` and `telegram.scheduled`) read by `chats_snapshot`,
+  `inbox_snapshot`, `folders_snapshot` and `scheduled_snapshot`. The plugin never votes in a poll and never creates,
+  joins or leaves a group.
+  The plugin declares the `changed` bus event and all eight sources are bound to their methods. The real adapter is
   built on one bundled client library, kept inside `src/provider/`. It has talked to Telegram in one run by a person,
   on 16 December 2026, with one personal account, its own Telegram registration and one private supergroup; the rest is
   unproven. Every test uses fakes and stub clients and no test opens a connection;
   see [The first real run](../development/testing.md#the-first-real-run). Every answer is deterministic in the tests
-  and the tests make no network call.
+  and the tests make no network call. Under plugin-contract v0.8.3, `options.access` defaults to `all`: non-denied
+  methods are allowed by default, `ask-changes` prompts before mutating methods such as commits and `file_read`,
+  `read-only` refuses them, and explicit user OpenCode `ask` or `deny` rules always apply.
 
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; the [decision record](../decisions/0001-personal-accounts-only.md) records that rule. A plugin of another

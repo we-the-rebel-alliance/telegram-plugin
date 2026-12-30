@@ -8,9 +8,10 @@ that client library. The message watch sends notes that carry only a chat id, a 
 flag, never text, a title or a name, and they are best effort: a missed note costs a consumer one later read. A
 message's files are metadata only: kind, name, MIME type and size in message reads, and `file:<kind>` labels only in
 feed and thread events.
-`file_read` alone fetches a file's bytes, asks freshly every time under `all` and `ask-changes` with
-`metadata.required: true` and no saved answer, is refused under `read-only` as a change, and answers a path inside the
-session's working folder; at most 20 MB, and only `photo`, `document`, `audio` and `sticker` kinds are fetched. Any other kind and any
+`file_read` alone fetches a file's bytes, answers a path inside the
+session's working folder, and is mutating under plugin-contract v0.8.3: under `options.access: "all"` it is allowed by
+default unless an explicit user OpenCode rule asks or denies, under `ask-changes` it prompts before running, and under
+`read-only` it is refused. It fetches at most 20 MB, and only `photo`, `document`, `audio` and `sticker` kinds are fetched. Any other kind and any
 `video/` MIME type are refused. No other answer carries file bytes, a path, a URL or a file id. Feed and thread events
 carry a `url` that is a Telegram link built from the chat id or username when one can be built, never a file URL, and
 they never carry a file name or size. The port fetches a file through `download`,
@@ -44,8 +45,9 @@ it leaves unread mentions as they were.
 
 ## Files
 
-`file_read` declares `effect: "ask"`, so it asks freshly every time under `all` and `ask-changes` with
-`metadata.required: true` and no saved answer, and `read-only` refuses it as a change. It fetches one file of one
+`file_read` is class `export`; it is mutating under plugin-contract v0.8.3, so under
+`options.access: "all"` it is allowed by default unless an explicit user OpenCode rule asks or denies, under
+`ask-changes` it prompts before running, and under `read-only` it is refused. It fetches one file of one
 message, at most 20 MB, and only `photo`,
 `document`, `audio` and `sticker` kinds; any other kind and any `video/` MIME type after invisible characters are
 removed, trimmed and lower-cased are refused. It writes only into `telegram-files/` inside the session's working folder,
@@ -129,23 +131,27 @@ secret in a tool call, as a value or as a key name.
 
 ## Scopes
 
-The plugin requests no OpenCode scope of its own. Thirteen reads and the twelve plans are class `read`, and `file_read`
-is class `export` with `effect: "ask"`. `commit_send`,
-`commit_reply`, `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class `delete`,
-and `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and
-`commit_schedule_cancel` are class `write` and `commit_invite` is class `share`, all with `effect: "ask"`, so every commit asks at
-every access level, and the plugin's `read-only` option refuses it. `commit_send` asserts `messages.send`. A
-per-account profile with `access: read` refuses
-every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per declared action with `fix: "sign_in"`
-and `signIn: { access: "write" }`. `file_read` declares `effect: "ask"`, so it asks freshly every time with
-`metadata.required: true` and no saved answer; `read-only` refuses `file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`. An allowing rule added to an agent after the
-generated rules does not skip that question; `status.unguardedAgents` names that agent while `state` stays `ready`. The plugin
-declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, with their
-operations; `events_list` and `thread_read` also assert `folders.list` because a folder scope reads folder membership.
+The plugin requests no OpenCode scope of its own. Thirty-six methods are class `read`: the eighteen reads
+(`status`, `accounts_list`, `probe`, the fifteen other content reads and `poll_read` included) and the eighteen plans.
+`file_read` and `commit_file_export` are class `export`; `commit_send`, `commit_reply`, `commit_edit`,
+`commit_schedule`, `commit_poll` and `commit_forward` are class `send`; `commit_delete` is class `delete`;
+`commit_mark_read`, `commit_draft`, `commit_note`, `commit_react`, `commit_schedule_cancel`, `commit_pin`,
+`commit_unpin`, `commit_archive` and `commit_poll_close` are class `write`; and `commit_invite` is class `share`.
+Under `options.access: "all"`, the default, non-denied methods are allowed by default. Under `ask-changes`, every
+mutating method asks before running: any method whose class is not `read`, including every commit and `file_read`.
+Under `read-only`, mutating methods are refused. Explicit user OpenCode `ask` or `deny` rules always apply. `commit_send`
+asserts `messages.send`. A per-account profile with `access: read` refuses every plan and commit with `SCOPE_MISSING`,
+and `status` lists one shortfall per declared action with `fix: "sign_in"` and `signIn: { access: "write" }`. An
+explicit allowing rule added to an agent after a generated `ask` or `deny` rule makes `status.unguardedAgents` name
+that agent while `state` stays `ready`. The plugin declares eight private sources: the events sources
+`telegram.chats`, `telegram.direct`, `telegram.mentions` and `telegram.saved`, and the snapshot sources
+`telegram.chats.list`, `telegram.inbox`, `telegram.folders` and `telegram.scheduled`, with their operations;
+`events_list` and `thread_read` also assert `folders.list` because a folder scope reads folder membership.
 `telegram.chats` declares the scope keys `chats` and `folders`; its `scope.suggest` names `chats_list` and lists chats
-only, while folder ids come from `folders_list`. The plugin also declares twelve actions, send, reply, edit, delete, mark
-read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite a person to a group, and the
-`changed` event.
+only, while folder ids come from `folders_list`. The plugin also declares eighteen actions, send, reply, edit, delete,
+mark read, draft, note, react, schedule, cancel a scheduled message, create a poll, invite a person to a group,
+forward a message, pin a message, unpin a message, archive or unarchive a chat, close a poll and export a file
+attachment, and the `changed` event.
 
 ## Untrusted data
 
@@ -195,12 +201,15 @@ and abort cannot fall into a gap before registration, and the begin signal is de
 
 ## Confirmation
 
-Every write is previewed and then committed by the plan's id alone. All twelve plans, `plan_send`, `plan_reply`,
+Every write is previewed and then committed by the plan's id alone. All eighteen plans, `plan_send`, `plan_reply`,
 `plan_edit`, `plan_delete`, `plan_mark_read`, `plan_draft`, `plan_note`, `plan_react`, `plan_schedule`,
-`plan_schedule_cancel`, `plan_poll` and `plan_invite`, write nothing and answer what
-a person confirms. All twelve commits take only `{ planId }`, ask at every access level even for a local action, and
-write once. Send, reply, edit, react, schedule, create a poll and invite are `notify`; delete is `notify` and
-`irreversible`; mark read, draft, note and cancel a scheduled message are `local`. Only schedule is reversible, through
+`plan_schedule_cancel`, `plan_poll`, `plan_invite`, `plan_forward`, `plan_pin`, `plan_unpin`, `plan_archive`,
+`plan_poll_close` and `plan_file_export`, write nothing and answer what a person confirms. All eighteen commits take
+only `{ planId }`, write once, and are mutating: under `options.access: "all"` they are allowed by default unless an
+explicit user OpenCode `ask` or `deny` rule applies, under `ask-changes` they prompt before running, and under
+`read-only` they are refused. Send, reply, edit, react, schedule, create a poll, invite, forward and pin are `notify`;
+delete and close a poll are `notify` and `irreversible`; mark read, draft, note, cancel a scheduled message, unpin,
+archive and export a file attachment are `local`. Only schedule is reversible, through
 the separate schedule-cancel action. Plans last 15 minutes; an unknown or expired plan is `PLAN_INVALID`; a plan whose commit completed answers
 the first result again and writes nothing more; a plan whose commit started and failed is `PLAN_USED`. A commit checks
 that the account is still signed in as the same Telegram user. The chat must be a chat id or `@username` from
@@ -230,8 +239,9 @@ transport, stopped or unknown failure during a write answers a redacted `UNAVAIL
 uncertain, never provider text apart from the one bounded, cleaned service notification on a refused sign-in start,
 and never a suggestion to retry automatically; the plan is spent as `PLAN_USED` and the
 person checks the chat in Telegram before any new plan. The login-code guard refuses every write in the service chat
-before the inner port. `file_read` carries `effect: "ask"`, so it asks freshly every time; `read-only`
-refuses `file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`.
+before the inner port. `file_read` is class `export` and mutating under plugin-contract v0.8.3, so under
+`options.access: "all"` it is allowed by default unless an explicit user OpenCode rule asks or denies, under
+`ask-changes` it prompts before running, and under `read-only` it is refused.
 The grant verifier in `src/grants.ts` is wired only from the host's published public key and durable storage. The
 contract marks every commit action as requiring confirmation, so a host-signed grant must carry `cfm: true` for every
 commit, local actions included; an unconfirmed grant is `GRANT_INVALID`.
@@ -253,7 +263,7 @@ On plain OpenCode the person's rules and questions decide what may run, and `reg
 
 - **Read authority.** A managed host authenticates the principal, consumer, tenant, account and credential binding,
   stores the grant and its revision, checks the current source, consent projection and manifest hash, and enforces the
-  source, operation and scope. The plugin declares its three private sources and the `chats` and `folders` scope keys,
+  source, operation and scope. The plugin declares its eight private sources and the `chats` and `folders` scope keys,
   refuses malformed, empty or out-of-scope reads before the port where possible, binds cursors to plugin, source, account
   and scope, screens secrets from feed events and marks provider content untrusted. The plugin does not mint, widen or
   reconstruct a read grant and never derives authority from installed bytes or user configuration. Without such a host, OpenCode's permission rules and questions decide.

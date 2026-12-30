@@ -198,7 +198,7 @@ ms). The send call that follows uploads is not bounded by that deadline and foll
 transport, stopped or unknown failure during a write is `UNAVAILABLE` with the fixed redacted sentence that the
 outcome is uncertain and no provider text; the caller checks Telegram before any new plan and never retries
 automatically. A commit
-takes only `{ planId }` and asks at every access level. An unknown or expired plan is `PLAN_INVALID`; a plan whose
+takes only `{ planId }` and is mutating: under `options.access: "all"` it is allowed by default unless an explicit OpenCode rule asks or denies, under `ask-changes` it prompts before running, and under `read-only` it is refused. An unknown or expired plan is `PLAN_INVALID`; a plan whose
 commit completed answers the first result again and writes nothing more; a plan whose commit started and failed is
 `PLAN_USED`; a changed signed-in user is `ACCOUNT_MISMATCH`. A message changed after an edit or delete was planned, a
 file changed, moved or became a link after a send was planned, a scheduled message changed or a group changed after its

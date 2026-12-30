@@ -116,8 +116,8 @@ Every method, source, action and bus event the manifest declares.
   read fails for another reason, is left out; `status` reports its state.
 - **`probe`** takes an optional account and an optional `source`. It reads one alias's owner from the Telegram port as
   `{ account, owner: { id, label }, trust: "untrusted" }`. The owner id is `telegram:<Telegram user id>`. It reads no
-  content. A `source` must be one of the declared source names, `chats`, `direct` or `mentions`, and is echoed in the
-  answer; any other source is refused with `SOURCE_UNKNOWN`.
+  content. A `source` must be one of the declared source names, `chats`, `direct`, `mentions`, `saved`, `chats-list`,
+  `inbox`, `folders` or `scheduled`, and is echoed in the answer; any other source is refused with `SOURCE_UNKNOWN`.
 - **`chats_list`** takes an optional account and lists that account's chats by recency as
   `{ options: [{ id, label, kind, username?, unread, mentions, lastMessageAt? }], next?, trust: "untrusted" }`. It
   reads no message. `source`, when given, must be `chats`.
@@ -175,8 +175,8 @@ Every method, source, action and bus event the manifest declares.
   messages. A `direct_list` event carries
   `https://t.me/<username>` when the other person or bot has a username, and `tg://user?id=<chat id>` when not. The labels are
   `self` or `self-reply` for an own message, `direct` for another, `dm` and
-  `channel:<chat id>`. More than 50 private chats, or more than five chat pages, is `TOO_LARGE`. It does not declare
-  `effect: "ask"` and runs under normal host read permissions.
+  `channel:<chat id>`. More than 50 private chats, or more than five chat pages, is `TOO_LARGE`. It is class `read` and
+  runs at every access level without a prompt unless an explicit OpenCode rule asks or denies.
 - **`mentions_list`** takes an optional account and lists the messages that mention the signed-in user, across chats,
   oldest first, as a page. It takes no scope and accepts `source: "mentions"`. Own messages are left out, and mentions
   are ordered by date, numeric chat id and message id. A `mentions_list` event carries
@@ -189,7 +189,7 @@ Every method, source, action and bus event the manifest declares.
   searches at most 20 group or supergroup candidate chats in pages of 100, refuses with `TOO_LARGE` above 20 candidate
   chats or above five pages for one chat, skips a chat Telegram refuses as unreadable, searches no other chat type,
   and merges every chat's messages newest first with an anchor cursor. More than 500 mentions in the window is
-  `TOO_LARGE`. It does not declare `effect: "ask"` and runs under normal host read permissions.
+  `TOO_LARGE`. It is class `read` and runs at every access level without a prompt unless an explicit OpenCode rule asks or denies.
 - **Scheduled messages, polls and invites are previewed and committed.** `plan_schedule` needs an `at` with seconds
   and a time zone, such as `2027-01-05T09:00:00Z`, at least one minute and at most 365 days ahead; the commit refuses a
   planned time under 30 seconds away, and a
@@ -210,8 +210,9 @@ Every method, source, action and bus event the manifest declares.
   quiz flags. Both leave voters and totals out when Telegram hides results, and neither is a write: polls are never
   voted in, closed or marked read. The question and options are untrusted data.
 - **Files are fetched one at a time and attached by send.** `file_read` fetches one file of one message into
-  `telegram-files/` inside the working folder; it is `effect: "ask"`, so it asks freshly every time under `all` and `ask-changes` while `read-only` refuses it as a
-  change, fetches at most 20 MB and only
+  `telegram-files/` inside the working folder; it is class `export` and mutating under plugin-contract v0.8.3, so
+  under `options.access: "all"` it is allowed by default unless an explicit OpenCode rule asks or denies, under
+  `ask-changes` it prompts before running, and under `read-only` it is refused. It fetches at most 20 MB and only
   `photo`, `document`, `audio` and `sticker` kinds, refuses any other kind or a `video/` MIME type after invisible
   characters are removed, never replaces a file, and names the saved file
   `<alias>-<chat>-<message>-<index>-<safe name>` with the alias cut to 40 and the safe name at most 120 UTF-8 bytes. The
@@ -223,11 +224,14 @@ Every method, source, action and bus event the manifest declares.
   `changes`, with each name quoted in its attach line; the stored plan also keeps each file's relative path, size and
   SHA-256, which only `commit_send` reads. `commit_send` checks them again and refuses with `PLAN_INVALID` if one
   changed. The reply, schedule, note and draft plans take no files.
-- **Three private events sources.** The manifest declares `telegram.chats` (`events_list`, input `source: "chats"`,
-  scope keys `chats` and `folders`, `scope.suggest` `chats_list`, detail `telegram.chats.thread` via `thread_read`),
-  `telegram.direct` (`direct_list`, `source: "direct"`) and `telegram.mentions` (`mentions_list`, `source:
-  "mentions"`). All three signal `bus`, cost `free`, allow 65,536 bytes a page and belong to the `telegram.messages`
-  service; their suggested cadences are 2, 2 and 5 minutes.
+- **Eight private sources.** The manifest declares four events sources: `telegram.chats` (`events_list`, input
+  `source: "chats"`, scope keys `chats` and `folders`, `scope.suggest` `chats_list`, detail `telegram.chats.thread` via
+  `thread_read`), `telegram.direct` (`direct_list`, `source: "direct"`), `telegram.mentions` (`mentions_list`,
+  `source: "mentions"`) and `telegram.saved` (`saved_list`, `source: "saved"`). It also declares four snapshot sources:
+  `telegram.chats.list` (`chats_snapshot`, `source: "chats-list"`, output `table`), `telegram.inbox` (`inbox_snapshot`,
+  `source: "inbox"`, output `inbox`), `telegram.folders` (`folders_snapshot`, `source: "folders"`, output `list`) and
+  `telegram.scheduled` (`scheduled_snapshot`, `source: "scheduled"`, output `list`, optional scope key `chats`). All
+  eight signal `bus`, cost `free`, allow 65,536 bytes and belong to the `telegram.messages` service.
 - **Known limits.** A folder scope reads at most 100 chats that were active since the cursor and refuses with
   `TOO_LARGE` beyond that. A folder scope holds back messages whose effective date is in the current second, and every
   later message of that chat. A drained folder cursor keeps a 60 second floor behind the clock. The cursor's own chat
@@ -248,9 +252,10 @@ Every method, source, action and bus event the manifest declares.
   account, and keep a digest of the resolved chat, query, sender and time window. `events_list`, `direct_list` and
   `mentions_list` bind their page cursors to the plugin, source, account and, when given, scope. `thread_read` binds
   its cursor to `chats.thread`, the account and the scope the call gave, or the thread's chat. A cursor from another
-  account, method, source, scope or input is refused with `CURSOR_INVALID`. The plugin declares three sources, twelve
-  actions, send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll
-  and invite a person to a group, and the `changed` event.
+  account, method, source, scope or input is refused with `CURSOR_INVALID`. The plugin declares eight sources, eighteen
+  actions (send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a
+  poll, invite a person to a group, forward a message, pin a message, unpin a message, archive or unarchive a chat,
+  close a poll and export a file attachment), and the `changed` event.
 - **Changes are nudges.** After the first successful port call for an alias the plugin opens one watch per account
   through the guarded port. The first watcher starts the client's updates loop, and the last watcher or dispose stops
   it; sign-in clients do not run the loop. A failed loop start is retried on the next successful port call while
@@ -262,11 +267,11 @@ Every method, source, action and bus event the manifest declares.
   emits are at most once a second, timers do not keep the process alive, failures are ignored, and dispose stops every
   watch and clears every timer. The event carries only capability, account and reason, and is bound to the bus after
   `register` returns.
-- **Writes are previewed, then committed.** All twelve action pairs take an optional account. A plan writes nothing and
-  answers a `planId`, the output, changes, cost and trust. Mark read, draft, note and cancel a scheduled message are
-  `local`; send, reply, edit, react, schedule, create a poll and invite are `notify`; delete is `notify` and
-  `irreversible`. Only schedule is reversible, through its separate cancel action. The local actions, mark read, draft,
-  note and cancel a scheduled message, carry no `reaches`; every other action preview names the chat party it reaches,
+- **Writes are previewed, then committed.** All eighteen action pairs take an optional account. A plan writes nothing
+  and answers a `planId`, the output, changes, cost and trust. Mark read, draft, note, cancel a scheduled message,
+  unpin, archive and export a file attachment are `local`; send, reply, edit, react, schedule, create a poll, invite,
+  forward and pin are `notify`; delete and close a poll are `notify` and `irreversible`. Only schedule is reversible,
+  through its separate cancel action. The local actions carry no `reaches`; every other action preview names the chat party it reaches,
   including react, whose Saved Messages changes say that only the account sees the reaction and nobody is notified. The text of a send, reply or edit ends with `Sent by an agent on my behalf.` unless the account's profile
   sets `attribution: false`; an edit does not double the line when the words already end with it. A draft and a note
   carry no line: the plugin sends nothing for a draft, and only the person reads Saved Messages for a note. A chat is
@@ -304,7 +309,10 @@ Every method, source, action and bus event the manifest declares.
   through unchanged; a transport, stopped or unknown write failure answers a redacted `UNAVAILABLE` refusal whose
   outcome is uncertain, and the plugin never retries the commit. Each commit emits `changed` for `telegram.chats` and, on a private chat other
   than Saved Messages, also for `telegram.direct`, with reason `send`, `reply`, `edit`, `delete`, `mark_read`, `draft`,
-  `note`, `react`, `schedule`, `"schedule_cancel"`, `poll` or `invite`. Plans last 15 minutes and commit once; a completed plan replays its first answer, an unknown or
+  `note`, `react`, `schedule`, `"schedule_cancel"`, `poll`, `poll_close`, `invite`, `forward`, `pin`, `unpin`, `archive`
+  or `file_export`. Every commit is mutating under plugin-contract v0.8.3: under `options.access: "all"` it is allowed
+  by default unless an explicit OpenCode rule asks or denies, under `ask-changes` it prompts before running, and under
+  `read-only` it is refused. Plans last 15 minutes and commit once; a completed plan replays its first answer, an unknown or
   expired plan is `PLAN_INVALID`, and a plan that failed after starting is `PLAN_USED`. On `RATE_LIMITED`, the refusal
   carries `retryAfterSec`; every call, including file uploads and downloads, is clamped to one attempt with no flood
   sleep, and each upload and download is bounded by `FILE_DEADLINE_MS` (120000 ms). A Read-only account refuses every plan and commit with

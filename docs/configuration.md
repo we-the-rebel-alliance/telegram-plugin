@@ -26,14 +26,14 @@ The options and their defaults, generated from `capabilities.options`.
 }
 ```
 
-- `access` is the ceiling. `all` runs every method, `ask-changes` asks before a non-read and `read-only` refuses one.
-  Thirteen reads and the twelve plans are class `read`, and `file_read` is class `export`; `file_read` declares `effect: "ask"`, so it asks freshly every time while `read-only` refuses
-  `file_read` as a change. The thirteen class-`read` methods do not declare `effect: "ask"`.
-  `commit_send`, `commit_reply`,
-  `commit_edit`, `commit_schedule` and `commit_poll` are class `send`, `commit_delete` is class `delete`, and
-  `commit_mark_read`, `commit_draft`, `commit_note`, `commit_react` and
-`commit_schedule_cancel` are class `write` and `commit_invite` is class `share`, all with `effect: "ask"`, so every commit asks at every access level, even a local action: under `all`
-  and `ask-changes` it asks first, and under `read-only` the plugin refuses it.
+- `access` is the ceiling. Under `all`, the default, non-denied methods are allowed by default. Under `ask-changes`,
+  every mutating method asks before running: any method whose class is not `read`, which includes every commit and
+  `file_read`. Under `read-only`, mutating methods are refused. Explicit user OpenCode `ask` or `deny` rules always
+  apply. Thirty-six methods are class `read`: the eighteen reads and the eighteen plans. `file_read` and
+  `commit_file_export` are class `export`; `commit_send`, `commit_reply`, `commit_edit`, `commit_schedule`,
+  `commit_poll` and `commit_forward` are class `send`; `commit_delete` is class `delete`; `commit_mark_read`,
+  `commit_draft`, `commit_note`, `commit_react`, `commit_schedule_cancel`, `commit_pin`, `commit_unpin`,
+  `commit_archive` and `commit_poll_close` are class `write`; and `commit_invite` is class `share`.
 - `accounts` is one profile per alias. A profile has `access` (`read` or `write`, default `write`) and `attribution`
   (default `true`). A `read` account is Read-only and refuses every plan and commit with `SCOPE_MISSING`; `status`
   lists one shortfall per action for it. `attribution: false` removes the agent line from that account's sends, replies,

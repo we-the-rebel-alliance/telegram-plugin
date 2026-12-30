@@ -206,7 +206,7 @@ const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.ur
 
 test("the manifest version is a plain semver release that matches package.json", () => {
   assert.match(installed.version, /^\d+\.\d+\.\d+$/, "the release uses a plain X.Y.Z version")
-  assert.equal(installed.version, "0.0.6")
+  assert.equal(installed.version, "0.0.7")
   assert.equal(installed.version, pkg.version)
   assert.equal(installed.version, version)
 })
