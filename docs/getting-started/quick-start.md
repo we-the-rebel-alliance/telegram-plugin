@@ -72,8 +72,9 @@ Ask for `accounts_list`. It needs no account and answers every signed-in alias i
 
 Ask for `probe` with an account alias to read its owner and `trust: "untrusted"`. With two aliases, leaving `account`
 out is refused with `ACCOUNT_REQUIRED`, and an alias the plugin does not serve is `ACCOUNT_UNKNOWN`. Without a session
-`probe` refuses with `NEEDS_SIGN_IN` and names the alias's integration. Pass `source` as `chats`, `direct` or
-`mentions` to name a declared source in the answer; any other source is `SOURCE_UNKNOWN`.
+`probe` refuses with `NEEDS_SIGN_IN` and names the alias's integration. Pass `source` as `chats`, `direct`,
+`mentions`, `saved`, `chats-list`, `inbox`, `folders` or `scheduled` to name a declared source in the answer; any other
+source is `SOURCE_UNKNOWN`.
 
 ## 6. Read chats, threads and feeds
 
@@ -81,23 +82,27 @@ When an account is signed in, `chats_list` lists its chats by recency and `folde
 reads one chat's messages newest first, and `search` searches one chat or every chat. Pass a chat id, `@username`, `me`
 or a title; an ambiguous title returns the candidates.
 
-The four feed reads answer contract pages. `thread_read` reads a reply thread, forum topic, channel post's comments or
-reply chain whole, oldest first. `events_list` lists the messages of `scope.chats` (ids from `chats_list`),
+The event feeds and thread read answer contract pages. `thread_read` reads a reply thread, forum topic, channel post's
+comments or reply chain whole, oldest first. `events_list` lists the messages of `scope.chats` (ids from `chats_list`),
 `scope.folders` (ids from `folders_list`) or both, oldest first; a folder means the chats in it at each read, and
 confirming a channel does not confirm its linked discussion group. `direct_list` lists the private chats both ways
-with own messages marked `self: true`, and `mentions_list` lists the mentions of the signed-in user. The three list
-feeds page with `limit` and `cursor`; `thread_read` has no pages and refuses a thread whole when it is over 65,536 bytes
-or over 500 replies, whichever comes first. `direct_list` and `mentions_list` do not declare `effect: "ask"`; `file_read` asks freshly under `all` and `ask-changes` and is
-refused under `read-only` as a change. A
-folder scope reads each chat in ascending message id order and merges by effective date, the running maximum of the
-dates so far in that chat's read, while events keep their real dates. It reads at most 100 active chats since the
-cursor, holds back messages whose effective date is in the current second with every later message of that chat, and
-keeps a 60 second floor behind the clock on a drained cursor. `scope.suggest` lists chats, and folder ids come from
-`folders_list`.
+with own messages marked `self: true`, `mentions_list` lists the mentions of the signed-in user, and `saved_list`
+streams personal Saved Messages oldest first. The list feeds page with `limit` and `cursor`; `thread_read` has no pages
+and refuses a thread whole when it is over 65,536 bytes or over 500 replies, whichever comes first. A folder scope reads
+each chat in ascending message id order and merges by effective date, the running maximum of the dates so far in that
+chat's read, while events keep their real dates. It reads at most 100 active chats since the cursor, holds back
+messages whose effective date is in the current second with every later message of that chat, and keeps a 60 second
+floor behind the clock on a drained cursor. `scope.suggest` lists chats, and folder ids come from `folders_list`.
+The four snapshot reads are `chats_snapshot` for `telegram.chats.list` (`source: "chats-list"`), `inbox_snapshot` for
+`telegram.inbox` (`source: "inbox"`), `folders_snapshot` for `telegram.folders` (`source: "folders"`) and
+`scheduled_snapshot` for `telegram.scheduled` (`source: "scheduled"`).
 
-The plugin declares three private events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, twelve
-actions, send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll
-and invite a person to a group, and the `changed` bus event. A `changed` event is a nudge to read again with reason `message`
+The plugin declares eight private sources: four events sources (`telegram.chats`, `telegram.direct`,
+`telegram.mentions` and `telegram.saved`) and four snapshot sources (`telegram.chats.list`, `telegram.inbox`,
+`telegram.folders` and `telegram.scheduled`). It declares eighteen actions (send, reply, edit, delete, mark read, draft,
+note, react, schedule, cancel a scheduled message, create a poll, invite a person to a group, forward a message, pin a
+message, unpin a message, archive or unarchive a chat, close a poll and export a file attachment) and the `changed` bus
+event. A `changed` event is a nudge to read again with reason `message`
 and carries no content; the watch opens after the first successful port call for an alias and notes are best effort. The
 login-code service chat is never listed, read, searched, mentioned, fed or watched, and every write in it is refused.
 Reads never mark anything read. Message reads and feeds carry files as metadata only, as `file:<kind>` labels in feed
@@ -107,8 +112,10 @@ username, and `url: null` for a basic group and Saved Messages. `mentions_list` 
 `https://t.me/c/<channel>/<message id>` for a supergroup or channel and `tg://user?id=<chat id>` for a positive user or
 bot chat id, with `url: null` for a basic group. The `direct` and `mentions` sources
 add the Decisions labels `self`, `self-reply`, `direct`, `dm`, `group` and `channel:<chat id>` as they apply.
-`file_read` alone fetches one file's bytes into `telegram-files` inside the working folder, asks freshly every time
-under `all` and `ask-changes`, is refused under `read-only` as a change, and answers a path inside the working folder.
+`file_read` alone fetches one file's bytes into `telegram-files` inside the working folder and answers a path inside the
+working folder. It is class `export` and mutating under plugin-contract v0.8.3: under `options.access: "all"` it is
+allowed by default unless an explicit OpenCode rule asks or denies, under `ask-changes` it prompts before running, and
+under `read-only` it is refused.
 
 ## 7. Send, reply and change messages
 
@@ -126,7 +133,9 @@ answered, with `{ planId }` alone:
 { "planId": "<the planId from plan_send>" }
 ```
 
-`commit_send` asks at every access level and sends once. `plan_reply` and `commit_reply` work the same way for one
+`commit_send` is mutating: under `options.access: "all"` it is allowed by default unless an explicit user OpenCode
+`ask` or `deny` rule applies, under `ask-changes` it prompts before running, and under `read-only` it is refused. It
+sends once. `plan_reply` and `commit_reply` work the same way for one
 message, with `chat`, `message` and `text`, or with a feed event's `external_id` as it is in place of `chat` and
 `message`. `plan_edit` and `commit_edit` change the text of the account's own message,
 and `plan_delete` and `commit_delete` remove it for everyone; someone else's message is refused, and both read the
@@ -144,13 +153,18 @@ it is added to the question after one space unless the account turned `attributi
 must fit 255 characters. Line breaks and repeated spaces in a question or an option become one space. `poll_read`
 reads its results, the plugin never votes, and hidden results leave out voters and the total. `plan_invite` and
 `commit_invite` add one person to one existing group or supergroup, never to a channel and never a bot; the plugin never
-creates, joins or leaves a group. An edit and a scheduled message end with the agent line unless the account turned
-`attribution` off; a draft and a note carry no agent line. A chat is a chat id or `@username` from `chats_list`,
-never a title, and one send or reply reaches one recipient. Every commit asks at every access level, even the local
-actions. A
-Read-only account refuses every plan and commit with `SCOPE_MISSING`, and `status` lists one shortfall per action. On
-`RATE_LIMITED`, report Telegram's wait and do not retry. A plan lasts 15 minutes; an unknown or expired `planId` is
-`PLAN_INVALID`; a `planId` whose commit completed answers the first result again and writes nothing more; a `planId`
-whose commit started and failed is `PLAN_USED`.
+creates, joins or leaves a group. `plan_forward` and `commit_forward` forward one message (`from_chat`, `message`,
+`to`); `plan_pin` and `commit_pin` pin one (`chat`, `message`, optional `notify`), and `plan_unpin` and `commit_unpin`
+unpin one; `plan_archive` and `commit_archive` archive or unarchive a chat (`chat`, `archived`); `plan_poll_close` and
+`commit_poll_close` permanently close one of the account's own polls (`chat`, `message`); and `plan_file_export` and
+`commit_file_export` download one attachment safely into `telegram-files/` (`chat`, `message`, optional `file`). An
+edit and a scheduled message end with the agent line unless the account turned `attribution` off; a draft and a note
+carry no agent line. A chat is a chat id or `@username` from `chats_list`, never a title, and one send or reply reaches
+one recipient. Every commit is mutating under plugin-contract v0.8.3: under `options.access: "all"` it is allowed by
+default unless an explicit user OpenCode `ask` or `deny` rule applies, under `ask-changes` it prompts before running,
+and under `read-only` it is refused, including for the local actions. A Read-only account refuses every plan and commit
+with `SCOPE_MISSING`, and `status` lists one shortfall per action. On `RATE_LIMITED`, report Telegram's wait and do not
+retry. A plan lasts 15 minutes; an unknown or expired `planId` is `PLAN_INVALID`; a `planId` whose commit completed
+answers the first result again and writes nothing more; a `planId` whose commit started and failed is `PLAN_USED`.
 
 [Capabilities](../capabilities.md) lists every method, source, action and bus event.

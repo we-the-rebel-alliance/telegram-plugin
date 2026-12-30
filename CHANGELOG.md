@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.0.7] - 2026-12-30
+
+- **Unified documentation and release pin:** moves the package version to plain `0.0.7`, updates the install pin in the
+  README and installation page from the stale `v0.0.0-beta.5` beta tag to `#v0.0.7`, and keeps the five-tab MkDocs
+  navigation with a concise Guides page and Decisions under Development.
+- **Accurate v0.8.3 permissions:** rewrites every permission paragraph and skill entry to describe the contract's
+  v0.8.3 defaults: `options.access: "all"` allows non-denied methods by default, `ask-changes` prompts before mutating
+  methods such as commits and `file_read`, `read-only` refuses mutating methods, and explicit user OpenCode `ask` or
+  `deny` rules always apply. Removes the stale `effect: "ask"` fresh-ask and `metadata.required: true` claims.
+- **Complete catalogue coverage:** documents all 55 methods, eight declared sources (`chats`, `direct`, `mentions`,
+  `saved`, `chats.list`, `inbox`, `folders` and `scheduled`) and eighteen declared actions in the README, docs and both
+  skills, and updates the recorded conformance fixture for the new version.
+
 ## [0.0.6] - 2026-12-30
 
 - **Contract `v0.8.3` and plain `0.0.6` release:** moves the package version to plain `0.0.6` and pins

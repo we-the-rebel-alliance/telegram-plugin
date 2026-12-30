@@ -1,5 +1,5 @@
 site_name: Telegram plugin
-site_description: "A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, fourteen reads and twelve previewed actions"
+site_description: "A conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, eight sources, fifty-five methods and eighteen previewed actions"
 site_url: https://we-the-rebel-alliance.github.io/telegram-plugin/
 repo_url: https://github.com/we-the-rebel-alliance/telegram-plugin
 repo_name: telegram-plugin
@@ -100,19 +100,21 @@ nav:
   - Getting started:
       - Installation: getting-started/installation.md
       - Quick start: getting-started/quick-start.md
+      - Configuration: configuration.md
+  - Guides:
+      - Overview: guides/index.md
+      - Accounts: accounts.md
+      - Automations: automations.md
+      - Security: security.md
   - Reference:
       - Contract: reference/contract.md
       - Capabilities: capabilities.md
-      - Configuration: configuration.md
-      - Accounts: accounts.md
-      - Automations: automations.md
       - Access: reference/access.md
       - Errors: reference/errors.md
-      - Security: security.md
-  - Decisions:
-      - Personal accounts only: decisions/0001-personal-accounts-only.md
   - Development:
       - Architecture: architecture.md
       - Testing: development/testing.md
       - CI: development/ci.md
       - Release: development/release.md
+      - Decisions:
+          - Personal accounts only: decisions/0001-personal-accounts-only.md

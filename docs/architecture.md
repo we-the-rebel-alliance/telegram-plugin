@@ -171,8 +171,10 @@ poll and results as they stand, leaving voters and totals out when Telegram hide
 poll. `file_read` fetches one file of one message into `telegram-files` in the working folder, fetches only `photo`,
 `document`, `audio` and `sticker` kinds, refuses any other kind or a `video/` MIME type after invisible characters are
 removed, and refuses a declared size over 20 MB. It never replaces an existing file or follows a link, and answers a
-relative path inside the working folder as `telegram-files/<alias>-<chat>-<message>-<index>-<safe name>`; it declares
-`effect: "ask"`, so it asks freshly every time under `all` and `ask-changes` while `read-only` refuses it as a change. The file and its name are untrusted data, and `folder.ts` resolves the working folder, refuses
+relative path inside the working folder as `telegram-files/<alias>-<chat>-<message>-<index>-<safe name>`. It is class
+`export` and mutating under plugin-contract v0.8.3, so under `options.access: "all"` it is allowed by default unless
+an explicit OpenCode rule asks or denies, under `ask-changes` it prompts before running, and under `read-only` it is
+refused. The file and its name are untrusted data, and `folder.ts` resolves the working folder, refuses
 the filesystem root and the home folder, and checks that every file path stays inside it.
 
 The four feed reads answer contract pages with `messageEvent` and `eventsListResult` from the contract's events module.
@@ -226,10 +228,11 @@ up to five reply pages, or a reply chain of at most 20 steps in a private chat. 
 the messages the page would answer. An empty scope object or empty scope list is `INPUT_INVALID`, and a scope that
 cannot hold a known thread chat is refused with `PERMISSION_DENIED` before any provider call. Feed cursors are bound to
 the plugin, source, account and scope; the thread cursor is bound to `chats.thread` and the scope the call gave, or the
-thread's chat when it gave none. The plugin declares
-three events sources, `telegram.chats`, `telegram.direct` and `telegram.mentions`, and twelve actions: send, reply,
-edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a poll and invite a person to
-a group.
+thread's chat when it gave none. The plugin declares eight sources: four events sources (`telegram.chats`,
+`telegram.direct`, `telegram.mentions` and `telegram.saved`) and four snapshot sources (`telegram.chats.list`,
+`telegram.inbox`, `telegram.folders` and `telegram.scheduled`), and eighteen actions: send, reply, edit, delete, mark
+read, draft, note, react, schedule, cancel a scheduled message, create a poll, invite a person to a group, forward a
+message, pin a message, unpin a message, archive or unarchive a chat, close a poll and export a file attachment.
 
 ## The message watch and nudges
 
@@ -256,9 +259,10 @@ cadence.
 
 ## Writes
 
-Twelve actions pair a plan with a commit: `telegram.send`, `telegram.reply`, `telegram.edit`, `telegram.delete`,
+Eighteen actions pair a plan with a commit: `telegram.send`, `telegram.reply`, `telegram.edit`, `telegram.delete`,
 `telegram.mark-read`, `telegram.draft`, `telegram.note`, `telegram.react`, `telegram.schedule`,
-`telegram.schedule-cancel`, `telegram.poll` and `telegram.invite`. A plan writes nothing. It resolves a chat from a chat id or an `@username` with `resolveTarget` or
+`telegram.schedule-cancel`, `telegram.poll`, `telegram.invite`, `telegram.forward`, `telegram.pin`, `telegram.unpin`,
+`telegram.archive`, `telegram.poll-close` and `telegram.file-export`. A plan writes nothing. It resolves a chat from a chat id or an `@username` with `resolveTarget` or
 `resolveRecipient` in `src/handlers/recipients.ts`, never a title, and labels a party with `partyOf`. Send, reply and
 draft refuse Saved Messages and a chat with `canSend: false`; mark read and react allow both; note has no chat input and
 goes only to the signed-in user's own Saved Messages. `plan_send` previews the exact text, account and reach, plus
@@ -308,8 +312,11 @@ for each planned entry, which reopens the joined path once without following a l
 file whose bytes do not match the planned size and SHA-256, and calls `port.sendFiles` once with the one buffer it read
 and never calls `port.send`. A definite refusal from the port passes through unchanged; a transport, stopped or unknown write failure becomes a
 redacted `UNAVAILABLE` refusal whose outcome is uncertain, and the plugin never retries the commit. After the write each commit emits `changed` with reason `send`, `reply`, `edit`,
-`delete`, `mark_read`, `draft`, `note`, `react`, `schedule`, `"schedule_cancel"`, `poll` or `invite` for `telegram.chats`
-and also for `telegram.direct` when the chat id is private and is not the user's own Saved Messages. Each commit answers
+`delete`, `mark_read`, `draft`, `note`, `react`, `schedule`, `"schedule_cancel"`, `poll`, `poll_close`, `invite`,
+`forward`, `pin`, `unpin`, `archive` or `file_export` for `telegram.chats`
+and also for `telegram.direct` when the chat id is private and is not the user's own Saved Messages. Under
+plugin-contract v0.8.3 every commit is mutating: `options.access: "all"` allows it by default unless an explicit
+OpenCode rule asks or denies, `ask-changes` prompts before running, and `read-only` refuses it. Each commit answers
 the planned output plus what only it knows: `message_id` and `sent_at`, `message_ids` for a send with files,
 `edited_at`, `deleted`, `marked_read`, `saved`, `scheduled_id`, `cancelled`, `invited` or `done`. `status` lists one shortfall per
 declared action for a Read-only account, in manifest order.
