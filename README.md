@@ -36,7 +36,7 @@ plugin-contract · personal accounts · integration accounts · plain-data port
 <!-- header:end -->
 
 Telegram is a conforming OpenCode plugin on [plugin-contract](https://github.com/we-the-rebel-alliance/plugin-contract)
-v0.0.0-beta.7. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
+v0.8.3. It works with a person's own Telegram account: it declares accounts through one OpenCode integration per alias
 and answers fourteen reads: `status`, `accounts_list`, `probe`, `chats_list`, `folders_list`,
 `chat_read`, `search`, `thread_read`, `events_list`, `direct_list`, `mentions_list`, `scheduled_list`, `poll_read` and
 `file_read`. Each account signs in from OpenCode's sign-in screen with the method `Phone number and login code`; there
@@ -174,9 +174,9 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Not for:** bot accounts, or for talking to an agent from Telegram. A bot belongs to the product that owns chat
   channels; see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 - **Publishes:** a GitHub Release for each `v<version>` tag with the packed plugin tarball (manifest capabilities
-  version 2, on plugin-contract v0.0.0-beta.7), its `conformance.json` and `SHA256SUMS`; nothing to npm.
-- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.7, at commit
-  `3a916c63e9f3696ad9be5793f2ce54d6eda71444` (`package-lock.json` resolves the same commit); OpenCode's `@opencode/plugin`
+  version 2, on plugin-contract v0.8.3), its `conformance.json` and `SHA256SUMS`; nothing to npm.
+- **Consumes:** `@we-the-rebel-alliance/plugin-contract` v0.8.3, at commit
+  `cccf84a31421717b335bde9f7d06bf86e5a863ec` (`package-lock.json` resolves the same commit); OpenCode's `@opencode/plugin`
   and `@opencode/sdk` 2.6.7, pinned exactly in `devDependencies`. It has no runtime dependency: the contract modules
   and the bundled client library packages are inlined into `dist/index.js`.
 - **Run by:** the OpenCode hosts that install it; `deploy` does not run it.
@@ -185,7 +185,7 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
 
 Hosts can load `./package.json` and `./presentation.v1.json` from the installed package without starting the plugin.
 Use `./icon.svg`, `./icon-128.png` or `./icon-256.png` for the plugin. Supply your own product name, logo and theme through
-[the presentation API](https://github.com/we-the-rebel-alliance/plugin-contract/blob/v0.0.0-beta.7/docs/reference/presentation.md).
+[the presentation API](https://github.com/we-the-rebel-alliance/plugin-contract/blob/v0.8.3/docs/reference/presentation.md).
 The host chooses an available account method and verifies the selected account after approval. Review shows only the
 requested scopes; connected shows only verified granted scopes from a fresh observation whose host, subject, workspace,
 provider, alias and attempt match the target. A mismatch is a failure with no account or access. The plugin requests no
@@ -196,7 +196,7 @@ closed (see [security](docs/security.md#integration-boundaries)).
 
 ## Highlights
 
-- **No runtime dependency.** The committed `dist/index.js` inlines `@we-the-rebel-alliance/plugin-contract` 0.0.0-beta.7,
+- **No runtime dependency.** The committed `dist/index.js` inlines `@we-the-rebel-alliance/plugin-contract` 0.8.3,
   `yaml` 2.9.1, `zod` 4.6.7, `@fuman/io` 0.0.24, `@fuman/net` 0.0.24, `@fuman/node` 0.0.24, `@fuman/utils` 0.0.24,
   `@mtcute/core` 0.32.9, `@mtcute/file-id` 0.32.9, `@mtcute/tl-runtime` 0.32.9 and `long` 5.3.2 under MIT, ISC and
   Apache-2.0 licences; `NOTICE` carries each licence text. An install builds nothing.
@@ -291,6 +291,11 @@ signs in, calls the reads and plans and commits every action.
 | `events_list` | read | optional | `account.read`, `chats.list`, `folders.list`, `messages.read` |
 | `direct_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `mentions_list` | read | optional | `account.read`, `messages.mentions` |
+| `saved_list` | read | optional | `account.read`, `messages.read` |
+| `chats_snapshot` | read | optional | `account.read`, `chats.list` |
+| `inbox_snapshot` | read | optional | `account.read`, `chats.list` |
+| `folders_snapshot` | read | optional | `account.read`, `folders.list` |
+| `scheduled_snapshot` | read | optional | `account.read`, `chats.list`, `scheduled.read` |
 | `plan_send` | read | optional | `account.read`, `chats.list` |
 | `commit_send` | send | optional | `account.read`, `messages.send` |
 | `plan_reply` | read | optional | `account.read`, `chats.list`, `messages.read` |
@@ -318,6 +323,18 @@ signs in, calls the reads and plans and commits every action.
 | `file_read` | export | optional | `account.read`, `chats.list`, `messages.read`, `files.read` |
 | `plan_invite` | read | optional | `account.read`, `chats.list` |
 | `commit_invite` | share | optional | `account.read`, `chats.list`, `members.invite` |
+| `plan_forward` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_forward` | send | optional | `account.read`, `messages.read`, `messages.send` |
+| `plan_pin` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_pin` | write | optional | `account.read`, `messages.pin` |
+| `plan_unpin` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_unpin` | write | optional | `account.read`, `messages.pin` |
+| `plan_archive` | read | optional | `account.read`, `chats.list` |
+| `commit_archive` | write | optional | `account.read`, `chats.archive` |
+| `plan_poll_close` | read | optional | `account.read`, `chats.list`, `messages.read`, `polls.read` |
+| `commit_poll_close` | write | optional | `account.read`, `messages.read`, `polls.close` |
+| `plan_file_export` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_file_export` | export | optional | `account.read`, `chats.list`, `messages.read`, `files.read` |
 
 ### Sources
 
@@ -326,6 +343,11 @@ signs in, calls the reads and plans and commits every action.
 | `telegram.chats` | events | `message` | `events_list` | chat | true | `account.read`, `chats.list`, `folders.list`, `messages.read` | free |
 | `telegram.direct` | events | `message` | `direct_list` | chat | true | `account.read`, `chats.list`, `messages.read` | free |
 | `telegram.mentions` | events | `message` | `mentions_list` | chat | true | `account.read`, `messages.mentions` | free |
+| `telegram.saved` | events | `message` | `saved_list` | chat | true | `account.read`, `messages.read` | free |
+| `telegram.chats.list` | snapshot | `table` | `chats_snapshot` | chat | true | `account.read`, `chats.list` | free |
+| `telegram.inbox` | snapshot | `inbox` | `inbox_snapshot` | chat | true | `account.read`, `chats.list` | free |
+| `telegram.folders` | snapshot | `list` | `folders_snapshot` | chat | true | `account.read`, `folders.list` | free |
+| `telegram.scheduled` | snapshot | `list` | `scheduled_snapshot` | chat | true | `account.read`, `chats.list`, `scheduled.read` | free |
 
 ### Actions
 
@@ -343,6 +365,12 @@ signs in, calls the reads and plans and commits every action.
 | `telegram.schedule-cancel` | local | `plan_schedule_cancel` | `commit_schedule_cancel` |
 | `telegram.poll` | notify | `plan_poll` | `commit_poll` |
 | `telegram.invite` | notify | `plan_invite` | `commit_invite` |
+| `telegram.forward` | notify | `plan_forward` | `commit_forward` |
+| `telegram.pin` | notify | `plan_pin` | `commit_pin` |
+| `telegram.unpin` | local | `plan_unpin` | `commit_unpin` |
+| `telegram.archive` | local | `plan_archive` | `commit_archive` |
+| `telegram.poll-close` | notify, irreversible | `plan_poll_close` | `commit_poll_close` |
+| `telegram.file-export` | local | `plan_file_export` | `commit_file_export` |
 
 ### Bus events
 
@@ -367,6 +395,7 @@ signs in, calls the reads and plans and commits every action.
 | `TOO_LARGE` | the answer is larger than the source's maxBytes |
 | `INPUT_INVALID` | the input does not match the method's schema |
 | `SOURCE_UNKNOWN` | the plugin declares no such source |
+| `NOT_FOUND` | the requested item does not exist |
 | `SCHEMA_VIOLATION` | an answer does not keep the contract's shape |
 | `PERMISSION_DENIED` | the person's grant does not cover the call, or the person declined the change |
 | `PLAN_INVALID` | the plan is missing, or belongs to another method |
@@ -400,7 +429,7 @@ python3 -m venv .venv
 ```
 
 `package.json` pins the contract to
-`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.0.0-beta.7`: move the pin to the contract's next release
+`git+https://github.com/we-the-rebel-alliance/plugin-contract.git#v0.8.3`: move the pin to the contract's next release
 tag, and never follow a branch. [CONTRIBUTING.md](CONTRIBUTING.md) has the layout, the conventions and the pull request
 rules, and [AGENTS.md](AGENTS.md) is the working guide.
 

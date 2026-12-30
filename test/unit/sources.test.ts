@@ -94,27 +94,110 @@ const EXPECTED_SOURCES = [
     urlHosts: ["t.me"],
     urlSchemes: ["tg"],
   },
+  {
+    id: "telegram.saved",
+    kind: "events",
+    category: "chat",
+    reads: "message",
+    method: "saved_list",
+    input: { source: "saved" },
+    service: { id: "telegram.messages", label: "Telegram" },
+    operations: ["account.read", "messages.read"],
+    cadence: { suggestMinutes: 5 },
+    signals: ["bus"],
+    private: true,
+    cost: { class: "free" },
+    maxBytes: 65536,
+    urlHosts: ["t.me"],
+    urlSchemes: ["tg"],
+  },
+  {
+    id: "telegram.chats.list",
+    kind: "snapshot",
+    category: "chat",
+    output: "table",
+    method: "chats_snapshot",
+    input: { source: "chats-list" },
+    service: { id: "telegram.messages", label: "Telegram" },
+    operations: ["account.read", "chats.list"],
+    cadence: { suggestMinutes: 5 },
+    signals: ["bus"],
+    private: true,
+    cost: { class: "free" },
+    maxBytes: 65536,
+  },
+  {
+    id: "telegram.inbox",
+    kind: "snapshot",
+    category: "chat",
+    output: "inbox",
+    method: "inbox_snapshot",
+    input: { source: "inbox" },
+    service: { id: "telegram.messages", label: "Telegram" },
+    operations: ["account.read", "chats.list"],
+    cadence: { suggestMinutes: 2 },
+    signals: ["bus"],
+    private: true,
+    cost: { class: "free" },
+    maxBytes: 65536,
+    urlHosts: ["t.me"],
+  },
+  {
+    id: "telegram.folders",
+    kind: "snapshot",
+    category: "chat",
+    output: "list",
+    method: "folders_snapshot",
+    input: { source: "folders" },
+    service: { id: "telegram.messages", label: "Telegram" },
+    operations: ["account.read", "folders.list"],
+    cadence: { suggestMinutes: 15 },
+    private: true,
+    cost: { class: "free" },
+    maxBytes: 65536,
+  },
+  {
+    id: "telegram.scheduled",
+    kind: "snapshot",
+    category: "chat",
+    output: "list",
+    method: "scheduled_snapshot",
+    input: { source: "scheduled" },
+    service: { id: "telegram.messages", label: "Telegram" },
+    operations: ["account.read", "chats.list", "scheduled.read"],
+    scope: {
+      keys: ["chats"],
+      describe: "Optional chats whose scheduled messages to read.",
+      suggest: { method: "chats_list" },
+    },
+    cadence: { suggestMinutes: 5 },
+    signals: ["bus"],
+    private: true,
+    cost: { class: "free" },
+    maxBytes: 65536,
+  },
 ] as const
 
-test("the manifest declares the three sources field by field in order", () => {
+test("the manifest declares the eight sources field by field in order", () => {
   assert.deepEqual(manifest.sources, EXPECTED_SOURCES)
   assert.deepEqual(EXPECTED_SOURCES[0].scope.keys, [...SCOPE_KEYS])
   assert.equal(manifest.methods.events_list?.effect, undefined)
   assert.equal(manifest.methods.direct_list?.effect, undefined)
   assert.equal(manifest.methods.mentions_list?.effect, undefined)
+  assert.equal(manifest.methods.saved_list?.effect, undefined)
   assert.equal(manifest.methods.file_read?.effect, "ask")
   assert.equal(manifest.methods.file_read?.class, "export")
 })
 
-test("every v2 source is a personal chat feed with least-privilege operations, explicit consent and an observed signal", () => {
+test("every v2 source is a personal chat source with least-privilege operations and valid kind", () => {
   for (const source of manifest.sources) {
-    assert.equal(source.kind, "events")
+    assert.ok(source.kind === "events" || source.kind === "snapshot", `${source.id} kind`)
     assert.equal(source.category, "chat", `${source.id} category`)
     assert.equal(source.private, true, `${source.id} stays personal`)
     assert.equal(source.cost.class, "free", `${source.id} cost`)
     assert.ok(source.operations.length > 0, `${source.id} operations are nonempty`)
     assert.equal(new Set(source.operations).size, source.operations.length, `${source.id} operations are unique`)
-    assert.deepEqual(source.signals, ["bus"], `${source.id} advertises only the observed bus signal`)
+    if (source.signals !== undefined) assert.deepEqual(source.signals, ["bus"], `${source.id} advertises only the observed bus signal`)
     assert.equal(source.maxBytes, 65536, `${source.id} byte bound`)
     const method = manifest.methods[source.method]
     assert.equal(method?.class, "read", `${source.id} is read by a read method`)
@@ -127,43 +210,51 @@ test("every v2 source is a personal chat feed with least-privilege operations, e
   assert.equal(chats?.scope?.suggest?.method, "chats_list")
   assert.equal(manifest.sources.find((source) => source.id === "telegram.direct")?.scope, undefined, "direct is whole-source consent only")
   assert.equal(manifest.sources.find((source) => source.id === "telegram.mentions")?.scope, undefined, "mentions is whole-source consent only")
+  assert.equal(manifest.sources.find((source) => source.id === "telegram.saved")?.scope, undefined, "saved is whole-source consent only")
 })
 
 test("each source's method answers under the source name its input names", async () => {
   const runtime = runtimeFor(undefined, { now: () => FIXTURE_NOW })
   for (const source of manifest.sources) {
-    assert.equal(source.kind, "events")
     const sourceName = source.input?.["source"]
     assert.equal(typeof sourceName, "string")
-    const input: Record<string, unknown> = { source: sourceName, since: SINCE }
-    if (source.method === "events_list") input["scope"] = { chats: [WORK_SUPERGROUP] }
-    const page = answerOf(await run(runtime, source.method as Method, input, "work"))
-    assert.equal(page.source, sourceName, source.id)
-    assert.equal(page.account, "work", source.id)
-    assert.ok(page.events.length > 0, source.id)
+    if (source.kind === "events") {
+      const input: Record<string, unknown> = { source: sourceName, since: SINCE }
+      if (source.method === "events_list") input["scope"] = { chats: [WORK_SUPERGROUP] }
+      const page = answerOf(await run(runtime, source.method as Method, input, "work"))
+      assert.equal(page.source, sourceName, source.id)
+      assert.equal(page.account, "work", source.id)
+      assert.ok(page.events.length > 0, source.id)
+    } else {
+      const snap = (await run(runtime, source.method as Method, { source: sourceName }, "work")) as Record<string, unknown>
+      assert.equal(snap["account"], "work", source.id)
+      assert.equal(snap["trust"], "untrusted", source.id)
+      assert.equal(typeof snap["asOf"], "string", source.id)
+      assert.equal(typeof snap["data"], "object", source.id)
+    }
   }
 })
 
-test("file_read evaluates to ask (denied at read-only) while direct_list and mentions_list allow reading without asking", () => {
+test("file_read evaluates to allow at all, ask at ask-changes and deny at read-only while pure reads allow at every level", () => {
   const aliases = ["work", "personal"]
   for (const level of ["all", "ask-changes", "read-only"] as const) {
     const rules = rulesFor(manifest, level, aliases)
-    for (const reader of ["telegram.direct_list", "telegram.mentions_list"]) {
+    for (const reader of ["telegram.direct_list", "telegram.mentions_list", "telegram.saved_list", "telegram.chats_snapshot", "telegram.inbox_snapshot", "telegram.folders_snapshot", "telegram.scheduled_snapshot"]) {
       assert.equal(evaluate(rules, reader, "*"), "allow", `${level} ${reader}`)
     }
-    const denied = "telegram.file_read"
-    const expected = level === "read-only" ? "deny" : "ask"
-    assert.equal(evaluate(rules, denied, "*"), expected, `${level} ${denied}`)
-    const allowed = [...rules, { action: denied, resource: "*", effect: "allow" as const }]
-    assert.equal(evaluate(allowed, denied, "*"), "allow", `${level} ${denied} allowed`)
+    const exported = "telegram.file_read"
+    const expected = level === "all" ? "allow" : level === "ask-changes" ? "ask" : "deny"
+    assert.equal(evaluate(rules, exported, "*"), expected, `${level} ${exported}`)
+    const allowed = [...rules, { action: exported, resource: "*", effect: "allow" as const }]
+    assert.equal(evaluate(allowed, exported, "*"), "allow", `${level} ${exported} allowed`)
     for (const method of Object.keys(manifest.methods)) {
       const action = `telegram.${method}`
-      if (action === denied) continue
+      if (action === exported) continue
       for (const resource of ["*", "work:account.read", "work:messages.read", "personal:messages.read"]) {
         assert.equal(
           evaluate(allowed, action, resource),
           evaluate(rules, action, resource),
-          `${level} ${denied} rule changed ${action} on ${resource}`,
+          `${level} ${exported} rule changed ${action} on ${resource}`,
         )
       }
     }

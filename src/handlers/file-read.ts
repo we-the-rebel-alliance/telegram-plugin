@@ -28,7 +28,8 @@ import { INVISIBLE, messageIdOf } from "./shared.ts"
 export const FILE_READ_LIMIT = 20 * 1024 * 1024
 
 const SAFE_NAME_BYTES = 120
-const FETCHED_KINDS: readonly FileKind[] = ["photo", "document", "audio", "sticker"]
+/** The kinds `file_read` and `file-export` fetch. */
+export const FETCHED_KINDS: readonly FileKind[] = ["photo", "document", "audio", "sticker"]
 
 /** The input schema for `file_read`. */
 export const FILE_READ_INPUT: JsonSchema = {
@@ -142,7 +143,21 @@ function aliasPart(alias: string): string {
   return alias.replace(/[^A-Za-z0-9_-]/gu, "_").slice(0, 40)
 }
 
-function neverFetched(file: TelegramFile): string | undefined {
+/** Build the saved file name and relative path inside `telegram-files/` from untrusted metadata. */
+export function savedFileTarget(
+  alias: string,
+  chatId: string,
+  messageId: number,
+  index: number,
+  file: TelegramFile,
+): { readonly savedName: string; readonly relativePath: string } {
+  const chatPart = chatId.startsWith("-") ? `n${chatId.slice(1)}` : chatId
+  const savedName = `${aliasPart(alias)}-${chatPart}-${messageId}-${index}-${safeFileName(file)}`
+  return { savedName, relativePath: `telegram-files/${savedName}` }
+}
+
+/** Explain why a file cannot be fetched (voice, video, animation), or undefined when allowed. */
+export function neverFetched(file: TelegramFile): string | undefined {
   if (!FETCHED_KINDS.includes(file.kind)) {
     return `the file is a ${oneLine(String(file.kind), 60)} file, and this plugin never fetches voice or video`
   }
@@ -154,7 +169,8 @@ function neverFetched(file: TelegramFile): string | undefined {
   return undefined
 }
 
-function tooLargeFor(bytes: number) {
+/** The TOO_LARGE refusal for a file over FILE_READ_LIMIT. */
+export function tooLargeFor(bytes: number) {
   return failure(
     "TOO_LARGE",
     `the file is ${bytes} bytes, and this plugin fetches at most 20 MB (${FILE_READ_LIMIT} bytes)`,
@@ -182,7 +198,7 @@ function isErrno(error: unknown, code: string): boolean {
   return typeof error === "object" && error !== null && "code" in error && (error as { readonly code?: unknown }).code === code
 }
 
-async function writeSafely(root: string, savedName: string, relativePath: string, bytes: Uint8Array): Promise<void> {
+export async function writeSafely(root: string, savedName: string, relativePath: string, bytes: Uint8Array): Promise<void> {
   const folder = path.join(root, "telegram-files")
   try {
     await mkdir(folder, { mode: 0o700 })

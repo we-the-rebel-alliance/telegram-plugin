@@ -87,13 +87,16 @@ was left out, such as a message holding a secret, and the cursor moves past them
 ## Files, polls and scheduled messages
 
 Files appear as metadata only in message reads, and as `file:<kind>` labels only in feed and thread events; `file_read`
-alone fetches one file's bytes, is `effect: ask`, so it asks freshly every time under `all` and `ask-changes` with
-`metadata.required: true` and no saved answer, while `read-only` refuses it as a change; the `telegram` skill gives its
-limits.
+and `plan_file_export` with `commit_file_export` fetch one file's bytes into `telegram-files/` inside the working
+folder. `file_read` declares `effect: ask` and class `export`: under `access: "all"` non-denied methods are allowed by
+default unless an OpenCode rule asks or denies, under `ask-changes` mutating methods ask, and under `read-only` mutating
+methods are refused; the `telegram` skill gives its limits.
 `poll_read` takes `chat` and `message` and answers one poll's question, each option with its `voters` when Telegram
 gives them, `total_voters` when given, and the `closed`, `multiple`, `anonymous` and `quiz` flags, leaving voter
 counts out when Telegram hides them; it never votes. `scheduled_list` takes one `chat` and lists its whole schedule
-queue soonest first with scheduled ids that are not message ids.
+queue soonest first with scheduled ids that are not message ids. Snapshot reads `chats_snapshot`, `inbox_snapshot`,
+`folders_snapshot` and `scheduled_snapshot` return contract `table`, `inbox` and `list` snapshots, and `saved_list`
+streams personal Saved Messages.
 
 ## What reads never do
 

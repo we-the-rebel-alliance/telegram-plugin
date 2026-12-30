@@ -204,9 +204,9 @@ const installed = read.value
 /** `package.json` as this checkout has it: the one thing the manifest version has to agree with. */
 const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { readonly version: string }
 
-test("the manifest version is a semver beta that matches package.json", () => {
-  assert.match(installed.version, /^\d+\.\d+\.\d+-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*$/, "the beta release needs a pre-release tag")
-  assert.equal(installed.version, "0.0.0-beta.5")
+test("the manifest version is a plain semver release that matches package.json", () => {
+  assert.match(installed.version, /^\d+\.\d+\.\d+$/, "the release uses a plain X.Y.Z version")
+  assert.equal(installed.version, "0.0.6")
   assert.equal(installed.version, pkg.version)
   assert.equal(installed.version, version)
 })
@@ -303,7 +303,18 @@ test("each new read resolves an unknown alias and a missing alias through the re
       plan_invite: { chat: "-4000303", user: "2000101" },
       direct_list: { since: "2026-11-18T00:00:00Z" },
       mentions_list: { since: "2026-11-18T00:00:00Z" },
+      saved_list: { since: "2026-11-18T00:00:00Z" },
+      chats_snapshot: {},
+      inbox_snapshot: {},
+      folders_snapshot: {},
+      scheduled_snapshot: {},
       file_read: { chat: "2000101", message: 2 },
+      plan_forward: { from_chat: "2000101", message: 2, to: "2100101" },
+      plan_pin: { chat: "2000101", message: 2 },
+      plan_unpin: { chat: "2000101", message: 2 },
+      plan_archive: { chat: "2000101", archived: true },
+      plan_poll_close: { chat: "2000101", message: 2 },
+      plan_file_export: { chat: "2000101", message: 2 },
     }
     for (const [method, input] of Object.entries(inputs)) {
       await assert.rejects(
@@ -330,7 +341,7 @@ test("each new read resolves an unknown alias and a missing alias through the re
   }
 })
 
-test("the plans and commits for send, reply, edit, delete, mark_read, draft, note, react, schedule, schedule_cancel, poll and invite are registered through the real setup", async () => {
+test("all eighteen plans and commits are registered through the real setup", async () => {
   const host = doors()
   const dispose = await setup(host.ctx)
   try {
@@ -347,6 +358,12 @@ test("the plans and commits for send, reply, edit, delete, mark_read, draft, not
       "commit_schedule_cancel",
       "commit_poll",
       "commit_invite",
+      "commit_forward",
+      "commit_pin",
+      "commit_unpin",
+      "commit_archive",
+      "commit_poll_close",
+      "commit_file_export",
     ] as const) {
       await assert.rejects(
         () => host.call("ses_test", method, { planId: "plan_nobody_made" }),

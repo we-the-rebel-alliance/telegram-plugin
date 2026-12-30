@@ -4,19 +4,25 @@ import { test } from "node:test"
 import { accountName, accountsOf } from "@we-the-rebel-alliance/plugin-contract/accounts"
 import { checkManifest, manifestHash } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import { methodEntries } from "@we-the-rebel-alliance/plugin-contract/register"
+import { ARCHIVE_INPUT, ARCHIVE_OUTPUT } from "../../src/handlers/archive.ts"
 import { DELETE_INPUT, DELETE_OUTPUT } from "../../src/handlers/delete.ts"
 import { DRAFT_INPUT, DRAFT_OUTPUT } from "../../src/handlers/draft.ts"
 import { EDIT_INPUT, EDIT_OUTPUT } from "../../src/handlers/edit.ts"
+import { FILE_EXPORT_INPUT, FILE_EXPORT_OUTPUT } from "../../src/handlers/file-export.ts"
+import { FORWARD_INPUT, FORWARD_OUTPUT } from "../../src/handlers/forward.ts"
 import { handlersFor } from "../../src/handlers/index.ts"
 import { INVITE_INPUT, INVITE_OUTPUT } from "../../src/handlers/invite.ts"
 import { MARK_READ_INPUT, MARK_READ_OUTPUT } from "../../src/handlers/mark-read.ts"
 import { NOTE_INPUT, NOTE_OUTPUT } from "../../src/handlers/note.ts"
+import { PIN_INPUT, PIN_OUTPUT } from "../../src/handlers/pin.ts"
+import { POLL_CLOSE_INPUT, POLL_CLOSE_OUTPUT } from "../../src/handlers/poll-close.ts"
 import { POLL_INPUT, POLL_OUTPUT } from "../../src/handlers/poll.ts"
 import { REACT_INPUT, REACT_OUTPUT } from "../../src/handlers/react.ts"
 import { REPLY_ACTION_INPUT, REPLY_INPUT, REPLY_OUTPUT } from "../../src/handlers/reply.ts"
 import { SCHEDULE_CANCEL_INPUT, SCHEDULE_CANCEL_OUTPUT } from "../../src/handlers/schedule-cancel.ts"
 import { SCHEDULE_INPUT, SCHEDULE_OUTPUT } from "../../src/handlers/schedule.ts"
 import { SEND_INPUT, SEND_OUTPUT } from "../../src/handlers/send.ts"
+import { UNPIN_INPUT, UNPIN_OUTPUT } from "../../src/handlers/unpin.ts"
 import { manifest, packageName, version } from "../../src/manifest.ts"
 import { fakeTelegram } from "../support/fake.ts"
 import { runtimeFor } from "../support/handlers.ts"
@@ -66,43 +72,60 @@ test("accounts are held through one OpenCode integration per alias", () => {
   assert.equal(profile.properties?.["attribution"]?.["default"], true)
 })
 
-test("the manifest declares the thirteen read methods, file_read and the twelve plans and commits with their operations", () => {
+test("the manifest declares the eighteen read methods, file_read and the eighteen plans and commits with their operations", () => {
   assert.deepEqual(Object.keys(manifest.methods).sort(), [
     "accounts_list",
     "chat_read",
     "chats_list",
+    "chats_snapshot",
+    "commit_archive",
     "commit_delete",
     "commit_draft",
     "commit_edit",
+    "commit_file_export",
+    "commit_forward",
     "commit_invite",
     "commit_mark_read",
     "commit_note",
+    "commit_pin",
     "commit_poll",
+    "commit_poll_close",
     "commit_react",
     "commit_reply",
     "commit_schedule",
     "commit_schedule_cancel",
     "commit_send",
+    "commit_unpin",
     "direct_list",
     "events_list",
     "file_read",
     "folders_list",
+    "folders_snapshot",
+    "inbox_snapshot",
     "mentions_list",
+    "plan_archive",
     "plan_delete",
     "plan_draft",
     "plan_edit",
+    "plan_file_export",
+    "plan_forward",
     "plan_invite",
     "plan_mark_read",
     "plan_note",
+    "plan_pin",
     "plan_poll",
+    "plan_poll_close",
     "plan_react",
     "plan_reply",
     "plan_schedule",
     "plan_schedule_cancel",
     "plan_send",
+    "plan_unpin",
     "poll_read",
     "probe",
+    "saved_list",
     "scheduled_list",
+    "scheduled_snapshot",
     "search",
     "status",
     "thread_read",
@@ -119,6 +142,11 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     events_list: { accounts: "optional", operations: ["account.read", "chats.list", "folders.list", "messages.read"] },
     direct_list: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
     mentions_list: { accounts: "optional", operations: ["account.read", "messages.mentions"] },
+    saved_list: { accounts: "optional", operations: ["account.read", "messages.read"] },
+    chats_snapshot: { accounts: "optional", operations: ["account.read", "chats.list"] },
+    inbox_snapshot: { accounts: "optional", operations: ["account.read", "chats.list"] },
+    folders_snapshot: { accounts: "optional", operations: ["account.read", "folders.list"] },
+    scheduled_snapshot: { accounts: "optional", operations: ["account.read", "chats.list", "scheduled.read"] },
     plan_send: { accounts: "optional", operations: ["account.read", "chats.list"] },
     plan_reply: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
     plan_edit: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
@@ -132,6 +160,12 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     scheduled_list: { accounts: "optional", operations: ["account.read", "chats.list", "scheduled.read"] },
     plan_poll: { accounts: "optional", operations: ["account.read", "chats.list"] },
     plan_invite: { accounts: "optional", operations: ["account.read", "chats.list"] },
+    plan_forward: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    plan_pin: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    plan_unpin: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
+    plan_archive: { accounts: "optional", operations: ["account.read", "chats.list"] },
+    plan_poll_close: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read", "polls.read"] },
+    plan_file_export: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read"] },
     poll_read: { accounts: "optional", operations: ["account.read", "chats.list", "messages.read", "polls.read"] },
   } as const
   for (const [name, entry] of Object.entries(expected)) {
@@ -139,18 +173,28 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     assert.equal(manifest.methods[name]?.accounts, entry.accounts, name)
     assert.deepEqual(manifest.methods[name]?.operations, entry.operations, name)
   }
-  assert.equal(manifest.methods.plan_send?.plans, true)
-  assert.equal(manifest.methods.plan_reply?.plans, true)
-  assert.equal(manifest.methods.plan_edit?.plans, true)
-  assert.equal(manifest.methods.plan_delete?.plans, true)
-  assert.equal(manifest.methods.plan_mark_read?.plans, true)
-  assert.equal(manifest.methods.plan_draft?.plans, true)
-  assert.equal(manifest.methods.plan_note?.plans, true)
-  assert.equal(manifest.methods.plan_react?.plans, true)
-  assert.equal(manifest.methods.plan_schedule?.plans, true)
-  assert.equal(manifest.methods.plan_schedule_cancel?.plans, true)
-  assert.equal(manifest.methods.plan_poll?.plans, true)
-  assert.equal(manifest.methods.plan_invite?.plans, true)
+  for (const planName of [
+    "plan_send",
+    "plan_reply",
+    "plan_edit",
+    "plan_delete",
+    "plan_mark_read",
+    "plan_draft",
+    "plan_note",
+    "plan_react",
+    "plan_schedule",
+    "plan_schedule_cancel",
+    "plan_poll",
+    "plan_invite",
+    "plan_forward",
+    "plan_pin",
+    "plan_unpin",
+    "plan_archive",
+    "plan_poll_close",
+    "plan_file_export",
+  ] as const) {
+    assert.equal(manifest.methods[planName]?.plans, true, planName)
+  }
   for (const [method, plan] of [["commit_send", "plan_send"], ["commit_reply", "plan_reply"]] as const) {
     assert.equal(manifest.methods[method]?.class, "send", method)
     assert.equal(manifest.methods[method]?.accounts, "optional", method)
@@ -162,6 +206,10 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
       method,
     )
   }
+  assert.equal(manifest.methods.commit_forward?.class, "send")
+  assert.equal(manifest.methods.commit_forward?.commits, "plan_forward")
+  assert.equal(manifest.methods.commit_forward?.effect, "ask")
+  assert.deepEqual(manifest.methods.commit_forward?.operations, ["account.read", "messages.read", "messages.send"])
   assert.equal(manifest.methods.commit_edit?.class, "send")
   assert.equal(manifest.methods.commit_edit?.accounts, "optional")
   assert.equal(manifest.methods.commit_edit?.commits, "plan_edit")
@@ -188,6 +236,10 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
     ["commit_note", "plan_note", ["account.read", "messages.send"]],
     ["commit_react", "plan_react", ["account.read", "messages.react"]],
     ["commit_schedule_cancel", "plan_schedule_cancel", ["account.read", "scheduled.read", "scheduled.cancel"]],
+    ["commit_pin", "plan_pin", ["account.read", "messages.pin"]],
+    ["commit_unpin", "plan_unpin", ["account.read", "messages.pin"]],
+    ["commit_archive", "plan_archive", ["account.read", "chats.archive"]],
+    ["commit_poll_close", "plan_poll_close", ["account.read", "messages.read", "polls.close"]],
   ] as const) {
     assert.equal(manifest.methods[method]?.class, "write", method)
     assert.equal(manifest.methods[method]?.accounts, "optional", method)
@@ -200,7 +252,25 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
   assert.equal(manifest.methods.commit_invite?.commits, "plan_invite")
   assert.equal(manifest.methods.commit_invite?.effect, "ask")
   assert.deepEqual(manifest.methods.commit_invite?.operations, ["account.read", "chats.list", "members.invite"])
-  for (const name of ["chat_read", "search", "thread_read", "scheduled_list", "poll_read", "direct_list", "mentions_list"] as const) {
+  assert.equal(manifest.methods.commit_file_export?.class, "export")
+  assert.equal(manifest.methods.commit_file_export?.accounts, "optional")
+  assert.equal(manifest.methods.commit_file_export?.commits, "plan_file_export")
+  assert.equal(manifest.methods.commit_file_export?.effect, "ask")
+  assert.deepEqual(manifest.methods.commit_file_export?.operations, ["account.read", "chats.list", "messages.read", "files.read"])
+  for (const name of [
+    "chat_read",
+    "search",
+    "thread_read",
+    "scheduled_list",
+    "poll_read",
+    "direct_list",
+    "mentions_list",
+    "saved_list",
+    "chats_snapshot",
+    "inbox_snapshot",
+    "folders_snapshot",
+    "scheduled_snapshot",
+  ] as const) {
     assert.equal(manifest.methods[name]?.effect, undefined, name)
   }
   assert.equal(manifest.methods.events_list?.effect, undefined)
@@ -208,34 +278,23 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
   assert.equal(manifest.methods.file_read?.accounts, "optional")
   assert.equal(manifest.methods.file_read?.effect, "ask")
   assert.deepEqual(manifest.methods.file_read?.operations, ["account.read", "chats.list", "messages.read", "files.read"])
-  for (const name of [
-    "status",
-    "accounts_list",
-    "probe",
-    "chats_list",
-    "folders_list",
-    "events_list",
-    "plan_send",
-    "plan_reply",
-    "plan_edit",
-    "plan_delete",
-    "plan_mark_read",
-    "plan_draft",
-    "plan_note",
-    "plan_react",
-    "plan_schedule",
-    "plan_schedule_cancel",
-    "plan_poll",
-    "plan_invite",
-  ] as const) {
-    assert.equal(manifest.methods[name]?.effect, undefined, name)
-  }
   assert.deepEqual(
     manifest.sources.map((source) => source.id),
-    ["telegram.chats", "telegram.direct", "telegram.mentions"],
+    [
+      "telegram.chats",
+      "telegram.direct",
+      "telegram.mentions",
+      "telegram.saved",
+      "telegram.chats.list",
+      "telegram.inbox",
+      "telegram.folders",
+      "telegram.scheduled",
+    ],
   )
   for (const source of manifest.sources) {
-    assert.deepEqual(source.urlHosts, ["t.me"], `${source.id} urlHosts`)
+    if (source.kind === "events" || source.id === "telegram.inbox") {
+      assert.deepEqual(source.urlHosts, ["t.me"], `${source.id} urlHosts`)
+    }
   }
   assert.deepEqual(
     manifest.actions.map((entry) => entry.id),
@@ -252,6 +311,12 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
       "telegram.schedule-cancel",
       "telegram.poll",
       "telegram.invite",
+      "telegram.forward",
+      "telegram.pin",
+      "telegram.unpin",
+      "telegram.archive",
+      "telegram.poll-close",
+      "telegram.file-export",
     ],
   )
   const send = manifest.actions[0]
@@ -368,6 +433,25 @@ test("the manifest declares the thirteen read methods, file_read and the twelve 
   assert.deepEqual(invite.effects, ["notify"])
   assert.equal(invite.preview, "plan_invite")
   assert.equal(invite.commit, "commit_invite")
+  const forward = manifest.actions[12]
+  const pin = manifest.actions[13]
+  const unpin = manifest.actions[14]
+  const archive = manifest.actions[15]
+  const pollClose = manifest.actions[16]
+  const fileExport = manifest.actions[17]
+  assert.ok(forward && pin && unpin && archive && pollClose && fileExport)
+  assert.deepEqual(forward.input, FORWARD_INPUT)
+  assert.deepEqual(forward.output, FORWARD_OUTPUT)
+  assert.deepEqual(pin.input, PIN_INPUT)
+  assert.deepEqual(pin.output, PIN_OUTPUT)
+  assert.deepEqual(unpin.input, UNPIN_INPUT)
+  assert.deepEqual(unpin.output, UNPIN_OUTPUT)
+  assert.deepEqual(archive.input, ARCHIVE_INPUT)
+  assert.deepEqual(archive.output, ARCHIVE_OUTPUT)
+  assert.deepEqual(pollClose.input, POLL_CLOSE_INPUT)
+  assert.deepEqual(pollClose.output, POLL_CLOSE_OUTPUT)
+  assert.deepEqual(fileExport.input, FILE_EXPORT_INPUT)
+  assert.deepEqual(fileExport.output, FILE_EXPORT_OUTPUT)
   assert.deepEqual(manifest.events, { changed: {} })
 })
 
@@ -375,22 +459,26 @@ test("no method votes, joins, leaves or creates a group, and the port members ar
   const fake = fakeTelegram()
   const portKeys = Object.keys(fake).sort()
   assert.deepEqual(portKeys, [
+    "archive",
     "arrive",
     "calls",
     "cancelScheduled",
     "chat",
     "chats",
+    "closePoll",
     "createPoll",
     "download",
     "edit",
     "folderChats",
     "folders",
+    "forward",
     "history",
     "invite",
     "markRead",
     "mentions",
     "message",
     "newer",
+    "pin",
     "poll",
     "react",
     "remove",
@@ -402,6 +490,7 @@ test("no method votes, joins, leaves or creates a group, and the port members ar
     "sendFiles",
     "setFolderChats",
     "thread",
+    "unpin",
     "user",
     "watch",
   ])

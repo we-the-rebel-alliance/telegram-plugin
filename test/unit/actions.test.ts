@@ -41,7 +41,26 @@ test("every write the plugin owns is the commit of a declared action", () => {
 test("every action pairs a read-only plan with a write named plan_<x> and commit_<x>, and every input property has a title", () => {
   assert.deepEqual(
     manifest.actions.map((action) => action.id),
-    ["telegram.send", "telegram.reply", "telegram.edit", "telegram.delete", "telegram.mark-read", "telegram.draft", "telegram.note", "telegram.react", "telegram.schedule", "telegram.schedule-cancel", "telegram.poll", "telegram.invite"],
+    [
+      "telegram.send",
+      "telegram.reply",
+      "telegram.edit",
+      "telegram.delete",
+      "telegram.mark-read",
+      "telegram.draft",
+      "telegram.note",
+      "telegram.react",
+      "telegram.schedule",
+      "telegram.schedule-cancel",
+      "telegram.poll",
+      "telegram.invite",
+      "telegram.forward",
+      "telegram.pin",
+      "telegram.unpin",
+      "telegram.archive",
+      "telegram.poll-close",
+      "telegram.file-export",
+    ],
   )
   for (const action of manifest.actions) {
     const preview = manifest.methods[action.preview]

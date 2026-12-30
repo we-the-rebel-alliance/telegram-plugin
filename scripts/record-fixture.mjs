@@ -40,6 +40,12 @@ const workSupergroup = "-1000000700000001"
 const workFolder = "1"
 const designSupergroup = "-1000000500000001"
 
+const chatsDefault = await run(
+  sourcesRuntime,
+  "events_list",
+  { since },
+  account,
+)
 const chatsFirst = await run(
   sourcesRuntime,
   "events_list",
@@ -60,6 +66,10 @@ const chatsFolder = await run(
 )
 const directPage = await run(sourcesRuntime, "direct_list", { since }, account)
 const mentionsPage = await run(sourcesRuntime, "mentions_list", { since }, account)
+const savedPage = await run(sourcesRuntime, "saved_list", { since }, account)
+const chatsSnapshotAnswer = await run(sourcesRuntime, "chats_snapshot", { source: "chats-list" }, account)
+const inboxSnapshotAnswer = await run(sourcesRuntime, "inbox_snapshot", { source: "inbox" }, account)
+const foldersSnapshotAnswer = await run(sourcesRuntime, "folders_snapshot", { source: "folders" }, account)
 const sourceProbe = async (source) => ({ answer: await run(sourcesRuntime, "probe", { source }, account) })
 const suggest = { answer: await run(sourcesRuntime, "chats_list", { limit: 64 }, account) }
 
@@ -99,6 +109,12 @@ try {
 const sources = {
   "telegram.chats": {
     cases: [
+      {
+        name: "the work account, default scope omitted",
+        input: { account, since },
+        expect: "page",
+        answer: chatsDefault,
+      },
       {
         name: "the work account, one chat",
         input: { account, scope: { chats: [workSupergroup] }, since, limit: 1 },
@@ -155,6 +171,38 @@ const sources = {
       },
     ],
     probe: await sourceProbe("mentions"),
+  },
+  "telegram.saved": {
+    cases: [
+      {
+        name: "the work account, Saved Messages",
+        input: { account, since },
+        expect: "page",
+        answer: savedPage,
+      },
+    ],
+    probe: await sourceProbe("saved"),
+  },
+  "telegram.chats.list": {
+    snapshot: {
+      input: { account, source: "chats-list" },
+      answer: chatsSnapshotAnswer,
+    },
+    probe: await sourceProbe("chats-list"),
+  },
+  "telegram.inbox": {
+    snapshot: {
+      input: { account, source: "inbox" },
+      answer: inboxSnapshotAnswer,
+    },
+    probe: await sourceProbe("inbox"),
+  },
+  "telegram.folders": {
+    snapshot: {
+      input: { account, source: "folders" },
+      answer: foldersSnapshotAnswer,
+    },
+    probe: await sourceProbe("folders"),
   },
 }
 
@@ -362,7 +410,16 @@ const seededWork = {
     ],
   },
 }
-const scheduledRuntime = runtimeFor(undefined, { provider: fakeTelegram({ data: { work: seededWork } }) })
+const scheduledRuntime = runtimeFor(undefined, { provider: fakeTelegram({ data: { work: seededWork } }), now: () => FIXTURE_NOW })
+const scheduledSnapshotAnswer = await run(scheduledRuntime, "scheduled_snapshot", { source: "scheduled" }, account)
+sources["telegram.scheduled"] = {
+  snapshot: {
+    input: { account, source: "scheduled" },
+    answer: scheduledSnapshotAnswer,
+  },
+  probe: await sourceProbe("scheduled"),
+  suggest,
+}
 const scheduledListInput = { chat: workSupergroup }
 const scheduledListAnswer = await run(scheduledRuntime, "scheduled_list", scheduledListInput, account)
 const cancelInput = { chat: workSupergroup, scheduled: 1 }
@@ -473,7 +530,165 @@ const inviteCommit = await run(
   { plan: invitePlanned },
 )
 
-// The RPC confirmation: every commit refuses a valid synthetic plan when its ask is denied.
+// The forward action records on a fresh fake, forwarding one message from the work supergroup to Priya.
+const forwardRuntime = runtimeFor()
+const forwardInput = { from_chat: workSupergroup, message: 2, to: "2100101" }
+const forwardPlanned = await run(forwardRuntime, "plan_forward", forwardInput, account)
+const forwardPreview = {
+  output: forwardPlanned.output,
+  reaches: forwardPlanned.reaches,
+  changes: forwardPlanned.changes,
+  cost: forwardPlanned.cost,
+  trust: forwardPlanned.trust,
+}
+const forwardCommit = await run(
+  forwardRuntime,
+  "commit_forward",
+  { planId: "plan_fixture_forward_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: forwardPlanned },
+)
+
+// The pin and unpin actions record on fresh fakes.
+const pinRuntime = runtimeFor()
+const pinInput = { chat: workSupergroup, message: 2, notify: false }
+const pinPlanned = await run(pinRuntime, "plan_pin", pinInput, account)
+const pinPreview = {
+  output: pinPlanned.output,
+  reaches: pinPlanned.reaches,
+  changes: pinPlanned.changes,
+  cost: pinPlanned.cost,
+  trust: pinPlanned.trust,
+}
+const pinCommit = await run(
+  pinRuntime,
+  "commit_pin",
+  { planId: "plan_fixture_pin_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: pinPlanned },
+)
+
+const unpinRuntime = runtimeFor()
+const unpinInput = { chat: workSupergroup, message: 2 }
+const unpinPlanned = await run(unpinRuntime, "plan_unpin", unpinInput, account)
+const unpinPreview = {
+  output: unpinPlanned.output,
+  changes: unpinPlanned.changes,
+  cost: unpinPlanned.cost,
+  trust: unpinPlanned.trust,
+}
+const unpinCommit = await run(
+  unpinRuntime,
+  "commit_unpin",
+  { planId: "plan_fixture_unpin_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: unpinPlanned },
+)
+
+// The archive action records on a fresh fake.
+const archiveRuntime = runtimeFor()
+const archiveInput = { chat: workSupergroup, archived: true }
+const archivePlanned = await run(archiveRuntime, "plan_archive", archiveInput, account)
+const archivePreview = {
+  output: archivePlanned.output,
+  changes: archivePlanned.changes,
+  cost: archivePlanned.cost,
+  trust: archivePlanned.trust,
+}
+const archiveCommit = await run(
+  archiveRuntime,
+  "commit_archive",
+  { planId: "plan_fixture_archive_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: archivePlanned },
+)
+
+// The poll-close action records on the pollRuntime that already holds an open own poll!
+const pollCloseInput = { chat: workSupergroup, message: pollCommit.message_id }
+const pollClosePlanned = await run(pollRuntime, "plan_poll_close", pollCloseInput, account)
+const pollClosePreview = {
+  output: pollClosePlanned.output,
+  reaches: pollClosePlanned.reaches,
+  changes: pollClosePlanned.changes,
+  cost: pollClosePlanned.cost,
+  trust: pollClosePlanned.trust,
+}
+const pollCloseCommit = await run(
+  pollRuntime,
+  "commit_poll_close",
+  { planId: "plan_fixture_poll_close_1" },
+  account,
+  { ok: true, agents: [] },
+  { plan: pollClosePlanned },
+)
+
+// The file-export action records into a temporary working folder that is removed.
+const fileExportFolder = mkdtempSync(join(tmpdir(), "tg-export-fixture-"))
+let fileExportInput
+let fileExportPreview
+let fileExportCommit
+try {
+  const fileExportRuntime = runtimeFor(undefined, {
+    provider: fakeTelegram({ data: { work: fileWork } }),
+    workingFolder: fileExportFolder,
+  })
+  fileExportInput = { chat: fileChat, message: 2 }
+  const fileExportPlanned = await run(fileExportRuntime, "plan_file_export", fileExportInput, account)
+  fileExportPreview = {
+    output: fileExportPlanned.output,
+    changes: fileExportPlanned.changes,
+    cost: fileExportPlanned.cost,
+    trust: fileExportPlanned.trust,
+  }
+  fileExportCommit = await run(
+    fileExportRuntime,
+    "commit_file_export",
+    { planId: "plan_fixture_file_export_1" },
+    account,
+    { ok: true, agents: [] },
+    { plan: fileExportPlanned },
+  )
+} finally {
+  rmSync(fileExportFolder, { recursive: true, force: true })
+}
+
+// The RPC confirmation: every commit refuses a valid synthetic plan when its ask is denied under ask-changes.
+const pollSeededWork = {
+  ...seededWork,
+  messages: {
+    ...seededWork.messages,
+    [workSupergroup]: [
+      ...(seededWork.messages[workSupergroup] ?? []),
+      {
+        chatId: workSupergroup,
+        id: 99,
+        date: 1795000000,
+        out: true,
+        from: { id: WORK_USER.id, name: WORK_USER.name },
+        text: "",
+        mentioned: false,
+        files: [],
+      },
+    ],
+  },
+  polls: {
+    [workSupergroup]: {
+      99: {
+        question: "Open synthetic poll?",
+        options: [{ text: "Yes", voters: 0 }, { text: "No", voters: 0 }],
+        totalVoters: 0,
+        closed: false,
+        multiple: false,
+        anonymous: true,
+        quiz: false,
+      },
+    },
+  },
+}
 const confirmationCases = [
   { plan: "plan_send", commit: "commit_send", input: sendInput },
   { plan: "plan_reply", commit: "commit_reply", input: replyInput },
@@ -487,11 +702,29 @@ const confirmationCases = [
   { plan: "plan_schedule_cancel", commit: "commit_schedule_cancel", input: cancelInput, seeded: true },
   { plan: "plan_poll", commit: "commit_poll", input: pollInput },
   { plan: "plan_invite", commit: "commit_invite", input: inviteInput },
+  { plan: "plan_forward", commit: "commit_forward", input: forwardInput },
+  { plan: "plan_pin", commit: "commit_pin", input: pinInput },
+  { plan: "plan_unpin", commit: "commit_unpin", input: unpinInput },
+  { plan: "plan_archive", commit: "commit_archive", input: archiveInput },
+  { plan: "plan_poll_close", commit: "commit_poll_close", input: { chat: workSupergroup, message: 99 }, pollSeeded: true },
+  { plan: "plan_file_export", commit: "commit_file_export", input: fileExportInput, fileSeeded: true },
 ]
 const rpcCalls = []
 for (const entry of confirmationCases) {
-  const fake = fakeTelegram(entry.seeded === true ? { data: { work: seededWork } } : {})
-  const plugin = await registered(runtimeFor(undefined, { provider: fake, now: () => FIXTURE_NOW }), { access: "all", answer: "allow" })
+  const tempDir = entry.fileSeeded === true ? mkdtempSync(join(tmpdir(), "tg-rpc-export-")) : undefined
+  const fake = fakeTelegram(
+    entry.pollSeeded === true
+      ? { data: { work: pollSeededWork } }
+      : entry.fileSeeded === true
+        ? { data: { work: fileWork } }
+        : entry.seeded === true
+          ? { data: { work: seededWork } }
+          : {},
+  )
+  const plugin = await registered(
+    runtimeFor(undefined, { provider: fake, now: () => FIXTURE_NOW, ...(tempDir === undefined ? {} : { workingFolder: tempDir }) }),
+    { access: "ask-changes", answer: "allow" },
+  )
   try {
     const preview = await plugin.call(entry.plan, { account, ...entry.input })
     const planId = String(preview.planId)
@@ -508,6 +741,7 @@ for (const entry of confirmationCases) {
     rpcCalls.push({ method: entry.commit, ask: "denied", expect: { code } })
   } finally {
     await plugin.dispose()
+    if (tempDir !== undefined) rmSync(tempDir, { recursive: true, force: true })
   }
 }
 
@@ -542,6 +776,12 @@ const inviteAct = "telegram.invite"
 const inviteCapability = "telegram.commit_invite"
 const reactAct = "telegram.react"
 const reactCapability = "telegram.commit_react"
+const forwardAct = "telegram.forward"
+const forwardCapability = "telegram.commit_forward"
+const pinAct = "telegram.pin"
+const pinCapability = "telegram.commit_pin"
+const pollCloseAct = "telegram.poll-close"
+const pollCloseCapability = "telegram.commit_poll_close"
 const manifestDigest = manifestHash(manifest)
 const commitInput = { planId: "plan_fixture_send_1" }
 const replyCommitInput = { planId: "plan_fixture_reply_1" }
@@ -551,6 +791,9 @@ const scheduleCommitInput = { planId: "plan_fixture_schedule_1" }
 const pollCommitInput = { planId: "plan_fixture_poll_1" }
 const inviteCommitInput = { planId: "plan_fixture_invite_1" }
 const reactCommitInput = { planId: "plan_fixture_react_1" }
+const forwardCommitInput = { planId: "plan_fixture_forward_1" }
+const pinCommitInput = { planId: "plan_fixture_pin_1" }
+const pollCloseCommitInput = { planId: "plan_fixture_poll_close_1" }
 let minted = 0
 
 /** One signer for an action, over the fixture's own host key. */
@@ -610,6 +853,9 @@ const scheduleRequest = { act: scheduleAct, actions: { [scheduleAct]: "required"
 const pollRequest = { act: pollAct, actions: { [pollAct]: "required" }, audience, consumer, capability: pollCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const inviteRequest = { act: inviteAct, actions: { [inviteAct]: "required" }, audience, consumer, capability: inviteCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const reactRequest = { act: reactAct, actions: { [reactAct]: "required" }, audience, consumer, capability: reactCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
+const forwardRequest = { act: forwardAct, actions: { [forwardAct]: "required" }, audience, consumer, capability: forwardCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
+const pinRequest = { act: pinAct, actions: { [pinAct]: "required" }, audience, consumer, capability: pinCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
+const pollCloseRequest = { act: pollCloseAct, actions: { [pollCloseAct]: "required" }, audience, consumer, capability: pollCloseCapability, account, scope: {}, manifest: manifestDigest, now: nowSeconds }
 const signSend = signer({ act, capability, input: commitInput })
 const signReply = signer({ act: replyAct, capability: replyCapability, input: replyCommitInput })
 const signEdit = signer({ act: editAct, capability: editCapability, input: editCommitInput })
@@ -618,6 +864,9 @@ const signSchedule = signer({ act: scheduleAct, capability: scheduleCapability, 
 const signPoll = signer({ act: pollAct, capability: pollCapability, input: pollCommitInput })
 const signInvite = signer({ act: inviteAct, capability: inviteCapability, input: inviteCommitInput })
 const signReact = signer({ act: reactAct, capability: reactCapability, input: reactCommitInput })
+const signForward = signer({ act: forwardAct, capability: forwardCapability, input: forwardCommitInput })
+const signPin = signer({ act: pinAct, capability: pinCapability, input: pinCommitInput })
+const signPollClose = signer({ act: pollCloseAct, capability: pollCloseCapability, input: pollCloseCommitInput })
 
 const grants = {
   publicKey,
@@ -630,6 +879,9 @@ const grants = {
     ...grantCases("poll-", signPoll, pollCommitInput, pollRequest),
     ...grantCases("invite-", signInvite, inviteCommitInput, inviteRequest),
     ...grantCases("react-", signReact, reactCommitInput, reactRequest),
+    ...grantCases("forward-", signForward, forwardCommitInput, forwardRequest),
+    ...grantCases("pin-", signPin, pinCommitInput, pinRequest),
+    ...grantCases("poll-close-", signPollClose, pollCloseCommitInput, pollCloseRequest),
   ],
 }
 
@@ -719,6 +971,36 @@ const fixture = {
       preview: { answer: invitePreview },
       commit: { answer: inviteCommit },
     },
+    {
+      id: "telegram.forward",
+      preview: { answer: forwardPreview },
+      commit: { answer: forwardCommit },
+    },
+    {
+      id: "telegram.pin",
+      preview: { answer: pinPreview },
+      commit: { answer: pinCommit },
+    },
+    {
+      id: "telegram.unpin",
+      preview: { answer: unpinPreview },
+      commit: { answer: unpinCommit },
+    },
+    {
+      id: "telegram.archive",
+      preview: { answer: archivePreview },
+      commit: { answer: archiveCommit },
+    },
+    {
+      id: "telegram.poll-close",
+      preview: { answer: pollClosePreview },
+      commit: { answer: pollCloseCommit },
+    },
+    {
+      id: "telegram.file-export",
+      preview: { answer: fileExportPreview },
+      commit: { answer: fileExportCommit },
+    },
   ],
   grants,
   rpc: {
@@ -735,6 +1017,12 @@ const fixture = {
       plan_schedule_cancel: cancelInput,
       plan_poll: pollInput,
       plan_invite: inviteInput,
+      plan_forward: forwardInput,
+      plan_pin: pinInput,
+      plan_unpin: unpinInput,
+      plan_archive: archiveInput,
+      plan_poll_close: pollCloseInput,
+      plan_file_export: fileExportInput,
       file_read: fileReadInput,
     },
     calls: rpcCalls,

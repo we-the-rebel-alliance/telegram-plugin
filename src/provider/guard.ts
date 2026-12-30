@@ -285,6 +285,49 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
       if (input.user === SERVICE_CHAT_ID || !CANONICAL_USER_ID.test(input.user)) throw noUser(input.user)
       return port.invite(alias, input, signal)
     },
+    async forward(
+      alias: string,
+      input: { readonly fromChat: string; readonly toChat: string; readonly id: number },
+      signal?: AbortSignal,
+    ): Promise<{ readonly id: number; readonly date: number }> {
+      if (input.fromChat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.fromChat)) throw noChat(input.fromChat)
+      if (input.toChat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.toChat)) throw noChat(input.toChat)
+      const found = await port.message(alias, { chat: input.fromChat, id: input.id }, signal)
+      if (found === undefined || !visibleMessage(found)) throw noMessage(input.fromChat, input.id)
+      return port.forward(alias, input, signal)
+    },
+    async pin(
+      alias: string,
+      input: { readonly chat: string; readonly id: number; readonly notify?: boolean },
+      signal?: AbortSignal,
+    ): Promise<void> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.pin(alias, input, signal)
+    },
+    async unpin(
+      alias: string,
+      input: { readonly chat: string; readonly id: number },
+      signal?: AbortSignal,
+    ): Promise<void> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.unpin(alias, input, signal)
+    },
+    async archive(
+      alias: string,
+      input: { readonly chat: string; readonly archived: boolean },
+      signal?: AbortSignal,
+    ): Promise<void> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.archive(alias, input, signal)
+    },
+    async closePoll(
+      alias: string,
+      input: { readonly chat: string; readonly id: number },
+      signal?: AbortSignal,
+    ): Promise<TelegramPoll> {
+      if (input.chat === SERVICE_CHAT_ID || !CANONICAL_CHAT_ID.test(input.chat)) throw noChat(input.chat)
+      return port.closePoll(alias, input, signal)
+    },
   }
   guarded.add(wrapped)
   return wrapped

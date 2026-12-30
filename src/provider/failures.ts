@@ -30,7 +30,9 @@ import {
   cannotBeInvited,
   cannotCancel,
   cannotChange,
+  cannotForward,
   cannotInvite,
+  cannotPin,
   cannotPoll,
   cannotSendFiles,
   cannotWrite,
@@ -74,8 +76,13 @@ export type FailureOperation =
   | "scheduled"
   | "cancelScheduled"
   | "createPoll"
+  | "closePoll"
   | "poll"
   | "invite"
+  | "forward"
+  | "pin"
+  | "unpin"
+  | "archive"
   | "watch"
   | "folders"
   | "folderChats"
@@ -94,7 +101,12 @@ const WRITE_OPERATIONS: ReadonlySet<FailureOperation> = new Set([
   "schedule",
   "cancelScheduled",
   "createPoll",
+  "closePoll",
   "invite",
+  "forward",
+  "pin",
+  "unpin",
+  "archive",
 ])
 
 function isWriteOperation(context: FailureContext): boolean {
@@ -459,9 +471,18 @@ function operationFailure(name: string, context: FailureContext): SourceError | 
   if (name === "SCHEDULE_TOO_MUCH") {
     if (context.chat !== undefined) return scheduleFull(context.chat)
   }
+  if (name === "CHAT_FORWARDS_RESTRICTED" || name === "MESSAGE_FORWARD_FORBIDDEN") {
+    if (context.chat !== undefined) return cannotForward(context.chat)
+  }
+  if (name === "PIN_RESTRICTED") {
+    if (context.chat !== undefined) return cannotPin(context.chat)
+  }
   if (WRITE_FORBIDDEN_NAMES.has(name)) {
     if (op === "sendFiles") return writeFailure(context, true)
-    if (op === "edit" || op === "remove") return changeFailure(context)
+    if (op === "edit" || op === "remove" || op === "closePoll") return changeFailure(context)
+    if (op === "pin" || op === "unpin") {
+      if (context.chat !== undefined) return cannotPin(context.chat)
+    }
     if (op === "cancelScheduled") {
       if (context.chat !== undefined && context.id !== undefined) return cannotCancel(context.chat, context.id)
     }

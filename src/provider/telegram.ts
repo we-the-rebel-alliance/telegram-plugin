@@ -116,6 +116,24 @@ export function cannotWrite(chat: string): RefusalError {
   })
 }
 
+/** The refusal for a chat whose messages Telegram does not allow forwarding, in the contract's one form. */
+export function cannotForward(chat: string): RefusalError {
+  return refusal({
+    code: "PERMISSION_DENIED",
+    what: `Telegram does not allow forwarding messages from the chat ${cutText(chat, 60)}`,
+    next: "Tell the person; the chat restricts forwarding.",
+  })
+}
+
+/** The refusal for a chat Telegram does not let the signed-in user pin or unpin messages in, in the contract's one form. */
+export function cannotPin(chat: string): RefusalError {
+  return refusal({
+    code: "PERMISSION_DENIED",
+    what: `Telegram does not let this account pin or unpin messages in the chat ${cutText(chat, 60)}`,
+    next: "Tell the person; an administrator of the chat can pin or unpin messages.",
+  })
+}
+
 /** The refusal for a chat Telegram does not let the signed-in user send a file in, in the contract's one form. */
 export function cannotSendFiles(chat: string): RefusalError {
   return refusal({

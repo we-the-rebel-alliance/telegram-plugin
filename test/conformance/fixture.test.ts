@@ -55,7 +55,8 @@ interface RecordedDetail {
 }
 
 interface RecordedSource {
-  readonly cases: readonly RecordedPageCase[]
+  readonly cases?: readonly RecordedPageCase[]
+  readonly snapshot?: { readonly input?: Readonly<Record<string, unknown>>; readonly answer?: Record<string, unknown> }
   readonly probe?: { readonly answer?: Record<string, unknown> }
   readonly details?: readonly RecordedDetail[]
   readonly suggest?: { readonly answer?: Record<string, unknown> }
@@ -193,6 +194,9 @@ const ALLOWED_VALUES: Readonly<Record<string, string>> = {
   "-1000000500000001:2": "a synthetic event id in the personal design supergroup",
   "-1000000500000001:3": "a synthetic event id in the personal design supergroup",
   "telegram-thread:-1000000500000001:1": "a synthetic thread key in the personal design supergroup",
+  "1000002:1": "a synthetic event id in the work Saved Messages chat",
+  "chat:1000002": "the work Saved Messages chat label",
+  "Bo Team (-1000000700000001)": "the work synthetic supergroup note on a scheduled snapshot item",
 }
 
 const CONTRACT_CODE = /^[A-Z][A-Z0-9_]{2,39}$/
@@ -1142,29 +1146,40 @@ test("the recorded source pages, probes, details and suggest replay through the 
     manifest.sources.map((source) => source.id),
   )
   const sourceRuntime = runtimeFor(undefined, { now: () => FIXTURE_NOW })
+  const scheduledSourceRuntime = runtimeFor(undefined, { provider: fakeTelegram({ data: { work: WORK_SCHEDULED } }), now: () => FIXTURE_NOW })
   for (const source of manifest.sources) {
     const recorded: RecordedSource | undefined = recordedSources[source.id]
     assert.ok(recorded !== undefined, `${source.id} records no answers`)
-    assert.ok(recorded.cases.length > 0, `${source.id} records no page`)
-    let sawEvent = false
-    for (const item of recorded.cases as readonly RecordedPageCase[]) {
-      const expectation = recordedCaseExpectation(item.expect, `${source.id}: ${item.name}`)
-      assert.equal(expectation, "page")
-      const { account = "work", ...input } = item.input
-      const answer = (await run(sourceRuntime, source.method as Method, input, String(account))) as Record<string, unknown>
-      assert.deepEqual(answer, item.answer, `${source.id}: ${item.name}`)
-      assert.equal(answer["source"], source.input?.["source"], `${source.id}: ${item.name}`)
-      if (Array.isArray(answer["events"]) && answer["events"].length > 0) sawEvent = true
+    if (source.kind === "events") {
+      const cases: readonly RecordedPageCase[] = recorded.cases ?? []
+      assert.ok(cases.length > 0, `${source.id} records no page`)
+      let sawEvent = false
+      for (const item of cases) {
+        const expectation = recordedCaseExpectation(item.expect, `${source.id}: ${item.name}`)
+        assert.equal(expectation, "page")
+        const { account = "work", ...input } = item.input
+        const answer = (await run(sourceRuntime, source.method as Method, input, String(account))) as Record<string, unknown>
+        assert.deepEqual(answer, item.answer, `${source.id}: ${item.name}`)
+        assert.equal(answer["source"], source.input?.["source"], `${source.id}: ${item.name}`)
+        if (Array.isArray(answer["events"]) && answer["events"].length > 0) sawEvent = true
+      }
+      assert.equal(sawEvent, true, `${source.id} records no event`)
+    } else {
+      assert.ok(recorded.snapshot?.answer !== undefined, `${source.id} records no snapshot`)
+      const { account = "work", ...input } = recorded.snapshot.input ?? {}
+      const rt = source.id === "telegram.scheduled" ? scheduledSourceRuntime : sourceRuntime
+      const answer = (await run(rt, source.method as Method, input, String(account))) as Record<string, unknown>
+      assert.deepEqual(answer, recorded.snapshot.answer, `${source.id} snapshot`)
     }
-    assert.equal(sawEvent, true, `${source.id} records no event`)
     assert.ok(recorded.probe?.answer !== undefined, `${source.id} records no probe`)
     assert.deepEqual(
       await run(sourceRuntime, "probe", { source: source.input?.["source"] }, "work"),
       recorded.probe.answer,
       `${source.id} probe`,
     )
-    for (const detail of recorded.details ?? []) {
-      const declared = source.details?.some((entry) => entry.id === detail.id)
+    const details: readonly RecordedDetail[] = recorded.details ?? []
+    for (const detail of details) {
+      const declared = source.details?.some((entry: { readonly id: string }) => entry.id === detail.id)
       assert.equal(declared, true, `${source.id} records undeclared detail ${detail.id}`)
       const thread = detail.event["thread"]
       assert.equal(typeof thread, "string", `${detail.id} has no thread field`)
@@ -1207,7 +1222,7 @@ test("the recorded account cursor refusal replays under the other alias", async 
     const source = manifest.sources.find((candidate) => candidate.method === entry.method)
     assert.ok(source !== undefined, `no source uses ${entry.method}`)
     const recorded = fixture.sources?.[source.id]
-    const caseWithCursor = recorded?.cases.find(
+    const caseWithCursor = (recorded?.cases ?? []).find(
       (item) =>
         item.input["account"] === entry.account &&
         typeof (item.answer as Record<string, unknown>)["cursor"] === "string",
@@ -1274,6 +1289,21 @@ test("the recorded grant cases verify and refuse with their recorded codes", asy
       "react-digest-mismatch",
       "react-expired",
       "react-replayed",
+      "forward-valid",
+      "forward-wrong-audience",
+      "forward-digest-mismatch",
+      "forward-expired",
+      "forward-replayed",
+      "pin-valid",
+      "pin-wrong-audience",
+      "pin-digest-mismatch",
+      "pin-expired",
+      "pin-replayed",
+      "poll-close-valid",
+      "poll-close-wrong-audience",
+      "poll-close-digest-mismatch",
+      "poll-close-expired",
+      "poll-close-replayed",
     ],
   )
   for (const entry of grants.cases) {

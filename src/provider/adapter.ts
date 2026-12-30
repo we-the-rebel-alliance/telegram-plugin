@@ -96,6 +96,7 @@ import { SERVICE_CHAT_ID } from "./guard.ts"
 import {
   badOffset,
   cannotBeInvited,
+  cannotForward,
   fileTooLarge,
   historyTooWide,
   mentionsTooWide,
@@ -1591,6 +1592,85 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
         stopped(signal)
         const missing = await client.addChatMembers(peer, user, { forwardCount: 0 })
         if (Array.isArray(missing) && missing.length > 0) throw cannotBeInvited(input.user, input.chat)
+      })
+    },
+
+    async forward(alias, input, signal) {
+      return run(
+        alias,
+        signal,
+        operation("forward", { chat: input.toChat, id: input.id }),
+        async (client) => {
+          const fromPeer = await peerOf(client, input.fromChat, signal)
+          const toPeer = await peerOf(client, input.toChat, signal)
+          stopped(signal)
+          let forwarded: Awaited<ReturnType<LibraryClient["forwardMessagesById"]>>
+          try {
+            forwarded = await client.forwardMessagesById({
+              fromChatId: fromPeer,
+              toChatId: toPeer,
+              messages: [input.id],
+            })
+          } catch (error) {
+            if (isMessageNotFound(error)) throw noMessage(input.fromChat, input.id)
+            const name = rpcNameOf(error)
+            if (name === "CHAT_FORWARDS_RESTRICTED" || name === "MESSAGE_FORWARD_FORBIDDEN") {
+              throw cannotForward(input.fromChat)
+            }
+            throw error
+          }
+          const first = forwarded[0]
+          if (first === undefined) throw uncertainOutcome()
+          return { id: first.id, date: unixOf(first.date) ?? 0 }
+        },
+      )
+    },
+
+    async pin(alias, input, signal) {
+      return run(alias, signal, operation("pin", { chat: input.chat, id: input.id }), async (client) => {
+        const peer = await peerOf(client, input.chat, signal)
+        stopped(signal)
+        try {
+          await client.pinMessage({
+            chatId: peer,
+            message: input.id,
+            notify: input.notify === true,
+          })
+        } catch (error) {
+          if (rpcNameOf(error) === "MESSAGE_NOT_MODIFIED") return
+          throw error
+        }
+      })
+    },
+
+    async unpin(alias, input, signal) {
+      return run(alias, signal, operation("unpin", { chat: input.chat, id: input.id }), async (client) => {
+        const peer = await peerOf(client, input.chat, signal)
+        stopped(signal)
+        try {
+          await client.unpinMessage({ chatId: peer, message: input.id })
+        } catch (error) {
+          if (rpcNameOf(error) === "MESSAGE_NOT_MODIFIED") return
+          throw error
+        }
+      })
+    },
+
+    async archive(alias, input, signal) {
+      return run(alias, signal, operation("archive", { chat: input.chat }), async (client) => {
+        const peer = await peerOf(client, input.chat, signal)
+        stopped(signal)
+        if (input.archived) await client.archiveChats(peer)
+        else await client.unarchiveChats(peer)
+      })
+    },
+
+    async closePoll(alias, input, signal) {
+      return run(alias, signal, operation("closePoll", { chat: input.chat, id: input.id }), async (client) => {
+        const peer = await peerOf(client, input.chat, signal)
+        stopped(signal)
+        const closed = await client.closePoll({ chatId: peer, message: input.id })
+        return pollOf(closed)
       })
     },
   }

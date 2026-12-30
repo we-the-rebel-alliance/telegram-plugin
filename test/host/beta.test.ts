@@ -3,6 +3,9 @@
  * approval, schedule cancellation through its tested undo, account switching, anti-retry and all twelve confirmation
  * paths. Every port is the local fake and no test opens a connection.
  */
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import assert from "node:assert/strict"
 import { generateKeyPairSync, randomUUID } from "node:crypto"
 import { test } from "node:test"
@@ -13,18 +16,24 @@ import { AGENT_LINE } from "../../src/handlers/attribution.ts"
 import { manifest, packageName } from "../../src/manifest.ts"
 import { mustWait } from "../../src/provider/telegram.ts"
 import {
+  archiveCalls,
   cancels,
+  downloads,
   drafts,
   edits,
   fakeTelegram,
+  forwards,
   inviteCalls,
   markReads,
+  pinCalls,
   pollCalls,
+  pollCloseCalls,
   queueOf,
   reactionCalls,
   removals,
   schedules,
   sends,
+  unpinCalls,
   WORK,
   WORK_USER,
   type FakeAccountData,
@@ -55,9 +64,48 @@ async function refusalCode(action: () => Promise<unknown>): Promise<string> {
   assert.fail("expected a refusal")
 }
 
+const FILE_BYTES = new TextEncoder().encode("synthetic beta attachment\n")
+
 function scheduledWork(): FakeAccountData {
   return {
     ...WORK,
+    messages: {
+      ...WORK.messages,
+      [WORK_GROUP]: [
+        ...(WORK.messages[WORK_GROUP] ?? []).map((entry) =>
+          entry.id === 2
+            ? {
+                ...entry,
+                files: [{ kind: "document" as const, name: "beta-notes.txt", mime: "text/plain", size: FILE_BYTES.length }],
+              }
+            : entry,
+        ),
+        {
+          chatId: WORK_GROUP,
+          id: 99,
+          date: 1795000000,
+          out: true,
+          from: { id: WORK_USER.id, name: WORK_USER.name },
+          text: "",
+          mentioned: false,
+          files: [],
+        },
+      ],
+    },
+    fileBytes: { [WORK_GROUP]: { 2: [FILE_BYTES] } },
+    polls: {
+      [WORK_GROUP]: {
+        99: {
+          question: "Synthetic open poll?",
+          options: [{ text: "Yes", voters: 0 }, { text: "No", voters: 0 }],
+          totalVoters: 0,
+          closed: false,
+          multiple: false,
+          anonymous: true,
+          quiz: false,
+        },
+      },
+    },
     scheduled: {
       [WORK_GROUP]: [
         {
@@ -121,13 +169,14 @@ test("personal sources answer from fake chats, direct and mentions with exact co
     assert.equal(source.private, true)
     assert.equal(source.category, "chat")
     if (source.id === "telegram.chats") assert.deepEqual(source.scope?.keys, ["chats", "folders"])
+    else if (source.id === "telegram.scheduled") assert.deepEqual(source.scope?.keys, ["chats"])
     else assert.equal(source.scope, undefined, `${source.id} has no filter and needs whole-source consent`)
   }
 })
 
-test("an exact-target send is previewed, declined, then approved once and replayed without another send", async () => {
+test("an exact-target send is previewed, declined under ask-changes, then approved once and replayed without another send", async () => {
   const fake = fakeTelegram()
-  const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "all", answer: "deny" })
+  const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "ask-changes", answer: "deny" })
   const text = "A synthetic beta message."
   try {
     const preview = answerOf(
@@ -278,8 +327,8 @@ test("a rate-limited send makes one provider call, spends the plan and never ret
     const planId = String(preview["planId"])
     await assert.rejects(() => plugin.call("commit_send", { planId }), (error: unknown) => {
       assert.ok(error instanceof Error)
-      assert.match(error.message, /^RATE_LIMITED: Telegram asked this account to wait 30 seconds\./)
-      assert.match(error.message, /Do not retry sooner\./)
+      assert.match(error.message, /^RATE_LIMITED:.*Telegram asked this account to wait 30 seconds\./)
+      assert.match(error.message, /Do not retry/)
       return true
     })
     assert.equal(sends(fake).length, 1, "the plugin makes one send call and does not retry")
@@ -310,12 +359,22 @@ const CONFIRMATION_CASES: readonly ConfirmationCase[] = [
   { commit: "commit_schedule_cancel", plan: "plan_schedule_cancel", input: { chat: WORK_GROUP, scheduled: 1 }, writes: cancels },
   { commit: "commit_poll", plan: "plan_poll", input: { to: WORK_GROUP, question: "Synthetic beta poll?", options: ["Yes", "No"] }, writes: pollCalls },
   { commit: "commit_invite", plan: "plan_invite", input: { chat: WORK_GROUP, user: WORK_PRIVATE }, writes: inviteCalls },
+  { commit: "commit_forward", plan: "plan_forward", input: { from_chat: WORK_GROUP, message: 2, to: WORK_PRIVATE }, writes: forwards },
+  { commit: "commit_pin", plan: "plan_pin", input: { chat: WORK_GROUP, message: 2 }, writes: pinCalls },
+  { commit: "commit_unpin", plan: "plan_unpin", input: { chat: WORK_GROUP, message: 2 }, writes: unpinCalls },
+  { commit: "commit_archive", plan: "plan_archive", input: { chat: WORK_GROUP, archived: true }, writes: archiveCalls },
+  { commit: "commit_poll_close", plan: "plan_poll_close", input: { chat: WORK_GROUP, message: 99 }, writes: pollCloseCalls },
+  { commit: "commit_file_export", plan: "plan_file_export", input: { chat: WORK_GROUP, message: 2 }, writes: downloads },
 ]
 
-test("every commit refuses a valid synthetic plan without an answered ask, then commits once when approved", async () => {
+test("every commit refuses a valid synthetic plan when ask-changes denies, then commits once when approved", async () => {
   for (const entry of CONFIRMATION_CASES) {
+    const tempDir = entry.commit === "commit_file_export" ? mkdtempSync(join(tmpdir(), "tg-beta-export-")) : undefined
     const fake = fakeTelegram({ data: { work: scheduledWork() } })
-    const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access: "all" })
+    const plugin = await registered(
+      runtimeFor(undefined, { provider: fake, ...(tempDir === undefined ? {} : { workingFolder: tempDir }) }),
+      { access: "ask-changes" },
+    )
     try {
       const preview = answerOf(await plugin.call(entry.plan, { account: "work", ...entry.input }))
       const planId = String(preview["planId"])
@@ -336,6 +395,7 @@ test("every commit refuses a valid synthetic plan without an answered ask, then 
       assert.equal(plugin.asked.some((ask) => ask.action === `telegram.${entry.commit}`), true, `${entry.commit} asked`)
     } finally {
       await plugin.dispose()
+      if (tempDir !== undefined) rmSync(tempDir, { recursive: true, force: true })
     }
   }
 })

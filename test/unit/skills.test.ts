@@ -10,12 +10,16 @@ import { COMMIT_INPUT } from "@we-the-rebel-alliance/plugin-contract/register"
 import { fileURLToPath } from "node:url"
 import { CHAT_READ_INPUT } from "../../src/handlers/chat-read.ts"
 import { CHATS_LIST_INPUT } from "../../src/handlers/chats-list.ts"
+import { CHATS_SNAPSHOT_INPUT } from "../../src/handlers/chats-snapshot.ts"
 import { FILE_READ_INPUT } from "../../src/handlers/file-read.ts"
 import { FOLDERS_LIST_INPUT } from "../../src/handlers/folders-list.ts"
+import { FOLDERS_SNAPSHOT_INPUT } from "../../src/handlers/folders-snapshot.ts"
+import { INBOX_SNAPSHOT_INPUT } from "../../src/handlers/inbox-snapshot.ts"
 import { POLL_READ_INPUT } from "../../src/handlers/poll-read.ts"
 import { PROBE_INPUT } from "../../src/handlers/probe.ts"
 import { REPLY_INPUT } from "../../src/handlers/reply.ts"
 import { SCHEDULED_LIST_INPUT } from "../../src/handlers/scheduled-list.ts"
+import { SCHEDULED_SNAPSHOT_INPUT } from "../../src/handlers/scheduled-snapshot.ts"
 import { SCOPE_KEYS } from "../../src/handlers/scope.ts"
 import { SEARCH_INPUT } from "../../src/handlers/search.ts"
 import { EMPTY } from "../../src/handlers/shared.ts"
@@ -274,6 +278,11 @@ test("the main skill's exact names table matches the real input schemas", () => 
     events_list: EVENTS_LIST_INPUT_SCHEMA,
     direct_list: EVENTS_LIST_INPUT_SCHEMA,
     mentions_list: EVENTS_LIST_INPUT_SCHEMA,
+    saved_list: EVENTS_LIST_INPUT_SCHEMA,
+    chats_snapshot: CHATS_SNAPSHOT_INPUT,
+    inbox_snapshot: INBOX_SNAPSHOT_INPUT,
+    folders_snapshot: FOLDERS_SNAPSHOT_INPUT,
+    scheduled_snapshot: SCHEDULED_SNAPSHOT_INPUT,
     scheduled_list: SCHEDULED_LIST_INPUT,
     poll_read: POLL_READ_INPUT,
     file_read: FILE_READ_INPUT,
@@ -363,24 +372,24 @@ test("the main skill's exact names table matches the real input schemas", () => 
         "plan_react required names",
       )
       assert.equal(row.optional, "none", "plan_react optional names")
-    } else if (method === "direct_list" || method === "mentions_list") {
+    } else if (method === "direct_list" || method === "mentions_list" || method === "saved_list") {
       // Pinned by hand: the shared events schema has a scope property, but the handler refuses it, so the row leaves it
-      // out on purpose and the bullet under the table says these two methods take no scope.
+      // out on purpose and the bullet under the table says these three methods take no scope.
       assert.equal(row.required, "none", `${method} required names`)
       assert.equal(row.optional, "`source`, `cursor`, `since`, `limit`", `${method} optional names`)
       const named = [...new Set([...topLevelBacktickedNames(row.required), ...topLevelBacktickedNames(row.optional)])].sort()
       assert.deepEqual(named, names.filter((name) => name !== "scope"), `${method} leaves scope out of its row`)
       assert.equal(named.includes("scope"), false, `${method} row must not name scope`)
       assert.ok(
-        bullets.includes("`direct_list` and `mentions_list` take no `scope`."),
-        "the mistakes list must say direct_list and mentions_list take no scope",
+        bullets.includes("`direct_list`, `mentions_list` and `saved_list` take no `scope`."),
+        "the mistakes list must say direct_list, mentions_list and saved_list take no scope",
       )
     } else {
       const required = Array.isArray(schema["required"]) ? schema["required"].map(String).sort() : []
       assert.deepEqual(backtickedNames(row.required).sort(), required, `${method} Required names`)
     }
 
-    if (method !== "direct_list" && method !== "mentions_list") {
+    if (method !== "direct_list" && method !== "mentions_list" && method !== "saved_list") {
       const named = [...new Set([...topLevelBacktickedNames(row.required), ...topLevelBacktickedNames(row.optional)])].sort()
       assert.deepEqual(named, names, `${method} names the schema's input properties`)
     }
@@ -450,10 +459,13 @@ test("the skills state the manifest's effects, reversibility and no-retry behavi
 
   const local = manifest.actions.filter((action) => action.effects.includes("local"))
   assert.deepEqual(local.map((action) => action.id).sort(), [
+    "telegram.archive",
     "telegram.draft",
+    "telegram.file-export",
     "telegram.mark-read",
     "telegram.note",
     "telegram.schedule-cancel",
+    "telegram.unpin",
   ])
   assert.equal(
     flatMain.includes("even for the local actions mark read, draft, note, react and cancel a scheduled message"),
@@ -461,12 +473,12 @@ test("the skills state the manifest's effects, reversibility and no-retry behavi
     "react is not a local action",
   )
   assert.match(flatMain, /The actions declare combined effects:/)
-  assert.match(flatMain, /send, reply, edit, react, schedule, create a poll and invite are `notify`/)
-  assert.match(flatMain, /mark read, save a draft, write a note and cancel a scheduled message are `local`/)
-  assert.match(flatMain, /delete is `notify` and `irreversible`/)
+  assert.match(flatMain, /send, reply, edit, react, schedule, create a poll, invite, forward and pin are `notify`/)
+  assert.match(flatMain, /mark read, save a draft, write a note, cancel a scheduled message, unpin, archive and export a file attachment are `local`/)
+  assert.match(flatMain, /delete and close a poll are `notify` and `irreversible`/)
   assert.match(
     flatMain,
-    /Only schedule is reversible, and its separate undo is `plan_schedule_cancel` then `commit_schedule_cancel`; the other eleven actions are not reversible/,
+    /Only schedule is reversible, and its separate undo is `plan_schedule_cancel` then `commit_schedule_cancel`; the other seventeen actions are not reversible/,
   )
   assert.match(flatMain, /never retries a provider call on its own/)
   assert.match(flatMain, /Do not repeat a failed commit with the same `planId`/)
