@@ -36,6 +36,12 @@ const SCHEDULE_SHORTFALL = { what: "Telegram: schedule a message", fix: "sign_in
 const SCHEDULE_CANCEL_SHORTFALL = { what: "Telegram: cancel a scheduled message", fix: "sign_in", signIn: { access: "write" } }
 const POLL_SHORTFALL = { what: "Telegram: create a poll", fix: "sign_in", signIn: { access: "write" } }
 const INVITE_SHORTFALL = { what: "Telegram: invite a person to a group", fix: "sign_in", signIn: { access: "write" } }
+const FORWARD_SHORTFALL = { what: "Telegram: forward a message", fix: "sign_in", signIn: { access: "write" } }
+const PIN_SHORTFALL = { what: "Telegram: pin a message", fix: "sign_in", signIn: { access: "write" } }
+const UNPIN_SHORTFALL = { what: "Telegram: unpin a message", fix: "sign_in", signIn: { access: "write" } }
+const ARCHIVE_SHORTFALL = { what: "Telegram: archive or unarchive a chat", fix: "sign_in", signIn: { access: "write" } }
+const POLL_CLOSE_SHORTFALL = { what: "Telegram: close a poll", fix: "sign_in", signIn: { access: "write" } }
+const FILE_EXPORT_SHORTFALL = { what: "Telegram: export a file attachment", fix: "sign_in", signIn: { access: "write" } }
 const KAI_SENDER: TelegramSender = { id: "2000101", name: "Kai Example", username: "kaiexample" }
 const ANA_SENDER: TelegramSender = {
   id: PERSONAL_USER.id,
@@ -614,7 +620,7 @@ test("a Read-only account refuses delete plan and commit with SCOPE_MISSING, whi
   const accounts = status["accounts"] as ReadonlyArray<Record<string, unknown>>
   const work = accounts.find((entry) => entry["alias"] === "work")
   assert.ok(work !== undefined)
-  assert.deepEqual(work["shortfalls"], [SEND_SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL, MARK_READ_SHORTFALL, DRAFT_SHORTFALL, NOTE_SHORTFALL, REACT_SHORTFALL, SCHEDULE_SHORTFALL, SCHEDULE_CANCEL_SHORTFALL, POLL_SHORTFALL, INVITE_SHORTFALL])
+  assert.deepEqual(work["shortfalls"], [SEND_SHORTFALL, REPLY_SHORTFALL, EDIT_SHORTFALL, DELETE_SHORTFALL, MARK_READ_SHORTFALL, DRAFT_SHORTFALL, NOTE_SHORTFALL, REACT_SHORTFALL, SCHEDULE_SHORTFALL, SCHEDULE_CANCEL_SHORTFALL, POLL_SHORTFALL, INVITE_SHORTFALL, FORWARD_SHORTFALL, PIN_SHORTFALL, UNPIN_SHORTFALL, ARCHIVE_SHORTFALL, POLL_CLOSE_SHORTFALL, FILE_EXPORT_SHORTFALL])
 })
 
 test("a delete wait from Telegram becomes RATE_LIMITED with its retry time, one removal call and no changed emission", async () => {

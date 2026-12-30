@@ -31,7 +31,7 @@ asks every repository to state the same five lines; this page is the full versio
 
 - **Publishes:** a GitHub Release for each `v<version>` tag, holding:
 
-  - the packed plugin tarball, whose manifest `capabilities.version` is 2 and which is built on plugin-contract v0.0.0-beta.7;
+  - the packed plugin tarball, whose manifest `capabilities.version` is 2 and which is built on plugin-contract v0.8.3;
   - `conformance.json`, the conformance report for the tagged tree;
   - `SHA256SUMS`, the SHA-256 digest of each file, each named by its bare file name.
 
@@ -41,8 +41,8 @@ asks every repository to state the same five lines; this page is the full versio
 
 - **Consumes:** from other repositories:
 
-  - `@we-the-rebel-alliance/plugin-contract` v0.0.0-beta.7, pinned in `package-lock.json` to commit
-    `3a916c63e9f3696ad9be5793f2ce54d6eda71444`. It is a development dependency; the modules the plugin uses are
+  - `@we-the-rebel-alliance/plugin-contract` v0.8.3, pinned in `package-lock.json` to commit
+    `cccf84a31421717b335bde9f7d06bf86e5a863ec`. It is a development dependency; the modules the plugin uses are
     bundled into `dist/index.js`, so an install needs no package from npm.
   - OpenCode's `@opencode/plugin` 2.6.7 host API and `@opencode/sdk` 2.6.7 for the host tests, pinned exactly in
     `devDependencies`; the plugin is made for OpenCode 2.6.7 and reports another version as untested, and `tested` stays empty until stock binary evidence is recorded.

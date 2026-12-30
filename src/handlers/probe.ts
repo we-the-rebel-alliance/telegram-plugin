@@ -14,7 +14,12 @@ import { ownerOf, refuseInput, refuseSource } from "./shared.ts"
 
 const INPUT: JsonSchema = {
   type: "object",
-  properties: { source: { type: "string", description: "The source to probe: chats, direct or mentions." } },
+  properties: {
+    source: {
+      type: "string",
+      description: "The source to probe: chats, direct, mentions, saved, chats-list, inbox, folders or scheduled.",
+    },
+  },
   additionalProperties: false,
 }
 
@@ -23,7 +28,7 @@ export { INPUT as PROBE_INPUT }
 /** `probe`: the owner of the account the register resolved. */
 export function probeHandler(runtime: HandlerRuntime): MethodHandler {
   return {
-    description: "Read the Telegram user and owner an account is signed in as, reading no content. Optional: account, source (chats, direct or mentions). Use for Telegram, not Slack, Messaging or GWS.",
+    description: "Read the Telegram user and owner an account is signed in as, reading no content. Optional: account, source (chats, direct, mentions, saved, chats-list, inbox, folders or scheduled). Use for Telegram, not Slack, Messaging or GWS.",
     input: INPUT,
     output: PROBE_SCHEMA,
     async run(input, call) {

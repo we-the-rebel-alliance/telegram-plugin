@@ -37,6 +37,12 @@ const ANA_SENDER = {
 const SCHEDULE_SHORTFALL = { what: "Telegram: schedule a message", fix: "sign_in", signIn: { access: "write" } }
 const POLL_SHORTFALL = { what: "Telegram: create a poll", fix: "sign_in", signIn: { access: "write" } }
 const INVITE_SHORTFALL = { what: "Telegram: invite a person to a group", fix: "sign_in", signIn: { access: "write" } }
+const FORWARD_SHORTFALL = { what: "Telegram: forward a message", fix: "sign_in", signIn: { access: "write" } }
+const PIN_SHORTFALL = { what: "Telegram: pin a message", fix: "sign_in", signIn: { access: "write" } }
+const UNPIN_SHORTFALL = { what: "Telegram: unpin a message", fix: "sign_in", signIn: { access: "write" } }
+const ARCHIVE_SHORTFALL = { what: "Telegram: archive or unarchive a chat", fix: "sign_in", signIn: { access: "write" } }
+const POLL_CLOSE_SHORTFALL = { what: "Telegram: close a poll", fix: "sign_in", signIn: { access: "write" } }
+const FILE_EXPORT_SHORTFALL = { what: "Telegram: export a file attachment", fix: "sign_in", signIn: { access: "write" } }
 const SEND_SHORTFALL = { what: "Telegram: send a message", fix: "sign_in", signIn: { access: "write" } }
 const REPLY_SHORTFALL = { what: "Telegram: reply to a message", fix: "sign_in", signIn: { access: "write" } }
 const EDIT_SHORTFALL = { what: "Telegram: edit a message", fix: "sign_in", signIn: { access: "write" } }
@@ -745,6 +751,12 @@ test("a Read-only account refuses schedule plan and commit with SCOPE_MISSING, t
     SCHEDULE_CANCEL_SHORTFALL,
     POLL_SHORTFALL,
     INVITE_SHORTFALL,
+    FORWARD_SHORTFALL,
+    PIN_SHORTFALL,
+    UNPIN_SHORTFALL,
+    ARCHIVE_SHORTFALL,
+    POLL_CLOSE_SHORTFALL,
+    FILE_EXPORT_SHORTFALL,
   ])
   const personalAccount = accounts.find((entry) => entry["alias"] === "personal")
   assert.ok(personalAccount !== undefined)

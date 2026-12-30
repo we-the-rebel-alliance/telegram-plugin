@@ -353,4 +353,55 @@ export interface TelegramPort {
     input: { readonly chat: string; readonly user: string },
     signal?: AbortSignal,
   ): Promise<void>
+  /**
+   * Forwards one message from `fromChat` to `toChat` as the signed-in user and answers the new message's id and time in
+   * Unix seconds. It never retries. Refuses with NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat
+   * it cannot see or a message the source chat does not have, PERMISSION_DENIED when Telegram forbids forwarding from
+   * the source chat or writing in the target chat, and RATE_LIMITED with `retryAfterSec`.
+   */
+  forward(
+    alias: string,
+    input: { readonly fromChat: string; readonly toChat: string; readonly id: number },
+    signal?: AbortSignal,
+  ): Promise<{ readonly id: number; readonly date: number }>
+  /**
+   * Pins one message in a chat as the signed-in user. It never retries. Refuses with NEEDS_SIGN_IN when the alias has
+   * no session, INPUT_INVALID for a chat it cannot see or a message the chat does not have, PERMISSION_DENIED when
+   * Telegram does not let the user pin messages there, and RATE_LIMITED with `retryAfterSec`.
+   */
+  pin(
+    alias: string,
+    input: { readonly chat: string; readonly id: number; readonly notify?: boolean },
+    signal?: AbortSignal,
+  ): Promise<void>
+  /**
+   * Unpins one message in a chat as the signed-in user. It never retries. Refuses with NEEDS_SIGN_IN when the alias has
+   * no session, INPUT_INVALID for a chat it cannot see or a message the chat does not have, PERMISSION_DENIED when
+   * Telegram does not let the user unpin messages there, and RATE_LIMITED with `retryAfterSec`.
+   */
+  unpin(
+    alias: string,
+    input: { readonly chat: string; readonly id: number },
+    signal?: AbortSignal,
+  ): Promise<void>
+  /**
+   * Archives or unarchives one chat for the signed-in user. It never retries. Refuses with NEEDS_SIGN_IN when the alias
+   * has no session, INPUT_INVALID for a chat it cannot see, and RATE_LIMITED with `retryAfterSec`.
+   */
+  archive(
+    alias: string,
+    input: { readonly chat: string; readonly archived: boolean },
+    signal?: AbortSignal,
+  ): Promise<void>
+  /**
+   * Closes one open poll sent by the signed-in user permanently and answers the closed poll results. It never retries.
+   * Refuses with NEEDS_SIGN_IN when the alias has no session, INPUT_INVALID for a chat it cannot see or a message
+   * without an open poll, PERMISSION_DENIED when Telegram does not let the user close that poll, and RATE_LIMITED with
+   * `retryAfterSec`.
+   */
+  closePoll(
+    alias: string,
+    input: { readonly chat: string; readonly id: number },
+    signal?: AbortSignal,
+  ): Promise<TelegramPoll>
 }

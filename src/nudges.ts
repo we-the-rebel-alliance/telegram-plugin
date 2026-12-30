@@ -282,6 +282,28 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
           await port.invite(alias, input, signal)
           used(alias, port)
         },
+        async forward(alias, input, signal) {
+          const result = await port.forward(alias, input, signal)
+          used(alias, port)
+          return result
+        },
+        async pin(alias, input, signal) {
+          await port.pin(alias, input, signal)
+          used(alias, port)
+        },
+        async unpin(alias, input, signal) {
+          await port.unpin(alias, input, signal)
+          used(alias, port)
+        },
+        async archive(alias, input, signal) {
+          await port.archive(alias, input, signal)
+          used(alias, port)
+        },
+        async closePoll(alias, input, signal) {
+          const result = await port.closePoll(alias, input, signal)
+          used(alias, port)
+          return result
+        },
         watch(alias, listener, signal) {
           return port.watch(alias, listener, signal)
         },

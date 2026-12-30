@@ -18,6 +18,11 @@ Every method, source, action and bus event the manifest declares.
 | `events_list` | read | optional | `account.read`, `chats.list`, `folders.list`, `messages.read` |
 | `direct_list` | read | optional | `account.read`, `chats.list`, `messages.read` |
 | `mentions_list` | read | optional | `account.read`, `messages.mentions` |
+| `saved_list` | read | optional | `account.read`, `messages.read` |
+| `chats_snapshot` | read | optional | `account.read`, `chats.list` |
+| `inbox_snapshot` | read | optional | `account.read`, `chats.list` |
+| `folders_snapshot` | read | optional | `account.read`, `folders.list` |
+| `scheduled_snapshot` | read | optional | `account.read`, `chats.list`, `scheduled.read` |
 | `plan_send` | read | optional | `account.read`, `chats.list` |
 | `commit_send` | send | optional | `account.read`, `messages.send` |
 | `plan_reply` | read | optional | `account.read`, `chats.list`, `messages.read` |
@@ -45,6 +50,18 @@ Every method, source, action and bus event the manifest declares.
 | `file_read` | export | optional | `account.read`, `chats.list`, `messages.read`, `files.read` |
 | `plan_invite` | read | optional | `account.read`, `chats.list` |
 | `commit_invite` | share | optional | `account.read`, `chats.list`, `members.invite` |
+| `plan_forward` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_forward` | send | optional | `account.read`, `messages.read`, `messages.send` |
+| `plan_pin` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_pin` | write | optional | `account.read`, `messages.pin` |
+| `plan_unpin` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_unpin` | write | optional | `account.read`, `messages.pin` |
+| `plan_archive` | read | optional | `account.read`, `chats.list` |
+| `commit_archive` | write | optional | `account.read`, `chats.archive` |
+| `plan_poll_close` | read | optional | `account.read`, `chats.list`, `messages.read`, `polls.read` |
+| `commit_poll_close` | write | optional | `account.read`, `messages.read`, `polls.close` |
+| `plan_file_export` | read | optional | `account.read`, `chats.list`, `messages.read` |
+| `commit_file_export` | export | optional | `account.read`, `chats.list`, `messages.read`, `files.read` |
 
 ### Sources
 
@@ -53,6 +70,11 @@ Every method, source, action and bus event the manifest declares.
 | `telegram.chats` | events | `message` | `events_list` | chat | true | `account.read`, `chats.list`, `folders.list`, `messages.read` | free |
 | `telegram.direct` | events | `message` | `direct_list` | chat | true | `account.read`, `chats.list`, `messages.read` | free |
 | `telegram.mentions` | events | `message` | `mentions_list` | chat | true | `account.read`, `messages.mentions` | free |
+| `telegram.saved` | events | `message` | `saved_list` | chat | true | `account.read`, `messages.read` | free |
+| `telegram.chats.list` | snapshot | `table` | `chats_snapshot` | chat | true | `account.read`, `chats.list` | free |
+| `telegram.inbox` | snapshot | `inbox` | `inbox_snapshot` | chat | true | `account.read`, `chats.list` | free |
+| `telegram.folders` | snapshot | `list` | `folders_snapshot` | chat | true | `account.read`, `folders.list` | free |
+| `telegram.scheduled` | snapshot | `list` | `scheduled_snapshot` | chat | true | `account.read`, `chats.list`, `scheduled.read` | free |
 
 ### Actions
 
@@ -70,6 +92,12 @@ Every method, source, action and bus event the manifest declares.
 | `telegram.schedule-cancel` | local | `plan_schedule_cancel` | `commit_schedule_cancel` |
 | `telegram.poll` | notify | `plan_poll` | `commit_poll` |
 | `telegram.invite` | notify | `plan_invite` | `commit_invite` |
+| `telegram.forward` | notify | `plan_forward` | `commit_forward` |
+| `telegram.pin` | notify | `plan_pin` | `commit_pin` |
+| `telegram.unpin` | local | `plan_unpin` | `commit_unpin` |
+| `telegram.archive` | local | `plan_archive` | `commit_archive` |
+| `telegram.poll-close` | notify, irreversible | `plan_poll_close` | `commit_poll_close` |
+| `telegram.file-export` | local | `plan_file_export` | `commit_file_export` |
 
 ### Bus events
 

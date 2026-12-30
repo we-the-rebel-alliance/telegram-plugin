@@ -26,6 +26,7 @@ export { screenedText, secretKindsOf } from "./screen.ts"
 export const CHATS_SOURCE = "chats"
 export const DIRECT_SOURCE = "direct"
 export const MENTIONS_SOURCE = "mentions"
+export const SAVED_SOURCE = "saved"
 /** The cursor source of `thread_read`. */
 export const THREAD_SOURCE = "chats.thread"
 
@@ -64,6 +65,10 @@ export function messageEvent(
   else if (parent) labels.push("thread-parent")
   if (message.mentioned) labels.push("mention")
   for (const kind of new Set(message.files.map((file) => file.kind))) labels.push(`file:${kind}`)
+  if (source === SAVED_SOURCE) {
+    if (!labels.includes("saved")) labels.push("saved")
+    if (self && message.out && !labels.includes("self")) labels.push("self")
+  }
   if (source === DIRECT_SOURCE || source === MENTIONS_SOURCE) {
     const add = (label: string): void => {
       if (!labels.includes(label)) labels.push(label)

@@ -1,0 +1,114 @@
+/**
+ * `saved_list` for the `saved` source: the account's personal Saved Messages chat, oldest first.
+ *
+ * Reads the signed-in user's own Saved Messages chat (`chat.id === user.id`) in ascending message id order with
+ * effective dates, secret screening and strict page byte budgets. Takes no scope; cursors are bound to the plugin,
+ * source and account.
+ */
+import {
+  EVENTS_LIST_INPUT_SCHEMA,
+  PAGE_SCHEMA,
+  eventsListResult,
+  startTime,
+  type SourceEvent,
+} from "@we-the-rebel-alliance/plugin-contract/events"
+import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
+import { packageName } from "../manifest.ts"
+import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
+import {
+  SAVED_SOURCE,
+  assertPageFits,
+  checkSource,
+  decodeCursor,
+  effectiveMessages,
+  encodeCursor,
+  fitPageItems,
+  isAfterPosition,
+  messageEvent,
+  pageExtras,
+  parsePageInput,
+  parsePosition,
+  positionState,
+  screenMessageEvents,
+  type Position,
+} from "./events.ts"
+import type { HandlerRuntime } from "./index.ts"
+import { ownerOf } from "./shared.ts"
+
+/** `saved_list`: the account's personal Saved Messages feed, oldest first. */
+export function savedListHandler(runtime: HandlerRuntime): MethodHandler {
+  return {
+    description:
+      "List messages in the account's personal Telegram Saved Messages chat, oldest first. Optional: source (saved), cursor, since, limit, account. Not Slack, Messaging or GWS.",
+    input: EVENTS_LIST_INPUT_SCHEMA,
+    output: PAGE_SCHEMA,
+    async run(input, call) {
+      const request = parsePageInput(input, {}, "saved_list")
+      checkSource(request.source, "saved_list", SAVED_SOURCE)
+      const binding = {
+        plugin: runtime.manifest.plugin.name,
+        source: SAVED_SOURCE,
+        account: call.account,
+      }
+      const state = decodeCursor(binding, request.cursor, "saved_list")
+      const now = (runtime.now ?? Date.now)()
+      const position: Position =
+        state === undefined
+          ? { t: Math.floor(startTime(request, now) / 1000) }
+          : parsePosition(state, "saved_list")
+      const afterCursor = position.c !== undefined && position.i !== undefined
+
+      const user = await runtime.provider.user(call.account, call.signal)
+      const owner = ownerOf(user)
+      const savedChat: TelegramChat = {
+        id: user.id,
+        kind: "self",
+        title: "Saved Messages",
+        ...(user.username === undefined ? {} : { username: user.username }),
+        unread: 0,
+        mentions: 0,
+      }
+      const query: { readonly since: number } | { readonly afterId: number } =
+        afterCursor && position.i !== undefined ? { afterId: position.i } : { since: position.t }
+
+      const found = await runtime.provider.newer(
+        call.account,
+        { chat: user.id, limit: request.limit + 1, ...query },
+        call.signal,
+      )
+      const eligible = effectiveMessages(found, afterCursor ? { floor: position.t } : {})
+      const anyFull = found.length > request.limit && eligible.length > 0
+
+      const listed: Array<{
+        readonly message: TelegramMessage
+        readonly event: SourceEvent
+        readonly at: number
+      }> = []
+      for (const item of eligible) {
+        const order = { date: item.at, chatId: item.message.chatId, id: item.message.id }
+        if (afterCursor && !isAfterPosition(order, position)) continue
+        listed.push({
+          message: item.message,
+          event: messageEvent(SAVED_SOURCE, call.account, item.message, true, savedChat),
+          at: item.at,
+        })
+      }
+
+      const screened = screenMessageEvents(listed)
+      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "saved_list", [], request.limit)
+      const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : undefined
+      const nextPosition: Position =
+        lastItem === undefined
+          ? position
+          : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id }
+      const cursor = encodeCursor(binding, positionState(nextPosition), "saved_list")
+      const more = selected.consumed < listed.length || anyFull
+      const extras = pageExtras(packageName, now, undefined, selected.refused)
+      return assertPageFits(
+        eventsListResult({ source: SAVED_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        65536,
+        "saved_list",
+      )
+    },
+  }
+}

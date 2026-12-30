@@ -354,12 +354,18 @@ test("message events carry chat, message and peer ids under the specific message
   }
   const mapped = Object.fromEntries(manifest.actions.flatMap((action) => (action.appliesTo?.events ?? []).length > 0 ? [[action.id, action.appliesTo]] : []))
   assert.deepEqual(Object.keys(mapped).sort(), [
+    "telegram.archive",
     "telegram.delete",
     "telegram.draft",
     "telegram.edit",
+    "telegram.file-export",
+    "telegram.forward",
     "telegram.mark-read",
+    "telegram.pin",
+    "telegram.poll-close",
     "telegram.react",
     "telegram.reply",
+    "telegram.unpin",
   ])
   for (const action of manifest.actions) {
     for (const binding of action.appliesTo?.events ?? []) {

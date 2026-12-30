@@ -10,6 +10,7 @@ table below is generated from the manifest.
 | `telegram.chats` | `tools.telegram.events_list` | none | 2 min | `bus` |
 | `telegram.direct` | `tools.telegram.direct_list` | none | 2 min | `bus` |
 | `telegram.mentions` | `tools.telegram.mentions_list` | none | 5 min | `bus` |
+| `telegram.saved` | `tools.telegram.saved_list` | none | 5 min | `bus` |
 <!-- /generated:automations -->
 
 ## What exists now

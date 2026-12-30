@@ -48,3 +48,11 @@ export function messageLink(message: { chatId: string; id: number }, chat?: Tele
   }
   return null
 }
+
+/** Public HTTPS link for a chat with a valid username, or undefined when none can be built. */
+export function chatLink(chat: TelegramChat): string | undefined {
+  if (chat.id === SERVICE_CHAT_ID) return undefined
+  const username = chat.username?.trim() ?? ""
+  if (username !== "" && USERNAME.test(username)) return `${PUBLIC_LINK}${username}`
+  return undefined
+}

@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.0.6] - 2026-12-30
+
+- **Contract `v0.8.3` and plain `0.0.6` release:** moves the package version to plain `0.0.6` and pins
+  `@we-the-rebel-alliance/plugin-contract` to `v0.8.3` (commit `cccf84a31421717b335bde9f7d06bf86e5a863ec`). Adopts
+  v0.8.3 permission defaults: `access: "all"` allows non-denied methods by default, `ask-changes` prompts for mutating
+  methods, `read-only` denies mutating methods, and user OpenCode `ask`/`deny` rules and manifest `effect: "deny"`
+  always apply.
+- **Five new v2 sources (8 total):** adds `telegram.saved` (`saved_list`, events feed over personal Saved Messages),
+  `telegram.chats.list` (`chats_snapshot`, contract `table` snapshot of dialogs), `telegram.inbox` (`inbox_snapshot`,
+  contract `inbox` snapshot of unread chats and mentions), `telegram.folders` (`folders_snapshot`, contract `list`
+  snapshot of dialog folders), and `telegram.scheduled` (`scheduled_snapshot`, contract `list` snapshot of upcoming
+  scheduled messages with optional `chat` or `scope.chats` filtering). Keeps `telegram.chats`, `telegram.direct` and
+  `telegram.mentions` intact.
+- **Six new preview-then-commit actions (18 total):** adds `telegram.forward` (`plan_forward` / `commit_forward`),
+  `telegram.pin` (`plan_pin` / `commit_pin`), `telegram.unpin` (`plan_unpin` / `commit_unpin`), `telegram.archive`
+  (`plan_archive` / `commit_archive`), `telegram.poll-close` (`plan_poll_close` / `commit_poll_close`), and
+  `telegram.file-export` (`plan_file_export` / `commit_file_export`), all wired through the plain-data `TelegramPort`,
+  `withLoginCodeGuard` service-chat fence, real `@mtcute/core` adapter, and per-account Read-only enforcement while
+  keeping `file_read` and all twelve existing actions intact.
+
 ## 0.0.0-beta.5 (2026-12-28)
 
 - **Sign-in refusals and bounds (#45):** a refused sign-in start now names the checked RPC error, shows a trailing

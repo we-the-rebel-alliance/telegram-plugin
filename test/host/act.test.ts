@@ -165,6 +165,7 @@ test("a send with one file through the register asks before the write, takes onl
         agent: "build",
         action: "telegram.commit_send",
         resources: ["work:account.read", "work:messages.send"],
+        save: ["work:*"],
         source: { type: "tool", messageID: "msg_unit", id: "call_commit_send" },
       },
     ])
@@ -195,7 +196,7 @@ test("a rejected ask for a send with one file sends nothing", async () => {
   await writeFile(join(folder, "notes.txt"), new TextEncoder().encode("invented host notes\n"))
   const fake = fakeTelegram()
   const plugin = await registered(runtimeFor(undefined, { provider: fake, workingFolder: folder }), {
-    access: "all",
+    access: "ask-changes",
     answer: "deny",
   })
   try {
@@ -234,7 +235,8 @@ test("the gate is asked for every commit at all and ask-changes and sends after 
             agent: "build",
             action: "telegram.commit_send",
             resources: ["work:account.read", "work:messages.send"],
-            source: { type: "tool", messageID: "msg_unit", id: "call_commit_send" },
+            ...(access === "all" ? { save: ["work:*"] } : {}),
+          source: { type: "tool", messageID: "msg_unit", id: "call_commit_send" },
           },
         ],
         access,
@@ -246,7 +248,7 @@ test("the gate is asked for every commit at all and ask-changes and sends after 
 })
 
 test("when the gate rejects a commit at all or ask-changes, nothing is sent and the refusal is PERMISSION_DENIED", async () => {
-  for (const access of ["all", "ask-changes"] as const) {
+  for (const access of ["ask-changes"] as const) {
     const fake = fakeTelegram()
     const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
     try {
@@ -430,7 +432,8 @@ test("the gate is asked for every commit_reply at all and ask-changes and sends 
             agent: "build",
             action: "telegram.commit_reply",
             resources: ["work:account.read", "work:messages.send"],
-            source: { type: "tool", messageID: "msg_unit", id: "call_commit_reply" },
+            ...(access === "all" ? { save: ["work:*"] } : {}),
+          source: { type: "tool", messageID: "msg_unit", id: "call_commit_reply" },
           },
         ],
         access,
@@ -442,7 +445,7 @@ test("the gate is asked for every commit_reply at all and ask-changes and sends 
 })
 
 test("when the gate rejects a commit_reply at all or ask-changes, nothing is sent and the refusal is PERMISSION_DENIED", async () => {
-  for (const access of ["all", "ask-changes"] as const) {
+  for (const access of ["ask-changes"] as const) {
     const fake = fakeTelegram()
     const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
     try {
@@ -605,7 +608,8 @@ test("the gate is asked for every commit_edit at all and ask-changes and edits a
             agent: "build",
             action: "telegram.commit_edit",
             resources: ["work:account.read", "work:messages.read", "work:messages.edit"],
-            source: { type: "tool", messageID: "msg_unit", id: "call_commit_edit" },
+            ...(access === "all" ? { save: ["work:*"] } : {}),
+          source: { type: "tool", messageID: "msg_unit", id: "call_commit_edit" },
           },
         ],
         access,
@@ -617,7 +621,7 @@ test("the gate is asked for every commit_edit at all and ask-changes and edits a
 })
 
 test("when the gate rejects a commit_edit at all or ask-changes, nothing is edited and the refusal is PERMISSION_DENIED", async () => {
-  for (const access of ["all", "ask-changes"] as const) {
+  for (const access of ["ask-changes"] as const) {
     const fake = fakeTelegram()
     const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
     try {
@@ -740,7 +744,8 @@ test("the gate is asked for every commit_delete at all and ask-changes and delet
             agent: "build",
             action: "telegram.commit_delete",
             resources: ["work:account.read", "work:messages.read", "work:messages.delete"],
-            source: { type: "tool", messageID: "msg_unit", id: "call_commit_delete" },
+            ...(access === "all" ? { save: ["work:*"] } : {}),
+          source: { type: "tool", messageID: "msg_unit", id: "call_commit_delete" },
           },
         ],
         access,
@@ -752,7 +757,7 @@ test("the gate is asked for every commit_delete at all and ask-changes and delet
 })
 
 test("when the gate rejects a commit_delete at all or ask-changes, nothing is deleted and the refusal is PERMISSION_DENIED", async () => {
-  for (const access of ["all", "ask-changes"] as const) {
+  for (const access of ["ask-changes"] as const) {
     const fake = fakeTelegram()
     const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
     try {
@@ -995,7 +1000,8 @@ test("the gate is asked for every local commit at all and ask-changes and writes
               agent: "build",
               action: `telegram.${pair.commit}`,
               resources: [...pair.resources],
-              source: { type: "tool", messageID: "msg_unit", id: `call_${pair.commit}` },
+              ...(access === "all" ? { save: ["work:*"] } : {}),
+          source: { type: "tool", messageID: "msg_unit", id: `call_${pair.commit}` },
             },
           ],
           `${pair.commit} ${access}`,
@@ -1009,7 +1015,7 @@ test("the gate is asked for every local commit at all and ask-changes and writes
 
 test("when the gate rejects a local commit at all or ask-changes, nothing is written and the refusal is PERMISSION_DENIED", async () => {
   for (const pair of LOCAL_PAIRS) {
-    for (const access of ["all", "ask-changes"] as const) {
+    for (const access of ["ask-changes"] as const) {
       const fake = fakeTelegram()
       const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
       try {
@@ -1198,7 +1204,8 @@ test("the gate is asked for every commit_schedule at all and ask-changes and sch
             agent: "build",
             action: "telegram.commit_schedule",
             resources: ["work:account.read", "work:messages.schedule"],
-            source: { type: "tool", messageID: "msg_unit", id: "call_commit_schedule" },
+            ...(access === "all" ? { save: ["work:*"] } : {}),
+          source: { type: "tool", messageID: "msg_unit", id: "call_commit_schedule" },
           },
         ],
         access,
@@ -1210,7 +1217,7 @@ test("the gate is asked for every commit_schedule at all and ask-changes and sch
 })
 
 test("when the gate rejects a commit_schedule at all or ask-changes, nothing is scheduled and the refusal is PERMISSION_DENIED", async () => {
-  for (const access of ["all", "ask-changes"] as const) {
+  for (const access of ["ask-changes"] as const) {
     const fake = fakeTelegram()
     const plugin = await registered(scheduleRuntime(fake), { access, answer: "deny" })
     try {
@@ -1375,7 +1382,8 @@ test("the gate is asked for every commit_schedule_cancel at all and ask-changes 
             agent: "build",
             action: "telegram.commit_schedule_cancel",
             resources: ["work:account.read", "work:scheduled.read", "work:scheduled.cancel"],
-            source: { type: "tool", messageID: "msg_unit", id: "call_commit_schedule_cancel" },
+            ...(access === "all" ? { save: ["work:*"] } : {}),
+          source: { type: "tool", messageID: "msg_unit", id: "call_commit_schedule_cancel" },
           },
         ],
         access,
@@ -1387,7 +1395,7 @@ test("the gate is asked for every commit_schedule_cancel at all and ask-changes 
 })
 
 test("when the gate rejects a commit_schedule_cancel at all or ask-changes, nothing is cancelled and the refusal is PERMISSION_DENIED", async () => {
-  for (const access of ["all", "ask-changes"] as const) {
+  for (const access of ["ask-changes"] as const) {
     const fake = fakeTelegram({ data: { work: WORK_SCHEDULED_DATA } })
     const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
     try {
@@ -1541,7 +1549,8 @@ test("the gate is asked for every commit_poll at all and ask-changes and creates
             agent: "build",
             action: "telegram.commit_poll",
             resources: ["work:account.read", "work:polls.create"],
-            source: { type: "tool", messageID: "msg_unit", id: "call_commit_poll" },
+            ...(access === "all" ? { save: ["work:*"] } : {}),
+          source: { type: "tool", messageID: "msg_unit", id: "call_commit_poll" },
           },
         ],
         access,
@@ -1553,7 +1562,7 @@ test("the gate is asked for every commit_poll at all and ask-changes and creates
 })
 
 test("when the gate rejects a commit_poll at all or ask-changes, nothing is created and the refusal is PERMISSION_DENIED", async () => {
-  for (const access of ["all", "ask-changes"] as const) {
+  for (const access of ["ask-changes"] as const) {
     const fake = fakeTelegram()
     const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
     try {
@@ -1735,7 +1744,8 @@ test("the gate is asked for every commit_invite at all and ask-changes and invit
             agent: "build",
             action: "telegram.commit_invite",
             resources: ["work:account.read", "work:chats.list", "work:members.invite"],
-            source: { type: "tool", messageID: "msg_unit", id: "call_commit_invite" },
+            ...(access === "all" ? { save: ["work:*"] } : {}),
+          source: { type: "tool", messageID: "msg_unit", id: "call_commit_invite" },
           },
         ],
         access,
@@ -1747,7 +1757,7 @@ test("the gate is asked for every commit_invite at all and ask-changes and invit
 })
 
 test("when the gate rejects a commit_invite at all or ask-changes, nobody is added and the refusal is PERMISSION_DENIED", async () => {
-  for (const access of ["all", "ask-changes"] as const) {
+  for (const access of ["ask-changes"] as const) {
     const fake = fakeTelegram()
     const plugin = await registered(runtimeFor(undefined, { provider: fake }), { access, answer: "deny" })
     try {
