@@ -40,6 +40,12 @@ These were not exercised and stay unproven:
 Every test still uses fakes and stub clients, and no test opens a connection. No conformance fixture has been recorded
 from a real account.
 
+The sweep checks for issue #1 stay synthetic too. `test/host/packed.test.ts` packs the tarball and loads its real
+`dist/index.js` server entry against a synthetic host context to verify the declared tools, RPC methods, skills,
+integrations and account refusals. `test/host/sweep.test.ts` drives similar destinations, preview and decline,
+accepted writes, dropped responses across a restart, independent destination readback and the four feed cursors over
+synthetic Telegram data. The owner-only real account checks in issue #12 remain separate and open.
+
 ## Run them
 
 ```sh
@@ -112,6 +118,8 @@ the pack check, the docs check and the conformance check.
 | `test/host/host.test.ts` | the host gate: the exact 2.6.7 host starts, other versions start and report untested status, and only a missing required host API is refused by name |
 | `test/host/skills.test.ts` | both skills, `telegram` (the main skill) and `telegram-search` (the find and read workflow), load in a real OpenCode 2.6.7 host, with the description each wrote |
 | `test/host/beta.test.ts` | the v2 host flows: personal chats, direct and mentions handlers with exact target consent, a previewed synthetic send declined then approved and replayed without a second send, schedule cancelled through its tested undo, an account-switch `ACCOUNT_MISMATCH` followed by a fresh plan, an ambiguous send reporting the redacted uncertain outcome and spending the plan, one rate-limited send with no retry, RPC commits verified through actual host-signed single-use grants with missing, wrong-account, wrong-input, unconfirmed, expired and replayed grants refused, user configuration supplying no grant or verifier, every commit refusing a valid plan without an answered ask then committing once on approval, and a content-free nudge |
+| `test/host/packed.test.ts` | the packed npm tarball and its exported paths: its `dist/index.js` server entry loads on a synthetic host, registers the declared integrations, skills, tools and RPC methods, answers a sessionless status and refuses missing, unknown and unsigned-in aliases without falling through |
+| `test/host/sweep.test.ts` | the issue #1 sweep evidence on synthetic data: two similar destinations stay distinct by id and `@username`, a title and a wrong alias refuse and a signed-out alias never falls through, preview, decline, one approved effect, replay after a dropped success response and restart, provider response loss marking the plan uncertain, definite refusals leaving no effect, independent destination readback through `chat_read` and `scheduled_list`, and `events_list`, `direct_list`, `mentions_list` and `saved_list` cursors resuming across overlapping pages, new arrivals, restarts and another alias |
 
 `test/support/` holds the fake Telegram port, the runtime and call a handler test drives, and the fake host context for
 the `register` tests, so a test builds one call and not a whole plugin.

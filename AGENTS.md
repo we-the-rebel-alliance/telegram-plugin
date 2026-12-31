@@ -106,7 +106,7 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
 - `test/unit/notice.test.ts`, `test/unit/bundle.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
 - `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`, `test/unit/names.test.ts`, `test/unit/boundary.test.ts`
 - `test/conformance/fixture.test.ts`
-- `test/host/entry.test.ts`, `test/host/sources.test.ts`, `test/host/act.test.ts`, `test/host/host.test.ts`, `test/host/skills.test.ts`, `test/host/beta.test.ts`
+- `test/host/entry.test.ts`, `test/host/sources.test.ts`, `test/host/act.test.ts`, `test/host/host.test.ts`, `test/host/skills.test.ts`, `test/host/beta.test.ts`, `test/host/packed.test.ts`, `test/host/sweep.test.ts`
 
 <!-- org-baseline:start -->
 ## Organisation baseline
