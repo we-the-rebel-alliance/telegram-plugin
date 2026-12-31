@@ -428,6 +428,25 @@ function cursorCases(): readonly CursorCase[] {
       [groupB]: [message(groupB, 1, "H one"), message(groupB, 2, "H two")],
     },
   }
+  const mentionSuper = "-1000000800000001"
+  const mentionGroup = "-4000901"
+  const mentionsData: FakeAccountData = {
+    ...WORK,
+    chats: [
+      chatOf(mentionSuper, "supergroup", "Mention Super", "mention_super"),
+      chatOf(mentionGroup, "group", "Mention Group"),
+    ],
+    messages: {
+      [mentionSuper]: [
+        message(mentionSuper, 1, "Super mention one", true),
+        message(mentionSuper, 2, "Super mention two", true),
+      ],
+      [mentionGroup]: [
+        message(mentionGroup, 1, "Group mention one", true),
+        message(mentionGroup, 2, "Group mention two", true),
+      ],
+    },
+  }
   return [
     {
       method: "events_list",
@@ -448,10 +467,10 @@ function cursorCases(): readonly CursorCase[] {
     {
       method: "mentions_list",
       input: {},
-      first: `${chatA}:1`,
-      afterInsertion: [`${chatA}:2`, `${chatA}:3`, `${chatB}:1`, `${chatB}:2`],
-      fake: fakeTelegram({ data: { work: directData } }),
-      arrive: { chatId: chatA, id: 3, date: T0, text: "A mention arriving", mentioned: true },
+      first: `${mentionSuper}:1`,
+      afterInsertion: [`${mentionSuper}:2`, `${mentionSuper}:3`, `${mentionGroup}:1`, `${mentionGroup}:2`],
+      fake: fakeTelegram({ data: { work: mentionsData } }),
+      arrive: { chatId: mentionSuper, id: 3, date: T0, text: "Super mention arriving", mentioned: true },
     },
     {
       method: "saved_list",

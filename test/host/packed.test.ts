@@ -68,6 +68,8 @@ interface Doors {
   readonly rpcMethods: string[]
   readonly skills: string[]
   readonly mcpCalls: string[]
+  readonly connectionActive: string[]
+  readonly connectionResolved: string[]
   readonly call: (method: string, input: unknown) => Promise<unknown>
   dispose(): Promise<void>
 }
@@ -79,6 +81,13 @@ function doors(host: ReturnType<typeof createTestHost>): Doors {
   const tools: string[] = []
   const skills: string[] = []
   const mcpCalls: string[] = []
+  const connectionActive: string[] = []
+  const connectionResolved: string[] = []
+  // A host connection with no stored credential is an unsigned-in Telegram account. No host connection at all is an
+  // absent host session. Both answer NEEDS_SIGN_IN for their own alias and neither falls through to the other.
+  const hostConnections = new Map<string, { readonly integrationID: string }>([
+    ["telegram-personal", { integrationID: "telegram-personal" }],
+  ])
   let rpcID = ""
   let rpcMethods: Record<string, (raw: unknown, call: unknown) => Promise<unknown>> = {}
   const agents: Array<{ readonly id: string; readonly permissions: PermissionRule[] }> = [{ id: "build", permissions: [] }]
@@ -89,10 +98,12 @@ function doors(host: ReturnType<typeof createTestHost>): Doors {
     integration: {
       async reload() {},
       connection: {
-        async active() {
-          return undefined
+        async active(integrationID: string) {
+          connectionActive.push(integrationID)
+          return hostConnections.get(integrationID)
         },
-        async resolve() {
+        async resolve(connection: { readonly integrationID: string }) {
+          connectionResolved.push(connection.integrationID)
           return undefined
         },
       },
@@ -241,6 +252,8 @@ function doors(host: ReturnType<typeof createTestHost>): Doors {
     },
     skills,
     mcpCalls,
+    connectionActive,
+    connectionResolved,
     call,
     async dispose() {},
   }
@@ -252,7 +265,7 @@ function refusalCode(error: unknown): string {
   return String(held.data?.code ?? held.code ?? /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1] ?? "")
 }
 
-test("the packed tarball serves the declared entry points, inventory and skills without a session", async () => {
+test("the packed tarball serves the declared entry points, inventory and skills without a signed-in account", async () => {
   const packed = packPlugin()
   const host = createTestHost()
   const context = doors(host)
@@ -261,7 +274,12 @@ test("the packed tarball serves the declared entry points, inventory and skills 
     assert.equal(resolve(`${packed.pkg.name}/server`), join(packed.directory, "dist", "index.js"))
     assert.equal(resolve(`${packed.pkg.name}/package.json`), join(packed.directory, "package.json"))
     assert.equal(resolve(`${packed.pkg.name}/presentation.v1.json`), join(packed.directory, "presentation.v1.json"))
-    assert.equal(packed.pkg.version, "0.0.7")
+    const sourcePackage = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+      readonly name: string
+      readonly version: string
+    }
+    assert.equal(packed.pkg.name, sourcePackage.name)
+    assert.equal(packed.pkg.version, sourcePackage.version)
 
     const entry = (await import(pathToFileURL(join(packed.directory, "dist", "index.js")).href)) as {
       readonly default: {
@@ -296,11 +314,16 @@ test("the packed tarball serves the declared entry points, inventory and skills 
           ["personal", "needs_sign_in", "telegram-personal"],
         ],
       )
+      assert.ok(context.connectionActive.includes("telegram-work"), "work has the absent host session path")
+      assert.ok(context.connectionActive.includes("telegram-personal"), "personal has a host connection")
+      assert.equal(context.connectionResolved.includes("telegram-personal"), true, "personal resolves its unsigned-in credential")
+      assert.equal(context.connectionResolved.includes("telegram-work"), false, "work never resolves a credential")
 
       const cases: ReadonlyArray<readonly [string, Readonly<Record<string, unknown>>, string, RegExp?]> = [
         ["probe", {}, "ACCOUNT_REQUIRED", /work, personal/],
         ["probe", { account: "nobodyhere" }, "ACCOUNT_UNKNOWN", /work, personal/],
         ["probe", { account: "work" }, "NEEDS_SIGN_IN", /telegram-work/],
+        ["probe", { account: "personal" }, "NEEDS_SIGN_IN", /telegram-personal/],
         ["direct_list", { account: "work", since: "2026-12-01T00:00:00Z" }, "NEEDS_SIGN_IN", /telegram-work/],
         ["plan_send", { account: "work", to: "2000101", text: "Never sent." }, "NEEDS_SIGN_IN", /telegram-work/],
       ]
@@ -311,7 +334,14 @@ test("the packed tarball serves the declared entry points, inventory and skills 
             assert.equal(refusalCode(error), code, `${method} ${JSON.stringify(input)}`)
             const text = error instanceof Error ? error.message : String(error)
             if (message !== undefined) assert.match(text, message, method)
-            if (code === "NEEDS_SIGN_IN") assert.equal(text.includes("telegram-personal"), false, method)
+            if (code === "NEEDS_SIGN_IN") {
+              if (method === "probe" && input["account"] === "personal") {
+                assert.match(text, /telegram-personal/)
+                assert.equal(text.includes("telegram-work"), false, method)
+              } else {
+                assert.equal(text.includes("telegram-personal"), false, method)
+              }
+            }
             return true
           },
         )
