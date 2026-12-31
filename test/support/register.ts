@@ -6,9 +6,9 @@
  * the host does: `allow` answers a rule allow, `ask` is answered from `options.answer`, and a generated deny refuses.
  * Nothing here talks to a network.
  */
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { evaluate, type AgentLike, type PermissionRule } from "@we-the-rebel-alliance/plugin-contract/access"
 import { createHostExecution, openExecutionJournal } from "@we-the-rebel-alliance/plugin-contract/execution"
 import { createHostRegistration, type GrantWiring, type RegisterContext } from "@we-the-rebel-alliance/plugin-contract/register"
@@ -22,10 +22,26 @@ export const TEST_PRINCIPAL = {
   onBehalfOf: { kind: "person", id: "acct_test" },
 } as const
 
-/** One temporary host execution provider and its registrar, cleaned up when the test ends. */
-export function createTestHost(): { readonly register: ReturnType<typeof createHostRegistration>["register"]; readonly principal: typeof TEST_PRINCIPAL; dispose(): void } {
-  const directory = mkdtempSync(join(tmpdir(), "tg-host-"))
-  const journal = openExecutionJournal({ path: join(directory, "execution.sqlite") })
+/** Where a host keeps its execution journal: a fresh temporary directory, or a shared path for a restart test. */
+export interface TestHostOptions {
+  /** A durable journal path the test owns, so a second host can reopen it after a plugin restart. */
+  readonly journalPath?: string
+}
+
+/** One host execution provider and its registrar, cleaned up when the test ends. */
+export function createTestHost(options: TestHostOptions = {}): {
+  readonly register: ReturnType<typeof createHostRegistration>["register"]
+  readonly principal: typeof TEST_PRINCIPAL
+  readonly journalPath: string
+  dispose(): void
+} {
+  const owned = options.journalPath === undefined
+  const journalPath = options.journalPath ?? join(mkdtempSync(join(tmpdir(), "tg-host-")), "execution.sqlite")
+  const directory = dirname(journalPath)
+  mkdirSync(directory, { recursive: true })
+  const journal = openExecutionJournal({ path: journalPath })
+  // The host recovers any dispatch a stopped process left in flight before the plugin can commit again.
+  journal.recover()
   const hostExecution = createHostExecution({
     journal,
     authorize(request) {
@@ -50,11 +66,12 @@ export function createTestHost(): { readonly register: ReturnType<typeof createH
   return {
     register: hostRegistration.register,
     principal: TEST_PRINCIPAL,
+    journalPath,
     dispose() {
       try {
         journal.close()
       } finally {
-        rmSync(directory, { recursive: true, force: true })
+        if (owned) rmSync(directory, { recursive: true, force: true })
       }
     },
   }
@@ -120,6 +137,8 @@ export interface RegisteredOptions {
   readonly grant?: GrantWiring
   /** Extra options a user puts in configuration, to prove they cannot grant authority. */
   readonly pluginOptions?: Readonly<Record<string, unknown>>
+  /** A durable execution journal path shared with another host to prove replay across a restart. */
+  readonly journalPath?: string
 }
 
 /** Register `runtime`'s handlers over the fake host context, with the gate answering as `options.answer` says. */
@@ -136,7 +155,7 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
   const hooks = new Set<(event: { effect: "allow" | "ask" | "deny"; source?: { readonly id: string } }) => void | Promise<void>>()
   let answer = options.answer ?? "allow"
   const accounts = options.accounts ?? { work: {}, personal: {} }
-  const host = createTestHost()
+  const host = createTestHost(options.journalPath === undefined ? {} : { journalPath: options.journalPath })
   const context = {
     options: { accounts, ...(options.access === undefined ? {} : { access: options.access }), ...(options.pluginOptions ?? {}) },
     principal: host.principal,
