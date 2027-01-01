@@ -605,8 +605,37 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
   const calls: TelegramCall[] = []
   const copies = new Map<string, CopyData>()
   const watchers = new Map<string, Set<(note: TelegramNote) => void>>()
+  const immutableClone = (value: unknown, seen = new WeakMap<object, unknown>()): unknown => {
+    if (value instanceof Uint8Array) return new Uint8Array(value)
+    if (typeof value !== "object" || value === null) return value
+    const existing = seen.get(value)
+    if (existing !== undefined) return existing
+    if (Array.isArray(value)) {
+      const copied: unknown[] = []
+      seen.set(value, copied)
+      for (const item of value) copied.push(immutableClone(item, seen))
+      return Object.freeze(copied)
+    }
+    const copied: Record<string, unknown> = {}
+    seen.set(value, copied)
+    for (const [key, item] of Object.entries(value)) copied[key] = immutableClone(item, seen)
+    return Object.freeze(copied)
+  }
   const record = (method: string, alias: string, signal: AbortSignal | undefined, input?: unknown): void => {
-    calls.push({ method, alias, ...(input === undefined ? {} : { input }), signal })
+    if (input === undefined) {
+      calls.push(Object.freeze({ method, alias, signal }))
+      return
+    }
+    const stored = immutableClone(input)
+    const entry = {
+      method,
+      alias,
+      get input(): unknown {
+        return immutableClone(stored)
+      },
+      signal,
+    }
+    calls.push(Object.freeze(entry))
   }
   const baseOf = (alias: string): FakeAccountData => {
     const found = options.data?.[alias] ?? ACCOUNTS[alias]
@@ -978,11 +1007,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return { id, date }
     },
     async sendFiles(alias, input, signal) {
-      record("sendFiles", alias, signal, {
-        chat: input.chat,
-        caption: input.caption,
-        files: input.files.map((file) => ({ name: file.name, bytes: new Uint8Array(file.bytes) })),
-      })
+      record("sendFiles", alias, signal, input)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const sendFilesFailure = options.sendFilesFailures?.[alias]
       if (sendFilesFailure !== undefined) throw sendFilesFailure

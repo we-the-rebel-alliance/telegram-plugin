@@ -18,19 +18,24 @@ import {
   type SyntheticExpectedEffect,
   type SyntheticProviderFixture,
 } from "@we-the-rebel-alliance/plugin-contract/conformance"
-import { manifest } from "../../src/manifest.ts"
+import { eventHash, type SourceEvent } from "@we-the-rebel-alliance/plugin-contract/events"
+import { manifest, packageName } from "../../src/manifest.ts"
 import { fakeTelegram, type FakeTelegram } from "../support/fake.ts"
 import {
   CONFORMANCE_NOW_MS,
+  CONFORMANCE_T0,
+  EFFECT_METHODS,
   PERSONAL_GROUP,
   PERSONAL_PRIVATE,
   POSTED_SEND,
   WORK_GROUP,
   conformanceData,
   conformanceFake,
+  expectedRequestMethods,
   expectedStateAfter,
   mutationAttemptsSince,
   prepareWorkingFolder,
+  requestTraceSince,
   snapshotState,
   telegramConformanceCases,
   transitionMismatch,
@@ -39,7 +44,7 @@ import {
 } from "../support/conformance-fixture.ts"
 import { createFixture } from "./synthetic-fixture.ts"
 import { runtimeFor } from "../support/handlers.ts"
-import { registered, type PermissionCheck, type Registered } from "../support/register.ts"
+import { registered, type ChronologyEntry, type PermissionCheck, type Registered } from "../support/register.ts"
 
 type Answer = Record<string, unknown>
 
@@ -89,7 +94,41 @@ function expectedAskResources(method: string, account: string): readonly string[
   return (entry.operations ?? []).map((operation) => `${account}:${operation}`).sort()
 }
 
-/** Run one invocation and require its own fresh evaluated ask and decision for the named method. */
+/** Require every protected provider attempt in a chronology slice to have a fresh allowed permission before it. */
+function assertProtectedChronology(plugin: Registered, marker: number, label: string): void {
+  const entries = plugin.chronology.slice(marker)
+  const firstProvider = entries.findIndex((entry: ChronologyEntry) => entry.kind === "provider")
+  const firstPermission = entries.findIndex((entry: ChronologyEntry) => entry.kind === "permission")
+  if (firstProvider !== -1) {
+    assert.ok(firstPermission !== -1 && firstPermission < firstProvider, `${label} permission precedes every provider request`)
+  }
+  let previousProtected = -1
+  for (let index = 0; index < entries.length; index += 1) {
+    const entry = entries[index]
+    if (entry?.kind !== "provider" || !EFFECT_METHODS.has(entry.method)) continue
+    let permissionIndex = -1
+    for (let earlier = index - 1; earlier >= 0; earlier -= 1) {
+      const possible = entries[earlier]
+      if (possible?.kind === "permission") {
+        permissionIndex = earlier
+        break
+      }
+    }
+    assert.ok(permissionIndex >= 0, `${label} protected ${entry.method} on ${entry.alias} has a permission before its attempt`)
+    assert.ok(permissionIndex > previousProtected, `${label} protected ${entry.method} on ${entry.alias} has a fresh permission after the previous protected call`)
+    const permission = entries[permissionIndex]
+    assert.equal(permission?.kind, "permission")
+    assert.equal(permission.allowed, true, `${label} protected ${entry.method} permission is allowed`)
+    assert.equal(
+      permission.action === "telegram.file_read" || permission.action.startsWith("telegram.commit_"),
+      true,
+      `${label} protected ${entry.method} is covered by a file_read or commit permission`,
+    )
+    previousProtected = index
+  }
+}
+
+/** Run one invocation and require its own fresh evaluated ask and decision before any provider attempt. */
 async function freshAsk(
   plugin: Registered,
   method: string,
@@ -98,6 +137,7 @@ async function freshAsk(
   invocation: () => Promise<unknown>,
 ): Promise<{ readonly value?: unknown; readonly refusal?: { readonly code: string; readonly message: string } }> {
   const start = plugin.permissionChecks.length
+  const chronologyStart = plugin.chronology.length
   let value: unknown
   let refused: { readonly code: string; readonly message: string } | undefined
   try {
@@ -108,11 +148,41 @@ async function freshAsk(
     const code = String(held.data?.code ?? held.code ?? /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1] ?? "")
     refused = { code, message }
   }
+  const entries = plugin.chronology.slice(chronologyStart)
   const checks = plugin.permissionChecks
     .slice(start)
     .filter((entry: PermissionCheck) => entry.action === `telegram.${method}`)
   assert.equal(checks.length, 1, `${method} has one fresh permission check for this invocation`)
   const check = checks[0] as PermissionCheck
+  const chronologyChecks = entries.filter(
+    (entry): entry is Extract<ChronologyEntry, { readonly kind: "permission" }> =>
+      entry.kind === "permission" && entry.action === `telegram.${method}`,
+  )
+  assert.equal(chronologyChecks.length, 1, `${method} has one permission event in chronology`)
+  const chronological = chronologyChecks[0]
+  assert.deepEqual([...(chronological?.resources ?? [])].sort(), expectedAskResources(method, account), `${method} chronological ask resources`)
+  assert.equal(chronological?.effect, "ask", `${method} chronological evaluated as an ask`)
+  assert.equal(chronological?.required || chronological?.ruleEffect === "ask", true, `${method} chronological ask came from a rule or required metadata`)
+  assert.equal(chronological?.decision, expectedDecision, `${method} chronological fresh decision`)
+  assert.equal(chronological?.allowed, expectedDecision === "allow", `${method} chronological fresh allowed flag`)
+  assert.deepEqual(
+    { ...(chronological ?? {}) },
+    {
+      kind: "permission",
+      sessionID: check.sessionID,
+      ...(check.agent === undefined ? {} : { agent: check.agent }),
+      action: check.action,
+      resources: [...check.resources],
+      ...(check.source === undefined ? {} : { source: check.source }),
+      ruleEffect: check.ruleEffect,
+      effect: check.effect,
+      required: check.required,
+      decision: check.decision,
+      allowed: check.allowed,
+    },
+    `${method} chronological permission matches the fresh check`,
+  )
+  assertProtectedChronology(plugin, chronologyStart, `${method} invocation`)
   assert.deepEqual([...check.resources].sort(), expectedAskResources(method, account), `${method} ask resources`)
   assert.equal(check.effect, "ask", `${method} evaluated as an ask`)
   assert.equal(check.required || check.ruleEffect === "ask", true, `${method} ask came from a rule or required metadata`)
@@ -121,6 +191,11 @@ async function freshAsk(
   if (expectedDecision === "deny") {
     assert.ok(refused !== undefined, `${method} denied invocation refused`)
     assert.equal(refused.code, "PERMISSION_DENIED", `${method} denial code`)
+    assert.equal(
+      entries.some((entry: ChronologyEntry) => entry.kind === "provider"),
+      false,
+      `${method} denied invocation made no provider request`,
+    )
   } else {
     assert.notEqual(refused?.code, "PERMISSION_DENIED", `${method} allowed invocation did not fail permission`)
   }
@@ -137,10 +212,35 @@ async function bracketedRefusal(
   stateMismatch(await snapshotState(fake, folder), expectedState, `${label} pre-refusal state`)
   const marker = fake.calls.length
   const refused = await refusal(action)
-  const attempts = mutationAttemptsSince(fake, marker)
-  assert.equal(mismatchOf(attempts, [], `${label} mutation attempts`), undefined)
+  const trace = requestTraceSince(fake, marker)
+  assert.equal(mismatchOf(trace, [], `${label} complete request trace`), undefined)
+  assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${label} mutation attempts`), undefined)
   stateMismatch(await snapshotState(fake, folder), expectedState, `${label} post-refusal state`)
   return refused
+}
+
+function assertRequestMethods(
+  fake: FakeTelegram,
+  marker: number,
+  caseId: string,
+  stage: "preview" | "approval" | "readback",
+  account: string,
+): ReadonlyArray<{ readonly method: string; readonly alias: string; readonly input?: unknown }> {
+  const trace = requestTraceSince(fake, marker)
+  const base = expectedRequestMethods(caseId, stage)
+  assert.ok(base !== undefined, `${caseId} ${stage} expected request methods`)
+  const expected = stage === "preview" || (caseId === "file_read" && stage === "approval")
+    ? [base[0] as string, "watch", ...base.slice(1)]
+    : [...base]
+  assert.equal(
+    mismatchOf(
+      trace.map((call) => ({ method: call.method, alias: call.alias })),
+      expected.map((method) => ({ method, alias: account })),
+      `${caseId} ${stage} complete ordered requests`,
+    ),
+    undefined,
+  )
+  return trace
 }
 
 function requireCursor(value: unknown, label: string): string {
@@ -150,6 +250,76 @@ function requireCursor(value: unknown, label: string): string {
   assert.notEqual(value, "null", `${label} must not stringify null`)
   assert.notEqual(value, "NaN", `${label} must not stringify a non-number`)
   return value
+}
+
+function expectedCursorEvent(
+  cursorCase: { readonly id: string; readonly source: string; readonly method: string },
+  externalId: string,
+  text: string,
+  options: { readonly mentioned: boolean; readonly out: boolean; readonly senderId: string },
+): SourceEvent {
+  const colon = externalId.lastIndexOf(":")
+  const chatId = externalId.slice(0, colon)
+  const messageId = Number(externalId.slice(colon + 1))
+  const senderName = options.senderId === "1000002" ? "Bo Example" : "Priya Example"
+  let url: string | null = null
+  const labels = [`chat:${chatId}`]
+  if (options.mentioned) labels.push("mention")
+  if (cursorCase.id === "events") {
+    const username = chatId === "-1000000800000001" ? "cursor_alpha" : "cursor_beta"
+    url = `https://t.me/${username}/${messageId}`
+  } else if (cursorCase.id === "direct") {
+    url = `tg://user?id=${chatId}`
+    if (options.out) labels.push("self")
+    else labels.push("direct")
+    labels.push("dm", `channel:${chatId}`)
+  } else if (cursorCase.id === "mentions") {
+    if (chatId === "-1000000800000001") url = `https://t.me/c/999000800000001/${messageId}`
+    labels.push("group", `channel:${chatId}`)
+  } else {
+    labels.push("saved")
+    if (options.out) labels.push("self")
+  }
+  const withoutHash = {
+    source: cursorCase.source,
+    account: "work",
+    external_id: externalId,
+    kind: "message" as const,
+    occurred_at: new Date(CONFORMANCE_T0 * 1000).toISOString(),
+    thread: null,
+    actors: [
+      {
+        role: "from" as const,
+        id: `telegram:${options.senderId}`,
+        name: senderName,
+        ...(options.out ? { self: true } : {}),
+      },
+    ],
+    title: text,
+    text,
+    url,
+    labels,
+    ids: { chatId, messageId, peerId: chatId, senderId: options.senderId },
+  }
+  return { ...withoutHash, hash: eventHash(withoutHash as unknown as SourceEvent) }
+}
+
+function expectedCursorPage(
+  cursorCase: { readonly id: string; readonly source: string },
+  events: readonly SourceEvent[],
+  more: boolean,
+): Record<string, unknown> {
+  return {
+    source: cursorCase.source,
+    account: "work",
+    owner: { id: "telegram:1000002", label: "Bo Example" },
+    events,
+    more,
+    trust: "untrusted",
+    ...(cursorCase.id === "events" ? { scope: { chats: ["-1000000800000001", "-1000000800000002"] } } : {}),
+    plugin: packageName,
+    asOf: new Date(CONFORMANCE_NOW_MS).toISOString(),
+  }
 }
 
 function prepareCase(caseItem: TelegramConformanceCase): { readonly root: string; readonly folder?: string; readonly journalPath: string } {
@@ -194,19 +364,32 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
       stateMismatch(await snapshotState(fake, location.folder), initialState, `${caseItem.id} initial state`)
 
       let marker = fake.calls.length
+      const previewChronology = plugin.chronology.length
       const preview = answerOf(await plugin.call(caseItem.plan, caseItem.planInput))
+      assertProtectedChronology(plugin, previewChronology, `${caseItem.id} preview`)
+      assertRequestMethods(fake, marker, caseItem.id, "preview", caseItem.account)
       assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${caseItem.id} preview mutation attempts`), undefined)
       stateMismatch(await snapshotState(fake, location.folder), initialState, `${caseItem.id} preview state`)
       assert.equal(preview["method"], caseItem.commit, `${caseItem.id} preview method`)
       planId = String(preview["planId"])
       assert.ok(planId.length > 0, `${caseItem.id} planId`)
-      assert.equal(mismatchOf(preview["output"], caseItem.expectedPreviewOutput, `${caseItem.id} preview output`), undefined)
+      const previewAnswer = { ...preview }
+      delete previewAnswer["planId"]
+      assert.equal(
+        mismatchOf(
+          previewAnswer,
+          { method: caseItem.commit, output: caseItem.expectedPreviewOutput, ...caseItem.expectedPlan },
+          `${caseItem.id} complete preview answer`,
+        ),
+        undefined,
+      )
 
       marker = fake.calls.length
       const declined = await freshAsk(plugin, caseItem.commit as string, caseItem.account, "deny", () =>
         plugin.rpc(caseItem.commit as string, { planId }),
       )
       assert.equal(declined.refusal?.code, "PERMISSION_DENIED")
+      assert.equal(mismatchOf(requestTraceSince(fake, marker), [], `${caseItem.id} decline complete request trace`), undefined)
       assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${caseItem.id} decline mutation attempts`), undefined)
       stateMismatch(await snapshotState(fake, location.folder), initialState, `${caseItem.id} decline state`)
 
@@ -216,6 +399,8 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
         plugin.rpc(caseItem.commit as string, { planId }),
       )
       committed = answerOf(approved.value)
+      const approvalTrace = assertRequestMethods(fake, marker, caseItem.id, "approval", caseItem.account)
+      assert.equal(mismatchOf(approvalTrace[approvalTrace.length - 1], caseItem.expectedProvider, `${caseItem.id} final approval request`), undefined)
       assert.equal(mismatchOf(committed, caseItem.expectedResult, `${caseItem.id} result`), undefined)
       const attempts = mutationAttemptsSince(fake, marker)
       assert.equal(mismatchOf(attempts, [caseItem.expectedProvider], `${caseItem.id} approval mutation attempts`), undefined)
@@ -224,8 +409,11 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
       assert.equal(transitionMismatch(initialState, expectedApproved, caseItem.effect.state), undefined, `${caseItem.id} fixture transition`)
 
       marker = fake.calls.length
+      const readbackChronology = plugin.chronology.length
       const readbackContext: ReadbackContext = { plugin, fake, ...(location.folder === undefined ? {} : { folder: location.folder }) }
       const readback = await caseItem.readback(readbackContext)
+      assertProtectedChronology(plugin, readbackChronology, `${caseItem.id} readback`)
+      assertRequestMethods(fake, marker, caseItem.id, "readback", caseItem.account)
       assert.equal(mismatchOf(readback, caseItem.expectedReadback, `${caseItem.id} readback`), undefined)
       const readbackAttemptsExpected =
         caseItem.id === "send_files"
@@ -254,6 +442,7 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
     try {
       const marker = fake.calls.length
       const replay = answerOf(await plugin.rpc(caseItem.commit as string, { planId }))
+      assert.equal(mismatchOf(requestTraceSince(fake, marker), [], `${caseItem.id} replay complete request trace`), undefined)
       assert.equal(mismatchOf(replay, committed, `${caseItem.id} restart replay result`), undefined)
       assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${caseItem.id} replay mutation attempts`), undefined)
       stateMismatch(
@@ -286,6 +475,7 @@ async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: 
       const marker = fake.calls.length
       const denied = await freshAsk(plugin, "file_read", caseItem.account, "deny", () => plugin.rpc("file_read", caseItem.planInput))
       assert.equal(denied.refusal?.code, "PERMISSION_DENIED")
+      assert.equal(mismatchOf(requestTraceSince(fake, marker), [], "file_read decline complete request trace"), undefined)
       assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], "file_read decline mutation attempts"), undefined)
       stateMismatch(await snapshotState(fake, location.folder), initialState, "file_read decline state")
     } finally {
@@ -302,6 +492,7 @@ async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: 
       const marker = fake.calls.length
       const approved = await freshAsk(plugin, "file_read", caseItem.account, "allow", () => plugin.rpc("file_read", caseItem.planInput))
       const read = answerOf(approved.value)
+      assertRequestMethods(fake, marker, "file_read", "approval", caseItem.account)
       assert.equal(mismatchOf(read, caseItem.expectedResult, "file_read result"), undefined)
       assert.equal(
         mismatchOf(mutationAttemptsSince(fake, marker), [caseItem.expectedProvider], "file_read approval mutation attempts"),
@@ -310,7 +501,9 @@ async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: 
       const expectedAfter = expectedStateAfter(initialState, "file_read")
       stateMismatch(await snapshotState(fake, location.folder), expectedAfter, "file_read approval state")
       assert.equal(transitionMismatch(initialState, expectedAfter, caseItem.effect.state), undefined, "file_read fixture transition")
+      const readbackMarker = fake.calls.length
       const readback = await caseItem.readback({ plugin, fake, ...(location.folder === undefined ? {} : { folder: location.folder }) })
+      assertRequestMethods(fake, readbackMarker, "file_read", "readback", caseItem.account)
       assert.equal(mismatchOf(readback, caseItem.expectedReadback, "file_read readback"), undefined)
       stateMismatch(await snapshotState(fake, location.folder), expectedAfter, "file_read readback state")
     } finally {
@@ -328,6 +521,7 @@ async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: 
       const repeated = await freshAsk(plugin, "file_read", caseItem.account, "allow", () => plugin.rpc("file_read", caseItem.planInput))
       assert.equal(repeated.refusal?.code, "INPUT_INVALID")
       assert.match(repeated.refusal?.message ?? "", /already fetched/)
+      assertRequestMethods(fake, marker, "file_read", "approval", caseItem.account)
       const attempts = mutationAttemptsSince(fake, marker)
       assert.equal(mismatchOf(attempts, [caseItem.expectedProvider], "file_read repeated attempt"), undefined)
       stateMismatch(
@@ -412,6 +606,33 @@ test("four distinct cursors follow every page through restarts with typed nonrep
           const marker = fake.calls.length
           const input = cursor === undefined ? cursorCase.input : { ...cursorCase.input, cursor }
           const page = answerOf(await plugin.call(cursorCase.method, input))
+          const expectedEventId = cursorCase.expectedAll[pages - 1] as string
+          const expectedText = cursorCase.id === "saved"
+            ? expectedEventId.endsWith(":1")
+              ? "Saved cursor one."
+              : "Saved cursor two."
+            : expectedEventId.endsWith(":1")
+              ? "Cursor one."
+              : "Cursor two."
+          const expectedPage = expectedCursorPage(
+            cursorCase,
+            [
+              expectedCursorEvent(cursorCase, expectedEventId, expectedText, {
+                mentioned: cursorCase.id === "direct" || cursorCase.id === "mentions",
+                out: cursorCase.id === "saved",
+                senderId: cursorCase.senderId,
+              }),
+            ],
+            pages < cursorCase.expectedAll.length,
+          )
+          const { cursor: _pageCursor, ...pageAnswer } = page
+          assert.equal(
+            mismatchOf(pageAnswer, expectedPage, `${cursorCase.method} page ${pages} complete answer`),
+            undefined,
+          )
+          const trace = requestTraceSince(fake, marker)
+          assert.ok(trace.length > 0, `${cursorCase.method} page ${pages} recorded reads`)
+          assert.equal(trace.every((call) => call.alias === "work"), true, `${cursorCase.method} page ${pages} request aliases`)
           assert.equal(
             mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} cursor read mutation attempts`),
             undefined,
@@ -461,6 +682,13 @@ test("four distinct cursors follow every page through restarts with typed nonrep
       try {
         const marker = fake.calls.length
         const emptyPage = answerOf(await emptyPlugin.call(cursorCase.method, { ...cursorCase.input, cursor: finalCursor }))
+        const { cursor: _emptyCursor, ...emptyAnswer } = emptyPage
+        assert.equal(
+          mismatchOf(emptyAnswer, expectedCursorPage(cursorCase, [], false), `${cursorCase.method} empty continuation complete answer`),
+          undefined,
+        )
+        const emptyTrace = requestTraceSince(fake, marker)
+        assert.equal(emptyTrace.every((call) => call.alias === "work"), true, `${cursorCase.method} empty continuation aliases`)
         assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} empty continuation attempts`), undefined)
         assert.deepEqual(emptyPage["events"], [], `${cursorCase.method} empty continuation events`)
         assert.equal(emptyPage["more"], false, `${cursorCase.method} empty continuation more`)
@@ -484,6 +712,26 @@ test("four distinct cursors follow every page through restarts with typed nonrep
       try {
         const marker = fake.calls.length
         const arrivalPage = answerOf(await arrivalPlugin.call(cursorCase.method, { ...cursorCase.input, cursor: emptyCursor }))
+        {
+          const { cursor: _arrivalCursor, ...arrivalAnswer } = arrivalPage
+          const expectedArrivalPage = expectedCursorPage(
+            cursorCase,
+            [
+              expectedCursorEvent(cursorCase, cursorCase.expectedNewEvent, cursorCase.newArrival.text ?? "", {
+                mentioned: cursorCase.newArrival.mentioned === true,
+                out: cursorCase.newArrival.out === true,
+                senderId: cursorCase.newSenderId,
+              }),
+            ],
+            false,
+          )
+          assert.equal(
+            mismatchOf(arrivalAnswer, expectedArrivalPage, `${cursorCase.method} new event complete answer`),
+            undefined,
+          )
+        }
+        const arrivalTrace = requestTraceSince(fake, marker)
+        assert.equal(arrivalTrace.every((call) => call.alias === "work"), true, `${cursorCase.method} new-event continuation aliases`)
         assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} new-event continuation attempts`), undefined)
         const events = arrivalPage["events"] as readonly Record<string, unknown>[]
         assert.equal(events.length, 1, `${cursorCase.method} controlled new event returned once`)
@@ -535,6 +783,149 @@ test("four distinct cursors follow every page through restarts with typed nonrep
         assert.equal(tampered.code, "CURSOR_INVALID", `${cursorCase.method} refuses a tampered cursor`)
       } finally {
         await control.dispose()
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})
+
+test("documents the owner-substitution runtime gap for all four cursors pending a production fix", async () => {
+  const fixture = await createFixture()
+  const accepted = await telegramConformanceCases(fixture)
+  const replacementUser = { id: "9990001", name: "Replacement Owner" }
+  const replacementOwner = { id: "telegram:9990001", label: "Replacement Owner" }
+  const oldOwner = { id: "telegram:1000002", label: "Bo Example" }
+  for (const cursorCase of accepted.cursors) {
+    const root = mkdtempSync(join(tmpdir(), "tg-conformance-owner-"))
+    try {
+      if (cursorCase.method === "saved_list") {
+        const base = conformanceData()
+        const oldSaved = [
+          { chatId: "1000002", id: 1, date: 1796119200, out: true, from: { id: "1000002", name: "Bo Example" }, text: "Old saved one.", mentioned: false, files: [] },
+          { chatId: "1000002", id: 2, date: 1796119200, out: true, from: { id: "1000002", name: "Bo Example" }, text: "Old saved two.", mentioned: false, files: [] },
+        ]
+        const replacementSaved = [
+          { chatId: "9990001", id: 3, date: 1796119200, out: true, from: replacementUser, text: "Replacement saved.", mentioned: false, files: [] },
+        ]
+        const workData = {
+          ...base.work,
+          chats: [
+            ...base.work.chats.filter((chat) => chat.id !== "1000002"),
+            { id: "1000002", kind: "self" as const, title: "Saved Messages", unread: 0, mentions: 0, lastMessageAt: 1796119200 },
+            { id: "9990001", kind: "self" as const, title: "Saved Messages", unread: 0, mentions: 0, lastMessageAt: 1796119200 },
+          ],
+          messages: { ...base.work.messages, "1000002": oldSaved, "9990001": replacementSaved },
+        }
+        const plain = cursorCase.fake()
+        const plainRoot = mkdtempSync(join(tmpdir(), "tg-conformance-owner-plain-"))
+        try {
+          let plainSwitched = false
+          const plainProvider = {
+            ...plain,
+            async user(alias: string, signal?: AbortSignal) {
+              if (alias === "work" && plainSwitched) return replacementUser
+              return plain.user(alias, signal)
+            },
+          }
+          const first = await registered(runtimeFor(undefined, { provider: plainProvider, now: () => CONFORMANCE_NOW_MS }), {
+            journalPath: join(plainRoot, "first.sqlite"),
+            access: "all",
+          })
+          let firstCursor = ""
+          try {
+            const page = answerOf(await first.call("saved_list", cursorCase.input))
+            assert.deepEqual(page["owner"], oldOwner)
+            firstCursor = requireCursor(page["cursor"], "saved owner first cursor")
+          } finally {
+            await first.dispose()
+          }
+          plainSwitched = true
+          const second = await registered(runtimeFor(undefined, { provider: plainProvider, now: () => CONFORMANCE_NOW_MS }), {
+            journalPath: join(plainRoot, "second.sqlite"),
+            access: "all",
+          })
+          try {
+            const failed = await refusal(() => second.call("saved_list", { ...cursorCase.input, cursor: firstCursor }))
+            assert.equal(failed.code, "INPUT_INVALID", "saved_list without a replacement chat fails on the new saved chat id")
+          } finally {
+            await second.dispose()
+          }
+        } finally {
+          rmSync(plainRoot, { recursive: true, force: true })
+        }
+        const fake = fakeTelegram({
+          data: { work: workData, personal: base.personal },
+          now: () => CONFORMANCE_NOW_MS,
+        })
+        let switched = false
+        const provider = {
+          ...fake,
+          async user(alias: string, signal?: AbortSignal) {
+            if (alias === "work" && switched) return replacementUser
+            return fake.user(alias, signal)
+          },
+        }
+        const first = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
+          journalPath: join(root, "saved-first.sqlite"),
+          access: "all",
+        })
+        let savedCursor = ""
+        try {
+          const page = answerOf(await first.call("saved_list", cursorCase.input))
+          assert.deepEqual(page["owner"], oldOwner)
+          savedCursor = requireCursor(page["cursor"], "saved replacement first cursor")
+        } finally {
+          await first.dispose()
+        }
+        switched = true
+        const second = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
+          journalPath: join(root, "saved-second.sqlite"),
+          access: "all",
+        })
+        try {
+          const page = answerOf(await second.call("saved_list", { ...cursorCase.input, cursor: savedCursor }))
+          assert.deepEqual(page["owner"], replacementOwner, "saved_list accepts the previous cursor under the replacement owner")
+          assert.equal(page["account"], "work")
+          assert.equal(page["source"], "saved")
+        } finally {
+          await second.dispose()
+        }
+        continue
+      }
+      const fake = cursorCase.fake()
+      let switched = false
+      const provider = {
+        ...fake,
+        async user(alias: string, signal?: AbortSignal) {
+          if (alias === "work" && switched) return replacementUser
+          return fake.user(alias, signal)
+        },
+      }
+      const first = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
+        journalPath: join(root, "first.sqlite"),
+        access: "all",
+      })
+      let cursor = ""
+      try {
+        const page = answerOf(await first.call(cursorCase.method, cursorCase.input))
+        assert.deepEqual(page["owner"], oldOwner)
+        cursor = requireCursor(page["cursor"], `${cursorCase.method} owner first cursor`)
+      } finally {
+        await first.dispose()
+      }
+      switched = true
+      const second = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
+        journalPath: join(root, "second.sqlite"),
+        access: "all",
+      })
+      try {
+        const page = answerOf(await second.call(cursorCase.method, { ...cursorCase.input, cursor }))
+        assert.deepEqual(page["owner"], replacementOwner, `${cursorCase.method} accepts the previous cursor under the replacement owner`)
+        assert.equal(page["account"], "work")
+        assert.equal(page["source"], cursorCase.source)
+      } finally {
+        await second.dispose()
       }
     } finally {
       rmSync(root, { recursive: true, force: true })
@@ -617,6 +1008,62 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
     )
     assert.equal(mutationAttemptsSince(personalFake, personalMarker).length, 1)
     assert.equal(mutationAttemptsSince(personalFake, personalMarker)[0]?.alias, "personal")
+
+    const traceFake = conformanceFake()
+    const mutableInput = {
+      chat: WORK_GROUP,
+      caption: "trace caption",
+      files: [{ name: "trace.txt", bytes: new Uint8Array([1, 2, 3]) }],
+    }
+    const traceMarker = traceFake.calls.length
+    await traceFake.sendFiles("work", mutableInput)
+    const recorded = requestTraceSince(traceFake, traceMarker)
+    assert.equal(recorded.length, 1)
+    const recordedInput = answerOf(recorded[0]?.input)
+    assert.equal(recordedInput["chat"], WORK_GROUP)
+    assert.equal(recordedInput["caption"], "trace caption")
+    const recordedFiles = recordedInput["files"] as ReadonlyArray<Record<string, unknown>>
+    assert.deepEqual(Array.from(recordedFiles[0]?.["bytes"] as Uint8Array), [1, 2, 3])
+    mutableInput.chat = "changed after record"
+    mutableInput.files[0] = { name: "changed.txt", bytes: new Uint8Array([9]) }
+    assert.throws(() => {
+      recordedInput["chat"] = "changed through returned view"
+    }, TypeError)
+    const viewBytes = recordedFiles[0]?.["bytes"] as Uint8Array
+    viewBytes[0] = 9
+    const reread = requestTraceSince(traceFake, traceMarker)
+    const rereadInput = answerOf(reread[0]?.input)
+    assert.equal(rereadInput["chat"], WORK_GROUP, "recorded request keeps immutable original input")
+    const rereadFiles = rereadInput["files"] as ReadonlyArray<Record<string, unknown>>
+    assert.deepEqual(Array.from(rereadFiles[0]?.["bytes"] as Uint8Array), [1, 2, 3])
+    assert.equal(rereadFiles[0]?.["name"], "trace.txt")
+
+    const nullFake = conformanceFake()
+    const nullMarker = nullFake.calls.length
+    await assert.rejects(() => nullFake.sendFiles("work", null as never), TypeError)
+    const nullTrace = requestTraceSince(nullFake, nullMarker)
+    assert.equal(nullTrace.length, 1, "refused sendFiles with explicit null is recorded at entry")
+    assert.equal(nullTrace[0]?.method, "sendFiles")
+    assert.equal(nullTrace[0]?.alias, "work")
+    assert.equal(nullTrace[0]?.input, null)
+
+    const malformedFake = conformanceFake()
+    const malformedMarker = malformedFake.calls.length
+    await assert.rejects(() => malformedFake.sendFiles("work", { chat: WORK_GROUP, caption: "bad", files: null } as never), TypeError)
+    const malformedTrace = requestTraceSince(malformedFake, malformedMarker)
+    assert.equal(malformedTrace.length, 1, "malformed sendFiles is recorded at entry")
+    assert.deepEqual(answerOf(malformedTrace[0]?.input), { chat: WORK_GROUP, caption: "bad", files: null })
+
+    const extraReadsFake = conformanceFake()
+    const extraMarker = extraReadsFake.calls.length
+    for (let index = 0; index < 8; index += 1) await extraReadsFake.user("personal")
+    const extraTrace = requestTraceSince(extraReadsFake, extraMarker)
+    assert.equal(extraTrace.length, 8)
+    assert.equal(extraTrace.every((call) => call.method === "user" && call.alias === "personal"), true)
+    assert.notEqual(
+      mismatchOf(extraTrace.map((call) => ({ method: call.method, alias: call.alias })), [], "extra personal reads"),
+      undefined,
+    )
 
     const failingFake = fakeTelegram({
       data: conformanceData(),
@@ -714,10 +1161,18 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
       readonly syntheticProviderFixture: typeof syntheticProviderFixture
       readonly isTrustedSyntheticFixture: (value: unknown) => boolean
     }
-    const externalFixture = await createFixture(secondKit.syntheticProviderFixture)
-    assert.equal(secondKit.isTrustedSyntheticFixture(externalFixture), true, "second public kit trusts its fixture")
-    assert.equal(isTrustedSyntheticFixture(externalFixture), false, "fixture came from an actual second module instance")
-    const externalCases = await telegramConformanceCases(externalFixture)
+    const noVerifier = await bracketedRefusal(controlFake, undefined, controlExpected, "second module without verifier", () =>
+      createFixture(secondKit.syntheticProviderFixture),
+    )
+    assert.equal(noVerifier.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    const externalFixture = await createFixture(secondKit.syntheticProviderFixture, secondKit.isTrustedSyntheticFixture)
+    assert.equal(secondKit.isTrustedSyntheticFixture(externalFixture), true)
+    assert.equal(isTrustedSyntheticFixture(externalFixture), false)
+    const noLocalTrust = await bracketedRefusal(controlFake, undefined, controlExpected, "second module fixture without verifier", () =>
+      telegramConformanceCases(externalFixture),
+    )
+    assert.equal(noLocalTrust.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    const externalCases = await telegramConformanceCases(externalFixture, secondKit.isTrustedSyntheticFixture)
     assert.equal(externalCases.cases.length, 19)
     assert.equal(externalCases.fixture, externalFixture)
     const refusedVerifier = await bracketedRefusal(controlFake, undefined, controlExpected, "refused injected verifier", () =>
@@ -726,6 +1181,43 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
     assert.equal(refusedVerifier.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
     const allowedVerifier = await telegramConformanceCases(externalFixture, (value) => value === externalFixture)
     assert.equal(allowedVerifier.fixture, externalFixture)
+
+    const freezeClone = (value: unknown): unknown => {
+      if (typeof value !== "object" || value === null) return value
+      for (const child of Object.values(value as Record<string, unknown>)) freezeClone(child)
+      return Object.freeze(value)
+    }
+    const frozenClone = freezeClone(structuredClone(fixture)) as SyntheticProviderFixture
+    const frozenCloneFactoryRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "frozen clone from untrusted factory", () =>
+      createFixture(() => frozenClone),
+    )
+    assert.equal(frozenCloneFactoryRefusal.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    const frozenCloneCasesRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "frozen clone without local trust", () =>
+      telegramConformanceCases(frozenClone),
+    )
+    assert.equal(frozenCloneCasesRefusal.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+
+    const mutableSpread = { ...fixture }
+    const mutableSpreadRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "mutable spread fixture", () =>
+      createFixture(() => mutableSpread as SyntheticProviderFixture),
+    )
+    assert.equal(mutableSpreadRefusal.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    const spreadCasesRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "mutable spread cases", () =>
+      telegramConformanceCases(mutableSpread as SyntheticProviderFixture),
+    )
+    assert.equal(spreadCasesRefusal.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    const strayUncertain = Object.freeze({
+      ...fixture,
+      uncertain: Object.freeze({ method: "commit_send" }),
+    }) as unknown as SyntheticProviderFixture
+    const strayUntrusted = await bracketedRefusal(controlFake, undefined, controlExpected, "stray uncertain without verifier", () =>
+      createFixture(() => strayUncertain),
+    )
+    assert.equal(strayUntrusted.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    const strayRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "stray uncertain fixture", () =>
+      createFixture(() => strayUncertain, (value) => value === strayUncertain),
+    )
+    assert.equal(strayRefusal.code, "SYNTHETIC_FIXTURE_INVALID")
     const wrongKindFactory = await bracketedRefusal(controlFake, undefined, controlExpected, "wrong-kind factory", () =>
       createFixture(() => ({ kind: "wrong", plugin: "telegram" }) as unknown as SyntheticProviderFixture),
     )

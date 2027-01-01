@@ -101,6 +101,27 @@ export interface Question {
   readonly save?: readonly string[]
 }
 
+/** One entry in the shared chronology of permission assertions and provider requests. */
+export type ChronologyEntry =
+  | {
+      readonly kind: "permission"
+      readonly sessionID: string
+      readonly agent?: string
+      readonly action: string
+      readonly resources: readonly string[]
+      readonly source?: unknown
+      readonly ruleEffect: "allow" | "ask" | "deny"
+      readonly effect: "allow" | "ask" | "deny"
+      readonly required: boolean
+      readonly decision: "allow" | "deny"
+      readonly allowed: boolean
+    }
+  | {
+      readonly kind: "provider"
+      readonly method: string
+      readonly alias: string
+    }
+
 /** One fresh evaluated permission assertion, including the effective ask and decision for that invocation. */
 export interface PermissionCheck {
   readonly sessionID: string
@@ -134,6 +155,8 @@ export interface Registered {
   readonly questions: readonly Question[]
   /** Fresh evaluated permission checks, one per assertion invocation. */
   readonly permissionChecks: readonly PermissionCheck[]
+  /** Permission assertions and provider requests in the order they happened, including refusals. */
+  readonly chronology: readonly ChronologyEntry[]
   /** Every bus event the registered RPC registration emitted. */
   readonly emitted: readonly RpcEmitted[]
   /** Append one permission rule to the agent after the generated rules, as an agent's own rule sits there. */
@@ -163,6 +186,7 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
   const asked: Asked[] = []
   const questions: Question[] = []
   const permissionChecks: PermissionCheck[] = []
+  const chronology: ChronologyEntry[] = []
   const emitted: RpcEmitted[] = []
   const tools = new Map<string, Tool>()
   let rpcMethods: Record<
@@ -271,6 +295,32 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
         let required = false
         let allowed = false
         let decision: "allow" | "deny" = "deny"
+        const chronological: {
+          kind: "permission"
+          sessionID: string
+          agent?: string
+          action: string
+          resources: readonly string[]
+          source?: unknown
+          ruleEffect: "allow" | "ask" | "deny"
+          effect: "allow" | "ask" | "deny"
+          required: boolean
+          decision: "allow" | "deny"
+          allowed: boolean
+        } = {
+          kind: "permission",
+          sessionID: input.sessionID,
+          ...(input.agent === undefined ? {} : { agent: input.agent }),
+          action: input.action,
+          resources: [...input.resources],
+          ...(input.source === undefined ? {} : { source: input.source }),
+          ruleEffect: "allow",
+          effect: "allow",
+          required: false,
+          decision: "deny",
+          allowed: false,
+        }
+        chronology.push(chronological)
         try {
           for (const resource of input.resources.length === 0 ? ["*"] : input.resources) {
             const found = evaluate(rules, input.action, resource)
@@ -304,6 +354,11 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
           }
           allowed = true
         } finally {
+          chronological.ruleEffect = ruleEffect
+          chronological.effect = effect
+          chronological.required = required
+          chronological.decision = decision
+          chronological.allowed = allowed
           permissionChecks.push({
             sessionID: input.sessionID,
             ...(input.agent === undefined ? {} : { agent: input.agent }),
@@ -352,9 +407,21 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
       },
     },
   } as unknown as RegisterContext
+  const observedProvider = new Proxy(runtime.provider, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver) as unknown
+      if (typeof value !== "function") return value
+      const method = String(property)
+      return (...args: unknown[]) => {
+        const alias = typeof args[0] === "string" ? args[0] : ""
+        chronology.push({ kind: "provider", method, alias })
+        return Reflect.apply(value as (...inner: unknown[]) => unknown, target, args)
+      }
+    },
+  })
   const wired = await wireTelegram(
     context,
-    runtime,
+    { ...runtime, provider: observedProvider },
     options.grant === undefined ? {} : { grant: options.grant },
     options.timing ?? {},
     host.register,
@@ -363,6 +430,7 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
     asked,
     questions,
     permissionChecks,
+    chronology,
     emitted,
     addAgentRule(rule) {
       const agent = agents.find((held) => held.id === "build")
