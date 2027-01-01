@@ -2,12 +2,13 @@
  * One Telegram client per account alias, opened on first use and shared while the stored session stays the same.
  *
  * Every call reads the host's stored session again. A changed or removed session closes the stale client; concurrent
- * opens for the same session share one promise. An auth-gone answer closes the client, reports the account ended once
- * through `ended` and refuses with NEEDS_SIGN_IN. Watch listeners belong to the alias, so they move to a replacement
- * client and survive a session change.
+ * opens for the same session share one promise. A bound operation pins its exact stored session and refuses a changed
+ * session before each dispatch. An auth-gone answer closes the client, reports the account ended once through `ended`
+ * and refuses with NEEDS_SIGN_IN. Watch listeners belong to the alias, so they move to a replacement client and
+ * survive a session change.
  */
 import type { Message } from "@mtcute/core"
-import { failure } from "../errors.ts"
+import { failure, RefusalError } from "../errors.ts"
 import type { SharedRegistrationSource } from "../registration.ts"
 import { failureOf, isSessionGone } from "./failures.ts"
 import { openClient, type ClientOpener, type LibraryClient } from "./client.ts"
@@ -28,6 +29,12 @@ export interface Connections {
     alias: string,
     signal: AbortSignal | undefined,
     action: (client: LibraryClient) => Promise<T>,
+  ): Promise<T>
+  /** Bind one operation to the alias's exact current session and refuse a changed stored session before dispatch. */
+  bind<T>(
+    alias: string,
+    signal: AbortSignal | undefined,
+    action: (bound: Connections) => Promise<T>,
   ): Promise<T>
   watch(alias: string, listener: (message: Message) => void, signal?: AbortSignal): Promise<() => void>
   closeSession(session: string): Promise<void>
@@ -230,7 +237,13 @@ export function createConnections(options: ConnectionsOptions): Connections {
     return promise
   }
 
-  const use: Connections["use"] = async (alias, signal, action) => {
+  const sessionChanged = (): Error =>
+    failure("ACCOUNT_MISMATCH", "the account's session changed during the read", "Read again from a fresh call.")
+
+  const acquire = async (
+    alias: string,
+    signal: AbortSignal | undefined,
+  ): Promise<{ readonly entry: Entry; readonly key: string; readonly failedBefore: LibraryClient | undefined }> => {
     if (disposed) throw shuttingDown()
     if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
     const stored = await options.sessions(alias)
@@ -277,32 +290,101 @@ export function createConnections(options: ConnectionsOptions): Connections {
         }
       }
     }
-    let heldClient: LibraryClient | undefined
     const failedBefore = loopFailed.get(alias)
+    const entry = await ensureEntry(alias, stored.session, registration, key)
+    if (disposed) throw shuttingDown()
+    if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
+    return { entry, key, failedBefore }
+  }
+
+  const retryFailedLoop = (alias: string, entry: Entry, failedBefore: LibraryClient | undefined): void => {
+    const held = watchers.get(alias)
+    if (
+      failedBefore === entry.client &&
+      !disposed &&
+      entries.get(alias) === entry &&
+      held !== undefined &&
+      held.size > 0 &&
+      loops.get(alias) !== entry.client &&
+      loopFailed.get(alias) === entry.client
+    ) {
+      loopFailed.delete(alias)
+      void startLoop(alias, entry.client).catch(() => undefined)
+    }
+  }
+
+  const use: Connections["use"] = async (alias, signal, action) => {
+    let heldClient: LibraryClient | undefined
+    let heldKey: string | undefined
+    let acquired = false
     try {
-      const entry = await ensureEntry(alias, stored.session, registration, key)
+      const { entry, key, failedBefore } = await acquire(alias, signal)
+      acquired = true
       heldClient = entry.client
-      if (disposed) throw shuttingDown()
-      if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
-      const retryLoop = failedBefore === entry.client
+      heldKey = key
       const value = await action(entry.client)
-      const held = watchers.get(alias)
-      if (
-        retryLoop &&
-        !disposed &&
-        entries.get(alias) === entry &&
-        held !== undefined &&
-        held.size > 0 &&
-        loops.get(alias) !== entry.client &&
-        loopFailed.get(alias) === entry.client
-      ) {
-        loopFailed.delete(alias)
-        void startLoop(alias, entry.client).catch(() => undefined)
-      }
+      retryFailedLoop(alias, entry, failedBefore)
       return value
     } catch (error) {
       if (isSessionGone(error)) {
-        if (heldClient !== undefined) await endSession(alias, heldClient, key)
+        if (!acquired && error instanceof RefusalError) throw error
+        if (heldClient !== undefined && heldKey !== undefined) await endSession(alias, heldClient, heldKey)
+        throw needsSignIn(alias)
+      }
+      throw error
+    }
+  }
+
+  const bind: Connections["bind"] = async (alias, signal, action) => {
+    let heldClient: LibraryClient | undefined
+    let heldKey: string | undefined
+    let acquired = false
+    try {
+      const { entry, key, failedBefore } = await acquire(alias, signal)
+      acquired = true
+      heldClient = entry.client
+      heldKey = key
+      const bound: Connections = {
+        async use<T>(
+          callAlias: string,
+          callSignal: AbortSignal | undefined,
+          runAction: (client: LibraryClient) => Promise<T>,
+        ): Promise<T> {
+          if (callAlias !== alias) throw sessionChanged()
+          if (disposed) throw shuttingDown()
+          if (aborted(callSignal)) throw failureOf(undefined, { ...(callSignal === undefined ? {} : { signal: callSignal }) })
+          const stored = await options.sessions(alias)
+          if (disposed) throw shuttingDown()
+          if (aborted(callSignal)) throw failureOf(undefined, { ...(callSignal === undefined ? {} : { signal: callSignal }) })
+          if (stored === undefined) throw needsSignIn(alias)
+          if (keyOf(stored.session, stored.registration) !== key || entries.get(alias) !== entry) throw sessionChanged()
+          return runAction(entry.client)
+        },
+        async bind<T>(
+          callAlias: string,
+          _callSignal: AbortSignal | undefined,
+          runAction: (next: Connections) => Promise<T>,
+        ): Promise<T> {
+          if (callAlias !== alias) throw sessionChanged()
+          return runAction(bound)
+        },
+        watch(callAlias, listener, callSignal) {
+          return watch(callAlias, listener, callSignal)
+        },
+        closeSession(session) {
+          return closeSession(session)
+        },
+        dispose() {
+          return dispose()
+        },
+      }
+      const value = await action(bound)
+      retryFailedLoop(alias, entry, failedBefore)
+      return value
+    } catch (error) {
+      if (isSessionGone(error)) {
+        if (!acquired && error instanceof RefusalError) throw error
+        if (heldClient !== undefined && heldKey !== undefined) await endSession(alias, heldClient, heldKey)
         throw needsSignIn(alias)
       }
       throw error
@@ -410,5 +492,5 @@ export function createConnections(options: ConnectionsOptions): Connections {
     return disposal
   }
 
-  return { use, watch, closeSession, dispose }
+  return { use, bind, watch, closeSession, dispose }
 }

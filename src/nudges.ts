@@ -160,10 +160,11 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
     }
   }
 
-  return {
-    observe(port: TelegramPort): TelegramPort {
-      return {
-        async user(alias, signal) {
+  const observe = (port: TelegramPort): TelegramPort => ({
+    async withSession(alias, signal, action) {
+      return port.withSession(alias, signal, (bound) => action(observe(bound)))
+    },
+    async user(alias, signal) {
           const result = await port.user(alias, signal)
           used(alias, port)
           return result
@@ -304,11 +305,13 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
           used(alias, port)
           return result
         },
-        watch(alias, listener, signal) {
-          return port.watch(alias, listener, signal)
-        },
-      }
+    watch(alias, listener, signal) {
+      return port.watch(alias, listener, signal)
     },
+  })
+
+  return {
+    observe,
     bindBus(next: Bus | undefined): void {
       bus = next
     },

@@ -178,7 +178,10 @@ at most 256 of them, and a restart makes them `CURSOR_INVALID`. The four feed so
 provider-reported current Telegram owner, so a cursor issued by another owner under the same alias is refused before
 any event is read, dispatched or turned into another effect, and refusals never carry a raw Telegram user id. A legacy
 feed cursor without an owner binding is refused the same way rather than accepted without an owner check; read again
-without a cursor and pass `since` to start a fresh owner-bound read. `PERMISSION_DENIED`
+without a cursor and pass `since` to start a fresh owner-bound read. Each feed operation also binds the exact stored
+account session that verified the owner; a session change during the operation refuses with `ACCOUNT_MISMATCH` before
+any further port call is dispatched. The Saved Messages cursor holds only its time, last message id and owner digest,
+not the redundant owner chat id. `PERMISSION_DENIED`
 refuses a declined ask on `file_read` or a commit, refuses a `thread_read` whose scope
 does not hold every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
 scheduled message that is not the account's own, refuses a poll in a chat that forbids it, refuses sending a file in a

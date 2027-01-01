@@ -770,6 +770,9 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
 
   const port: FakeTelegram = {
     calls,
+    async withSession(_alias, _signal, action) {
+      return action(this)
+    },
     setFolderChats(alias, folderId, chatIds) {
       const source = baseOf(alias)
       const data = copyOf(alias, source)

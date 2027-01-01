@@ -176,10 +176,13 @@ the plugin, method or source, account alias and scope; the four feed sources als
 provider-reported current Telegram owner, checked against the port before any event is read. A cursor from another
 owner under the same alias, another source, account or scope, or a legacy feed cursor without an owner binding is
 refused with `CURSOR_INVALID`, with no event read, dispatch or other effect, and errors carry no raw Telegram user id.
-A valid owner-bound cursor resumes across a restart from the same owner and ordered position. Message reads also bind
-a digest of the other inputs, so one account's cursor cannot page another account's data. The real adapter keeps its
-stored cursors in process memory, at most 256 tokens bound to their alias and operation, and a restart makes them
-`CURSOR_INVALID`.
+The whole feed operation is bound to the exact stored session that verified the owner, so an alias session replaced
+mid-operation is refused with `ACCOUNT_MISMATCH` before the next port call is dispatched and no replacement account
+peeks into the read. A valid owner-bound cursor resumes across a restart from the same owner and ordered position.
+The Saved Messages cursor carries only its time, last message id and owner digest, not the redundant owner chat id.
+Message reads also bind a digest of the other inputs, so one account's cursor cannot page another account's data. The
+real adapter keeps its stored cursors in process memory, at most 256 tokens bound to their alias and operation, and a
+restart makes them `CURSOR_INVALID`.
 
 ## Redaction
 

@@ -27,7 +27,20 @@ function visibleMessage(message: TelegramMessage): boolean {
 /** Wrap a port so the login-code service chat never appears in any answer. Wrapping a guarded port returns it unchanged. */
 export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
   if (guarded.has(port)) return port
-  const wrapped: TelegramPort = {
+  const wrapped = guardPort(port)
+  guarded.add(wrapped)
+  return wrapped
+}
+
+function guardPort(port: TelegramPort): TelegramPort {
+  return {
+    async withSession<T>(
+      alias: string,
+      signal: AbortSignal | undefined,
+      action: (bound: TelegramPort) => Promise<T>,
+    ): Promise<T> {
+      return port.withSession(alias, signal, (bound) => action(withLoginCodeGuard(bound)))
+    },
     async user(alias: string, signal?: AbortSignal): Promise<TelegramUser> {
       return port.user(alias, signal)
     },
@@ -329,6 +342,4 @@ export function withLoginCodeGuard(port: TelegramPort): TelegramPort {
       return port.closePoll(alias, input, signal)
     },
   }
-  guarded.add(wrapped)
-  return wrapped
 }

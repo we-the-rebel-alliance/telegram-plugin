@@ -23,9 +23,9 @@ import {
   startTime,
   type SourceEvent,
 } from "@we-the-rebel-alliance/plugin-contract/events"
-import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
+import type { MethodCall, MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import { packageName } from "../manifest.ts"
-import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
+import type { TelegramChat, TelegramMessage, TelegramPort } from "../provider/port.ts"
 import {
   DIRECT_SOURCE,
   assertPageFits,
@@ -51,6 +51,125 @@ import { ownerOf } from "./shared.ts"
 
 const MAX_CANDIDATES = 50
 
+async function runDirect(
+  plugin: string,
+  clock: () => number,
+  provider: TelegramPort,
+  request: ReturnType<typeof parsePageInput>,
+  call: MethodCall,
+) {
+  const binding = {
+    plugin,
+    source: DIRECT_SOURCE,
+    account: call.account,
+  }
+  const cursor = decodeCursor(binding, request.cursor, "direct_list")
+  const owner = ownerOf(await provider.user(call.account, call.signal))
+  const state = cursor === undefined ? undefined : checkCursorOwner(cursor, owner, "direct_list")
+  const now = clock()
+  const position: Position =
+    state === undefined
+      ? { t: Math.floor(startTime(request, now) / 1000) }
+      : parsePosition(state, "direct_list")
+  const afterCursor = position.c !== undefined && position.i !== undefined
+
+  const candidates: TelegramChat[] = []
+  const seenChats = new Set<string>()
+  let offset: string | undefined
+  let pages = 0
+  let exhausted = false
+  while (pages < 5) {
+    const answer = await provider.chats(
+      call.account,
+      { limit: 100, ...(offset === undefined ? {} : { offset }) },
+      call.signal,
+    )
+    pages += 1
+    for (const chat of answer.chats) {
+      if (chat.kind !== "user" && chat.kind !== "bot") continue
+      if (chat.id !== position.c && chat.lastMessageAt === undefined) continue
+      if (seenChats.has(chat.id)) continue
+      seenChats.add(chat.id)
+      candidates.push(chat)
+    }
+    if (answer.next === undefined) {
+      exhausted = true
+      break
+    }
+    offset = answer.next
+  }
+  if (!exhausted) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: "direct_list did not finish reading the account's chats within five chat pages",
+      next: "Use chat_read or search for the chats that need reading.",
+    })
+  }
+  if (candidates.length > MAX_CANDIDATES) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `direct_list found more than ${MAX_CANDIDATES} private chats with messages`,
+      next: "Use chat_read or search for the chats that need reading.",
+    })
+  }
+
+  const listed: Array<{
+    readonly message: TelegramMessage
+    readonly event: SourceEvent
+    readonly at: number
+  }> = []
+  let anyFull = false
+  for (const chat of candidates) {
+    const ownChat = position.c !== undefined && position.i !== undefined && chat.id === position.c
+    let query: { readonly since: number } | { readonly afterId: number }
+    if (position.c === undefined || position.i === undefined) {
+      query = { since: position.t }
+    } else {
+      const order = compareChat(chat.id, position.c)
+      if (order < 0) query = { since: position.t + 1 }
+      else if (order === 0) query = { afterId: position.i }
+      else query = { since: position.t }
+    }
+    const found = await provider.newer(
+      call.account,
+      { chat: chat.id, limit: request.limit + 1, ...query },
+      call.signal,
+    )
+    const eligible = effectiveMessages(found, ownChat ? { floor: position.t } : {})
+    if (found.length > request.limit && eligible.length > 0) anyFull = true
+    for (const item of eligible) {
+      const order = { date: item.at, chatId: item.message.chatId, id: item.message.id }
+      if (afterCursor && !isAfterPosition(order, position)) continue
+      listed.push({
+        message: item.message,
+        event: messageEvent(DIRECT_SOURCE, call.account, item.message, true, chat),
+        at: item.at,
+      })
+    }
+  }
+  listed.sort((left, right) =>
+    compareMessages(
+      { date: left.at, chatId: left.message.chatId, id: left.message.id },
+      { date: right.at, chatId: right.message.chatId, id: right.message.id },
+    ),
+  )
+  const screened = screenMessageEvents(listed)
+  const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "direct_list", [], request.limit)
+  const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : undefined
+  const nextPosition: Position =
+    lastItem === undefined
+      ? position
+      : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id }
+  const encoded = encodeCursor(binding, positionState(nextPosition), "direct_list", owner)
+  const more = selected.consumed < listed.length || anyFull
+  const extras = pageExtras(packageName, now, undefined, selected.refused)
+  return assertPageFits(
+    eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
+    65536,
+    "direct_list",
+  )
+}
+
 /** `direct_list`: the messages of the person's private chats, both ways, oldest first. */
 export function directListHandler(runtime: HandlerRuntime): MethodHandler {
   return {
@@ -60,115 +179,8 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
     async run(input, call) {
       const request = parsePageInput(input, {}, "direct_list")
       checkSource(request.source, "direct_list", DIRECT_SOURCE)
-      const binding = {
-        plugin: runtime.manifest.plugin.name,
-        source: DIRECT_SOURCE,
-        account: call.account,
-      }
-      const cursor = decodeCursor(binding, request.cursor, "direct_list")
-      const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
-      const state = cursor === undefined ? undefined : checkCursorOwner(cursor, owner, "direct_list")
-      const now = (runtime.now ?? Date.now)()
-      const position: Position =
-        state === undefined
-          ? { t: Math.floor(startTime(request, now) / 1000) }
-          : parsePosition(state, "direct_list")
-      const afterCursor = position.c !== undefined && position.i !== undefined
-
-      const candidates: TelegramChat[] = []
-      const seenChats = new Set<string>()
-      let offset: string | undefined
-      let pages = 0
-      let exhausted = false
-      while (pages < 5) {
-        const answer = await runtime.provider.chats(
-          call.account,
-          { limit: 100, ...(offset === undefined ? {} : { offset }) },
-          call.signal,
-        )
-        pages += 1
-        for (const chat of answer.chats) {
-          if (chat.kind !== "user" && chat.kind !== "bot") continue
-          if (chat.id !== position.c && chat.lastMessageAt === undefined) continue
-          if (seenChats.has(chat.id)) continue
-          seenChats.add(chat.id)
-          candidates.push(chat)
-        }
-        if (answer.next === undefined) {
-          exhausted = true
-          break
-        }
-        offset = answer.next
-      }
-      if (!exhausted) {
-        throw new SourceError({
-          code: "TOO_LARGE",
-          what: "direct_list did not finish reading the account's chats within five chat pages",
-          next: "Use chat_read or search for the chats that need reading.",
-        })
-      }
-      if (candidates.length > MAX_CANDIDATES) {
-        throw new SourceError({
-          code: "TOO_LARGE",
-          what: `direct_list found more than ${MAX_CANDIDATES} private chats with messages`,
-          next: "Use chat_read or search for the chats that need reading.",
-        })
-      }
-
-      const listed: Array<{
-        readonly message: TelegramMessage
-        readonly event: SourceEvent
-        readonly at: number
-      }> = []
-      let anyFull = false
-      for (const chat of candidates) {
-        const ownChat = position.c !== undefined && position.i !== undefined && chat.id === position.c
-        let query: { readonly since: number } | { readonly afterId: number }
-        if (position.c === undefined || position.i === undefined) {
-          query = { since: position.t }
-        } else {
-          const order = compareChat(chat.id, position.c)
-          if (order < 0) query = { since: position.t + 1 }
-          else if (order === 0) query = { afterId: position.i }
-          else query = { since: position.t }
-        }
-        const found = await runtime.provider.newer(
-          call.account,
-          { chat: chat.id, limit: request.limit + 1, ...query },
-          call.signal,
-        )
-        const eligible = effectiveMessages(found, ownChat ? { floor: position.t } : {})
-        if (found.length > request.limit && eligible.length > 0) anyFull = true
-        for (const item of eligible) {
-          const order = { date: item.at, chatId: item.message.chatId, id: item.message.id }
-          if (afterCursor && !isAfterPosition(order, position)) continue
-          listed.push({
-            message: item.message,
-            event: messageEvent(DIRECT_SOURCE, call.account, item.message, true, chat),
-            at: item.at,
-          })
-        }
-      }
-      listed.sort((left, right) =>
-        compareMessages(
-          { date: left.at, chatId: left.message.chatId, id: left.message.id },
-          { date: right.at, chatId: right.message.chatId, id: right.message.id },
-        ),
-      )
-      const screened = screenMessageEvents(listed)
-      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "direct_list", [], request.limit)
-      const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : undefined
-      const nextPosition: Position =
-        lastItem === undefined
-          ? position
-          : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id }
-      const encoded = encodeCursor(binding, positionState(nextPosition), "direct_list", owner)
-      const more = selected.consumed < listed.length || anyFull
-      const extras = pageExtras(packageName, now, undefined, selected.refused)
-      return assertPageFits(
-        eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
-        65536,
-        "direct_list",
+      return runtime.provider.withSession(call.account, call.signal, (provider) =>
+        runDirect(runtime.manifest.plugin.name, runtime.now ?? Date.now, provider, request, call),
       )
     },
   }

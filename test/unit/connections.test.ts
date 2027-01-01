@@ -883,6 +883,48 @@ test("two concurrent first uses of a shared session make one broker ask and one 
   }
 })
 
+test("connections bind refuses a changed stored session before dispatch and keeps same-session calls", async () => {
+  const stored: Record<string, StoredSession> = {
+    work: { session: "fake-session-1", registration: REGISTRATION },
+  }
+  const clients: Stub[] = []
+  const connections = createConnections({
+    sessions: async (alias) => stored[alias],
+    open: () => {
+      const next = stubClient()
+      clients.push(next)
+      return next.client
+    },
+  })
+  try {
+    let firstCalls = 0
+    let secondCalls = 0
+    await connections.bind("work", undefined, async (bound) => {
+      await bound.use("work", undefined, async (client) => {
+        assert.equal(client, clients[0]?.client)
+        firstCalls += 1
+      })
+      stored["work"] = { session: "fake-session-2", registration: REGISTRATION }
+      let caught: unknown
+      try {
+        await bound.use("work", undefined, async (client) => {
+          secondCalls += 1
+          return client
+        })
+      } catch (error) {
+        caught = error
+      }
+      assert.ok(caught instanceof SourceError)
+      assert.equal(caught.code, "ACCOUNT_MISMATCH")
+    })
+    assert.equal(firstCalls, 1)
+    assert.equal(secondCalls, 0)
+    assert.equal(clients.length, 1)
+  } finally {
+    await connections.dispose()
+  }
+})
+
 test("closeSession closes only the cached client using that session", async () => {
   const sessions = new Map<string, StoredSession>([
     ["work", { session: "fake-session-1", registration: REGISTRATION }],

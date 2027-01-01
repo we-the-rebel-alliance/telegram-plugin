@@ -460,6 +460,18 @@ export function signedInOnly(
       wrapped[key] = value
       continue
     }
+    if (key === "withSession") {
+      wrapped[key] = async (
+        alias: string,
+        signal: AbortSignal | undefined,
+        action: (bound: TelegramPort) => Promise<unknown>,
+      ) => {
+        const stored = await sessions(alias)
+        if (stored === undefined || !service.live(stored.session)) throw needsSignIn(alias)
+        return port.withSession(alias, signal, (bound) => action(signedInOnly(bound, sessions, service)))
+      }
+      continue
+    }
     wrapped[key] = async (alias: string, ...args: unknown[]) => {
       const stored = await sessions(alias)
       if (stored === undefined || !service.live(stored.session)) throw needsSignIn(alias)

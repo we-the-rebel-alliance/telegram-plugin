@@ -337,6 +337,24 @@ export function positionState(position: Position): Record<string, unknown> {
     : { t: position.t }
 }
 
+/** Parse a saved_list cursor position: a time and optional message id, never the redundant Saved Messages chat id. */
+export function parseSavedPosition(state: Record<string, unknown>, method: string): Position {
+  const keys = Object.keys(state)
+  const t = state["t"]
+  const i = state["i"]
+  if (!keys.every((key) => key === "t" || key === "i") || !isSecond(t)) {
+    throw cursorFailure(method)
+  }
+  if (i === undefined) return { t }
+  if (!isMessageId(i)) throw cursorFailure(method)
+  return { t, i }
+}
+
+/** A saved_list cursor state for a position without the redundant chat id. */
+export function savedPositionState(position: Position): Record<string, unknown> {
+  return position.i !== undefined ? { t: position.t, i: position.i } : { t: position.t }
+}
+
 /** The extras every feed page carries. */
 export function pageExtras(
   plugin: string,

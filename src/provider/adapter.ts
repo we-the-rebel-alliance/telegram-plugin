@@ -46,7 +46,8 @@
  * holding the last answered message. A message is never answered twice, and no older mention is skipped. A mention
  * that arrives after the first call and is newer than the anchor is not answered by later pages of that same read; the
  * next read from `since` finds it. Stored `next` values live in this process's memory, at most 256 of them, are bound to
- * their alias and operation, and a restart makes them `CURSOR_INVALID`.
+ * their alias and operation, and a restart makes them `CURSOR_INVALID`. `withSession` binds every port call in its
+ * action to the same connection manager lease, so a changed stored session is refused before dispatch.
  */
 import {
   InputMedia,
@@ -696,23 +697,6 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     return held
   }
 
-  const run = async <T>(
-    alias: string,
-    signal: AbortSignal | undefined,
-    context: Omit<FailureContext, "alias" | "signal">,
-    action: (client: LibraryClient) => Promise<T>,
-  ): Promise<T> => {
-    if (signal?.aborted === true) throw failureOf(undefined, { signal })
-    try {
-      return await connections.use(alias, signal, async (client) => {
-        if (signal?.aborted === true) throw failureOf(undefined, { signal })
-        return action(client)
-      })
-    } catch (error) {
-      throw failureOf(error, { ...context, ...(signal === undefined ? {} : { signal }), alias })
-    }
-  }
-
   const operation = (
     op: FailureOperation,
     extra: Omit<FailureContext, "op"> = {},
@@ -929,9 +913,37 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     return { messages: slice, ...(next === undefined ? {} : { next }) }
   }
 
-  return {
-    async user(alias, signal) {
-      return run(alias, signal, operation("user"), async (client) => {
+  const makePort = (active: Connections, boundAlias?: string): TelegramPort => {
+    const run = async <T>(
+      alias: string,
+      signal: AbortSignal | undefined,
+      context: Omit<FailureContext, "alias" | "signal">,
+      action: (client: LibraryClient) => Promise<T>,
+    ): Promise<T> => {
+      if (signal?.aborted === true) throw failureOf(undefined, { signal })
+      try {
+        return await active.use(alias, signal, async (client) => {
+          if (signal?.aborted === true) throw failureOf(undefined, { signal })
+          return action(client)
+        })
+      } catch (error) {
+        throw failureOf(error, { ...context, ...(signal === undefined ? {} : { signal }), alias })
+      }
+    }
+
+    const port: TelegramPort = {
+      async withSession(alias, signal, action) {
+        if (boundAlias !== undefined) {
+          if (alias !== boundAlias) {
+            throw failure("ACCOUNT_MISMATCH", "the operation is bound to another account", "Use the account the read named.")
+          }
+          return action(port)
+        }
+        return active.bind(alias, signal, (bound) => action(makePort(bound, alias)))
+      },
+
+      async user(alias, signal) {
+        return run(alias, signal, operation("user"), async (client) => {
         stopped(signal)
         return userOf(await client.getMe())
       })
@@ -1371,7 +1383,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     async watch(alias, listener, signal) {
       if (signal?.aborted === true) throw failureOf(undefined, { signal })
       try {
-        return await connections.watch(
+        return await active.watch(
           alias,
           (message) => {
             listener(noteOf(message))
@@ -1673,5 +1685,8 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
         return pollOf(closed)
       })
     },
+    }
+    return port
   }
+  return makePort(connections)
 }

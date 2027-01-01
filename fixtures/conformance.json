@@ -850,7 +850,7 @@
                 "hash": "sha256:8ea5965e674cacb7cf973e18d08a5ff494e33bd270e719250744efcfc54e3ed0"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoic2F2ZWQiLCJiIjoiZjYxZDIzNTdjOWM3MGI2MiIsInQiOjE3OTUwODk2MDAsImMiOiIxMDAwMDAyIiwiaSI6MSwibyI6IjEwMTFjNTIzYjViN2I0ZDcifQ",
+            "cursor": "eyJ2IjoyLCJzIjoic2F2ZWQiLCJiIjoiZjYxZDIzNTdjOWM3MGI2MiIsInQiOjE3OTUwODk2MDAsImkiOjEsIm8iOiIxMDExYzUyM2I1YjdiNGQ3In0",
             "more": false,
             "trust": "untrusted",
             "plugin": "@we-the-rebel-alliance/telegram-plugin",

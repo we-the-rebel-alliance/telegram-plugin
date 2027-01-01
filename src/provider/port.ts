@@ -163,6 +163,15 @@ export interface TelegramNote {
  * There is no member that votes, creates a chat, joins a chat or leaves a chat.
  */
 export interface TelegramPort {
+  /**
+   * Run one operation bound to the alias's exact current session. Every port call through the bound port checks the
+   * stored session still matches before dispatch and refuses with ACCOUNT_MISMATCH when it changed.
+   */
+  withSession<T>(
+    alias: string,
+    signal: AbortSignal | undefined,
+    action: (port: TelegramPort) => Promise<T>,
+  ): Promise<T>
   /** Who the alias's session is signed in as. Refuses with NEEDS_SIGN_IN when the alias has no session. It reads no content. */
   user(alias: string, signal?: AbortSignal): Promise<TelegramUser>
   /** The account's chats by recency, newest activity first. `offset` is the previous page's `next`; an `offset` the port did not issue rejects with `badOffset()` (CURSOR_INVALID). Refuses with NEEDS_SIGN_IN when the alias has no session. */

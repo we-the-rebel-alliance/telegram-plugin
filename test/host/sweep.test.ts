@@ -8,12 +8,15 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { encodeBoundCursor } from "@we-the-rebel-alliance/plugin-contract/cursor"
+import { decodeBoundCursor, encodeBoundCursor } from "@we-the-rebel-alliance/plugin-contract/cursor"
 import type { TelegramChat, TelegramMessage, TelegramPort, TelegramSender, TelegramUser } from "../../src/provider/port.ts"
+import { createAdapter } from "../../src/provider/adapter.ts"
+import { createConnections } from "../../src/provider/connections.ts"
+import type { LibraryClient } from "../../src/provider/client.ts"
 import { mustWait } from "../../src/provider/telegram.ts"
 import { AGENT_LINE } from "../../src/handlers/attribution.ts"
 import { fakeTelegram, WORK, WORK_USER, type FakeAccountData, type FakeArrival, type FakeTelegram } from "../support/fake.ts"
-import { runtimeFor } from "../support/handlers.ts"
+import { run, runtimeFor } from "../support/handlers.ts"
 import { registered, type Registered } from "../support/register.ts"
 
 type Answer = Record<string, unknown>
@@ -448,6 +451,11 @@ function cursorCases(): readonly CursorCase[] {
       ],
     },
   }
+  const foldersData: FakeAccountData = {
+    ...groupsData,
+    folders: [{ id: 1, title: "Sweep Folder" }],
+    folderChats: { 1: [groupA, groupB] },
+  }
   return [
     {
       method: "events_list",
@@ -456,6 +464,22 @@ function cursorCases(): readonly CursorCase[] {
       afterInsertion: [`${groupA}:2`, `${groupA}:3`, `${groupB}:1`, `${groupB}:2`],
       fake: fakeTelegram({ data: { work: groupsData } }),
       arrive: { chatId: groupA, id: 3, date: T0, text: "G arriving" },
+    },
+    {
+      method: "events_list",
+      input: {},
+      first: `${groupB}:1`,
+      afterInsertion: [`${groupB}:2`, `${groupA}:1`, `${groupA}:2`, `${groupA}:3`],
+      fake: fakeTelegram({ data: { work: groupsData } }),
+      arrive: { chatId: groupA, id: 3, date: T0, text: "Default arriving" },
+    },
+    {
+      method: "events_list",
+      input: { scope: { folders: ["1"] } },
+      first: `${groupB}:1`,
+      afterInsertion: [`${groupB}:2`, `${groupA}:1`, `${groupA}:2`, `${groupA}:3`],
+      fake: fakeTelegram({ data: { work: foldersData } }),
+      arrive: { chatId: groupA, id: 3, date: T0, text: "Folder arriving" },
     },
     {
       method: "direct_list",
@@ -484,7 +508,7 @@ function cursorCases(): readonly CursorCase[] {
   ]
 }
 
-test("four feed cursors resume across overlapping pages, new arrivals and restarts without moving the selection", async () => {
+test("feed cursors resume across overlapping pages, new arrivals and restarts without moving the selection", async () => {
   for (const cursorCase of cursorCases()) {
     const { fake, method } = cursorCase
     let cursor = ""
@@ -542,16 +566,17 @@ test("four feed cursors resume across overlapping pages, new arrivals and restar
     )
     assert.deepEqual(drained["events"], [], `${method} final cursor stays drained on the same owner after restart`)
     assert.equal(drained["more"], false, method)
+    const drainedCursor = String(drained["cursor"])
     const finalArrival = {
       ...cursorCase.arrive,
       id: (cursorCase.arrive.id ?? 0) + 20,
-      date: T0 + 5,
+      date: Math.floor(FIXED_NOW / 1000) - 10,
       text: "Final cursor arrival",
       ...(method === "mentions_list" ? { mentioned: true } : {}),
     }
     fake.arrive("work", finalArrival)
     const continued = await withPlugin(fake, { access: "all", now: () => FIXED_NOW }, async (plugin) =>
-      answerOf(await plugin.call(method, { account: "work", ...cursorCase.input, cursor: lastCursor, limit: 5 })),
+      answerOf(await plugin.call(method, { account: "work", ...cursorCase.input, cursor: drainedCursor, limit: 5 })),
     )
     assert.deepEqual(
       (continued["events"] as ReadonlyArray<Record<string, unknown>>).map((event) => String(event["external_id"])),
@@ -621,15 +646,41 @@ test("registered feed cursors refuse an alias whose Telegram owner changed, even
   const methods: ReadonlyArray<{
     readonly method: "events_list" | "direct_list" | "mentions_list" | "saved_list"
     readonly input: Readonly<Record<string, unknown>>
+    readonly binding: Readonly<Record<string, unknown>>
   }> = [
-    { method: "events_list", input: { scope: { chats: [SWAP_GROUP] } } },
-    { method: "events_list", input: {} },
-    { method: "events_list", input: { scope: { folders: ["1"] } } },
-    { method: "direct_list", input: {} },
-    { method: "mentions_list", input: {} },
-    { method: "saved_list", input: {} },
+    {
+      method: "events_list",
+      input: { scope: { chats: [SWAP_GROUP] } },
+      binding: { plugin: "telegram", source: "chats", account: "work", scope: { chats: [SWAP_GROUP] } },
+    },
+    {
+      method: "events_list",
+      input: {},
+      binding: { plugin: "telegram", source: "chats", account: "work" },
+    },
+    {
+      method: "events_list",
+      input: { scope: { folders: ["1"] } },
+      binding: { plugin: "telegram", source: "chats", account: "work", scope: { folders: ["1"] } },
+    },
+    {
+      method: "direct_list",
+      input: {},
+      binding: { plugin: "telegram", source: "direct", account: "work" },
+    },
+    {
+      method: "mentions_list",
+      input: {},
+      binding: { plugin: "telegram", source: "mentions", account: "work" },
+    },
+    {
+      method: "saved_list",
+      input: {},
+      binding: { plugin: "telegram", source: "saved", account: "work" },
+    },
   ]
-  for (const { method, input } of methods) {
+  for (const entry of methods) {
+    const { method, input, binding } = entry
     const oldFake = fakeTelegram({ data: { work: oldData } })
     let oldCursor = ""
     await withPlugin(oldFake, { access: "all", now: () => FIXED_NOW }, async (plugin) => {
@@ -639,7 +690,18 @@ test("registered feed cursors refuse an alias whose Telegram owner changed, even
       assert.deepEqual(page["owner"], { id: `telegram:${WORK_USER.id}`, label: WORK_USER.name }, method)
       oldCursor = String(page["cursor"])
       assert.ok(oldCursor.length > 0, method)
-      assert.equal(oldCursor.includes(WORK_USER.id), false, `${method} cursor hides the raw owner id`)
+      const decoded = decodeBoundCursor(binding as never, oldCursor)
+      assert.equal(decoded.ok, true, `${method} cursor decodes with its binding`)
+      if (decoded.ok) {
+        assert.match(String(decoded.state["o"]), /^[0-9a-f]{16}$/, `${method} cursor carries an owner digest`)
+        const rawState = JSON.stringify(decoded.state)
+        assert.equal(rawState.includes(WORK_USER.id), false, `${method} decoded cursor hides the raw old owner id`)
+        assert.equal(rawState.includes(SWAP_OWNER.id), false, `${method} decoded cursor hides a raw owner id`)
+        if (method === "saved_list") {
+          assert.equal(Object.hasOwn(decoded.state, "c"), false, "saved_list cursor has no redundant chat id")
+          assert.deepEqual(Object.keys(decoded.state).sort(), ["i", "o", "t"])
+        }
+      }
     })
 
     const newFake = fakeTelegram({ data: { work: newData } })
@@ -656,6 +718,208 @@ test("registered feed cursors refuse an alias whose Telegram owner changed, even
       )
       assert.equal(plugin.emitted.some((event) => event.event === "changed"), false, `${method} emits no changed event`)
     })
+  }
+})
+
+interface LocalFeedClient {
+  readonly client: LibraryClient
+  readonly calls: readonly string[]
+}
+
+function localFeedClient(options: {
+  readonly user: TelegramUser
+  readonly groupId: string
+  readonly privateId: string
+  readonly prefix: string
+  readonly onGetMe?: () => void
+}): LocalFeedClient {
+  const calls: string[] = []
+  const ownerPeer = {
+    type: "user",
+    id: Number(options.user.id),
+    firstName: options.user.name.split(" ")[0] ?? options.user.name,
+    lastName: options.user.name.split(" ").slice(1).join(" ") || null,
+    username: options.user.username ?? null,
+    isSelf: false,
+    isBot: false,
+  }
+  const groupPeer = {
+    type: "chat",
+    id: Number(options.groupId),
+    chatType: "supergroup",
+    title: `${options.prefix} Group`,
+    username: "swap_group",
+    membersCount: 2,
+    isForum: false,
+    isCreator: false,
+    isAdmin: false,
+    isBanned: false,
+    permissions: null,
+    defaultPermissions: null,
+    adminRights: null,
+  }
+  const privatePeer = {
+    type: "user",
+    id: Number(options.privateId),
+    firstName: "Peer",
+    lastName: "Example",
+    username: "peer_example",
+    isSelf: false,
+    isBot: false,
+  }
+  const message = (
+    id: number,
+    date: number,
+    chat: Record<string, unknown>,
+    sender: Record<string, unknown>,
+    text: string,
+    extra: { readonly mentioned?: boolean; readonly out?: boolean } = {},
+  ): Record<string, unknown> => ({
+    id,
+    date: new Date(date * 1000),
+    editDate: null,
+    isOutgoing: extra.out === true,
+    sender,
+    chat,
+    text,
+    replyToMessage: null,
+    replies: null,
+    isMention: extra.mentioned === true,
+    media: null,
+  })
+  const date = T0 + 10
+  const groupMessage = message(20, date, groupPeer, privatePeer, `${options.prefix} group`)
+  const groupMention = message(21, date, groupPeer, privatePeer, `${options.prefix} mention`, { mentioned: true })
+  const privateMessage = message(20, date, privatePeer, privatePeer, `${options.prefix} direct`)
+  const savedMessage = message(20, date, ownerPeer, ownerPeer, `${options.prefix} saved`, { out: true })
+  const dialogFor = (peer: Record<string, unknown>, lastMessage: Record<string, unknown>) => ({
+    peer,
+    unreadCount: 0,
+    unreadMentionsCount: 0,
+    lastMessage,
+    isArchived: false,
+    isMuted: false,
+  })
+  const groupDialog = dialogFor(groupPeer, groupMention)
+  const privateDialog = dialogFor(privatePeer, privateMessage)
+  const folder = { _: "dialogFilter", id: 1, title: { text: "Swap Folder" } }
+  const client = {
+    onNewMessage: { add() {}, remove() {} },
+    async getMe() {
+      calls.push("getMe")
+      options.onGetMe?.()
+      return ownerPeer
+    },
+    async resolvePeer() {
+      calls.push("resolvePeer")
+      return {}
+    },
+    async findDialogs(input: unknown) {
+      calls.push("findDialogs")
+      return input === groupPeer.id ? [groupDialog] : input === privatePeer.id ? [privateDialog] : []
+    },
+    iterDialogs(params: unknown) {
+      calls.push("iterDialogs")
+      const held = params as { readonly pinned?: string; readonly folder?: unknown }
+      const dialogs =
+        held.pinned === "only" ? [] : held.folder !== undefined ? [groupDialog] : [groupDialog, privateDialog]
+      return (async function* () {
+        for (const dialog of dialogs) yield dialog
+      })()
+    },
+    async getHistory(peer: unknown) {
+      calls.push("getHistory")
+      if (peer === groupPeer.id) return [groupMessage, groupMention]
+      if (peer === privatePeer.id) return [privateMessage]
+      if (peer === ownerPeer.id) return [savedMessage]
+      return []
+    },
+    async searchMessages(params: unknown) {
+      calls.push("searchMessages")
+      const held = params as { readonly chatId?: unknown }
+      return Object.assign(held.chatId === groupPeer.id ? [groupMention] : [], { total: 1 })
+    },
+    async getFolders() {
+      calls.push("getFolders")
+      return { filters: [folder] }
+    },
+    async startUpdatesLoop() {},
+    async stopUpdatesLoop() {},
+    async destroy() {},
+  }
+  return { client: client as unknown as LibraryClient, calls }
+}
+
+test("in-flight account-session swap refuses all six feed routes before any replacement read", async () => {
+  const oldData = swapAccountData(WORK_USER, { group: 1, direct: 1, saved: 1 }, T0, "Old")
+  const methods: ReadonlyArray<{
+    readonly method: "events_list" | "direct_list" | "mentions_list" | "saved_list"
+    readonly input: Readonly<Record<string, unknown>>
+  }> = [
+    { method: "events_list", input: { scope: { chats: [SWAP_GROUP] } } },
+    { method: "events_list", input: {} },
+    { method: "events_list", input: { scope: { folders: ["1"] } } },
+    { method: "direct_list", input: {} },
+    { method: "mentions_list", input: {} },
+    { method: "saved_list", input: {} },
+  ]
+  for (const { method, input } of methods) {
+    const oldFake = fakeTelegram({ data: { work: oldData } })
+    const oldPage = answerOf(
+      await run(runtimeFor(undefined, { provider: oldFake, now: () => FIXED_NOW }), method, {
+        account: "work",
+        ...input,
+        since: SWAP_SINCE,
+        limit: 1,
+      }, "work"),
+    )
+    const cursor = String(oldPage["cursor"])
+
+    const registration = { id: 1, hash: "0".repeat(32) }
+    let stored: { readonly session: string; readonly registration: typeof registration } = {
+      session: "swap-session-old",
+      registration,
+    }
+    const oldClient = localFeedClient({
+      user: WORK_USER,
+      groupId: SWAP_GROUP,
+      privateId: "2100101",
+      prefix: "Old",
+      onGetMe: () => {
+        stored = { session: "swap-session-new", registration }
+      },
+    })
+    const newClient = localFeedClient({
+      user: SWAP_OWNER,
+      groupId: SWAP_GROUP,
+      privateId: SWAP_PRIVATE,
+      prefix: "Replacement",
+    })
+    const opened: string[] = []
+    const connections = createConnections({
+      sessions: async () => stored,
+      open: async (_registration, session) => {
+        opened.push(session ?? "missing")
+        return session === "swap-session-old" ? oldClient.client : newClient.client
+      },
+    })
+    try {
+      const adapter = createAdapter(connections)
+      const refused = await refusal(() =>
+        run(runtimeFor(undefined, { provider: adapter, now: () => FIXED_NOW }), method, {
+          account: "work",
+          ...input,
+          cursor,
+          limit: 1,
+        }, "work"),
+      )
+      assert.equal(refused.code, "ACCOUNT_MISMATCH", method)
+      assert.deepEqual(oldClient.calls, ["getMe"], `${method} reads nothing from the old session after the swap`)
+      assert.deepEqual(newClient.calls, [], `${method} reads nothing from the replacement session`)
+      assert.deepEqual(opened, ["swap-session-old"], `${method} opens no replacement session`)
+    } finally {
+      await connections.dispose()
+    }
   }
 })
 
