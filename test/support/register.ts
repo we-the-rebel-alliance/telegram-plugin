@@ -101,6 +101,43 @@ export interface Question {
   readonly save?: readonly string[]
 }
 
+/** One entry in the shared chronology of permission assertions and provider requests. */
+export type ChronologyEntry =
+  | {
+      readonly kind: "permission"
+      readonly sessionID: string
+      readonly agent?: string
+      readonly action: string
+      readonly resources: readonly string[]
+      readonly source?: unknown
+      readonly ruleEffect: "allow" | "ask" | "deny"
+      readonly effect: "allow" | "ask" | "deny"
+      readonly required: boolean
+      readonly decision: "allow" | "deny"
+      readonly allowed: boolean
+    }
+  | {
+      readonly kind: "provider"
+      readonly method: string
+      readonly alias: string
+      readonly args: readonly unknown[]
+      readonly extraArguments?: readonly unknown[]
+    }
+
+/** One fresh evaluated permission assertion, including the effective ask and decision for that invocation. */
+export interface PermissionCheck {
+  readonly sessionID: string
+  readonly agent?: string
+  readonly action: string
+  readonly resources: readonly string[]
+  readonly source?: unknown
+  readonly ruleEffect: "allow" | "ask" | "deny"
+  readonly effect: "allow" | "ask" | "deny"
+  readonly required: boolean
+  readonly decision: "allow" | "deny"
+  readonly allowed: boolean
+}
+
 /** One bus event the registered RPC registration emitted. */
 export interface RpcEmitted {
   readonly id: string
@@ -118,6 +155,10 @@ export interface Registered {
   readonly asked: readonly Asked[]
   /** Metadata and save offers the gate received, one per assertion. */
   readonly questions: readonly Question[]
+  /** Fresh evaluated permission checks, one per assertion invocation. */
+  readonly permissionChecks: readonly PermissionCheck[]
+  /** Permission assertions and provider requests in the order they happened, including refusals. */
+  readonly chronology: readonly ChronologyEntry[]
   /** Every bus event the registered RPC registration emitted. */
   readonly emitted: readonly RpcEmitted[]
   /** Append one permission rule to the agent after the generated rules, as an agent's own rule sits there. */
@@ -146,6 +187,8 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
   const agents: { id: string; permissions: PermissionRule[] }[] = [{ id: "build", permissions: [] }]
   const asked: Asked[] = []
   const questions: Question[] = []
+  const permissionChecks: PermissionCheck[] = []
+  const chronology: ChronologyEntry[] = []
   const emitted: RpcEmitted[] = []
   const tools = new Map<string, Tool>()
   let rpcMethods: Record<
@@ -250,22 +293,80 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
         const agent = agents.find((held) => held.id === (input.agent ?? "build")) ?? agents[0]
         const rules = agent?.permissions ?? []
         let effect: "allow" | "ask" | "deny" = "allow"
-        for (const resource of input.resources.length === 0 ? ["*"] : input.resources) {
-          const found = evaluate(rules, input.action, resource)
-          if (found === "deny") throw new Error(`Permission denied: ${input.action}`)
-          if (found === "ask") effect = "ask"
+        let ruleEffect: "allow" | "ask" | "deny" = "allow"
+        let required = false
+        let allowed = false
+        let evaluated = false
+        let decision: "allow" | "deny" = "deny"
+        try {
+          for (const resource of input.resources.length === 0 ? ["*"] : input.resources) {
+            const found = evaluate(rules, input.action, resource)
+            if (found === "deny") {
+              ruleEffect = "deny"
+              effect = "deny"
+              evaluated = true
+              throw new Error(`Permission denied: ${input.action}`)
+            }
+            if (found === "ask") {
+              ruleEffect = "ask"
+              effect = "ask"
+            }
+          }
+          const metadata = typeof input.metadata === "object" && input.metadata !== null ? (input.metadata as { readonly required?: unknown }) : undefined
+          required = metadata?.required === true
+          if (required) effect = "ask"
+          const event: { effect: "allow" | "ask" | "deny"; source?: { readonly id: string } } = {
+            effect,
+            ...(typeof input.source === "object" && input.source !== null && "id" in input.source && typeof input.source.id === "string"
+              ? { source: { id: input.source.id } }
+              : {}),
+          }
+          for (const hook of [...hooks]) await hook(event)
+          effect = event.effect
+          if (event.effect === "deny") {
+            evaluated = true
+            throw new Error(`Permission denied: ${input.action}`)
+          }
+          if (event.effect === "ask") {
+            decision = answer
+            if (answer === "deny") {
+              evaluated = true
+              throw new Error(`Permission denied: ${input.action}`)
+            }
+          } else {
+            decision = "allow"
+          }
+          allowed = true
+          evaluated = true
+        } finally {
+          if (evaluated) {
+            chronology.push({
+              kind: "permission",
+              sessionID: input.sessionID,
+              ...(input.agent === undefined ? {} : { agent: input.agent }),
+              action: input.action,
+              resources: [...input.resources],
+              ...(input.source === undefined ? {} : { source: input.source }),
+              ruleEffect,
+              effect,
+              required,
+              decision,
+              allowed,
+            })
+          }
+          permissionChecks.push({
+            sessionID: input.sessionID,
+            ...(input.agent === undefined ? {} : { agent: input.agent }),
+            action: input.action,
+            resources: [...input.resources],
+            ...(input.source === undefined ? {} : { source: input.source }),
+            ruleEffect,
+            effect,
+            required,
+            decision,
+            allowed,
+          })
         }
-        const metadata = typeof input.metadata === "object" && input.metadata !== null ? (input.metadata as { readonly required?: unknown }) : undefined
-        if (metadata?.required === true) effect = "ask"
-        const event: { effect: "allow" | "ask" | "deny"; source?: { readonly id: string } } = {
-          effect,
-          ...(typeof input.source === "object" && input.source !== null && "id" in input.source && typeof input.source.id === "string"
-            ? { source: { id: input.source.id } }
-            : {}),
-        }
-        for (const hook of [...hooks]) await hook(event)
-        if (event.effect === "deny") throw new Error(`Permission denied: ${input.action}`)
-        if (event.effect === "ask" && answer === "deny") throw new Error(`Permission denied: ${input.action}`)
       },
       async list() {
         return []
@@ -301,9 +402,29 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
       },
     },
   } as unknown as RegisterContext
+  const observedProvider = new Proxy(runtime.provider, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver) as unknown
+      if (typeof value !== "function") return value
+      const method = String(property)
+      return (...args: unknown[]) => {
+        const alias = typeof args[0] === "string" ? args[0] : ""
+        const declared = method === "user" || method === "folders" ? 2 : 3
+        const extra = args.length > declared ? args.slice(declared) : []
+        chronology.push({
+          kind: "provider",
+          method,
+          alias,
+          args: Object.freeze([...args]),
+          ...(extra.length === 0 ? {} : { extraArguments: Object.freeze([...extra]) }),
+        })
+        return Reflect.apply(value as (...inner: unknown[]) => unknown, target, args)
+      }
+    },
+  })
   const wired = await wireTelegram(
     context,
-    runtime,
+    { ...runtime, provider: observedProvider },
     options.grant === undefined ? {} : { grant: options.grant },
     options.timing ?? {},
     host.register,
@@ -311,6 +432,8 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
   return {
     asked,
     questions,
+    permissionChecks,
+    chronology,
     emitted,
     addAgentRule(rule) {
       const agent = agents.find((held) => held.id === "build")

@@ -46,6 +46,42 @@ integrations and account refusals. `test/host/sweep.test.ts` drives similar dest
 accepted writes, dropped responses across a restart, independent destination readback and the four feed cursors over
 synthetic Telegram data. The owner-only real account checks in issue #12 remain separate and open.
 
+The fixture-backed handler suite for
+[plugin-contract issue #236](https://github.com/we-the-rebel-alliance/plugin-contract/issues/236) is
+`test/conformance/synthetic-fixture.test.ts` with `test/support/conformance-fixture.ts` and the public test entry
+`test/conformance/synthetic-fixture.ts`. It drives the real registered handlers over the existing fake port for every
+plan and commit pair, `file_read` and the four feed cursors. `createFixture(factory = syntheticProviderFixture)` builds
+the canonical fixture and a deeply frozen spec before calling a caller-supplied public factory once with that spec as
+its sole argument. The default local factory keeps local trust strict; a genuine foreign one-arg factory is accepted
+for its public descriptors and frozen contents, and the caller verifies it with that module's matching public
+verifier. Exact own data descriptors, recursive freezing, hidden symbols, unexpected fields, `uncertain` and the
+newer empty `options`/`mcpStatus` fields are checked, and wrapped local factories are refused without an explicit
+verifier. A disposable instrumented copy of the exact contract distribution proves the retained `answerAsk` adapter
+identity and callback result, absent fetch/MCP adapters and tool list, and that hidden callback, tool, uncertainty or
+ownership substitution on the returned object fails the matching caller's observation while the original spec stays
+intact. The ask callback approves only exact declared ask-method inputs for the work or personal alias with the exact
+resource array order and supported probe, denies refusal probes, and denies malformed, foreign, sparse or decorated
+arrays and objects. `telegramConformanceCases(fixture)` validates every field and refuses mismatched accounts, state, inputs, keys
+or expectations explicitly. It checks fresh evaluated permissions with exact method, alias, resources and decision in
+ordered per-invocation chronology before every protected provider call and every readback invocation (including both
+chat reads and both file downloads in forward readback), a complete immutable ordered request trace recorded at entry
+with complete positional argument lists, extra-argument and null sensitivity and no unexpected reads or bypassed
+replacement-owner user calls from beginning through disposal, exact raw refusal shape/message/data checked before any
+projection with intentional altered-message and unexpected-data negatives, strict nonempty string plan ids, exact
+arguments, results and complete independent preview, readback and cursor-page answers, all
+mutation attempts across methods and accounts (including failures), independent complete states after each stage,
+attachment bytes for reads and forwards, a complete recursive workspace snapshot including the source upload,
+surprise files, directories and modes, two aliases, restart replay, typed nonrepeated cursors across every page with a
+full ordered event answer, successful drained continuation, controlled new event and positive terminal-cursor resume
+after reopen, and deliberate wrong-answer controls. The owner-substitution runtime gap is preserved as four explicit
+cursor cases pending [issue #53](https://github.com/we-the-rebel-alliance/telegram-plugin/issues/53), with the owner
+changed behind the same alias and a valid replacement chat; those cases assert the complete leaked response, exact
+ordered requests and permissions, full sibling state and ordered attempt traces, including the pre-fix saved refusal;
+complete integration qualification is held pending that separate production fix, not simulated as a refusal. It does not make the generic `plugin-kit` T1 probes fixture-backed: the contract's
+synthetic host provides only HTTP fetch and MCP tool adapters, while the bundled Telegram transport in
+`src/provider/adapter.ts` uses MTProto with no fetch or MCP path. Those generic warnings therefore remain named
+missing proof, and no substitute transport is added to the plugin.
+
 ## Run them
 
 ```sh
@@ -112,6 +148,7 @@ the pack check, the docs check and the conformance check.
 | `test/unit/boundary.test.ts` | no file under `src/` outside `src/provider/` names a Telegram address or client library; no runtime, peer or optional dependency names a client library; the package has no `dependencies` key; and `devDependencies` names exactly one client library pinned exact |
 | `test/unit/bundle.test.ts` | the bundle inlines exactly the expected bundled packages, all named by NOTICE, includes the real provider files, has no wasm input, and the committed `dist/index.js` matches the bundle of the current source |
 | `test/conformance/fixture.test.ts` | the recorded status, probe, source pages, source probes, details with their consumer scope, suggest answers through the declared suggest method, scheduled list, poll read and file read answers and cursor refusals replay through the handlers, the recorded previews and commits for all eighteen actions, the cancellation refusal of all eighteen commits with a valid synthetic plan and the eight non-local grant cases replay, exactly `changed` is declared, and the fixture holds nothing shaped like a phone number, session or registration value, the service chat id or a secret inside a cursor |
+| `test/conformance/synthetic-fixture.test.ts` | the fixture-backed handler suite for plugin-contract issue #236: the `test/conformance/synthetic-fixture.ts` entry exports `createFixture(factory)` with an immutable pre-callback reference, strict default local trust, a genuine foreign one-arg factory accepted with caller-side matching-module verification, exact frozen descriptor and false hidden-field/`uncertain` checks with newer empty `options`/`mcpStatus` compatibility, and an instrumented matching-caller observation of retained adapters, identity, callback result, absent fetch/MCP declarations and hidden substitution controls; all eighteen plan and commit pairs, `file_read` and the four cursor methods check complete independent preview, readback and cursor-page answers, fresh evaluated permissions with exact method, alias, resources and decision in ordered chronology before every protected provider call including both forward-readback downloads, complete immutable ordered request traces with exact inputs, null/extra fields, cursor arguments and no extra reads, all mutation attempts including failures bracketed around every refusal, exact provider arguments, returned results and independent complete states after each stage including attachment bytes for forwards, files, complete recursive workspace source upload/surprise files/directories/modes, two aliases and restart replay; all cursor pages run through restarts with owner identity, typed nonrepeated cursors, exact empty continuation, controlled new events, full ordered event answers and complete scopes; the owner-substitution runtime gap is preserved as four explicit cursor cases pending issue #53 with the same alias and a valid replacement chat, holding complete qualification pending that production fix; deliberate wrong fixture, trust, plugin, mutable-input, account, target, argument, result, state, duplicate-effect, undefined-cursor, personal-draft-before-refusal and undeclared-mutation controls fail; the generic MTProto T1 gap is named rather than simulated |
 | `test/host/act.test.ts` | all eighteen action pairs, through the real `register`: the planId, the permission gate at each access level, unknown, used and expired plans, a plan of another action, a Read-only account's `SCOPE_MISSING`, a preview with a file carrying only the seven public keys and no path or hash, eleven files refused before the handler and ten planned, and a send with one file asked before the write, refused when the ask is denied, and sent once with replay |
 | `test/host/entry.test.ts` | `setup` from `src/index.ts` registers the integration accounts, answers through the real `register`, refuses missing and unknown aliases for `probe`, each read that resolves an account, all eighteen plans, registers all eighteen commits, resolves accounts for `direct_list`, `mentions_list` and `file_read`, emits `changed` through the shared wiring and disposes the watch and registration |
 | `test/host/sources.test.ts` | the sources through the real `register`: `direct_list` and `mentions_list` run without `metadata.required`, `file_read` is allowed under `all`, asks under `ask-changes` and is denied under `read-only`, a declined ask refuses with no provider call, an allow rule added under `ask-changes` names the agent in `unguardedAgents`, and `file_read` downloads one file only after approval, `status.unguardedAgents` names the agent while `state` stays `ready`, a fake arrival emits `changed` through the RPC registration, and `events_list` needs its scope and reads chats and folders |

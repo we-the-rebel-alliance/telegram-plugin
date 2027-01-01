@@ -1,3 +1,4 @@
+// biome-ignore-all lint/complexity/noArguments: preserve the complete true positional argument list including extra arguments at every provider call
 /**
  * The two synthetic Telegram accounts the tests and the conformance fixture use: `personal` and `work`.
  *
@@ -324,6 +325,8 @@ export interface FakeAccountData {
   readonly memberIds?: Readonly<Record<string, readonly string[]>>
   /** User ids whose privacy settings refuse an add. */
   readonly privateUsers?: readonly string[]
+  /** Pinned message ids seeded in each chat, by chat id. */
+  readonly pinned?: Readonly<Record<string, readonly number[]>>
 }
 
 const SERVICE_CHAT = chat("777000", "user", "Service Notices", 1, 1, 1795168800, { username: "service_notices" })
@@ -524,6 +527,10 @@ export interface TelegramCall {
   readonly input?: unknown
   /** The abort signal the call carried. */
   readonly signal: AbortSignal | undefined
+  /** The complete positional argument list the method received, in order. */
+  readonly args: readonly unknown[]
+  /** Any positional arguments beyond the method's declared parameters. */
+  readonly extraArguments?: readonly unknown[]
 }
 
 /** The fake port, with the reads it received. */
@@ -592,6 +599,7 @@ const FAKE_STATE = new WeakMap<
     readonly queue: (alias: string, chat: string) => readonly TelegramScheduled[]
     readonly members: (alias: string, chat: string) => readonly string[]
     readonly pinned: (alias: string, chat: string) => readonly number[]
+    readonly attachments: (alias: string, chat: string, messageId: number) => readonly Uint8Array[]
   }
 >()
 
@@ -602,8 +610,54 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
   const calls: TelegramCall[] = []
   const copies = new Map<string, CopyData>()
   const watchers = new Map<string, Set<(note: TelegramNote) => void>>()
-  const record = (method: string, alias: string, signal: AbortSignal | undefined, input?: unknown): void => {
-    calls.push({ method, alias, ...(input === undefined ? {} : { input }), signal })
+  const immutableClone = (value: unknown, seen = new WeakMap<object, unknown>()): unknown => {
+    if (value instanceof Uint8Array) return new Uint8Array(value)
+    if (typeof value !== "object" || value === null) return value
+    const existing = seen.get(value)
+    if (existing !== undefined) return existing
+    if (Array.isArray(value)) {
+      const copied: unknown[] = []
+      seen.set(value, copied)
+      for (const item of value) copied.push(immutableClone(item, seen))
+      return Object.freeze(copied)
+    }
+    const copied: Record<string, unknown> = {}
+    seen.set(value, copied)
+    for (const [key, item] of Object.entries(value)) copied[key] = immutableClone(item, seen)
+    return Object.freeze(copied)
+  }
+  const snapshotArgument = (value: unknown): unknown => {
+    if (value instanceof AbortSignal || typeof value === "function") return value
+    return immutableClone(value)
+  }
+  const record = (
+    method: string,
+    alias: string,
+    signal: AbortSignal | undefined,
+    input?: unknown,
+    rawArguments?: IArguments | readonly unknown[],
+  ): void => {
+    const raw = rawArguments === undefined ? [alias, signal] : Array.from(rawArguments)
+    const declared = method === "user" || method === "folders" || method === "unwatch" ? 2 : 3
+    const extra = raw.length > declared ? raw.slice(declared) : []
+    const args = Object.freeze(raw.map(snapshotArgument))
+    const extraArguments = extra.length === 0 ? undefined : Object.freeze(extra.map(snapshotArgument))
+    if (input === undefined) {
+      calls.push(Object.freeze({ method, alias, signal, args, ...(extraArguments === undefined ? {} : { extraArguments }) }))
+      return
+    }
+    const stored = immutableClone(input)
+    const entry = {
+      method,
+      alias,
+      get input(): unknown {
+        return immutableClone(stored)
+      },
+      signal,
+      args,
+      ...(extraArguments === undefined ? {} : { extraArguments }),
+    }
+    calls.push(Object.freeze(entry))
   }
   const baseOf = (alias: string): FakeAccountData => {
     const found = options.data?.[alias] ?? ACCOUNTS[alias]
@@ -652,7 +706,9 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       fileBytes,
       memberIds,
       privateUsers: source.privateUsers === undefined ? [] : [...source.privateUsers],
-      pinned: {},
+      pinned: Object.fromEntries(
+        Object.entries(source.pinned ?? {}).map(([chatId, ids]) => [chatId, [...ids]]),
+      ),
     }
     copies.set(alias, copy)
     return copy
@@ -785,17 +841,17 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       notify(alias, arrived)
     },
     async user(alias, signal) {
-      record("user", alias, signal)
+      record("user", alias, signal, undefined, arguments)
       return accountOf(alias).user
     },
     async chats(alias, input, signal) {
-      record("chats", alias, signal, input)
+      record("chats", alias, signal, input, arguments)
       const data = accountOf(alias)
       const page = paginate(chatsOf(data), input.offset, input.limit)
       return { chats: page.items, ...(page.next === undefined ? {} : { next: page.next }) }
     },
     async chat(alias, ref, signal) {
-      record("chat", alias, signal, ref)
+      record("chat", alias, signal, ref, arguments)
       const data = accountOf(alias)
       const found =
         "id" in ref
@@ -804,7 +860,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return found === undefined ? undefined : withNewest(data, found)
     },
     async history(alias, input, signal) {
-      record("history", alias, signal, input)
+      record("history", alias, signal, input, arguments)
       const data = accountOf(alias)
       const kept = chatMessages(data, input.chat)
         .filter((entry) => (input.beforeId === undefined || entry.id < input.beforeId) && (input.afterId === undefined || entry.id > input.afterId))
@@ -814,7 +870,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return kept.slice(0, Math.max(0, input.limit))
     },
     async newer(alias, input, signal) {
-      record("newer", alias, signal, input)
+      record("newer", alias, signal, input, arguments)
       const data = accountOf(alias)
       const ordered = [...chatMessages(data, input.chat)].sort((left, right) => left.id - right.id)
       let kept: readonly TelegramMessage[]
@@ -831,12 +887,12 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return kept.slice(0, Math.max(0, input.limit))
     },
     async message(alias, input, signal) {
-      record("message", alias, signal, input)
+      record("message", alias, signal, input, arguments)
       const data = accountOf(alias)
       return chatMessages(data, input.chat).find((entry) => entry.id === input.id)
     },
     async download(alias, input, signal) {
-      record("download", alias, signal, input)
+      record("download", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const downloadFailure = options.downloadFailures?.[alias]
       if (downloadFailure !== undefined) throw downloadFailure
@@ -851,7 +907,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return new Uint8Array(bytes)
     },
     async search(alias, input, signal) {
-      record("search", alias, signal, input)
+      record("search", alias, signal, input, arguments)
       const data = accountOf(alias)
       if (input.fromId !== undefined && input.chat === undefined) throw new Error("search across every chat cannot filter by sender")
       const pool =
@@ -868,7 +924,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return { messages: page.items, ...(page.next === undefined ? {} : { next: page.next }) }
     },
     async thread(alias, input, signal) {
-      record("thread", alias, signal, input)
+      record("thread", alias, signal, input, arguments)
       const data = accountOf(alias)
       chatMessages(data, input.chat)
       const discussion = data.discussions?.[input.chat]
@@ -881,7 +937,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return kept.slice(0, Math.max(0, input.limit))
     },
     async mentions(alias, input, signal) {
-      record("mentions", alias, signal, input)
+      record("mentions", alias, signal, input, arguments)
       const data = accountOf(alias)
       const kept = allMessages(data)
         .filter((entry) => entry.mentioned && entry.date >= input.since)
@@ -890,18 +946,18 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return { messages: page.items, ...(page.next === undefined ? {} : { next: page.next }) }
     },
     async folders(alias, signal) {
-      record("folders", alias, signal)
+      record("folders", alias, signal, undefined, arguments)
       return accountOf(alias).folders
     },
     async folderChats(alias, input, signal) {
-      record("folderChats", alias, signal, input)
+      record("folderChats", alias, signal, input, arguments)
       const data = accountOf(alias)
       if (!data.folders.some((folder) => folder.id === input.folder)) return undefined
       const members = new Set(data.folderChats[input.folder] ?? [])
       return chatsOf(data).filter((chat) => members.has(chat.id))
     },
     async watch(alias, listener, signal) {
-      record("watch", alias, signal)
+      record("watch", alias, signal, undefined, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       baseOf(alias)
       const listeners = watchers.get(alias) ?? new Set()
@@ -917,7 +973,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       }
     },
     async send(alias, input, signal) {
-      record("send", alias, signal, input)
+      record("send", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const sendFailure = options.sendFailures?.[alias]
       if (sendFailure !== undefined) throw sendFailure
@@ -973,11 +1029,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return { id, date }
     },
     async sendFiles(alias, input, signal) {
-      record("sendFiles", alias, signal, {
-        chat: input.chat,
-        caption: input.caption,
-        files: input.files.map((file) => ({ name: file.name, bytes: new Uint8Array(file.bytes) })),
-      })
+      record("sendFiles", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const sendFilesFailure = options.sendFilesFailures?.[alias]
       if (sendFilesFailure !== undefined) throw sendFilesFailure
@@ -1036,7 +1088,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return { ids, date }
     },
     async edit(alias, input, signal) {
-      record("edit", alias, signal, input)
+      record("edit", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const editFailure = options.editFailures?.[alias]
       if (editFailure !== undefined) throw editFailure
@@ -1058,7 +1110,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return { date }
     },
     async remove(alias, input, signal) {
-      record("remove", alias, signal, input)
+      record("remove", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const removeFailure = options.removeFailures?.[alias]
       if (removeFailure !== undefined) throw removeFailure
@@ -1074,7 +1126,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       data.messages[input.chat] = existing.filter((entry) => entry.id !== input.id)
     },
     async markRead(alias, input, signal) {
-      record("markRead", alias, signal, input)
+      record("markRead", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const markReadFailure = options.markReadFailures?.[alias]
       if (markReadFailure !== undefined) throw markReadFailure
@@ -1088,7 +1140,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       data.chats[chatIndex] = { ...chat, unread }
     },
     async saveDraft(alias, input, signal) {
-      record("saveDraft", alias, signal, input)
+      record("saveDraft", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const draftFailure = options.draftFailures?.[alias]
       if (draftFailure !== undefined) throw draftFailure
@@ -1101,7 +1153,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       data.drafts[input.chat] = input.text
     },
     async react(alias, input, signal) {
-      record("react", alias, signal, input)
+      record("react", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const reactFailure = options.reactFailures?.[alias]
       if (reactFailure !== undefined) throw reactFailure
@@ -1124,7 +1176,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       data.reactions[key] = input.emoji
     },
     async schedule(alias, input, signal) {
-      record("schedule", alias, signal, input)
+      record("schedule", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const scheduleFailure = options.scheduleFailures?.[alias]
       if (scheduleFailure !== undefined) throw scheduleFailure
@@ -1155,13 +1207,13 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return { id, sendAt: input.sendAt }
     },
     async scheduled(alias, input, signal) {
-      record("scheduled", alias, signal, input)
+      record("scheduled", alias, signal, input, arguments)
       const data = accountOf(alias)
       if (!data.chats.some((entry) => entry.id === input.chat)) throw noChat(input.chat)
       return [...(data.scheduled[input.chat] ?? [])].sort((left, right) => left.sendAt - right.sendAt || left.id - right.id)
     },
     async cancelScheduled(alias, input, signal) {
-      record("cancelScheduled", alias, signal, input)
+      record("cancelScheduled", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const cancelFailure = options.cancelFailures?.[alias]
       if (cancelFailure !== undefined) throw cancelFailure
@@ -1176,7 +1228,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       data.scheduled[input.chat] = queue.filter((entry) => entry.id !== input.id)
     },
     async createPoll(alias, input, signal) {
-      record("createPoll", alias, signal, input)
+      record("createPoll", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const pollFailure = options.pollFailures?.[alias]
       if (pollFailure !== undefined) throw pollFailure
@@ -1226,13 +1278,13 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       return { id, date }
     },
     async poll(alias, input, signal) {
-      record("poll", alias, signal, input)
+      record("poll", alias, signal, input, arguments)
       const data = accountOf(alias)
       if (!data.chats.some((entry) => entry.id === input.chat)) throw noChat(input.chat)
       return data.polls[input.chat]?.[input.id]
     },
     async invite(alias, input, signal) {
-      record("invite", alias, signal, input)
+      record("invite", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const inviteFailure = options.inviteFailures?.[alias]
       if (inviteFailure !== undefined) throw inviteFailure
@@ -1256,7 +1308,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       if (chat.members !== undefined) data.chats[chatIndex] = { ...chat, members: chat.members + 1 }
     },
     async forward(alias, input, signal) {
-      record("forward", alias, signal, input)
+      record("forward", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const forwardFailure = options.forwardFailures?.[alias]
       if (forwardFailure !== undefined) throw forwardFailure
@@ -1283,13 +1335,20 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
         mentioned: false,
         files: [...original.files],
       }
+      const sourceBytes = data.fileBytes[input.fromChat]?.[input.id] ?? []
+      if (sourceBytes.length > 0) {
+        data.fileBytes[input.toChat] = {
+          ...(data.fileBytes[input.toChat] ?? {}),
+          [id]: sourceBytes.map((bytes) => new Uint8Array(bytes)),
+        }
+      }
       data.messages[input.toChat] = [...(data.messages[input.toChat] ?? []), forwarded]
       data.chats[toIndex] = { ...toChat, lastMessageAt: date }
       notify(alias, forwarded)
       return { id, date }
     },
     async pin(alias, input, signal) {
-      record("pin", alias, signal, input)
+      record("pin", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const pinFailure = options.pinFailures?.[alias]
       if (pinFailure !== undefined) throw pinFailure
@@ -1304,7 +1363,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       if (!current.includes(input.id)) data.pinned[input.chat] = [...current, input.id]
     },
     async unpin(alias, input, signal) {
-      record("unpin", alias, signal, input)
+      record("unpin", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const unpinFailure = options.unpinFailures?.[alias]
       if (unpinFailure !== undefined) throw unpinFailure
@@ -1318,7 +1377,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       data.pinned[input.chat] = (data.pinned[input.chat] ?? []).filter((id) => id !== input.id)
     },
     async archive(alias, input, signal) {
-      record("archive", alias, signal, input)
+      record("archive", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const archiveFailure = options.archiveFailures?.[alias]
       if (archiveFailure !== undefined) throw archiveFailure
@@ -1335,7 +1394,7 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       }
     },
     async closePoll(alias, input, signal) {
-      record("closePoll", alias, signal, input)
+      record("closePoll", alias, signal, input, arguments)
       if (options.signedOut?.includes(alias) === true) throw needsSignIn(alias)
       const closeFailure = options.closePollFailures?.[alias]
       if (closeFailure !== undefined) throw closeFailure
@@ -1359,6 +1418,8 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     queue: (alias, chat) => [...(copies.get(alias)?.scheduled[chat] ?? [])],
     members: (alias, chat) => [...(copies.get(alias)?.memberIds[chat] ?? [])],
     pinned: (alias, chat) => [...(copies.get(alias)?.pinned[chat] ?? [])],
+    attachments: (alias, chat, messageId) =>
+      (copies.get(alias)?.fileBytes[chat]?.[messageId] ?? []).map((bytes) => new Uint8Array(bytes)),
   })
   return port
 }
@@ -1471,4 +1532,9 @@ export function pollCloseCalls(fake: Pick<FakeTelegram, "calls">): readonly Tele
 /** The pinned message ids in one chat of one alias now. */
 export function pinnedIdsOf(fake: FakeTelegram, alias: string, chat: string): readonly number[] {
   return FAKE_STATE.get(fake)?.pinned(alias, chat) ?? []
+}
+
+/** The stored attachment bytes of one message of one alias, without recording a provider call. */
+export function attachmentBytesOf(fake: FakeTelegram, alias: string, chat: string, messageId: number): readonly Uint8Array[] {
+  return FAKE_STATE.get(fake)?.attachments(alias, chat, messageId) ?? []
 }
