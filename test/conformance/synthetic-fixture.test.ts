@@ -34,6 +34,7 @@ import {
   conformanceFake,
   expectedCaseRequests,
   expectedCursorRequests,
+  expectedCursorResumeRequests,
   expectedStateAfter,
   initialWorkspaceFor,
   mutationAttemptsSince,
@@ -112,6 +113,7 @@ function assertPermissionChronology(
   expectedAccount: string,
   expectedMethod?: string,
   expectedEffect?: "allow" | "ask",
+  expectedDecision: "allow" | "deny" = "allow",
 ): void {
   const entries = plugin.chronology.slice(marker)
   const permissions = entries.filter(
@@ -140,7 +142,8 @@ function assertPermissionChronology(
     if (effect === "ask") {
       assert.equal(entry.required || entry.ruleEffect === "ask", true, `${label} permission ${entry.action} ask came from a rule or required metadata`)
     }
-    assert.equal(entry.decision, entry.allowed ? "allow" : "deny", `${label} permission ${entry.action} decision matches allowed`)
+    assert.equal(entry.decision, expectedDecision, `${label} permission ${entry.action} decision`)
+    assert.equal(entry.allowed, expectedDecision === "allow", `${label} permission ${entry.action} allowed flag`)
   }
 }
 
@@ -261,7 +264,7 @@ async function freshAsk(
     },
     `${method} chronological permission matches the fresh check`,
   )
-  assertPermissionChronology(plugin, chronologyStart, `${method} invocation`, account, method)
+  assertPermissionChronology(plugin, chronologyStart, `${method} invocation`, account, method, undefined, expectedDecision)
   assertProtectedChronology(plugin, chronologyStart, `${method} invocation`, { method, account, decision: expectedDecision })
   assert.deepEqual([...check.resources].sort(), expectedAskResources(method, account), `${method} ask resources`)
   assert.equal(check.effect, "ask", `${method} evaluated as an ask`)
@@ -330,16 +333,67 @@ function assertCursorRequests(
   fake: FakeTelegram,
   marker: number,
   cursorId: string,
-  stage: "pages" | "empty" | "arrival",
+  stage: "pages" | "empty" | "arrival" | "resumed",
   pageIndex = 0,
 ): ReadonlyArray<{ readonly method: string; readonly alias: string; readonly input?: unknown }> {
   const trace = requestTraceSince(fake, marker)
-  const expected = expectedRequestsForAccount(expectedCursorRequests(cursorId, stage, pageIndex), "work")
+  const requests = stage === "resumed" ? expectedCursorResumeRequests(cursorId) : expectedCursorRequests(cursorId, stage, pageIndex)
+  const expected = expectedRequestsForAccount(requests, "work")
   assert.equal(
     mismatchOf(trace, expected, `${cursorId} ${stage} complete ordered requests`),
     undefined,
   )
   return trace
+}
+
+const READBACK_INVOCATION_METHODS: Readonly<Record<string, readonly string[]>> = {
+  send: ["chat_read"],
+  reply: ["chat_read"],
+  edit: ["chat_read"],
+  delete: ["chat_read"],
+  mark_read: ["chats_list"],
+  draft: ["chat_read"],
+  note: ["chat_read"],
+  react: ["chat_read"],
+  schedule: ["scheduled_list"],
+  schedule_cancel: ["scheduled_list"],
+  poll: ["poll_read"],
+  invite: ["chat_read"],
+  forward: ["chat_read", "chat_read", "file_read", "file_read"],
+  pin: ["chat_read"],
+  unpin: ["chat_read"],
+  archive: ["chats_snapshot", "chat_read"],
+  poll_close: ["poll_read"],
+  file_export: [],
+  file_read: [],
+  send_files: ["chat_read", "file_read"],
+}
+
+const READ_METHOD_PROVIDER_CALLS: Readonly<Record<string, readonly string[]>> = {
+  chat_read: ["chat", "history"],
+  chats_list: ["chats"],
+  scheduled_list: ["chat", "user", "scheduled"],
+  poll_read: ["chat", "message", "poll"],
+  chats_snapshot: ["chats"],
+  file_read: ["chat", "message", "message", "download"],
+}
+
+/** Require the exact ordered permission and provider segment for every readback invocation. */
+function assertReadbackChronology(plugin: Registered, marker: number, caseId: string, account: string): void {
+  const methods = READBACK_INVOCATION_METHODS[caseId]
+  assert.ok(methods !== undefined, `no readback invocations for ${caseId}`)
+  const expected = methods.flatMap((method) => {
+    const calls = READ_METHOD_PROVIDER_CALLS[method]
+    assert.ok(calls !== undefined, `no provider calls for ${method}`)
+    return [`permission:telegram.${method}`, ...calls.map((call) => `provider:${call}:${account}`)]
+  })
+  const actual = plugin.chronology
+    .slice(marker)
+    .map((entry) => (entry.kind === "permission" ? `permission:${entry.action}` : `provider:${entry.method}:${entry.alias}`))
+  assert.equal(
+    mismatchOf(actual, expected, `${caseId} readback ordered permission and request chronology`),
+    undefined,
+  )
 }
 
 function requireCursor(value: unknown, label: string): string {
@@ -355,12 +409,12 @@ function expectedCursorEvent(
   cursorCase: { readonly id: string; readonly source: string; readonly method: string },
   externalId: string,
   text: string,
-  options: { readonly mentioned: boolean; readonly out: boolean; readonly senderId: string },
+  options: { readonly mentioned: boolean; readonly out: boolean; readonly senderId: string; readonly senderName?: string },
 ): SourceEvent {
   const colon = externalId.lastIndexOf(":")
   const chatId = externalId.slice(0, colon)
   const messageId = Number(externalId.slice(colon + 1))
-  const senderName = options.senderId === "1000002" ? "Bo Example" : "Priya Example"
+  const senderName = options.senderName ?? (options.senderId === "1000002" ? "Bo Example" : "Priya Example")
   let url: string | null = null
   const labels = [`chat:${chatId}`]
   if (options.mentioned) labels.push("mention")
@@ -521,6 +575,7 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
       const readbackContext: ReadbackContext = { plugin, fake, ...(location.folder === undefined ? {} : { folder: location.folder }) }
       const readback = await caseItem.readback(readbackContext)
       assertPermissionChronology(plugin, readbackChronology, `${caseItem.id} readback`, caseItem.account)
+      assertReadbackChronology(plugin, readbackChronology, caseItem.id, caseItem.account)
       assertProtectedChronology(plugin, readbackChronology, `${caseItem.id} readback`, {
         method: "file_read",
         account: caseItem.account,
@@ -747,6 +802,7 @@ test("matching factory caller observes retained adapters, callbacks and hidden s
     assert.equal((received[0] as Record<string, unknown>)["answerAsk"], CONFORMANCE_ANSWER_ASK)
     assert.equal(foreign.isTrustedSyntheticFixture(fixture), true)
     assert.equal(isTrustedSyntheticFixture(fixture), false)
+    const validAsk = { action: "telegram.commit_send", resources: ["work:account.read", "work:messages.send"], probe: "approval" }
 
     const verifyObservedBoundary = (
       candidate: SyntheticProviderFixture,
@@ -764,7 +820,7 @@ test("matching factory caller observes retained adapters, callbacks and hidden s
       assert.equal(observed.adapters.fetch, undefined, `${label} fetch identity absent`)
       assert.equal(observed.adapters.mcpCall, undefined, `${label} MCP call identity absent`)
       assert.equal(
-        (observed.adapters.answerAsk as () => unknown)(),
+        (observed.adapters.answerAsk as (ask: unknown) => unknown)(validAsk),
         "approve",
         `${label} answerAsk callback result`,
       )
@@ -775,6 +831,70 @@ test("matching factory caller observes retained adapters, callbacks and hidden s
 
     const positive = observer.observeRealFixture(fixture)
     verifyObservedBoundary(fixture, positive, "foreign fixture")
+    const askCallbacks: ReadonlyArray<readonly [string, (ask: unknown) => unknown]> = [
+      ["local", CONFORMANCE_ANSWER_ASK],
+      ["observed foreign adapter", positive.adapters.answerAsk as (ask: unknown) => unknown],
+    ]
+    for (const [label, answer] of askCallbacks) {
+      for (const method of Object.keys(manifest.methods)) {
+        const entry = manifest.methods[method as keyof typeof manifest.methods] as
+          | { readonly effect?: string; readonly operations?: readonly string[] }
+          | undefined
+        if (entry?.effect !== "ask") continue
+        for (const account of ["work", "personal"]) {
+          const operations: readonly string[] = entry.operations ?? []
+          const resources: readonly string[] =
+            operations.length === 0
+              ? [`${account}:*`]
+              : operations.map((operation: string) => `${account}:${operation}`)
+          for (const probe of ["normal", "approval", "repeat", "uncertain", "refusal"]) {
+            assert.equal(
+              answer({ action: `telegram.${method}`, resources, probe }),
+              probe === "refusal" ? "deny" : "approve",
+              `${label} exact supported ask ${method} ${account} ${probe}`,
+            )
+          }
+        }
+      }
+      const invalidAsks: readonly unknown[] = [
+        undefined,
+        null,
+        [],
+        {},
+        {},
+        { action: "telegram.commit_send", resources: ["work:account.read", "work:messages.send"] },
+        { action: "foreign.commit_send", resources: ["work:account.read", "work:messages.send"], probe: "approval" },
+        { action: "telegram.unknown_method", resources: ["work:account.read", "work:messages.send"], probe: "approval" },
+        { action: "telegram.events_list", resources: ["work:account.read", "work:chats.list", "work:folders.list", "work:messages.read"], probe: "approval" },
+        { action: "telegram.commit_send", resources: ["work:account.read", "work:messages.send"], probe: "unknown" },
+        { action: "telegram.commit_send", resources: null, probe: "approval" },
+        { action: "telegram.commit_send", resources: "work:account.read", probe: "approval" },
+        { action: "telegram.commit_send", resources: ["foreign:account.read", "foreign:messages.send"], probe: "approval" },
+        { action: "telegram.commit_send", resources: ["work:account.read", "work:messages.send", "work:extra"], probe: "approval" },
+        { action: "telegram.commit_send", resources: ["work:messages.send", "work:account.read"], probe: "approval" },
+        { action: "telegram.commit_send", resources: ["work:account.read", "work:messages.send"], probe: "approval", extra: true },
+        (() => {
+          const decorated = { action: "telegram.commit_send", resources: ["work:account.read", "work:messages.send"], probe: "approval" }
+          Object.defineProperty(decorated, Symbol("extra"), { value: true })
+          return decorated
+        })(),
+        (() => {
+          const sparse: string[] = []
+          sparse.length = 2
+          sparse[0] = "work:account.read"
+          return { action: "telegram.commit_send", resources: sparse, probe: "approval" }
+        })(),
+        (() => {
+          const decorated = ["work:account.read", "work:messages.send"]
+          Object.defineProperty(decorated, "extra", { value: "unexpected", enumerable: true })
+          return { action: "telegram.commit_send", resources: decorated, probe: "approval" }
+        })(),
+      ]
+      for (const ask of invalidAsks) {
+        assert.equal(answer(ask), "deny", `${label} malformed or foreign ask is denied`)
+      }
+    }
+
     const hiddenSubstitutions: ReadonlyArray<readonly [string, (spec: Record<string, unknown>) => void]> = [
       [
         "answerAsk callback",
@@ -834,6 +954,31 @@ test("matching factory caller observes retained adapters, callbacks and hidden s
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test("answerAsk rejects a sparse resources array", () => {
+  const sparse: string[] = []
+  sparse.length = 2
+  sparse[0] = "work:account.read"
+  assert.equal(
+    CONFORMANCE_ANSWER_ASK({ action: "telegram.commit_send", resources: sparse, probe: "approval" }),
+    "deny",
+  )
+})
+
+test("answerAsk rejects a decorated resources array", () => {
+  const decorated = ["work:account.read", "work:messages.send"] as string[] & { readonly extra?: string }
+  Object.defineProperty(decorated, "extra", { value: "unexpected", enumerable: true })
+  assert.equal(
+    CONFORMANCE_ANSWER_ASK({ action: "telegram.commit_send", resources: decorated, probe: "approval" }),
+    "deny",
+  )
+  const prototypeDecorated = ["work:account.read", "work:messages.send"]
+  Object.setPrototypeOf(prototypeDecorated, { inherited: true })
+  assert.equal(
+    CONFORMANCE_ANSWER_ASK({ action: "telegram.commit_send", resources: prototypeDecorated, probe: "approval" }),
+    "deny",
+  )
 })
 
 test("snapshotState covers the entire workspace including source upload, surprise files, directories and modes", async () => {
@@ -1073,6 +1218,27 @@ test("four distinct cursors follow every page through restarts with typed nonrep
         await arrivalPlugin.dispose()
       }
 
+      const resumePlugin = await openPlugin(fake, { journalPath: join(root, "resumed.sqlite"), access: "all" })
+      try {
+        const marker = fake.calls.length
+        const chronologyMarker = resumePlugin.chronology.length
+        const resumePage = answerOf(await resumePlugin.call(cursorCase.method, { ...cursorCase.input, cursor: cursorAfterNew }))
+        assertPermissionChronology(resumePlugin, chronologyMarker, `${cursorCase.method} resumed after arrival`, "work", cursorCase.method)
+        assertProtectedChronology(resumePlugin, chronologyMarker, `${cursorCase.method} resumed after arrival`)
+        assertCursorRequests(fake, marker, cursorCase.id, "resumed")
+        const { cursor: resumedCursor, ...resumeAnswer } = resumePage
+        assert.equal(
+          mismatchOf(resumeAnswer, expectedCursorPage(cursorCase, [], false), `${cursorCase.method} resumed complete answer`),
+          undefined,
+        )
+        const terminalCursor = requireCursor(resumedCursor, `${cursorCase.method} resumed terminal cursor`)
+        assert.equal(terminalCursor, cursorAfterNew, `${cursorCase.method} resumed keeps the exact terminal cursor`)
+        assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} resumed attempts`), undefined)
+        stateMismatch(await snapshotState(fake), expectedStateAfterArrival, `${cursorCase.method} resumed state`)
+      } finally {
+        await resumePlugin.dispose()
+      }
+
       const control = await openPlugin(fake, { journalPath: join(root, "control.sqlite"), access: "all" })
       try {
         const wrongAlias = await bracketedRefusal(fake, undefined, expectedStateAfterArrival, `${cursorCase.method} same source other alias`, () =>
@@ -1115,104 +1281,112 @@ async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCas
   const replacementUser = { id: "9990001", name: "Replacement Owner" }
   const replacementOwner = { id: "telegram:9990001", label: "Replacement Owner" }
   const oldOwner = { id: "telegram:1000002", label: "Bo Example" }
-  {
-    const root = mkdtempSync(join(tmpdir(), "tg-conformance-owner-"))
-    try {
-      if (cursorCase.method === "saved_list") {
-        const base = conformanceData()
-        const oldSaved = [
-          { chatId: "1000002", id: 1, date: 1796119200, out: true, from: { id: "1000002", name: "Bo Example" }, text: "Old saved one.", mentioned: false, files: [] },
-          { chatId: "1000002", id: 2, date: 1796119200, out: true, from: { id: "1000002", name: "Bo Example" }, text: "Old saved two.", mentioned: false, files: [] },
-        ]
-        const replacementSaved = [
-          { chatId: "9990001", id: 3, date: 1796119200, out: true, from: replacementUser, text: "Replacement saved.", mentioned: false, files: [] },
-        ]
-        const workData = {
-          ...base.work,
-          chats: [
-            ...base.work.chats.filter((chat) => chat.id !== "1000002"),
-            { id: "1000002", kind: "self" as const, title: "Saved Messages", unread: 0, mentions: 0, lastMessageAt: 1796119200 },
-            { id: "9990001", kind: "self" as const, title: "Saved Messages", unread: 0, mentions: 0, lastMessageAt: 1796119200 },
-          ],
-          messages: { ...base.work.messages, "1000002": oldSaved, "9990001": replacementSaved },
-        }
-        const plain = cursorCase.fake()
-        const plainRoot = mkdtempSync(join(tmpdir(), "tg-conformance-owner-plain-"))
-        try {
-          let plainSwitched = false
-          const plainProvider = {
-            ...plain,
-            async user(alias: string, signal?: AbortSignal) {
-              if (alias === "work" && plainSwitched) return replacementUser
-              return plain.user(alias, signal)
-            },
-          }
-          const first = await registered(runtimeFor(undefined, { provider: plainProvider, now: () => CONFORMANCE_NOW_MS }), {
-            journalPath: join(plainRoot, "first.sqlite"),
-            access: "all",
-          })
-          let firstCursor = ""
-          try {
-            const page = answerOf(await first.call("saved_list", cursorCase.input))
-            assert.deepEqual(page["owner"], oldOwner)
-            firstCursor = requireCursor(page["cursor"], "saved owner first cursor")
-          } finally {
-            await first.dispose()
-          }
-          plainSwitched = true
-          const second = await registered(runtimeFor(undefined, { provider: plainProvider, now: () => CONFORMANCE_NOW_MS }), {
-            journalPath: join(plainRoot, "second.sqlite"),
-            access: "all",
-          })
-          try {
-            const failed = await refusal(() => second.call("saved_list", { ...cursorCase.input, cursor: firstCursor }))
-            assert.equal(failed.code, "INPUT_INVALID", "saved_list without a replacement chat fails on the new saved chat id")
-          } finally {
-            await second.dispose()
-          }
-        } finally {
-          rmSync(plainRoot, { recursive: true, force: true })
-        }
-        const fake = fakeTelegram({
-          data: { work: workData, personal: base.personal },
-          now: () => CONFORMANCE_NOW_MS,
-        })
-        let switched = false
-        const provider = {
-          ...fake,
+  const replacementSavedTrace = expectedRequestsForAccount(
+    [
+      { method: "watch" },
+      { method: "newer", input: { chat: "9990001", limit: 2, afterId: 1 } },
+    ],
+    "work",
+  )
+  const plainSavedRefusalTrace = expectedRequestsForAccount(
+    [
+      { method: "watch" },
+      { method: "newer", input: { chat: "9990001", limit: 2, afterId: 1 } },
+    ],
+    "work",
+  )
+  const root = mkdtempSync(join(tmpdir(), "tg-conformance-owner-"))
+  try {
+    if (cursorCase.method === "saved_list") {
+      const base = conformanceData()
+      const oldSaved = [
+        { chatId: "1000002", id: 1, date: 1796119200, out: true, from: { id: "1000002", name: "Bo Example" }, text: "Old saved one.", mentioned: false, files: [] },
+        { chatId: "1000002", id: 2, date: 1796119200, out: true, from: { id: "1000002", name: "Bo Example" }, text: "Old saved two.", mentioned: false, files: [] },
+      ]
+      const replacementSaved = [
+        { chatId: "9990001", id: 3, date: 1796119200, out: true, from: replacementUser, text: "Replacement saved.", mentioned: false, files: [] },
+      ]
+      const workData = {
+        ...base.work,
+        chats: [
+          ...base.work.chats.filter((chat) => chat.id !== "1000002"),
+          { id: "1000002", kind: "self" as const, title: "Saved Messages", unread: 0, mentions: 0, lastMessageAt: 1796119200 },
+          { id: "9990001", kind: "self" as const, title: "Saved Messages", unread: 0, mentions: 0, lastMessageAt: 1796119200 },
+        ],
+        messages: { ...base.work.messages, "1000002": oldSaved, "9990001": replacementSaved },
+      }
+      const plain = cursorCase.fake()
+      const plainRoot = mkdtempSync(join(tmpdir(), "tg-conformance-owner-plain-"))
+      try {
+        const expectedPlainState = await snapshotState(plain)
+        let plainSwitched = false
+        const plainProvider = {
+          ...plain,
           async user(alias: string, signal?: AbortSignal) {
-            if (alias === "work" && switched) return replacementUser
-            return fake.user(alias, signal)
+            if (alias === "work" && plainSwitched) return replacementUser
+            return plain.user(alias, signal)
           },
         }
-        const first = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
-          journalPath: join(root, "saved-first.sqlite"),
+        const first = await registered(runtimeFor(undefined, { provider: plainProvider, now: () => CONFORMANCE_NOW_MS }), {
+          journalPath: join(plainRoot, "first.sqlite"),
           access: "all",
         })
-        let savedCursor = ""
+        let firstCursor = ""
         try {
+          stateMismatch(await snapshotState(plain), expectedPlainState, "plain saved initial state")
+          const marker = plain.calls.length
+          const chronologyMarker = first.chronology.length
           const page = answerOf(await first.call("saved_list", cursorCase.input))
-          assert.deepEqual(page["owner"], oldOwner)
-          savedCursor = requireCursor(page["cursor"], "saved replacement first cursor")
+          assertPermissionChronology(first, chronologyMarker, "plain saved first page", "work", "saved_list")
+          assertProtectedChronology(first, chronologyMarker, "plain saved first page")
+          const expectedTrace = expectedRequestsForAccount(expectedCursorRequests("saved", "pages", 0), "work")
+          assert.equal(mismatchOf(requestTraceSince(plain, marker), expectedTrace, "plain saved first page requests"), undefined)
+          assert.equal(mismatchOf(mutationAttemptsSince(plain, marker), [], "plain saved first page attempts"), undefined)
+          const { cursor: rawCursor, ...pageAnswer } = page
+          const expectedPage = expectedCursorPage(
+            cursorCase,
+            [expectedCursorEvent(cursorCase, "1000002:1", "Saved cursor one.", { mentioned: false, out: true, senderId: "1000002" })],
+            true,
+          )
+          assert.equal(mismatchOf(pageAnswer, expectedPage, "plain saved first page complete response"), undefined)
+          firstCursor = requireCursor(rawCursor, "saved owner first cursor")
+          stateMismatch(await snapshotState(plain), expectedPlainState, "plain saved first page state")
         } finally {
           await first.dispose()
         }
-        switched = true
-        const second = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
-          journalPath: join(root, "saved-second.sqlite"),
+        plainSwitched = true
+        const second = await registered(runtimeFor(undefined, { provider: plainProvider, now: () => CONFORMANCE_NOW_MS }), {
+          journalPath: join(plainRoot, "second.sqlite"),
           access: "all",
         })
         try {
-          const page = answerOf(await second.call("saved_list", { ...cursorCase.input, cursor: savedCursor }))
-          assert.deepEqual(page["owner"], replacementOwner, "saved_list accepts the previous cursor under the replacement owner")
-          assert.equal(page["account"], "work")
-          assert.equal(page["source"], "saved")
+          stateMismatch(await snapshotState(plain), expectedPlainState, "plain saved pre-refusal complete state")
+          const marker = plain.calls.length
+          const chronologyMarker = second.chronology.length
+          const failed = await refusal(() => second.call("saved_list", { ...cursorCase.input, cursor: firstCursor }))
+          assert.equal(failed.code, "INPUT_INVALID", "saved_list without a replacement chat fails on the new saved chat id")
+          assertPermissionChronology(second, chronologyMarker, "plain saved refusal", "work", "saved_list")
+          assertProtectedChronology(second, chronologyMarker, "plain saved refusal")
+          assert.equal(
+            mismatchOf(requestTraceSince(plain, marker), plainSavedRefusalTrace, "plain saved refusal ordered requests"),
+            undefined,
+          )
+          assert.equal(
+            mismatchOf(mutationAttemptsSince(plain, marker), [], "plain saved refusal ordered attempts"),
+            undefined,
+          )
+          stateMismatch(await snapshotState(plain), expectedPlainState, "plain saved post-refusal complete sibling state")
         } finally {
           await second.dispose()
         }
-        return
+      } finally {
+        rmSync(plainRoot, { recursive: true, force: true })
       }
-      const fake = cursorCase.fake()
+      const fake = fakeTelegram({
+        data: { work: workData, personal: base.personal },
+        now: () => CONFORMANCE_NOW_MS,
+      })
+      const expectedState = await snapshotState(fake)
       let switched = false
       const provider = {
         ...fake,
@@ -1222,33 +1396,165 @@ async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCas
         },
       }
       const first = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
-        journalPath: join(root, "first.sqlite"),
+        journalPath: join(root, "saved-first.sqlite"),
         access: "all",
       })
-      let cursor = ""
+      let savedCursor = ""
       try {
-        const page = answerOf(await first.call(cursorCase.method, cursorCase.input))
-        assert.deepEqual(page["owner"], oldOwner)
-        cursor = requireCursor(page["cursor"], `${cursorCase.method} owner first cursor`)
+        stateMismatch(await snapshotState(fake), expectedState, "saved replacement initial state")
+        const marker = fake.calls.length
+        const chronologyMarker = first.chronology.length
+        const page = answerOf(await first.call("saved_list", cursorCase.input))
+        assertPermissionChronology(first, chronologyMarker, "saved replacement first page", "work", "saved_list")
+        assertProtectedChronology(first, chronologyMarker, "saved replacement first page")
+        const expectedTrace = expectedRequestsForAccount(expectedCursorRequests("saved", "pages", 0), "work")
+        assert.equal(mismatchOf(requestTraceSince(fake, marker), expectedTrace, "saved replacement first page requests"), undefined)
+        assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], "saved replacement first page attempts"), undefined)
+        const { cursor: rawCursor, ...pageAnswer } = page
+        const expectedPage = expectedCursorPage(
+          cursorCase,
+          [expectedCursorEvent(cursorCase, "1000002:1", "Old saved one.", { mentioned: false, out: true, senderId: "1000002" })],
+          true,
+        )
+        assert.equal(mismatchOf(pageAnswer, expectedPage, "saved replacement first page complete response"), undefined)
+        savedCursor = requireCursor(rawCursor, "saved replacement first cursor")
+        stateMismatch(await snapshotState(fake), expectedState, "saved replacement first page state")
       } finally {
         await first.dispose()
       }
       switched = true
       const second = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
-        journalPath: join(root, "second.sqlite"),
+        journalPath: join(root, "saved-second.sqlite"),
         access: "all",
       })
       try {
-        const page = answerOf(await second.call(cursorCase.method, { ...cursorCase.input, cursor }))
-        assert.deepEqual(page["owner"], replacementOwner, `${cursorCase.method} accepts the previous cursor under the replacement owner`)
-        assert.equal(page["account"], "work")
-        assert.equal(page["source"], cursorCase.source)
+        stateMismatch(await snapshotState(fake), expectedState, "saved replacement pre-call state")
+        const marker = fake.calls.length
+        const chronologyMarker = second.chronology.length
+        const page = answerOf(await second.call("saved_list", { ...cursorCase.input, cursor: savedCursor }))
+        assertPermissionChronology(second, chronologyMarker, "saved replacement continuation", "work", "saved_list")
+        assertProtectedChronology(second, chronologyMarker, "saved replacement continuation")
+        assert.equal(
+          mismatchOf(requestTraceSince(fake, marker), replacementSavedTrace, "saved replacement continuation ordered requests"),
+          undefined,
+        )
+        assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], "saved replacement continuation attempts"), undefined)
+        const { cursor: nextCursor, ...pageAnswer } = page
+        const expectedReplacementPage = expectedCursorPage(
+          cursorCase,
+          [
+            expectedCursorEvent(cursorCase, "9990001:3", "Replacement saved.", {
+              mentioned: false,
+              out: true,
+              senderId: "9990001",
+              senderName: "Replacement Owner",
+            }),
+          ],
+          false,
+        )
+        expectedReplacementPage["owner"] = replacementOwner
+        assert.equal(
+          mismatchOf(pageAnswer, expectedReplacementPage, "saved replacement continuation complete leaked response"),
+          undefined,
+        )
+        const continuationCursor = requireCursor(nextCursor, "saved replacement continuation cursor")
+        assert.notEqual(continuationCursor, savedCursor, "saved replacement continuation returns a new cursor")
+        stateMismatch(await snapshotState(fake), expectedState, "saved replacement continuation state")
       } finally {
         await second.dispose()
       }
-    } finally {
-      rmSync(root, { recursive: true, force: true })
+      return
     }
+    const fake = cursorCase.fake()
+    const expectedState = await snapshotState(fake)
+    const switchedGenericTrace = expectedRequestsForAccount(expectedCursorRequests(cursorCase.id, "pages", 1).slice(1), "work")
+    let switched = false
+    const provider = {
+      ...fake,
+      async user(alias: string, signal?: AbortSignal) {
+        if (alias === "work" && switched) return replacementUser
+        return fake.user(alias, signal)
+      },
+    }
+    const first = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
+      journalPath: join(root, "first.sqlite"),
+      access: "all",
+    })
+    let cursor = ""
+    try {
+      stateMismatch(await snapshotState(fake), expectedState, `${cursorCase.method} owner-gap initial state`)
+      const marker = fake.calls.length
+      const chronologyMarker = first.chronology.length
+      const page = answerOf(await first.call(cursorCase.method, cursorCase.input))
+      assertPermissionChronology(first, chronologyMarker, `${cursorCase.method} owner-gap first page`, "work", cursorCase.method)
+      assertProtectedChronology(first, chronologyMarker, `${cursorCase.method} owner-gap first page`)
+      const expectedTrace = expectedRequestsForAccount(expectedCursorRequests(cursorCase.id, "pages", 0), "work")
+      assert.equal(mismatchOf(requestTraceSince(fake, marker), expectedTrace, `${cursorCase.method} owner-gap first requests`), undefined)
+      assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} owner-gap first attempts`), undefined)
+      const { cursor: rawCursor, ...pageAnswer } = page
+      const expectedPage = expectedCursorPage(
+        cursorCase,
+        [
+          expectedCursorEvent(cursorCase, cursorCase.expectedAll[0] as string, "Cursor one.", {
+            mentioned: cursorCase.id === "direct" || cursorCase.id === "mentions",
+            out: false,
+            senderId: cursorCase.senderId,
+          }),
+        ],
+        true,
+      )
+      expectedPage["owner"] = oldOwner
+      assert.equal(mismatchOf(pageAnswer, expectedPage, `${cursorCase.method} owner-gap first complete response`), undefined)
+      cursor = requireCursor(rawCursor, `${cursorCase.method} owner first cursor`)
+      stateMismatch(await snapshotState(fake), expectedState, `${cursorCase.method} owner-gap first state`)
+    } finally {
+      await first.dispose()
+    }
+    switched = true
+    const second = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
+      journalPath: join(root, "second.sqlite"),
+      access: "all",
+    })
+    try {
+      stateMismatch(await snapshotState(fake), expectedState, `${cursorCase.method} owner-gap pre-call state`)
+      const marker = fake.calls.length
+      const chronologyMarker = second.chronology.length
+      const page = answerOf(await second.call(cursorCase.method, { ...cursorCase.input, cursor }))
+      assertPermissionChronology(second, chronologyMarker, `${cursorCase.method} owner-gap continuation`, "work", cursorCase.method)
+      assertProtectedChronology(second, chronologyMarker, `${cursorCase.method} owner-gap continuation`)
+      assert.equal(
+        mismatchOf(requestTraceSince(fake, marker), switchedGenericTrace, `${cursorCase.method} owner-gap continuation ordered requests`),
+        undefined,
+      )
+      assert.equal(
+        mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} owner-gap continuation attempts`),
+        undefined,
+      )
+      const { cursor: nextCursor, ...pageAnswer } = page
+      const expectedContinuation = expectedCursorPage(
+        cursorCase,
+        [
+          expectedCursorEvent(cursorCase, cursorCase.expectedAll[1] as string, "Cursor two.", {
+            mentioned: cursorCase.id === "direct" || cursorCase.id === "mentions",
+            out: false,
+            senderId: cursorCase.senderId,
+          }),
+        ],
+        true,
+      )
+      expectedContinuation["owner"] = replacementOwner
+      assert.equal(
+        mismatchOf(pageAnswer, expectedContinuation, `${cursorCase.method} owner-gap continuation complete leaked response`),
+        undefined,
+      )
+      const continuationCursor = requireCursor(nextCursor, `${cursorCase.method} owner-gap continuation cursor`)
+      assert.notEqual(continuationCursor, cursor, `${cursorCase.method} owner-gap continuation returns a new cursor`)
+      stateMismatch(await snapshotState(fake), expectedState, `${cursorCase.method} owner-gap continuation state`)
+    } finally {
+      await second.dispose()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 }
 

@@ -296,31 +296,6 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
         let allowed = false
         let evaluated = false
         let decision: "allow" | "deny" = "deny"
-        const chronological: {
-          kind: "permission"
-          sessionID: string
-          agent?: string
-          action: string
-          resources: readonly string[]
-          source?: unknown
-          ruleEffect: "allow" | "ask" | "deny"
-          effect: "allow" | "ask" | "deny"
-          required: boolean
-          decision: "allow" | "deny"
-          allowed: boolean
-        } = {
-          kind: "permission",
-          sessionID: input.sessionID,
-          ...(input.agent === undefined ? {} : { agent: input.agent }),
-          action: input.action,
-          resources: [...input.resources],
-          ...(input.source === undefined ? {} : { source: input.source }),
-          ruleEffect: "allow",
-          effect: "allow",
-          required: false,
-          decision: "deny",
-          allowed: false,
-        }
         try {
           for (const resource of input.resources.length === 0 ? ["*"] : input.resources) {
             const found = evaluate(rules, input.action, resource)
@@ -362,12 +337,21 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
           allowed = true
           evaluated = true
         } finally {
-          chronological.ruleEffect = ruleEffect
-          chronological.effect = effect
-          chronological.required = required
-          chronological.decision = decision
-          chronological.allowed = allowed
-          if (evaluated) chronology.push(chronological)
+          if (evaluated) {
+            chronology.push({
+              kind: "permission",
+              sessionID: input.sessionID,
+              ...(input.agent === undefined ? {} : { agent: input.agent }),
+              action: input.action,
+              resources: [...input.resources],
+              ...(input.source === undefined ? {} : { source: input.source }),
+              ruleEffect,
+              effect,
+              required,
+              decision,
+              allowed,
+            })
+          }
           permissionChecks.push({
             sessionID: input.sessionID,
             ...(input.agent === undefined ? {} : { agent: input.agent }),

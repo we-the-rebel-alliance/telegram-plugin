@@ -44,8 +44,65 @@ export const CONFORMANCE_T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
 export const CONFORMANCE_SINCE = "2026-12-01T10:00:00Z"
 export const CONFORMANCE_SCHEDULE_AT = "2026-12-20T13:00:00Z"
 
-/** The original independent ask callback passed into the public fixture factory. */
-export const CONFORMANCE_ANSWER_ASK = (): "approve" => "approve"
+const SUPPORTED_ASK_PROBES: ReadonlySet<string> = new Set(["normal", "approval", "repeat", "uncertain", "refusal"])
+const SUPPORTED_ASK_ACCOUNTS = ["work", "personal"] as const
+const SUPPORTED_ASK_ACTIONS: ReadonlySet<string> = new Set(
+  Object.entries(manifest.methods)
+    .filter(([, entry]) => entry.effect === "ask")
+    .map(([method]) => `telegram.${method}`),
+)
+
+function askResourcesFor(method: string, account: string): readonly string[] {
+  const entry = manifest.methods[method as keyof typeof manifest.methods]
+  if (entry === undefined) return []
+  const operations = entry.operations ?? []
+  return operations.length === 0 ? [`${account}:*`] : operations.map((operation) => `${account}:${operation}`)
+}
+
+function exactStringArray(value: unknown): value is readonly string[] {
+  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) return false
+  const keys = Reflect.ownKeys(value)
+  if (keys.length !== value.length + 1) return false
+  for (let index = 0; index < value.length; index += 1) {
+    const key = String(index)
+    if (!Object.hasOwn(value, key)) return false
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined || !("value" in descriptor) || descriptor.enumerable !== true || typeof descriptor.value !== "string") {
+      return false
+    }
+  }
+  return keys.every((key) => key === "length" || (typeof key === "string" && /^(0|[1-9]\d*)$/.test(key)))
+}
+
+function exactAskShape(value: unknown): { readonly action: string; readonly resources: readonly string[]; readonly probe: string } | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
+  const prototype = Object.getPrototypeOf(value) as unknown
+  if (prototype !== Object.prototype && prototype !== null) return undefined
+  if (Reflect.ownKeys(value).length !== 3) return undefined
+  const record: Record<string, unknown> = {}
+  for (const key of ["action", "resources", "probe"] as const) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (descriptor === undefined || !("value" in descriptor) || descriptor.enumerable !== true) return undefined
+    record[key] = descriptor.value
+  }
+  if (typeof record["action"] !== "string" || typeof record["probe"] !== "string") return undefined
+  if (!exactStringArray(record["resources"])) return undefined
+  return { action: record["action"], resources: record["resources"], probe: record["probe"] }
+}
+
+/** The original independent ask callback passed into the public fixture factory; it denies every malformed or foreign input. */
+export const CONFORMANCE_ANSWER_ASK = (ask?: unknown): "approve" | "deny" => {
+  const shape = exactAskShape(ask)
+  if (shape === undefined) return "deny"
+  if (!SUPPORTED_ASK_PROBES.has(shape.probe) || !SUPPORTED_ASK_ACTIONS.has(shape.action)) return "deny"
+  const method = shape.action.slice("telegram.".length)
+  const matches = SUPPORTED_ASK_ACCOUNTS.some((account) => {
+    const expected = askResourcesFor(method, account)
+    return shape.resources.length === expected.length && expected.every((resource, index) => shape.resources[index] === resource)
+  })
+  if (!matches) return "deny"
+  return shape.probe === "refusal" ? "deny" : "approve"
+}
 
 export const WORK_PRIVATE = "2100101"
 export const WORK_GROUP = "-1000000700000001"
@@ -1729,6 +1786,41 @@ export async function telegramConformanceCases(
     input: fixture.inputs[cursor.method] as Readonly<Record<string, unknown>>,
   }))
   return { fixture, cases, extraSendFiles, cursors }
+}
+
+/** Complete expected ordered provider requests for positively resuming after a new arrival and reopen. */
+const EXPECTED_CURSOR_RESUME_REQUESTS: Readonly<Record<string, readonly ExpectedRequest[]>> = {
+  events: [
+    { method: "user" },
+    { method: "watch" },
+    { method: "chat", input: { id: "-1000000800000001" } },
+    { method: "chat", input: { id: "-1000000800000002" } },
+    { method: "newer", input: { chat: "-1000000800000001", limit: 2, afterId: 2 } },
+    { method: "newer", input: { chat: "-1000000800000002", limit: 2, afterId: 3 } },
+  ],
+  direct: [
+    { method: "user" },
+    { method: "watch" },
+    { method: "chats", input: { limit: 100 } },
+    { method: "newer", input: { chat: "2002101", limit: 2, since: CONFORMANCE_T0 + 1 } },
+    { method: "newer", input: { chat: "2002102", limit: 2, afterId: 3 } },
+  ],
+  mentions: [
+    { method: "user" },
+    { method: "watch" },
+    { method: "mentions", input: { since: CONFORMANCE_T0, limit: 100 } },
+  ],
+  saved: [
+    { method: "user" },
+    { method: "watch" },
+    { method: "newer", input: { chat: WORK_SAVED, limit: 2, afterId: 3 } },
+  ],
+}
+
+export function expectedCursorResumeRequests(cursorId: string): readonly ExpectedRequest[] {
+  const entry = EXPECTED_CURSOR_RESUME_REQUESTS[cursorId]
+  if (entry === undefined) throw new Error(`no expected cursor resume requests for ${cursorId}`)
+  return entry
 }
 
 /** Prepare a temporary working folder with deterministic modes and the files a case needs. */

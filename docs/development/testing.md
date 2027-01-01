@@ -59,19 +59,22 @@ newer empty `options`/`mcpStatus` fields are checked, and wrapped local factorie
 verifier. A disposable instrumented copy of the exact contract distribution proves the retained `answerAsk` adapter
 identity and callback result, absent fetch/MCP adapters and tool list, and that hidden callback, tool, uncertainty or
 ownership substitution on the returned object fails the matching caller's observation while the original spec stays
-intact. `telegramConformanceCases(fixture)` validates every field and refuses mismatched accounts, state, inputs, keys
+intact. The ask callback approves only exact declared ask-method inputs for the work or personal alias with the exact
+resource array order and supported probe, denies refusal probes, and denies malformed, foreign, sparse or decorated
+arrays and objects. `telegramConformanceCases(fixture)` validates every field and refuses mismatched accounts, state, inputs, keys
 or expectations explicitly. It checks fresh evaluated permissions with exact method, alias, resources and decision in
-ordered chronology before every protected provider call (including both file downloads in forward readback), a
-complete immutable ordered request trace recorded at entry with exact inputs, null/extra-field sensitivity and no
-unexpected reads, exact arguments, results and complete independent preview, readback and cursor-page answers, all
+ordered per-invocation chronology before every protected provider call and every readback invocation (including both
+chat reads and both file downloads in forward readback), a complete immutable ordered request trace recorded at entry
+with exact inputs, null/extra-field sensitivity and no unexpected reads, exact arguments, results and complete independent preview, readback and cursor-page answers, all
 mutation attempts across methods and accounts (including failures), independent complete states after each stage,
 attachment bytes for reads and forwards, a complete recursive workspace snapshot including the source upload,
 surprise files, directories and modes, two aliases, restart replay, typed nonrepeated cursors across every page with a
-full ordered event answer, successful drained continuation and controlled new event, and deliberate wrong-answer
-controls. The owner-substitution runtime gap is preserved as four explicit cursor cases pending
-[issue #53](https://github.com/we-the-rebel-alliance/telegram-plugin/issues/53), with the owner changed behind the
-same alias and a valid replacement chat; complete integration qualification is held pending that separate production
-fix, not simulated as a refusal. It does not make the generic `plugin-kit` T1 probes fixture-backed: the contract's
+full ordered event answer, successful drained continuation, controlled new event and positive terminal-cursor resume
+after reopen, and deliberate wrong-answer controls. The owner-substitution runtime gap is preserved as four explicit
+cursor cases pending [issue #53](https://github.com/we-the-rebel-alliance/telegram-plugin/issues/53), with the owner
+changed behind the same alias and a valid replacement chat; those cases assert the complete leaked response, exact
+ordered requests and permissions, full sibling state and ordered attempt traces, including the pre-fix saved refusal;
+complete integration qualification is held pending that separate production fix, not simulated as a refusal. It does not make the generic `plugin-kit` T1 probes fixture-backed: the contract's
 synthetic host provides only HTTP fetch and MCP tool adapters, while the bundled Telegram transport in
 `src/provider/adapter.ts` uses MTProto with no fetch or MCP path. Those generic warnings therefore remain named
 missing proof, and no substitute transport is added to the plugin.
