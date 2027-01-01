@@ -433,6 +433,7 @@ export interface TelegramCursorCase {
   readonly input: Readonly<Record<string, unknown>>
   readonly expectedFirst: string
   readonly expectedSecond: string
+  readonly expectedAll: readonly string[]
   readonly fake: () => FakeTelegram
 }
 
@@ -465,6 +466,7 @@ const EXISTING_PERSONAL_GROUP: readonly TelegramMessage[] = basePersonalMessages
 const EXISTING_PERSONAL_PRIVATE: readonly TelegramMessage[] = basePersonalMessages[PERSONAL_PRIVATE] ?? []
 
 const NEW_WORK_GROUP_SEND_MESSAGE = rawMessage(WORK_GROUP, 6, CONFORMANCE_NOW_SEC, BO_SENDER, POSTED_SEND, { out: true })
+const NEW_WORK_GROUP_POLL_CARRIER = rawMessage(WORK_GROUP, 6, CONFORMANCE_NOW_SEC, BO_SENDER, "", { out: true })
 const NEW_PERSONAL_GROUP_REPLY = rawMessage(PERSONAL_GROUP, 5, CONFORMANCE_NOW_SEC, ANA_SENDER, POSTED_REPLY, {
   out: true,
   replyToId: 2,
@@ -537,11 +539,15 @@ async function initialState(): Promise<{
 }
 
 function cursorMetadata(): readonly Omit<TelegramCursorCase, "fake">[] {
+  const eventsAll = ["-1000000800000001:1", "-1000000800000001:2", "-1000000800000002:1", "-1000000800000002:2"]
+  const directAll = ["2002101:1", "2002101:2", "2002102:1", "2002102:2"]
+  const mentionsAll = ["-1000000800000001:1", "-1000000800000001:2", "-4000901:1", "-4000901:2"]
+  const savedAll = [`${WORK_SAVED}:1`, `${WORK_SAVED}:2`]
   return [
-    { id: "events", method: "events_list", input: { account: "work", scope: { chats: ["-1000000800000001", "-1000000800000002"] }, since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: "-1000000800000001:1", expectedSecond: "-1000000800000001:2" },
-    { id: "direct", method: "direct_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: "2002101:1", expectedSecond: "2002101:2" },
-    { id: "mentions", method: "mentions_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: "-1000000800000001:1", expectedSecond: "-1000000800000001:2" },
-    { id: "saved", method: "saved_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: `${WORK_SAVED}:1`, expectedSecond: `${WORK_SAVED}:2` },
+    { id: "events", method: "events_list", input: { account: "work", scope: { chats: ["-1000000800000001", "-1000000800000002"] }, since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: eventsAll[0] as string, expectedSecond: eventsAll[1] as string, expectedAll: eventsAll },
+    { id: "direct", method: "direct_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: directAll[0] as string, expectedSecond: directAll[1] as string, expectedAll: directAll },
+    { id: "mentions", method: "mentions_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: mentionsAll[0] as string, expectedSecond: mentionsAll[1] as string, expectedAll: mentionsAll },
+    { id: "saved", method: "saved_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: savedAll[0] as string, expectedSecond: savedAll[1] as string, expectedAll: savedAll },
   ]
 }
 
@@ -626,7 +632,7 @@ function personalGroupChatForReadback(): TelegramChat {
 }
 
 /** Build the canonical cases and current public contract fixture for the 18 pairs, file_read and four cursors. */
-export async function createTelegramSyntheticFixture(): Promise<{
+export async function createTelegramSyntheticFixture(factory: typeof syntheticProviderFixture = syntheticProviderFixture): Promise<{
   readonly fixture: SyntheticProviderFixture
   readonly cases: readonly TelegramConformanceCase[]
   readonly extraSendFiles: TelegramConformanceCase
@@ -1102,7 +1108,7 @@ export async function createTelegramSyntheticFixture(): Promise<{
   for (const item of cases) expectedEffects[item.effectKey] = item.effect
 
   const initialStateValue = initial.state
-  const fixture = syntheticProviderFixture({
+  const fixture = factory({
     plugin: manifest.plugin.name,
     accounts: [
       { alias: "work", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-work" },
@@ -1114,12 +1120,37 @@ export async function createTelegramSyntheticFixture(): Promise<{
     answerAsk: () => "approve",
   })
 
+  if (!isTrustedSyntheticFixture(fixture)) {
+    throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: the supplied factory did not return the public syntheticProviderFixture value")
+  }
+  const canonical = syntheticProviderFixture({
+    plugin: manifest.plugin.name,
+    accounts: [
+      { alias: "work", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-work" },
+      { alias: "personal", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-personal" },
+    ],
+    state: initialStateValue,
+    inputs,
+    expectedEffects,
+    answerAsk: () => "approve",
+  })
+  for (const key of ["accounts", "state", "inputs", "expectedEffects"] as const) {
+    const mismatch = mismatchOf(fixture[key], canonical[key], `factory fixture ${key}`)
+    if (mismatch !== undefined) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${mismatch}`)
+  }
   return { fixture, cases, extraSendFiles, cursors: cursorCases() }
+}
+
+/** Build the canonical fixture with a caller-supplied public fixture factory, defaulting to the contract factory. */
+export async function createFixture(
+  factory: typeof syntheticProviderFixture = syntheticProviderFixture,
+): Promise<SyntheticProviderFixture> {
+  return (await createTelegramSyntheticFixture(factory)).fixture
 }
 
 /** Build the canonical fixture only, for a caller that wants the public `syntheticProviderFixture` value. */
 export async function telegramConformanceFixture(): Promise<SyntheticProviderFixture> {
-  return (await createTelegramSyntheticFixture()).fixture
+  return createFixture()
 }
 
 /**
@@ -1136,12 +1167,14 @@ export async function telegramConformanceCases(fixture: SyntheticProviderFixture
   if (!isTrustedSyntheticFixture(fixture)) {
     throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: pass the public syntheticProviderFixture value created by the contract factory")
   }
-  assert.equal(fixture.plugin, manifest.plugin.name)
+  if (fixture.plugin !== manifest.plugin.name) {
+    throw new Error(`SYNTHETIC_FIXTURE_INVALID: fixture plugin is ${fixture.plugin}, expected ${manifest.plugin.name}`)
+  }
   const created = await createTelegramSyntheticFixture()
-  const requiredInputs = new Set([...created.cases.map((item) => item.plan), ...created.cursors.map((item) => item.method)])
-  const requiredEffects = new Set(created.cases.map((item) => item.effectKey))
-  assert.deepEqual(Object.keys(fixture.inputs).filter((key) => requiredInputs.has(key)).sort(), [...requiredInputs].sort(), "fixture inputs")
-  assert.deepEqual(Object.keys(fixture.expectedEffects).sort(), [...requiredEffects].sort(), "fixture expectedEffects")
+  for (const key of ["accounts", "state", "inputs", "expectedEffects"] as const) {
+    const mismatch = mismatchOf(fixture[key], created.fixture[key], `fixture ${key}`)
+    if (mismatch !== undefined) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${mismatch}`)
+  }
   const cases = created.cases.map((item) => ({
     ...item,
     planInput: fixture.inputs[item.plan] as Readonly<Record<string, unknown>>,
@@ -1181,6 +1214,152 @@ export const EFFECT_METHODS: ReadonlySet<string> = new Set([
   "closePoll",
   "download",
 ])
+
+
+/** Expected complete backend/files state after one case's approved effect and optional readback. */
+export function expectedStateAfter(
+  initialState: Readonly<Record<string, unknown>>,
+  caseId: string,
+  options: { readonly afterReadback?: boolean } = {},
+): Record<string, unknown> {
+  interface MutableAccount {
+    chats: Record<string, Record<string, unknown>>
+    messages: Record<string, Record<string, Record<string, unknown>>>
+    drafts: Record<string, unknown>
+    reactions: Record<string, Record<string, unknown>>
+    scheduled: Record<string, Record<string, unknown>>
+    polls: Record<string, Record<string, unknown>>
+    members: Record<string, unknown>
+    pinned: Record<string, unknown>
+  }
+  interface MutableState {
+    accounts: Record<string, MutableAccount>
+    files: Record<string, unknown>
+  }
+  const state = structuredClone(initialState) as unknown as MutableState
+  const work = state.accounts["work"] as MutableAccount
+  const personal = state.accounts["personal"] as MutableAccount
+  const setMessage = (account: MutableAccount, chat: string, message: TelegramMessage): void => {
+    const byId = account.messages[chat] ?? {}
+    byId[String(message.id)] = structuredClone(message) as unknown as Record<string, unknown>
+    account.messages[chat] = byId
+  }
+  const touch = (account: MutableAccount, chat: string, date: number): void => {
+    const chatState = account.chats[chat]
+    if (chatState === undefined) throw new Error(`no chat state for ${chat}`)
+    chatState["lastMessageAt"] = date
+  }
+  switch (caseId) {
+    case "send":
+      setMessage(work, WORK_GROUP, NEW_WORK_GROUP_SEND_MESSAGE)
+      touch(work, WORK_GROUP, CONFORMANCE_NOW_SEC)
+      break
+    case "reply":
+      setMessage(personal, PERSONAL_GROUP, NEW_PERSONAL_GROUP_REPLY)
+      touch(personal, PERSONAL_GROUP, CONFORMANCE_NOW_SEC)
+      break
+    case "edit":
+      setMessage(work, WORK_GROUP, EDITED_WORK_GROUP_MESSAGE)
+      break
+    case "delete": {
+      const byId = personal.messages[PERSONAL_PRIVATE]
+      if (byId === undefined) throw new Error("no personal private messages")
+      delete byId["7"]
+      touch(personal, PERSONAL_PRIVATE, CONFORMANCE_T0 + 10)
+      break
+    }
+    case "mark_read":
+      work.chats[WORK_GROUP] = { ...(work.chats[WORK_GROUP] as Record<string, unknown>), unread: 0 }
+      break
+    case "draft":
+      personal.drafts[PERSONAL_PRIVATE] = "Conformance draft."
+      break
+    case "note":
+      setMessage(work, WORK_SAVED, NEW_WORK_SAVED_NOTE)
+      touch(work, WORK_SAVED, CONFORMANCE_NOW_SEC)
+      break
+    case "react": {
+      const reactions = personal.reactions[PERSONAL_PRIVATE] ?? {}
+      reactions["2"] = "👍"
+      personal.reactions[PERSONAL_PRIVATE] = reactions
+      break
+    }
+    case "schedule":
+      work.scheduled[WORK_GROUP] = { "1": structuredClone(NEW_WORK_SCHEDULE) as unknown as Record<string, unknown> }
+      break
+    case "schedule_cancel": {
+      const scheduled = personal.scheduled
+      delete scheduled[PERSONAL_GROUP]
+      break
+    }
+    case "poll": {
+      setMessage(work, WORK_GROUP, NEW_WORK_GROUP_POLL_CARRIER)
+      const polls = work.polls[WORK_GROUP] ?? {}
+      polls["6"] = structuredClone(NEW_WORK_POLL) as unknown as Record<string, unknown>
+      work.polls[WORK_GROUP] = polls
+      touch(work, WORK_GROUP, CONFORMANCE_NOW_SEC)
+      break
+    }
+    case "invite": {
+      work.members[WORK_GROUP] = [WORK_USER.id, WORK_PRIVATE]
+      const chat = work.chats[WORK_GROUP]
+      if (chat === undefined) throw new Error("no work group chat")
+      chat["members"] = 5
+      break
+    }
+    case "forward":
+      setMessage(personal, PERSONAL_GROUP, NEW_PERSONAL_FORWARD)
+      touch(personal, PERSONAL_GROUP, CONFORMANCE_NOW_SEC)
+      break
+    case "pin":
+      work.pinned[WORK_GROUP] = [2, 4]
+      break
+    case "unpin": {
+      const pinned = work.pinned
+      delete pinned[WORK_GROUP]
+      break
+    }
+    case "archive": {
+      const chat = personal.chats[PERSONAL_PRIVATE]
+      if (chat === undefined) throw new Error("no personal chat")
+      chat["archived"] = true
+      break
+    }
+    case "poll_close": {
+      const polls = work.polls[WORK_GROUP] ?? {}
+      polls["5"] = structuredClone(CLOSED_WORK_POLL) as unknown as Record<string, unknown>
+      work.polls[WORK_GROUP] = polls
+      break
+    }
+    case "file_export":
+      state.files[FILE_EXPORT_PATH] = { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 }
+      break
+    case "file_read":
+      state.files[FILE_READ_PATH] = { bytes: WORK_FILE_BYTES.length, text: "work report body\n", mode: 0o600 }
+      break
+    case "send_files":
+      setMessage(personal, PERSONAL_PRIVATE, NEW_PERSONAL_SENT_FILE_MESSAGE)
+      touch(personal, PERSONAL_PRIVATE, CONFORMANCE_NOW_SEC)
+      if (options.afterReadback === true) {
+        state.files[FILE_SEND_PATH] = { bytes: SEND_FILE_BYTES.length, text: "attachment body\n", mode: 0o600 }
+      }
+      break
+    default:
+      throw new Error(`no expected state transition for ${caseId}`)
+  }
+  return state as unknown as Record<string, unknown>
+}
+
+/** Every mutation attempt after an index, across all methods and accounts, including failed attempts. */
+export function mutationAttemptsSince(
+  fake: FakeTelegram,
+  fromIndex: number,
+): ReadonlyArray<{ readonly method: string; readonly alias: string; readonly input: unknown }> {
+  return fake.calls
+    .slice(fromIndex)
+    .filter((call) => EFFECT_METHODS.has(call.method))
+    .map((call) => ({ method: call.method, alias: call.alias, input: call.input }))
+}
 
 /** Check one expected transition against before/after snapshots, returning a mismatch description or undefined. */
 export function transitionMismatch(
