@@ -286,10 +286,7 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
           }
           const metadata = typeof input.metadata === "object" && input.metadata !== null ? (input.metadata as { readonly required?: unknown }) : undefined
           required = metadata?.required === true
-          if (required) {
-            effect = "ask"
-            if (ruleEffect === "allow") ruleEffect = "ask"
-          }
+          if (required) effect = "ask"
           const event: { effect: "allow" | "ask" | "deny"; source?: { readonly id: string } } = {
             effect,
             ...(typeof input.source === "object" && input.source !== null && "id" in input.source && typeof input.source.id === "string"

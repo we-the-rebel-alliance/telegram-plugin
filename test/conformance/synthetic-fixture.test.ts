@@ -11,6 +11,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { fileURLToPath, pathToFileURL } from "node:url"
 import {
   isTrustedSyntheticFixture,
   syntheticProviderFixture,
@@ -22,11 +23,11 @@ import { fakeTelegram, type FakeTelegram } from "../support/fake.ts"
 import {
   CONFORMANCE_NOW_MS,
   PERSONAL_GROUP,
+  PERSONAL_PRIVATE,
   POSTED_SEND,
   WORK_GROUP,
   conformanceData,
   conformanceFake,
-  createFixture,
   expectedStateAfter,
   mutationAttemptsSince,
   prepareWorkingFolder,
@@ -36,6 +37,7 @@ import {
   type ReadbackContext,
   type TelegramConformanceCase,
 } from "../support/conformance-fixture.ts"
+import { createFixture } from "./synthetic-fixture.ts"
 import { runtimeFor } from "../support/handlers.ts"
 import { registered, type PermissionCheck, type Registered } from "../support/register.ts"
 
@@ -125,6 +127,22 @@ async function freshAsk(
   return { ...(value === undefined ? {} : { value }), ...(refused === undefined ? {} : { refusal: refused }) }
 }
 
+async function bracketedRefusal(
+  fake: FakeTelegram,
+  folder: string | undefined,
+  expectedState: unknown,
+  label: string,
+  action: () => Promise<unknown>,
+): Promise<{ readonly code: string; readonly message: string }> {
+  stateMismatch(await snapshotState(fake, folder), expectedState, `${label} pre-refusal state`)
+  const marker = fake.calls.length
+  const refused = await refusal(action)
+  const attempts = mutationAttemptsSince(fake, marker)
+  assert.equal(mismatchOf(attempts, [], `${label} mutation attempts`), undefined)
+  stateMismatch(await snapshotState(fake, folder), expectedState, `${label} post-refusal state`)
+  return refused
+}
+
 function requireCursor(value: unknown, label: string): string {
   assert.equal(typeof value, "string", `${label} must be a typed string`)
   assert.ok(typeof value === "string" && value.trim().length > 0, `${label} must be nonempty`)
@@ -209,14 +227,19 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
       const readbackContext: ReadbackContext = { plugin, fake, ...(location.folder === undefined ? {} : { folder: location.folder }) }
       const readback = await caseItem.readback(readbackContext)
       assert.equal(mismatchOf(readback, caseItem.expectedReadback, `${caseItem.id} readback`), undefined)
-      if (caseItem.id === "send_files") {
-        const readbackAttempts = mutationAttemptsSince(fake, marker)
-        assert.equal(readbackAttempts.length, 1, "send_files readback fetches the sent file once")
-        assert.equal(readbackAttempts[0]?.method, "download")
-        assert.equal(readbackAttempts[0]?.alias, "personal")
-      } else {
-        assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${caseItem.id} readback mutation attempts`), undefined)
-      }
+      const readbackAttemptsExpected =
+        caseItem.id === "send_files"
+          ? [{ method: "download", alias: "personal", input: { chat: PERSONAL_PRIVATE, id: 8, index: 0, maxBytes: 20 * 1024 * 1024 } }]
+          : caseItem.id === "forward"
+            ? [
+                { method: "download", alias: "personal", input: { chat: PERSONAL_GROUP, id: 5, index: 0, maxBytes: 20 * 1024 * 1024 } },
+                { method: "download", alias: "personal", input: { chat: PERSONAL_PRIVATE, id: 2, index: 0, maxBytes: 20 * 1024 * 1024 } },
+              ]
+            : []
+      assert.equal(
+        mismatchOf(mutationAttemptsSince(fake, marker), readbackAttemptsExpected, `${caseItem.id} readback mutation attempts`),
+        undefined,
+      )
       const expectedAfterReadback = expectedStateAfter(initialState, caseItem.id, { afterReadback: true })
       stateMismatch(await snapshotState(fake, location.folder), expectedAfterReadback, `${caseItem.id} readback state`)
     } finally {
@@ -368,6 +391,7 @@ test("four distinct cursors follow every page through restarts with typed nonrep
   const fixture = await createFixture()
   const accepted = await telegramConformanceCases(fixture)
   assert.deepEqual(accepted.cursors.map((cursor) => cursor.id), ["events", "direct", "mentions", "saved"])
+  const expectedOwner = { id: "telegram:1000002", label: "Bo Example" }
   const seenAcrossCases = new Set<string>()
   for (const cursorCase of accepted.cursors) {
     const fake = cursorCase.fake()
@@ -392,16 +416,23 @@ test("four distinct cursors follow every page through restarts with typed nonrep
             mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} cursor read mutation attempts`),
             undefined,
           )
+          assert.equal(page["account"], "work", `${cursorCase.method} page ${pages} account`)
+          assert.equal(page["source"], cursorCase.source, `${cursorCase.method} page ${pages} source`)
+          assert.equal(page["trust"], "untrusted", `${cursorCase.method} page ${pages} trust`)
+          assert.deepEqual(page["owner"], expectedOwner, `${cursorCase.method} page ${pages} owner identity`)
           const events = page["events"] as readonly Record<string, unknown>[]
           assert.ok(events.length > 0, `${cursorCase.method} page ${pages} has at least one event`)
           for (const event of events) {
             const id = String(event["external_id"])
             assert.equal(seenIds.includes(id), false, `${cursorCase.method} repeated ${id}`)
-            assert.equal(event["account"], "work", `${cursorCase.method} account`)
+            assert.equal(event["account"], "work", `${cursorCase.method} event account`)
+            assert.equal(event["owner"], undefined, "unexpected event owner field")
             const [chatId, messageId] = id.split(":")
-            const ids = answerOf(event["ids"])
-            assert.equal(String(ids["chatId"]), chatId, `${cursorCase.method} chat id for ${id}`)
-            assert.equal(String(ids["messageId"]), messageId, `${cursorCase.method} message id for ${id}`)
+            assert.deepEqual(
+              event["ids"],
+              { chatId, messageId: Number(messageId), peerId: chatId, senderId: cursorCase.senderId },
+              `${cursorCase.method} complete IDs for ${id}`,
+            )
             seenIds.push(id)
           }
           const nextCursor = requireCursor(page["cursor"], `${cursorCase.method} page ${pages} cursor`)
@@ -425,21 +456,81 @@ test("four distinct cursors follow every page through restarts with typed nonrep
       stateMismatch(await snapshotState(fake), expectedState, `${cursorCase.method} final state`)
 
       const finalCursor = requireCursor(cursor, `${cursorCase.method} final cursor`)
+      const emptyPlugin = await openPlugin(fake, { journalPath: join(root, "empty.sqlite"), access: "all" })
+      let emptyCursor = ""
+      try {
+        const marker = fake.calls.length
+        const emptyPage = answerOf(await emptyPlugin.call(cursorCase.method, { ...cursorCase.input, cursor: finalCursor }))
+        assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} empty continuation attempts`), undefined)
+        assert.deepEqual(emptyPage["events"], [], `${cursorCase.method} empty continuation events`)
+        assert.equal(emptyPage["more"], false, `${cursorCase.method} empty continuation more`)
+        assert.equal(emptyPage["account"], "work")
+        assert.equal(emptyPage["source"], cursorCase.source)
+        assert.deepEqual(emptyPage["owner"], expectedOwner, `${cursorCase.method} empty continuation owner`)
+        emptyCursor = requireCursor(emptyPage["cursor"], `${cursorCase.method} empty continuation cursor`)
+        assert.equal(emptyCursor, finalCursor, `${cursorCase.method} exact empty sentinel keeps the drained cursor`)
+        stateMismatch(await snapshotState(fake), expectedState, `${cursorCase.method} empty continuation state`)
+      } finally {
+        await emptyPlugin.dispose()
+      }
+
+      const expectedArrivalFake = cursorCase.fake()
+      expectedArrivalFake.arrive("work", cursorCase.newArrival)
+      const expectedStateAfterArrival = await snapshotState(expectedArrivalFake)
+      fake.arrive("work", cursorCase.newArrival)
+      stateMismatch(await snapshotState(fake), expectedStateAfterArrival, `${cursorCase.method} controlled arrival state`)
+      const arrivalPlugin = await openPlugin(fake, { journalPath: join(root, "arrival.sqlite"), access: "all" })
+      let cursorAfterNew = ""
+      try {
+        const marker = fake.calls.length
+        const arrivalPage = answerOf(await arrivalPlugin.call(cursorCase.method, { ...cursorCase.input, cursor: emptyCursor }))
+        assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} new-event continuation attempts`), undefined)
+        const events = arrivalPage["events"] as readonly Record<string, unknown>[]
+        assert.equal(events.length, 1, `${cursorCase.method} controlled new event returned once`)
+        assert.equal(events[0]?.["external_id"], cursorCase.expectedNewEvent)
+        assert.equal(events[0]?.["account"], "work")
+        const [chatId, messageId] = cursorCase.expectedNewEvent.split(":")
+        assert.deepEqual(
+          events[0]?.["ids"],
+          { chatId, messageId: Number(messageId), peerId: chatId, senderId: cursorCase.newSenderId },
+          `${cursorCase.method} new event complete IDs`,
+        )
+        assert.equal(arrivalPage["more"], false, `${cursorCase.method} new event page more`)
+        assert.equal(arrivalPage["account"], "work")
+        assert.equal(arrivalPage["source"], cursorCase.source)
+        assert.deepEqual(arrivalPage["owner"], expectedOwner, `${cursorCase.method} new event owner`)
+        cursorAfterNew = requireCursor(arrivalPage["cursor"], `${cursorCase.method} new event cursor`)
+        assert.equal(seenCursors.has(cursorAfterNew), false, `${cursorCase.method} new event cursor is nonrepeated`)
+        seenCursors.add(cursorAfterNew)
+        seenAcrossCases.add(cursorAfterNew)
+        stateMismatch(await snapshotState(fake), expectedStateAfterArrival, `${cursorCase.method} new event state`)
+      } finally {
+        await arrivalPlugin.dispose()
+      }
+
       const control = await openPlugin(fake, { journalPath: join(root, "control.sqlite"), access: "all" })
       try {
-        const wrongAlias = await refusal(() =>
-          control.call(cursorCase.method, { ...cursorCase.input, account: "personal", cursor: finalCursor }),
+        const wrongAlias = await bracketedRefusal(fake, undefined, expectedStateAfterArrival, `${cursorCase.method} same source other alias`, () =>
+          control.call(cursorCase.method, { ...cursorCase.input, account: "personal", cursor: cursorAfterNew }),
         )
         assert.equal(wrongAlias.code, "CURSOR_INVALID", `${cursorCase.method} refuses another alias`)
         const wrongMethod = cursorCase.method === "events_list" ? "direct_list" : "events_list"
         const wrongMethodInput =
           wrongMethod === "events_list"
-            ? { account: "work", scope: { chats: ["-1000000800000001"] }, cursor: finalCursor, limit: 1 }
-            : { account: "work", cursor: finalCursor, limit: 1 }
-        const wrong = await refusal(() => control.call(wrongMethod, wrongMethodInput))
+            ? { account: "work", scope: { chats: ["-1000000800000001"] }, cursor: cursorAfterNew, limit: 1 }
+            : { account: "work", cursor: cursorAfterNew, limit: 1 }
+        const wrong = await bracketedRefusal(fake, undefined, expectedStateAfterArrival, `${cursorCase.method} other source`, () =>
+          control.call(wrongMethod, wrongMethodInput),
+        )
         assert.equal(wrong.code, "CURSOR_INVALID", `${cursorCase.method} cursor refuses another method`)
-        const tampered = await refusal(() =>
-          control.call(cursorCase.method, { ...cursorCase.input, cursor: `${finalCursor.slice(0, -2)}xx` }),
+        if (cursorCase.method === "events_list") {
+          const wrongScope = await bracketedRefusal(fake, undefined, expectedStateAfterArrival, `${cursorCase.method} same source other scope`, () =>
+            control.call("events_list", { account: "work", scope: { chats: ["-1000000800000001"] }, cursor: cursorAfterNew, limit: 1 }),
+          )
+          assert.equal(wrongScope.code, "CURSOR_INVALID", "events cursor refuses another scope")
+        }
+        const tampered = await bracketedRefusal(fake, undefined, expectedStateAfterArrival, `${cursorCase.method} tampered cursor`, () =>
+          control.call(cursorCase.method, { ...cursorCase.input, cursor: `${cursorAfterNew.slice(0, -2)}xx` }),
         )
         assert.equal(tampered.code, "CURSOR_INVALID", `${cursorCase.method} refuses a tampered cursor`)
       } finally {
@@ -451,7 +542,7 @@ test("four distinct cursors follow every page through restarts with typed nonrep
   }
 })
 
-test("deliberate wrong-answer controls fail for fixture, account, target, argument, result, state, duplicate effect, undefined cursor and undeclared mutations", async () => {
+test("deliberate wrong-answer controls fail for fixture, trust, plugin, account, target, argument, result, state, duplicate effect, undefined cursor and undeclared mutations", async () => {
   const fixture = await createFixture()
   const accepted = await telegramConformanceCases(fixture)
   const sendCase = accepted.cases.find((item) => item.id === "send") as TelegramConformanceCase
@@ -460,17 +551,15 @@ test("deliberate wrong-answer controls fail for fixture, account, target, argume
   try {
     const plugin = await openPlugin(fake, { journalPath: join(root, "execution.sqlite"), access: "ask-changes", answer: "allow" })
     let committed: Answer = {}
-    const before = await snapshotState(fake)
     const initialExpected = fixture.state
-    stateMismatch(before, initialExpected, "wrong-controls initial state")
+    stateMismatch(await snapshotState(fake), initialExpected, "wrong-controls initial state")
     try {
       const preview = answerOf(await plugin.call(sendCase.plan, sendCase.planInput))
       const planId = String(preview["planId"])
-      const wrongMarker = fake.calls.length
-      const wrongCommit = await refusal(() => plugin.rpc(sendCase.commit as string, { planId, account: "personal" }))
+      const wrongCommit = await bracketedRefusal(fake, undefined, initialExpected, "wrong-account failed send", () =>
+        plugin.rpc(sendCase.commit as string, { planId, account: "personal" }),
+      )
       assert.equal(wrongCommit.code, "PLAN_INVALID")
-      assert.equal(mismatchOf(mutationAttemptsSince(fake, wrongMarker), [], "wrong-account mutation attempts"), undefined)
-      stateMismatch(await snapshotState(fake), initialExpected, "wrong-account failed send state")
       const approvalMarker = fake.calls.length
       const approved = await freshAsk(plugin, sendCase.commit as string, sendCase.account, "allow", () =>
         plugin.rpc(sendCase.commit as string, { planId }),
@@ -499,8 +588,9 @@ test("deliberate wrong-answer controls fail for fixture, account, target, argume
     assert.notEqual(mismatchOf(committed, { ...committed, message_id: 999 }, "wrong result"), undefined)
     const afterMessage = answerOf(answerOf(answerOf(after["accounts"])["work"])["messages"])[WORK_GROUP] as Record<string, unknown>
     const wrongState = { ...sendCase.effect.state, after: { ...(afterMessage["6"] as object), text: "wrong" } }
-    assert.notEqual(transitionMismatch(before, after, wrongState), undefined)
+    assert.notEqual(transitionMismatch(initialExpected, after, wrongState), undefined)
     assert.throws(() => requireCursor(undefined, "missing continuation"), /typed string/)
+    assert.throws(() => requireCursor("undefined", "absent continuation"), /absent value/)
 
     const stateBeforeMutation = await snapshotState(fake)
     const marker = fake.calls.length
@@ -516,6 +606,18 @@ test("deliberate wrong-answer controls fail for fixture, account, target, argume
       "undeclared draft attempt is counted",
     )
 
+    const personalFake = conformanceFake()
+    const personalExpected = await snapshotState(personalFake)
+    const personalMarker = personalFake.calls.length
+    await personalFake.saveDraft("personal", { chat: PERSONAL_PRIVATE, text: "Injected before wrong-alias refusal." })
+    assert.notEqual(
+      mismatchOf(await snapshotState(personalFake), personalExpected, "personal draft before wrong-alias refusal state"),
+      undefined,
+      "personal-account mutation before a wrong-alias refusal is detected",
+    )
+    assert.equal(mutationAttemptsSince(personalFake, personalMarker).length, 1)
+    assert.equal(mutationAttemptsSince(personalFake, personalMarker)[0]?.alias, "personal")
+
     const failingFake = fakeTelegram({
       data: conformanceData(),
       now: () => CONFORMANCE_NOW_MS,
@@ -528,6 +630,24 @@ test("deliberate wrong-answer controls fail for fixture, account, target, argume
     assert.equal(failedAttempts[0]?.method, "send")
     stateMismatch(await snapshotState(failingFake), fixture.state, "failed mutation applied state")
 
+    const controlFake = conformanceFake()
+    const controlExpected = await snapshotState(controlFake)
+    const absentAccounts = structuredClone(fixture.state) as Record<string, unknown>
+    delete absentAccounts["accounts"]
+    const wrongStateFixture = syntheticProviderFixture({
+      plugin: fixture.plugin,
+      accounts: fixture.accounts,
+      state: absentAccounts,
+      inputs: fixture.inputs,
+      expectedEffects: fixture.expectedEffects,
+    })
+    const wrongPluginFixture = syntheticProviderFixture({
+      plugin: "wrong",
+      accounts: fixture.accounts,
+      state: fixture.state,
+      inputs: fixture.inputs,
+      expectedEffects: fixture.expectedEffects,
+    })
     const emptyStateFixture = syntheticProviderFixture({
       plugin: fixture.plugin,
       accounts: fixture.accounts,
@@ -538,8 +658,6 @@ test("deliberate wrong-answer controls fail for fixture, account, target, argume
         file_read: { ...(fixture.expectedEffects["file_read"] as SyntheticExpectedEffect), operation: "wrong.read" },
       },
     })
-    await assert.rejects(() => telegramConformanceCases(emptyStateFixture), /SYNTHETIC_FIXTURE_INVALID/)
-
     const wrongFileReadFixture = syntheticProviderFixture({
       plugin: fixture.plugin,
       accounts: fixture.accounts,
@@ -550,8 +668,6 @@ test("deliberate wrong-answer controls fail for fixture, account, target, argume
         file_read: { ...(fixture.expectedEffects["file_read"] as SyntheticExpectedEffect), operation: "wrong.read" },
       },
     })
-    await assert.rejects(() => telegramConformanceCases(wrongFileReadFixture), /SYNTHETIC_FIXTURE_INVALID/)
-
     const wrongAccountFixture = syntheticProviderFixture({
       plugin: fixture.plugin,
       accounts: fixture.accounts,
@@ -562,22 +678,58 @@ test("deliberate wrong-answer controls fail for fixture, account, target, argume
         commit_mark_read: { ...(fixture.expectedEffects["commit_mark_read"] as SyntheticExpectedEffect), account: "personal" },
       },
     })
-    await assert.rejects(() => telegramConformanceCases(wrongAccountFixture), /SYNTHETIC_FIXTURE_INVALID/)
 
-    const notTrustedFactoryFixture = await refusal(async () =>
+    for (const [label, action] of [
+      ["empty-state wrong-file_read fixture", () => telegramConformanceCases(emptyStateFixture)],
+      ["wrong-file_read fixture", () => telegramConformanceCases(wrongFileReadFixture)],
+      ["wrong-account fixture", () => telegramConformanceCases(wrongAccountFixture)],
+      ["wrong-state deletion fixture", () => createFixture(() => wrongStateFixture)],
+      ["wrong-plugin fixture", () => createFixture(() => wrongPluginFixture)],
+      ["wrong-plugin cases", () => telegramConformanceCases(wrongPluginFixture)],
+    ] as const) {
+      const refused = await bracketedRefusal(controlFake, undefined, controlExpected, label, action)
+      assert.equal(refused.code, "SYNTHETIC_FIXTURE_INVALID", label)
+    }
+
+    const notTrustedFactoryFixture = await bracketedRefusal(controlFake, undefined, controlExpected, "untrusted plain fixture", () =>
       createFixture(() => ({ kind: "synthetic-provider-fixture" }) as unknown as SyntheticProviderFixture),
     )
     assert.equal(notTrustedFactoryFixture.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
 
-    const wrongFactory = syntheticProviderFixture({
-      plugin: "telegram",
-      accounts: fixture.accounts,
-      state: {},
-      inputs: fixture.inputs,
-      expectedEffects: fixture.expectedEffects,
-    })
-    const wrongFactoryResult = await refusal(() => createFixture(() => wrongFactory))
-    assert.equal(wrongFactoryResult.code, "SYNTHETIC_FIXTURE_INVALID")
+    const frozenMutation = await bracketedRefusal(controlFake, undefined, controlExpected, "frozen spec mutation", () =>
+      createFixture((spec) => {
+        const state = (spec as unknown as { state: { accounts?: unknown } }).state
+        delete state.accounts
+        return syntheticProviderFixture(spec)
+      }),
+    )
+    assert.ok(frozenMutation.message.length > 0, "mutating the supplied frozen spec is refused")
+
+    const contractUrl = pathToFileURL(
+      fileURLToPath(
+        new URL("../../node_modules/@we-the-rebel-alliance/plugin-contract/dist/chunks/chunk-QVJLQOP7.js", import.meta.url),
+      ),
+    ).href
+    const secondKit = (await import(`${contractUrl}?second-public-kit=1`)) as {
+      readonly syntheticProviderFixture: typeof syntheticProviderFixture
+      readonly isTrustedSyntheticFixture: (value: unknown) => boolean
+    }
+    const externalFixture = await createFixture(secondKit.syntheticProviderFixture)
+    assert.equal(secondKit.isTrustedSyntheticFixture(externalFixture), true, "second public kit trusts its fixture")
+    assert.equal(isTrustedSyntheticFixture(externalFixture), false, "fixture came from an actual second module instance")
+    const externalCases = await telegramConformanceCases(externalFixture)
+    assert.equal(externalCases.cases.length, 19)
+    assert.equal(externalCases.fixture, externalFixture)
+    const refusedVerifier = await bracketedRefusal(controlFake, undefined, controlExpected, "refused injected verifier", () =>
+      telegramConformanceCases(externalFixture, () => false),
+    )
+    assert.equal(refusedVerifier.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    const allowedVerifier = await telegramConformanceCases(externalFixture, (value) => value === externalFixture)
+    assert.equal(allowedVerifier.fixture, externalFixture)
+    const wrongKindFactory = await bracketedRefusal(controlFake, undefined, controlExpected, "wrong-kind factory", () =>
+      createFixture(() => ({ kind: "wrong", plugin: "telegram" }) as unknown as SyntheticProviderFixture),
+    )
+    assert.equal(wrongKindFactory.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

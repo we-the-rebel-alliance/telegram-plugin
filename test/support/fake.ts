@@ -594,6 +594,7 @@ const FAKE_STATE = new WeakMap<
     readonly queue: (alias: string, chat: string) => readonly TelegramScheduled[]
     readonly members: (alias: string, chat: string) => readonly string[]
     readonly pinned: (alias: string, chat: string) => readonly number[]
+    readonly attachments: (alias: string, chat: string, messageId: number) => readonly Uint8Array[]
   }
 >()
 
@@ -1287,6 +1288,13 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
         mentioned: false,
         files: [...original.files],
       }
+      const sourceBytes = data.fileBytes[input.fromChat]?.[input.id] ?? []
+      if (sourceBytes.length > 0) {
+        data.fileBytes[input.toChat] = {
+          ...(data.fileBytes[input.toChat] ?? {}),
+          [id]: sourceBytes.map((bytes) => new Uint8Array(bytes)),
+        }
+      }
       data.messages[input.toChat] = [...(data.messages[input.toChat] ?? []), forwarded]
       data.chats[toIndex] = { ...toChat, lastMessageAt: date }
       notify(alias, forwarded)
@@ -1363,6 +1371,8 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
     queue: (alias, chat) => [...(copies.get(alias)?.scheduled[chat] ?? [])],
     members: (alias, chat) => [...(copies.get(alias)?.memberIds[chat] ?? [])],
     pinned: (alias, chat) => [...(copies.get(alias)?.pinned[chat] ?? [])],
+    attachments: (alias, chat, messageId) =>
+      (copies.get(alias)?.fileBytes[chat]?.[messageId] ?? []).map((bytes) => new Uint8Array(bytes)),
   })
   return port
 }
@@ -1475,4 +1485,9 @@ export function pollCloseCalls(fake: Pick<FakeTelegram, "calls">): readonly Tele
 /** The pinned message ids in one chat of one alias now. */
 export function pinnedIdsOf(fake: FakeTelegram, alias: string, chat: string): readonly number[] {
   return FAKE_STATE.get(fake)?.pinned(alias, chat) ?? []
+}
+
+/** The stored attachment bytes of one message of one alias, without recording a provider call. */
+export function attachmentBytesOf(fake: FakeTelegram, alias: string, chat: string, messageId: number): readonly Uint8Array[] {
+  return FAKE_STATE.get(fake)?.attachments(alias, chat, messageId) ?? []
 }

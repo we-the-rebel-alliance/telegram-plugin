@@ -22,6 +22,7 @@ import {
 import { manifest } from "../../src/manifest.ts"
 import type { TelegramChat, TelegramFile, TelegramMessage, TelegramPoll, TelegramScheduled, TelegramSender } from "../../src/provider/port.ts"
 import {
+  attachmentBytesOf,
   draftOf,
   fakeTelegram,
   memberIdsOf,
@@ -32,6 +33,7 @@ import {
   WORK,
   WORK_USER,
   type FakeAccountData,
+  type FakeArrival,
   type FakeTelegram,
 } from "./fake.ts"
 import type { Registered } from "./register.ts"
@@ -234,12 +236,18 @@ export async function snapshotState(fake: FakeTelegram, folder?: string): Promis
     const polls: Record<string, Record<string, unknown>> = {}
     const members: Record<string, unknown> = {}
     const pinned: Record<string, unknown> = {}
+    const attachments: Record<string, Record<string, readonly string[]>> = {}
     for (const chat of page.chats) {
       chats[chat.id] = { ...chat, archived: chat.archived === true, muted: chat.muted === true }
       const history = await fake.history(alias, { chat: chat.id, limit: 1000 })
       const byId: Record<string, unknown> = {}
       for (const message of [...history].sort((left, right) => left.id - right.id)) {
         byId[String(message.id)] = { ...message }
+        if (message.files.length > 0) {
+          const bytes = attachmentBytesOf(fake, alias, chat.id, message.id).map((value) => Buffer.from(value).toString("base64"))
+          attachments[chat.id] ??= {}
+          ;(attachments[chat.id] as Record<string, readonly string[]>)[String(message.id)] = bytes
+        }
         const reaction = ownReaction(fake, alias, chat.id, message.id)
         if (reaction !== undefined) {
           reactions[chat.id] ??= {}
@@ -263,7 +271,7 @@ export async function snapshotState(fake: FakeTelegram, folder?: string): Promis
       const pinnedList = pinnedIdsOf(fake, alias, chat.id)
       if (pinnedList.length > 0) pinned[chat.id] = [...pinnedList]
     }
-    accounts[alias] = { user: { ...user }, chats, messages, drafts, reactions, scheduled, polls, members, pinned }
+    accounts[alias] = { user: { ...user }, chats, messages, drafts, reactions, scheduled, polls, members, pinned, attachments }
   }
   const { files } = sortedFiles(folder)
   return { accounts, files }
@@ -430,10 +438,15 @@ export interface TelegramConformanceCase {
 export interface TelegramCursorCase {
   readonly id: string
   readonly method: "events_list" | "direct_list" | "mentions_list" | "saved_list"
+  readonly source: string
   readonly input: Readonly<Record<string, unknown>>
   readonly expectedFirst: string
   readonly expectedSecond: string
   readonly expectedAll: readonly string[]
+  readonly senderId: string
+  readonly newArrival: FakeArrival
+  readonly expectedNewEvent: string
+  readonly newSenderId: string
   readonly fake: () => FakeTelegram
 }
 
@@ -508,6 +521,11 @@ const CLOSED_WORK_POLL: TelegramPoll = { ...WORK_POLL, closed: true }
 const FILE_EXPORT_PATH = `telegram-files/personal-${PERSONAL_PRIVATE}-2-0-conformance.txt`
 const FILE_READ_PATH = `telegram-files/work-${WORK_PRIVATE}-2-0-work-report.txt`
 const FILE_SEND_PATH = `telegram-files/personal-${PERSONAL_PRIVATE}-8-0-conformance-send.txt`
+const FILE_FORWARD_TARGET_PATH = `telegram-files/personal-n${PERSONAL_GROUP.slice(1)}-5-0-conformance.txt`
+const FILE_FORWARD_SOURCE_PATH = FILE_EXPORT_PATH
+export const WORK_FILE_BASE64 = Buffer.from(WORK_FILE_BYTES).toString("base64")
+export const PERSONAL_FILE_BASE64 = Buffer.from(PERSONAL_FILE_BYTES).toString("base64")
+export const SEND_FILE_BASE64 = Buffer.from(SEND_FILE_BYTES).toString("base64")
 const NEW_PERSONAL_SENT_FILE_MESSAGE = rawMessage(PERSONAL_PRIVATE, 8, CONFORMANCE_NOW_SEC, ANA_SENDER, POSTED_FILES, {
   out: true,
   files: [{ kind: "document", name: "conformance-send.txt", size: SEND_FILE_BYTES.length }],
@@ -538,16 +556,45 @@ async function initialState(): Promise<{
   return { state, workGroup: await fake.history("work", { chat: WORK_GROUP, limit: 100 }) }
 }
 
+function cursorSenderFor(id: string): TelegramSender {
+  return id === "saved" ? BO_SENDER : PRIYA_SENDER
+}
+
 function cursorMetadata(): readonly Omit<TelegramCursorCase, "fake">[] {
   const eventsAll = ["-1000000800000001:1", "-1000000800000001:2", "-1000000800000002:1", "-1000000800000002:2"]
   const directAll = ["2002101:1", "2002101:2", "2002102:1", "2002102:2"]
   const mentionsAll = ["-1000000800000001:1", "-1000000800000001:2", "-4000901:1", "-4000901:2"]
   const savedAll = [`${WORK_SAVED}:1`, `${WORK_SAVED}:2`]
+  const entry = (
+    id: string,
+    method: TelegramCursorCase["method"],
+    source: string,
+    input: Readonly<Record<string, unknown>>,
+    all: readonly string[],
+    arrival: FakeArrival,
+    expectedNewEvent: string,
+  ): Omit<TelegramCursorCase, "fake"> => ({
+    id,
+    method,
+    source,
+    input,
+    expectedFirst: all[0] as string,
+    expectedSecond: all[1] as string,
+    expectedAll: all,
+    senderId: cursorSenderFor(id).id,
+    newArrival: arrival,
+    expectedNewEvent,
+    newSenderId: id === "saved" ? WORK_USER.id : cursorSenderFor(id).id,
+  })
   return [
-    { id: "events", method: "events_list", input: { account: "work", scope: { chats: ["-1000000800000001", "-1000000800000002"] }, since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: eventsAll[0] as string, expectedSecond: eventsAll[1] as string, expectedAll: eventsAll },
-    { id: "direct", method: "direct_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: directAll[0] as string, expectedSecond: directAll[1] as string, expectedAll: directAll },
-    { id: "mentions", method: "mentions_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: mentionsAll[0] as string, expectedSecond: mentionsAll[1] as string, expectedAll: mentionsAll },
-    { id: "saved", method: "saved_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: savedAll[0] as string, expectedSecond: savedAll[1] as string, expectedAll: savedAll },
+    entry("events", "events_list", "chats", { account: "work", scope: { chats: ["-1000000800000001", "-1000000800000002"] }, since: CONFORMANCE_SINCE, limit: 1 }, eventsAll,
+      { chatId: "-1000000800000002", id: 3, date: CONFORMANCE_T0, text: "Cursor new event.", from: PRIYA_SENDER }, "-1000000800000002:3"),
+    entry("direct", "direct_list", "direct", { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, directAll,
+      { chatId: "2002102", id: 3, date: CONFORMANCE_T0, text: "Cursor new direct event.", from: PRIYA_SENDER }, "2002102:3"),
+    entry("mentions", "mentions_list", "mentions", { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, mentionsAll,
+      { chatId: "-4000901", id: 3, date: CONFORMANCE_T0, text: "Cursor new mention.", mentioned: true, from: PRIYA_SENDER }, "-4000901:3"),
+    entry("saved", "saved_list", "saved", { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, savedAll,
+      { chatId: WORK_SAVED, id: 3, date: CONFORMANCE_T0, text: "Saved cursor three.", out: true, from: BO_SENDER }, `${WORK_SAVED}:3`),
   ]
 }
 
@@ -570,6 +617,7 @@ function cursorFakeFor(id: string): FakeTelegram {
           chats: [rawChat(a, "supergroup", "Cursor Alpha", { username: "cursor_alpha" }), rawChat(b, "supergroup", "Cursor Beta", { username: "cursor_beta" })],
           messages: { [a]: cursorMessages(a), [b]: cursorMessages(b) },
         },
+        personal: conformanceData().personal,
       },
       now: () => CONFORMANCE_NOW_MS,
     })
@@ -584,6 +632,7 @@ function cursorFakeFor(id: string): FakeTelegram {
           chats: [rawChat(a, "user", "Alpha Cursor"), rawChat(b, "user", "Beta Cursor")],
           messages: { [a]: cursorMessages(a, true), [b]: cursorMessages(b, true) },
         },
+        personal: conformanceData().personal,
       },
       now: () => CONFORMANCE_NOW_MS,
     })
@@ -598,6 +647,7 @@ function cursorFakeFor(id: string): FakeTelegram {
           chats: [rawChat(a, "supergroup", "Mention Super", { username: "mention_super" }), rawChat(b, "group", "Mention Group")],
           messages: { [a]: cursorMessages(a, true), [b]: cursorMessages(b, true) },
         },
+        personal: conformanceData().personal,
       },
       now: () => CONFORMANCE_NOW_MS,
     })
@@ -614,6 +664,7 @@ function cursorFakeFor(id: string): FakeTelegram {
           ],
         },
       },
+      personal: conformanceData().personal,
     },
     now: () => CONFORMANCE_NOW_MS,
   })
@@ -632,7 +683,36 @@ function personalGroupChatForReadback(): TelegramChat {
 }
 
 /** Build the canonical cases and current public contract fixture for the 18 pairs, file_read and four cursors. */
-export async function createTelegramSyntheticFixture(factory: typeof syntheticProviderFixture = syntheticProviderFixture): Promise<{
+export type FixtureTrustVerifier = (value: unknown) => boolean
+
+const fixturesFromExternalFactory = new WeakSet<object>()
+
+function deepFreeze<T>(value: T): T {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) return value
+  for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child)
+  return Object.freeze(value)
+}
+
+function looksLikeSyntheticFixture(value: unknown): value is SyntheticProviderFixture {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false
+  const held = value as Record<string, unknown>
+  return (
+    held["kind"] === "synthetic-provider-fixture" &&
+    typeof held["plugin"] === "string" &&
+    Array.isArray(held["accounts"]) &&
+    typeof held["state"] === "object" &&
+    held["state"] !== null &&
+    typeof held["inputs"] === "object" &&
+    held["inputs"] !== null &&
+    typeof held["expectedEffects"] === "object" &&
+    held["expectedEffects"] !== null
+  )
+}
+
+export async function createTelegramSyntheticFixture(
+  factory: typeof syntheticProviderFixture = syntheticProviderFixture,
+  verifyTrust?: FixtureTrustVerifier,
+): Promise<{
   readonly fixture: SyntheticProviderFixture
   readonly cases: readonly TelegramConformanceCase[]
   readonly extraSendFiles: TelegramConformanceCase
@@ -898,16 +978,46 @@ export async function createTelegramSyntheticFixture(factory: typeof syntheticPr
       expectedPreviewOutput: { account: "personal", from_chat_id: PERSONAL_PRIVATE, from_chat: "Kai Example", message_id: 2, to_chat_id: PERSONAL_GROUP, to_chat: "Design Team", text: "Personal document message.", files: 1, trust: "untrusted" },
       expectedProvider: { method: "forward", alias: "personal", input: { fromChat: PERSONAL_PRIVATE, toChat: PERSONAL_GROUP, id: 2 } },
       expectedResult: { account: "personal", from_chat_id: PERSONAL_PRIVATE, from_chat: "Kai Example", message_id: 2, to_chat_id: PERSONAL_GROUP, to_chat: "Design Team", text: "Personal document message.", files: 1, forwarded_message_id: 5, sent_at: new Date(CONFORMANCE_NOW_SEC * 1000).toISOString(), trust: "untrusted" },
-      readback: async ({ plugin }) => ({ destination: await chatMessages(plugin, "personal", PERSONAL_GROUP), source: await chatMessages(plugin, "personal", PERSONAL_PRIVATE) }),
+      readback: async ({ plugin, folder }) => {
+        const destination = await chatMessages(plugin, "personal", PERSONAL_GROUP)
+        const source = await chatMessages(plugin, "personal", PERSONAL_PRIVATE)
+        const fileReadTarget = answerOf(await plugin.call("file_read", { account: "personal", chat: PERSONAL_GROUP, message: 5 }))
+        const fileReadSource = answerOf(await plugin.call("file_read", { account: "personal", chat: PERSONAL_PRIVATE, message: 2 }))
+        return { destination, source, fileReadTarget, fileReadSource, ...sortedFiles(folder) }
+      },
       expectedReadback: {
         destination: [NEW_PERSONAL_FORWARD, ...[...EXISTING_PERSONAL_GROUP].reverse()].map(msgView),
         source: [...EXISTING_PERSONAL_PRIVATE].map(msgView).reverse(),
+        fileReadTarget: {
+          account: "personal",
+          chat: { id: PERSONAL_GROUP, kind: "supergroup", title: "Design Team", username: "design_team" },
+          message_id: 5,
+          file: { kind: "document", name: "conformance.txt", mime: "text/plain", size: PERSONAL_FILE_BYTES.length },
+          path: FILE_FORWARD_TARGET_PATH,
+          bytes: PERSONAL_FILE_BYTES.length,
+          trust: "untrusted",
+        },
+        fileReadSource: {
+          account: "personal",
+          chat: { id: PERSONAL_PRIVATE, kind: "user", title: "Kai Example", username: "kaiexample" },
+          message_id: 2,
+          file: { kind: "document", name: "conformance.txt", mime: "text/plain", size: PERSONAL_FILE_BYTES.length },
+          path: FILE_FORWARD_SOURCE_PATH,
+          bytes: PERSONAL_FILE_BYTES.length,
+          trust: "untrusted",
+        },
+        folderMode: 0o700,
+        files: {
+          [FILE_FORWARD_SOURCE_PATH]: { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 },
+          [FILE_FORWARD_TARGET_PATH]: { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 },
+        },
       },
       effectPath: ["accounts", "personal", "messages", PERSONAL_GROUP, "5"],
       effectOperation: "messages.forward",
       effectTarget: PERSONAL_GROUP,
       effectBefore: { present: false },
       effectAfter: { present: true, value: NEW_PERSONAL_FORWARD },
+      useFolder: true,
     },
     {
       id: "pin",
@@ -1108,49 +1218,39 @@ export async function createTelegramSyntheticFixture(factory: typeof syntheticPr
   for (const item of cases) expectedEffects[item.effectKey] = item.effect
 
   const initialStateValue = initial.state
-  const fixture = factory({
+  const accountsSpec = [
+    { alias: "work", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-work" },
+    { alias: "personal", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-personal" },
+  ]
+  const buildSpec = () => ({
     plugin: manifest.plugin.name,
-    accounts: [
-      { alias: "work", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-work" },
-      { alias: "personal", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-personal" },
-    ],
-    state: initialStateValue,
-    inputs,
-    expectedEffects,
-    answerAsk: () => "approve",
+    accounts: structuredClone(accountsSpec),
+    state: structuredClone(initialStateValue),
+    inputs: structuredClone(inputs),
+    expectedEffects: structuredClone(expectedEffects),
+    answerAsk: () => "approve" as const,
   })
-
-  if (!isTrustedSyntheticFixture(fixture)) {
-    throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: the supplied factory did not return the public syntheticProviderFixture value")
+  // Build the immutable independent reference and the frozen spec before any external callback can mutate them.
+  const canonical = syntheticProviderFixture(buildSpec())
+  const specForFactory = deepFreeze(buildSpec())
+  const fixture = factory(specForFactory)
+  const localTrusted = isTrustedSyntheticFixture(fixture)
+  if (verifyTrust !== undefined) {
+    if (!verifyTrust(fixture)) throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: the supplied trust verifier refused the fixture")
+  } else if (factory === syntheticProviderFixture) {
+    if (!localTrusted) throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: the default factory returned an untrusted fixture")
+  } else if (!localTrusted && !looksLikeSyntheticFixture(fixture)) {
+    throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: the supplied external factory returned an untrusted fixture")
   }
-  const canonical = syntheticProviderFixture({
-    plugin: manifest.plugin.name,
-    accounts: [
-      { alias: "work", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-work" },
-      { alias: "personal", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-personal" },
-    ],
-    state: initialStateValue,
-    inputs,
-    expectedEffects,
-    answerAsk: () => "approve",
-  })
-  for (const key of ["accounts", "state", "inputs", "expectedEffects"] as const) {
+  if (fixture.plugin !== manifest.plugin.name) {
+    throw new Error(`SYNTHETIC_FIXTURE_INVALID: factory fixture plugin is ${String(fixture.plugin)}, expected ${manifest.plugin.name}`)
+  }
+  for (const key of ["plugin", "accounts", "state", "inputs", "expectedEffects"] as const) {
     const mismatch = mismatchOf(fixture[key], canonical[key], `factory fixture ${key}`)
     if (mismatch !== undefined) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${mismatch}`)
   }
+  if (!localTrusted) fixturesFromExternalFactory.add(fixture)
   return { fixture, cases, extraSendFiles, cursors: cursorCases() }
-}
-
-/** Build the canonical fixture with a caller-supplied public fixture factory, defaulting to the contract factory. */
-export async function createFixture(
-  factory: typeof syntheticProviderFixture = syntheticProviderFixture,
-): Promise<SyntheticProviderFixture> {
-  return (await createTelegramSyntheticFixture(factory)).fixture
-}
-
-/** Build the canonical fixture only, for a caller that wants the public `syntheticProviderFixture` value. */
-export async function telegramConformanceFixture(): Promise<SyntheticProviderFixture> {
-  return createFixture()
 }
 
 /**
@@ -1158,20 +1258,27 @@ export async function telegramConformanceFixture(): Promise<SyntheticProviderFix
  * `expectedEffects`. The returned `fixture` is the caller's trusted value; this factory does not pretend the contract's
  * generic HTTP/MCP runner can execute the MTProto provider.
  */
-export async function telegramConformanceCases(fixture: SyntheticProviderFixture): Promise<{
+export async function telegramConformanceCases(
+  fixture: SyntheticProviderFixture,
+  verifyTrust?: FixtureTrustVerifier,
+): Promise<{
   readonly fixture: SyntheticProviderFixture
   readonly cases: readonly TelegramConformanceCase[]
   readonly extraSendFiles: TelegramConformanceCase
   readonly cursors: readonly TelegramCursorCase[]
 }> {
-  if (!isTrustedSyntheticFixture(fixture)) {
+  const locallyTrusted = isTrustedSyntheticFixture(fixture)
+  const fromExternalFactory = typeof fixture === "object" && fixture !== null && fixturesFromExternalFactory.has(fixture)
+  if (verifyTrust !== undefined) {
+    if (!verifyTrust(fixture)) throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: the supplied trust verifier refused the fixture")
+  } else if (!locallyTrusted && !fromExternalFactory) {
     throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: pass the public syntheticProviderFixture value created by the contract factory")
   }
   if (fixture.plugin !== manifest.plugin.name) {
     throw new Error(`SYNTHETIC_FIXTURE_INVALID: fixture plugin is ${fixture.plugin}, expected ${manifest.plugin.name}`)
   }
   const created = await createTelegramSyntheticFixture()
-  for (const key of ["accounts", "state", "inputs", "expectedEffects"] as const) {
+  for (const key of ["plugin", "accounts", "state", "inputs", "expectedEffects"] as const) {
     const mismatch = mismatchOf(fixture[key], created.fixture[key], `fixture ${key}`)
     if (mismatch !== undefined) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${mismatch}`)
   }
@@ -1231,6 +1338,7 @@ export function expectedStateAfter(
     polls: Record<string, Record<string, unknown>>
     members: Record<string, unknown>
     pinned: Record<string, unknown>
+    attachments: Record<string, Record<string, readonly string[]>>
   }
   interface MutableState {
     accounts: Record<string, MutableAccount>
@@ -1307,10 +1415,18 @@ export function expectedStateAfter(
       chat["members"] = 5
       break
     }
-    case "forward":
+    case "forward": {
       setMessage(personal, PERSONAL_GROUP, NEW_PERSONAL_FORWARD)
       touch(personal, PERSONAL_GROUP, CONFORMANCE_NOW_SEC)
+      const targetAttachments = personal.attachments[PERSONAL_GROUP] ?? {}
+      targetAttachments["5"] = [PERSONAL_FILE_BASE64]
+      personal.attachments[PERSONAL_GROUP] = targetAttachments
+      if (options.afterReadback === true) {
+        state.files[FILE_FORWARD_TARGET_PATH] = { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 }
+        state.files[FILE_FORWARD_SOURCE_PATH] = { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 }
+      }
       break
+    }
     case "pin":
       work.pinned[WORK_GROUP] = [2, 4]
       break
@@ -1337,13 +1453,17 @@ export function expectedStateAfter(
     case "file_read":
       state.files[FILE_READ_PATH] = { bytes: WORK_FILE_BYTES.length, text: "work report body\n", mode: 0o600 }
       break
-    case "send_files":
+    case "send_files": {
       setMessage(personal, PERSONAL_PRIVATE, NEW_PERSONAL_SENT_FILE_MESSAGE)
       touch(personal, PERSONAL_PRIVATE, CONFORMANCE_NOW_SEC)
+      const targetAttachments = personal.attachments[PERSONAL_PRIVATE] ?? {}
+      targetAttachments["8"] = [SEND_FILE_BASE64]
+      personal.attachments[PERSONAL_PRIVATE] = targetAttachments
       if (options.afterReadback === true) {
         state.files[FILE_SEND_PATH] = { bytes: SEND_FILE_BYTES.length, text: "attachment body\n", mode: 0o600 }
       }
       break
+    }
     default:
       throw new Error(`no expected state transition for ${caseId}`)
   }
