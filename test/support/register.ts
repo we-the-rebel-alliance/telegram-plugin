@@ -294,6 +294,7 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
         let ruleEffect: "allow" | "ask" | "deny" = "allow"
         let required = false
         let allowed = false
+        let evaluated = false
         let decision: "allow" | "deny" = "deny"
         const chronological: {
           kind: "permission"
@@ -320,13 +321,13 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
           decision: "deny",
           allowed: false,
         }
-        chronology.push(chronological)
         try {
           for (const resource of input.resources.length === 0 ? ["*"] : input.resources) {
             const found = evaluate(rules, input.action, resource)
             if (found === "deny") {
               ruleEffect = "deny"
               effect = "deny"
+              evaluated = true
               throw new Error(`Permission denied: ${input.action}`)
             }
             if (found === "ask") {
@@ -345,20 +346,28 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
           }
           for (const hook of [...hooks]) await hook(event)
           effect = event.effect
-          if (event.effect === "deny") throw new Error(`Permission denied: ${input.action}`)
+          if (event.effect === "deny") {
+            evaluated = true
+            throw new Error(`Permission denied: ${input.action}`)
+          }
           if (event.effect === "ask") {
             decision = answer
-            if (answer === "deny") throw new Error(`Permission denied: ${input.action}`)
+            if (answer === "deny") {
+              evaluated = true
+              throw new Error(`Permission denied: ${input.action}`)
+            }
           } else {
             decision = "allow"
           }
           allowed = true
+          evaluated = true
         } finally {
           chronological.ruleEffect = ruleEffect
           chronological.effect = effect
           chronological.required = required
           chronological.decision = decision
           chronological.allowed = allowed
+          if (evaluated) chronology.push(chronological)
           permissionChecks.push({
             sessionID: input.sessionID,
             ...(input.agent === undefined ? {} : { agent: input.agent }),

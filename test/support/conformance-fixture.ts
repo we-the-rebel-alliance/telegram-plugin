@@ -10,7 +10,7 @@
  * adapter stays named rather than simulated.
  */
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import {
   isTrustedSyntheticFixture,
@@ -43,6 +43,9 @@ export const CONFORMANCE_NOW_SEC = Math.floor(CONFORMANCE_NOW_MS / 1000)
 export const CONFORMANCE_T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
 export const CONFORMANCE_SINCE = "2026-12-01T10:00:00Z"
 export const CONFORMANCE_SCHEDULE_AT = "2026-12-20T13:00:00Z"
+
+/** The original independent ask callback passed into the public fixture factory. */
+export const CONFORMANCE_ANSWER_ASK = (): "approve" => "approve"
 
 export const WORK_PRIVATE = "2100101"
 export const WORK_GROUP = "-1000000700000001"
@@ -204,21 +207,43 @@ export function conformanceFake(): FakeTelegram {
   return fakeTelegram({ data: conformanceData(), now: () => CONFORMANCE_NOW_MS })
 }
 
-function sortedFiles(folder: string | undefined): { readonly folderMode: number | null; readonly files: Record<string, unknown> } {
+function workspaceSnapshot(folder: string | undefined): { readonly folderMode: number | null; readonly files: Record<string, unknown> } {
   if (folder === undefined) return { folderMode: null, files: {} }
-  const root = join(folder, "telegram-files")
-  if (!existsSync(root)) return { folderMode: null, files: {} }
-  const folderMode = statSync(root).mode & 0o777
+  let rootInfo: ReturnType<typeof lstatSync>
+  try {
+    rootInfo = lstatSync(folder)
+  } catch {
+    return { folderMode: null, files: {} }
+  }
+  const folderMode = rootInfo.mode & 0o777
+  if (rootInfo.isSymbolicLink() || !rootInfo.isDirectory()) return { folderMode, files: {} }
   const files: Record<string, unknown> = {}
-  for (const name of readdirSync(root).sort()) {
-    const full = join(root, name)
-    const bytes = readFileSync(full)
-    files[`telegram-files/${name}`] = {
-      bytes: bytes.length,
-      text: bytes.toString("utf8"),
-      mode: statSync(full).mode & 0o777,
+  const visit = (directory: string, prefix: string): void => {
+    for (const name of readdirSync(directory).sort()) {
+      const full = join(directory, name)
+      const relative = prefix === "" ? name : `${prefix}/${name}`
+      const info = lstatSync(full)
+      const mode = info.mode & 0o777
+      if (info.isSymbolicLink()) {
+        files[relative] = { type: "symlink", mode, target: readlinkSync(full) }
+      } else if (info.isDirectory()) {
+        files[relative] = { type: "directory", mode }
+        visit(full, relative)
+      } else if (info.isFile()) {
+        const bytes = readFileSync(full)
+        files[relative] = {
+          type: "file",
+          bytes: bytes.length,
+          text: bytes.toString("utf8"),
+          base64: bytes.toString("base64"),
+          mode,
+        }
+      } else {
+        files[relative] = { type: "other", mode }
+      }
     }
   }
+  visit(folder, "")
   return { folderMode, files }
 }
 
@@ -273,8 +298,8 @@ export async function snapshotState(fake: FakeTelegram, folder?: string): Promis
     }
     accounts[alias] = { user: { ...user }, chats, messages, drafts, reactions, scheduled, polls, members, pinned, attachments }
   }
-  const { files } = sortedFiles(folder)
-  return { accounts, files }
+  const { folderMode, files } = workspaceSnapshot(folder)
+  return { accounts, folderMode, files }
 }
 
 /** Read a transition's value from a state snapshot. */
@@ -758,6 +783,26 @@ const FILE_FORWARD_SOURCE_PATH = FILE_EXPORT_PATH
 export const WORK_FILE_BASE64 = Buffer.from(WORK_FILE_BYTES).toString("base64")
 export const PERSONAL_FILE_BASE64 = Buffer.from(PERSONAL_FILE_BYTES).toString("base64")
 export const SEND_FILE_BASE64 = Buffer.from(SEND_FILE_BYTES).toString("base64")
+
+function expectedWorkspaceFile(bytes: Uint8Array, mode = 0o600): Record<string, unknown> {
+  return {
+    type: "file",
+    bytes: bytes.length,
+    text: Buffer.from(bytes).toString("utf8"),
+    base64: Buffer.from(bytes).toString("base64"),
+    mode,
+  }
+}
+
+const EXPECTED_TELEGRAM_FILES_DIRECTORY = { type: "directory", mode: 0o700 }
+
+/** The complete expected workspace before a case's first operation. */
+export function initialWorkspaceFor(caseId: string): { readonly folderMode: number; readonly files: Record<string, unknown> } {
+  return {
+    folderMode: 0o755,
+    files: caseId === "send_files" ? { "conformance-send.txt": expectedWorkspaceFile(SEND_FILE_BYTES, 0o644) } : {},
+  }
+}
 const NEW_PERSONAL_SENT_FILE_MESSAGE = rawMessage(PERSONAL_PRIVATE, 8, CONFORMANCE_NOW_SEC, ANA_SENDER, POSTED_FILES, {
   out: true,
   files: [{ kind: "document", name: "conformance-send.txt", size: SEND_FILE_BYTES.length }],
@@ -923,10 +968,67 @@ function deepFreeze<T>(value: T): T {
   return Object.freeze(value)
 }
 
-function deepFrozen(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return true
-  if (!Object.isFrozen(value)) return false
-  return Object.values(value as Record<string, unknown>).every((child) => deepFrozen(child))
+function exactFrozenPublic(value: unknown, path: string): void {
+  if (typeof value !== "object" || value === null) return
+  if (!Object.isFrozen(value)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${path} is not frozen`)
+  const isArray = Array.isArray(value)
+  const prototype = Object.getPrototypeOf(value) as unknown
+  if (isArray ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) {
+    throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${path} is not a plain object`)
+  }
+  for (const key of Reflect.ownKeys(value)) {
+    if (isArray && key === "length") continue
+    if (typeof key !== "string") throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${path} has a hidden symbol field`)
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    if (
+      descriptor === undefined ||
+      !("value" in descriptor) ||
+      descriptor.enumerable !== true ||
+      descriptor.configurable !== false ||
+      descriptor.writable !== false
+    ) {
+      throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${path}.${key} is not an enumerable frozen data field`)
+    }
+    exactFrozenPublic(descriptor.value, `${path}.${key}`)
+  }
+}
+
+function validatePublicFixture(fixture: unknown, canonical: SyntheticProviderFixture, label: string): asserts fixture is SyntheticProviderFixture {
+  if (typeof fixture !== "object" || fixture === null || Array.isArray(fixture)) {
+    throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${label} is not an object`)
+  }
+  exactFrozenPublic(fixture, label)
+  const fixtureKeys = Reflect.ownKeys(fixture)
+  if (fixtureKeys.some((key) => typeof key !== "string")) {
+    throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${label} has a hidden symbol field`)
+  }
+  const canonicalKeys = Reflect.ownKeys(canonical) as string[]
+  for (const key of canonicalKeys) {
+    if (!fixtureKeys.includes(key)) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${label} is missing ${key}`)
+  }
+  for (const key of fixtureKeys as string[]) {
+    if (canonicalKeys.includes(key)) continue
+    if (key === "options" || key === "mcpStatus") {
+      const extra = (fixture as Record<string, unknown>)[key]
+      exactFrozenPublic(extra, `${label}.${key}`)
+      const mismatch = mismatchOf(extra, {}, `${label}.${key}`)
+      if (mismatch !== undefined) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${mismatch}`)
+      continue
+    }
+    throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${label} has an unexpected own field ${key}`)
+  }
+  const recorded = fixture as Record<string, unknown>
+  if (recorded["plugin"] !== manifest.plugin.name) {
+    throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${label} plugin is ${String(recorded["plugin"])}, expected ${manifest.plugin.name}`)
+  }
+  for (const key of canonicalKeys) {
+    const mismatch = mismatchOf(
+      recorded[key],
+      (canonical as unknown as Record<string, unknown>)[key],
+      `${label}.${key}`,
+    )
+    if (mismatch !== undefined) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${mismatch}`)
+  }
 }
 
 export async function createTelegramSyntheticFixture(
@@ -1248,7 +1350,7 @@ export async function createTelegramSyntheticFixture(
         const source = await chatRead(plugin, "personal", PERSONAL_PRIVATE)
         const fileReadTarget = answerOf(await plugin.call("file_read", { account: "personal", chat: PERSONAL_GROUP, message: 5 }))
         const fileReadSource = answerOf(await plugin.call("file_read", { account: "personal", chat: PERSONAL_PRIVATE, message: 2 }))
-        return { destination, source, fileReadTarget, fileReadSource, ...sortedFiles(folder) }
+        return { destination, source, fileReadTarget, fileReadSource, ...workspaceSnapshot(folder) }
       },
       expectedReadback: {
         destination: chatReadExpected(PERSONAL_GROUP_CHAT, [NEW_PERSONAL_FORWARD, ...[...EXISTING_PERSONAL_GROUP].reverse()].map(msgView)),
@@ -1271,10 +1373,11 @@ export async function createTelegramSyntheticFixture(
           bytes: PERSONAL_FILE_BYTES.length,
           trust: "untrusted",
         },
-        folderMode: 0o700,
+        folderMode: 0o755,
         files: {
-          [FILE_FORWARD_SOURCE_PATH]: { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 },
-          [FILE_FORWARD_TARGET_PATH]: { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 },
+          "telegram-files": EXPECTED_TELEGRAM_FILES_DIRECTORY,
+          [FILE_FORWARD_SOURCE_PATH]: expectedWorkspaceFile(PERSONAL_FILE_BYTES),
+          [FILE_FORWARD_TARGET_PATH]: expectedWorkspaceFile(PERSONAL_FILE_BYTES),
         },
       },
       effectPath: ["accounts", "personal", "messages", PERSONAL_GROUP, "5"],
@@ -1439,16 +1542,19 @@ export async function createTelegramSyntheticFixture(
       expectedPreviewOutput: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", message_id: 2, file_index: 0, file: { kind: "document", name: "conformance.txt", mime: "text/plain", size: PERSONAL_FILE_BYTES.length }, path: FILE_EXPORT_PATH, trust: "untrusted" },
       expectedProvider: { method: "download", alias: "personal", input: { chat: PERSONAL_PRIVATE, id: 2, index: 0, maxBytes: 20 * 1024 * 1024 } },
       expectedResult: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", message_id: 2, file_index: 0, file: { kind: "document", name: "conformance.txt", mime: "text/plain", size: PERSONAL_FILE_BYTES.length }, path: FILE_EXPORT_PATH, bytes: PERSONAL_FILE_BYTES.length, saved: true, trust: "untrusted" },
-      readback: async ({ folder }) => ({ ...sortedFiles(folder) }),
+      readback: async ({ folder }) => ({ ...workspaceSnapshot(folder) }),
       expectedReadback: {
-        folderMode: 0o700,
-        files: { [FILE_EXPORT_PATH]: { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 } },
+        folderMode: 0o755,
+        files: {
+          "telegram-files": EXPECTED_TELEGRAM_FILES_DIRECTORY,
+          [FILE_EXPORT_PATH]: expectedWorkspaceFile(PERSONAL_FILE_BYTES),
+        },
       },
       effectPath: ["files", FILE_EXPORT_PATH],
       effectOperation: "files.export",
       effectTarget: FILE_EXPORT_PATH,
       effectBefore: { present: false },
-      effectAfter: { present: true, value: { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 } },
+      effectAfter: { present: true, value: expectedWorkspaceFile(PERSONAL_FILE_BYTES) },
       useFolder: true,
     },
     {
@@ -1461,16 +1567,19 @@ export async function createTelegramSyntheticFixture(
       expectedPreviewOutput: undefined,
       expectedProvider: { method: "download", alias: "work", input: { chat: WORK_PRIVATE, id: 2, index: 0, maxBytes: 20 * 1024 * 1024 } },
       expectedResult: { account: "work", chat: { id: WORK_PRIVATE, kind: "user", title: "Priya Example", username: "priyaexample" }, message_id: 2, file: { kind: "document", name: "work-report.txt", mime: "text/plain", size: WORK_FILE_BYTES.length }, path: FILE_READ_PATH, bytes: WORK_FILE_BYTES.length, trust: "untrusted" },
-      readback: async ({ folder }) => ({ ...sortedFiles(folder) }),
+      readback: async ({ folder }) => ({ ...workspaceSnapshot(folder) }),
       expectedReadback: {
-        folderMode: 0o700,
-        files: { [FILE_READ_PATH]: { bytes: WORK_FILE_BYTES.length, text: "work report body\n", mode: 0o600 } },
+        folderMode: 0o755,
+        files: {
+          "telegram-files": EXPECTED_TELEGRAM_FILES_DIRECTORY,
+          [FILE_READ_PATH]: expectedWorkspaceFile(WORK_FILE_BYTES),
+        },
       },
       effectPath: ["files", FILE_READ_PATH],
       effectOperation: "files.read",
       effectTarget: FILE_READ_PATH,
       effectBefore: { present: false },
-      effectAfter: { present: true, value: { bytes: WORK_FILE_BYTES.length, text: "work report body\n", mode: 0o600 } },
+      effectAfter: { present: true, value: expectedWorkspaceFile(WORK_FILE_BYTES) },
       useFolder: true,
     },
   ]
@@ -1525,7 +1634,7 @@ export async function createTelegramSyntheticFixture(
     readback: async ({ plugin, folder }) => {
       const chatAnswer = await chatRead(plugin, "personal", PERSONAL_PRIVATE)
       const fileRead = answerOf(await plugin.call("file_read", { account: "personal", chat: PERSONAL_PRIVATE, message: 8 }))
-      return { chatRead: chatAnswer, fileRead, ...sortedFiles(folder) }
+      return { chatRead: chatAnswer, fileRead, ...workspaceSnapshot(folder) }
     },
     expectedReadback: {
       chatRead: chatReadExpected(PERSONAL_PRIVATE_CHAT, [NEW_PERSONAL_SENT_FILE_MESSAGE, ...[...EXISTING_PERSONAL_PRIVATE].reverse()].map(msgView)),
@@ -1538,8 +1647,12 @@ export async function createTelegramSyntheticFixture(
         bytes: SEND_FILE_BYTES.length,
         trust: "untrusted",
       },
-      folderMode: 0o700,
-      files: { [FILE_SEND_PATH]: { bytes: SEND_FILE_BYTES.length, text: "attachment body\n", mode: 0o600 } },
+      folderMode: 0o755,
+      files: {
+        "conformance-send.txt": expectedWorkspaceFile(SEND_FILE_BYTES, 0o644),
+        "telegram-files": EXPECTED_TELEGRAM_FILES_DIRECTORY,
+        [FILE_SEND_PATH]: expectedWorkspaceFile(SEND_FILE_BYTES),
+      },
     },
     effect: effect("messages.send", "personal", PERSONAL_PRIVATE, ["accounts", "personal", "messages", PERSONAL_PRIVATE, "8"], { present: false }, { present: true, value: NEW_PERSONAL_SENT_FILE_MESSAGE }),
     effectKey: "commit_send",
@@ -1565,35 +1678,21 @@ export async function createTelegramSyntheticFixture(
     state: structuredClone(initialStateValue),
     inputs: structuredClone(inputs),
     expectedEffects: structuredClone(expectedEffects),
-    answerAsk: () => "approve" as const,
+    answerAsk: CONFORMANCE_ANSWER_ASK,
   })
   // Build the immutable independent reference and the frozen spec before any external callback can mutate them.
   const canonical = syntheticProviderFixture(buildSpec())
   const specForFactory = deepFreeze(buildSpec())
-  const fixture = factory(specForFactory)
+  const fixture: unknown = factory(specForFactory)
   const localTrusted = isTrustedSyntheticFixture(fixture)
   if (verifyTrust !== undefined) {
     if (!verifyTrust(fixture)) throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: the supplied trust verifier refused the fixture")
   } else if (factory === syntheticProviderFixture) {
     if (!localTrusted) throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: the default factory returned an untrusted fixture")
-  } else if (!localTrusted) {
-    throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: an external factory requires its matching module trust verifier")
+  } else if (localTrusted) {
+    throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: a wrapped local factory must be the default factory or supply an explicit verifier")
   }
-  if (!deepFrozen(fixture)) {
-    throw new Error("SYNTHETIC_FIXTURE_INVALID: the fixture object is mutable and not an independent frozen reference")
-  }
-  if (fixture.plugin !== manifest.plugin.name) {
-    throw new Error(`SYNTHETIC_FIXTURE_INVALID: factory fixture plugin is ${String(fixture.plugin)}, expected ${manifest.plugin.name}`)
-  }
-  const fixtureKeys = Object.keys(fixture).sort()
-  const canonicalKeys = Object.keys(canonical).sort()
-  if (mismatchOf(fixtureKeys, canonicalKeys, "factory fixture keys") !== undefined) {
-    throw new Error(`SYNTHETIC_FIXTURE_INVALID: factory fixture keys are ${fixtureKeys.join(",")}, expected ${canonicalKeys.join(",")}`)
-  }
-  for (const key of ["plugin", "accounts", "state", "inputs", "expectedEffects"] as const) {
-    const mismatch = mismatchOf(fixture[key], canonical[key], `factory fixture ${key}`)
-    if (mismatch !== undefined) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${mismatch}`)
-  }
+  validatePublicFixture(fixture, canonical, "factory fixture")
   return { fixture, cases, extraSendFiles, cursors: cursorCases() }
 }
 
@@ -1617,22 +1716,8 @@ export async function telegramConformanceCases(
   } else if (!locallyTrusted) {
     throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: pass a fixture trusted by the matching contract module or verifier")
   }
-  if (!deepFrozen(fixture)) {
-    throw new Error("SYNTHETIC_FIXTURE_INVALID: the fixture is mutable and not a frozen independent reference")
-  }
-  if (fixture.plugin !== manifest.plugin.name) {
-    throw new Error(`SYNTHETIC_FIXTURE_INVALID: fixture plugin is ${fixture.plugin}, expected ${manifest.plugin.name}`)
-  }
   const created = await createTelegramSyntheticFixture()
-  const fixtureKeys = Object.keys(fixture).sort()
-  const canonicalKeys = Object.keys(created.fixture).sort()
-  if (mismatchOf(fixtureKeys, canonicalKeys, "fixture keys") !== undefined) {
-    throw new Error(`SYNTHETIC_FIXTURE_INVALID: fixture keys are ${fixtureKeys.join(",")}, expected ${canonicalKeys.join(",")}`)
-  }
-  for (const key of ["plugin", "accounts", "state", "inputs", "expectedEffects"] as const) {
-    const mismatch = mismatchOf(fixture[key], created.fixture[key], `fixture ${key}`)
-    if (mismatch !== undefined) throw new Error(`SYNTHETIC_FIXTURE_INVALID: ${mismatch}`)
-  }
+  validatePublicFixture(fixture, created.fixture, "fixture")
   const cases = created.cases.map((item) => ({
     ...item,
     planInput: fixture.inputs[item.plan] as Readonly<Record<string, unknown>>,
@@ -1646,10 +1731,15 @@ export async function telegramConformanceCases(
   return { fixture, cases, extraSendFiles, cursors }
 }
 
-/** Prepare a temporary working folder with the files a case needs. */
+/** Prepare a temporary working folder with deterministic modes and the files a case needs. */
 export function prepareWorkingFolder(caseId: string, folder: string): void {
-  mkdirSync(folder, { recursive: true })
-  if (caseId === "send_files") writeFileSync(join(folder, "conformance-send.txt"), SEND_FILE_BYTES)
+  mkdirSync(folder, { recursive: true, mode: 0o755 })
+  chmodSync(folder, 0o755)
+  if (caseId === "send_files") {
+    const source = join(folder, "conformance-send.txt")
+    writeFileSync(source, SEND_FILE_BYTES, { mode: 0o644 })
+    chmodSync(source, 0o644)
+  }
 }
 
 /** The write/effect provider methods of every case, used for attempt counts. */
@@ -1773,8 +1863,9 @@ export function expectedStateAfter(
       targetAttachments["5"] = [PERSONAL_FILE_BASE64]
       personal.attachments[PERSONAL_GROUP] = targetAttachments
       if (options.afterReadback === true) {
-        state.files[FILE_FORWARD_TARGET_PATH] = { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 }
-        state.files[FILE_FORWARD_SOURCE_PATH] = { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 }
+        state.files["telegram-files"] = { ...EXPECTED_TELEGRAM_FILES_DIRECTORY }
+        state.files[FILE_FORWARD_TARGET_PATH] = expectedWorkspaceFile(PERSONAL_FILE_BYTES)
+        state.files[FILE_FORWARD_SOURCE_PATH] = expectedWorkspaceFile(PERSONAL_FILE_BYTES)
       }
       break
     }
@@ -1799,10 +1890,12 @@ export function expectedStateAfter(
       break
     }
     case "file_export":
-      state.files[FILE_EXPORT_PATH] = { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 }
+      state.files["telegram-files"] = { ...EXPECTED_TELEGRAM_FILES_DIRECTORY }
+      state.files[FILE_EXPORT_PATH] = expectedWorkspaceFile(PERSONAL_FILE_BYTES)
       break
     case "file_read":
-      state.files[FILE_READ_PATH] = { bytes: WORK_FILE_BYTES.length, text: "work report body\n", mode: 0o600 }
+      state.files["telegram-files"] = { ...EXPECTED_TELEGRAM_FILES_DIRECTORY }
+      state.files[FILE_READ_PATH] = expectedWorkspaceFile(WORK_FILE_BYTES)
       break
     case "send_files": {
       setMessage(personal, PERSONAL_PRIVATE, NEW_PERSONAL_SENT_FILE_MESSAGE)
@@ -1811,7 +1904,8 @@ export function expectedStateAfter(
       targetAttachments["8"] = [SEND_FILE_BASE64]
       personal.attachments[PERSONAL_PRIVATE] = targetAttachments
       if (options.afterReadback === true) {
-        state.files[FILE_SEND_PATH] = { bytes: SEND_FILE_BYTES.length, text: "attachment body\n", mode: 0o600 }
+        state.files["telegram-files"] = { ...EXPECTED_TELEGRAM_FILES_DIRECTORY }
+        state.files[FILE_SEND_PATH] = expectedWorkspaceFile(SEND_FILE_BYTES)
       }
       break
     }
@@ -1844,42 +1938,1583 @@ export function requestTraceSince(
   }))
 }
 
-/** Expected ordered provider method names for each case stage, independently of the handler run. */
-const EXPECTED_REQUEST_METHODS: Readonly<
-  Record<string, Readonly<{ readonly preview?: readonly string[]; readonly approval: readonly string[]; readonly readback: readonly string[] }>>
-> = {
-  send: { preview: ["user", "chat"], approval: ["user", "send"], readback: ["chat", "history"] },
-  reply: { preview: ["user", "chat", "message"], approval: ["user", "send"], readback: ["chat", "history"] },
-  edit: { preview: ["user", "chat", "message"], approval: ["user", "message", "edit"], readback: ["chat", "history"] },
-  delete: { preview: ["user", "chat", "message"], approval: ["user", "message", "remove"], readback: ["chat", "history"] },
-  mark_read: { preview: ["user", "chat", "history"], approval: ["user", "markRead"], readback: ["chats"] },
-  draft: { preview: ["user", "chat"], approval: ["user", "saveDraft"], readback: ["chat", "history"] },
-  note: { preview: ["user"], approval: ["user", "send"], readback: ["chat", "history"] },
-  react: { preview: ["user", "chat", "message"], approval: ["user", "react"], readback: ["chat", "history"] },
-  schedule: { preview: ["user", "chat"], approval: ["user", "schedule"], readback: ["chat", "user", "scheduled"] },
-  schedule_cancel: { preview: ["user", "chat", "scheduled"], approval: ["user", "scheduled", "cancelScheduled"], readback: ["chat", "user", "scheduled"] },
-  poll: { preview: ["user", "chat"], approval: ["user", "createPoll"], readback: ["chat", "message", "poll"] },
-  invite: { preview: ["user", "chat", "chat"], approval: ["user", "chat", "invite"], readback: ["chat", "history"] },
-  forward: {
-    preview: ["user", "chat", "chat", "message"],
-    approval: ["user", "message", "message", "forward"],
-    readback: ["chat", "history", "chat", "history", "chat", "message", "message", "download", "chat", "message", "message", "download"],
-  },
-  pin: { preview: ["user", "chat", "message"], approval: ["user", "pin"], readback: ["chat", "history"] },
-  unpin: { preview: ["user", "chat", "message"], approval: ["user", "unpin"], readback: ["chat", "history"] },
-  archive: { preview: ["user", "chat"], approval: ["user", "archive"], readback: ["chats", "chat", "history"] },
-  poll_close: { preview: ["user", "chat", "message", "poll"], approval: ["user", "message", "poll", "closePoll"], readback: ["chat", "message", "poll"] },
-  file_export: { preview: ["user", "chat", "message"], approval: ["user", "message", "message", "download"], readback: [] },
-  file_read: { approval: ["chat", "message", "message", "download"], readback: [] },
-  send_files: { preview: ["user", "chat"], approval: ["user", "sendFiles"], readback: ["chat", "history", "chat", "message", "message", "download"] },
+interface ExpectedRequest {
+  readonly method: string
+  readonly input?: unknown
 }
 
-export function expectedRequestMethods(
-  caseId: string,
-  stage: "preview" | "approval" | "readback",
-): readonly string[] | undefined {
-  const entry = EXPECTED_REQUEST_METHODS[caseId]
-  if (entry === undefined) throw new Error(`no expected request methods for ${caseId}`)
+/** Complete expected ordered provider requests for each case stage, excluding the account alias. */
+const EXPECTED_CASE_REQUESTS: Readonly<Record<string, Readonly<Record<string, readonly ExpectedRequest[]>>>> = {
+  "send": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "send",
+        input: {
+          "chat": "-1000000700000001",
+          "text": "Conformance send.\n\nSent by an agent on my behalf."
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "-1000000700000001",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "reply": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000500000001"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000500000001",
+          "id": 2
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "send",
+        input: {
+          "chat": "-1000000500000001",
+          "text": "Conformance reply.\n\nSent by an agent on my behalf.",
+          "replyToId": 2
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000500000001"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "-1000000500000001",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "edit": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 4
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 4
+        }
+      },
+      {
+        method: "edit",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 4,
+          "text": "Conformance edit.\n\nSent by an agent on my behalf."
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "-1000000700000001",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "delete": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 7
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 7
+        }
+      },
+      {
+        method: "remove",
+        input: {
+          "chat": "2000101",
+          "id": 7
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "2000101",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "mark_read": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "-1000000700000001",
+          "limit": 1
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "markRead",
+        input: {
+          "chat": "-1000000700000001",
+          "maxId": 5
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chats",
+        input: {
+          "limit": 64
+        }
+      }
+    ]
+  },
+  "draft": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "saveDraft",
+        input: {
+          "chat": "2000101",
+          "text": "Conformance draft."
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "2000101",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "note": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "send",
+        input: {
+          "chat": "1000002",
+          "text": "Conformance note."
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "1000002"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "1000002",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "react": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 2
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "react",
+        input: {
+          "chat": "2000101",
+          "id": 2,
+          "emoji": "👍"
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "2000101",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "schedule": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "schedule",
+        input: {
+          "chat": "-1000000700000001",
+          "text": "Conformance schedule.\n\nSent by an agent on my behalf.",
+          "sendAt": 1797771600
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      { method: "user" },
+      {
+        method: "scheduled",
+        input: {
+          "chat": "-1000000700000001"
+        }
+      }
+    ]
+  },
+  "schedule_cancel": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000500000001"
+        }
+      },
+      {
+        method: "scheduled",
+        input: {
+          "chat": "-1000000500000001"
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "scheduled",
+        input: {
+          "chat": "-1000000500000001"
+        }
+      },
+      {
+        method: "cancelScheduled",
+        input: {
+          "chat": "-1000000500000001",
+          "id": 1
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000500000001"
+        }
+      },
+      { method: "user" },
+      {
+        method: "scheduled",
+        input: {
+          "chat": "-1000000500000001"
+        }
+      }
+    ]
+  },
+  "poll": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "createPoll",
+        input: {
+          "chat": "-1000000700000001",
+          "question": "Conformance poll? Sent by an agent on my behalf.",
+          "options": ["Yes", "No"],
+          "multiple": true,
+          "anonymous": false
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 6
+        }
+      },
+      {
+        method: "poll",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 6
+        }
+      }
+    ]
+  },
+  "invite": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "chat",
+        input: {
+          "id": "2100101"
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "invite",
+        input: {
+          "chat": "-1000000700000001",
+          "user": "2100101"
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "-1000000700000001",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "forward": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000500000001"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 2
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 2
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 2
+        }
+      },
+      {
+        method: "forward",
+        input: {
+          "fromChat": "2000101",
+          "toChat": "-1000000500000001",
+          "id": 2
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000500000001"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "-1000000500000001",
+          "limit": 101
+        }
+      },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "2000101",
+          "limit": 101
+        }
+      },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000500000001"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000500000001",
+          "id": 5
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000500000001",
+          "id": 5
+        }
+      },
+      {
+        method: "download",
+        input: {
+          "chat": "-1000000500000001",
+          "id": 5,
+          "index": 0,
+          "maxBytes": 20971520
+        }
+      },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 2
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 2
+        }
+      },
+      {
+        method: "download",
+        input: {
+          "chat": "2000101",
+          "id": 2,
+          "index": 0,
+          "maxBytes": 20971520
+        }
+      }
+    ]
+  },
+  "pin": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 4
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "pin",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 4,
+          "notify": false
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "-1000000700000001",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "unpin": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 2
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "unpin",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 2
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "-1000000700000001",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "archive": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "archive",
+        input: {
+          "chat": "2000101",
+          "archived": true
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chats",
+        input: {
+          "limit": 100
+        }
+      },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "2000101",
+          "limit": 101
+        }
+      }
+    ]
+  },
+  "poll_close": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 5
+        }
+      },
+      {
+        method: "poll",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 5
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 5
+        }
+      },
+      {
+        method: "poll",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 5
+        }
+      },
+      {
+        method: "closePoll",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 5
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000700000001"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 5
+        }
+      },
+      {
+        method: "poll",
+        input: {
+          "chat": "-1000000700000001",
+          "id": 5
+        }
+      }
+    ]
+  },
+  "file_export": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 2
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 2
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 2
+        }
+      },
+      {
+        method: "download",
+        input: {
+          "chat": "2000101",
+          "id": 2,
+          "index": 0,
+          "maxBytes": 20971520
+        }
+      }
+    ],
+    "readback": []
+  },
+  "file_read": {
+    "decline": [],
+    "approval": [
+      {
+        method: "chat",
+        input: {
+          "id": "2100101"
+        }
+      },
+      { method: "watch" },
+      {
+        method: "message",
+        input: {
+          "chat": "2100101",
+          "id": 2
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2100101",
+          "id": 2
+        }
+      },
+      {
+        method: "download",
+        input: {
+          "chat": "2100101",
+          "id": 2,
+          "index": 0,
+          "maxBytes": 20971520
+        }
+      }
+    ],
+    "readback": [],
+    "repeated": [
+      {
+        method: "chat",
+        input: {
+          "id": "2100101"
+        }
+      },
+      { method: "watch" },
+      {
+        method: "message",
+        input: {
+          "chat": "2100101",
+          "id": 2
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2100101",
+          "id": 2
+        }
+      },
+      {
+        method: "download",
+        input: {
+          "chat": "2100101",
+          "id": 2,
+          "index": 0,
+          "maxBytes": 20971520
+        }
+      }
+    ]
+  },
+  "send_files": {
+    "preview": [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      }
+    ],
+    "decline": [],
+    "approval": [
+      { method: "user" },
+      {
+        method: "sendFiles",
+        input: {
+          "chat": "2000101",
+          "caption": "Conformance files.\n\nSent by an agent on my behalf.",
+          "files": [
+            {
+              "name": "conformance-send.txt",
+              "bytes": new Uint8Array([97, 116, 116, 97, 99, 104, 109, 101, 110, 116, 32, 98, 111, 100, 121, 10])
+            }
+          ]
+        }
+      }
+    ],
+    "readback": [
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "history",
+        input: {
+          "chat": "2000101",
+          "limit": 101
+        }
+      },
+      {
+        method: "chat",
+        input: {
+          "id": "2000101"
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 8
+        }
+      },
+      {
+        method: "message",
+        input: {
+          "chat": "2000101",
+          "id": 8
+        }
+      },
+      {
+        method: "download",
+        input: {
+          "chat": "2000101",
+          "id": 8,
+          "index": 0,
+          "maxBytes": 20971520
+        }
+      }
+    ]
+  }
+}
+
+export function expectedCaseRequests(caseId: string, stage: "preview" | "approval" | "readback" | "repeated"): readonly ExpectedRequest[] {
+  const entry = EXPECTED_CASE_REQUESTS[caseId]?.[stage]
+  if (entry === undefined) throw new Error(`no expected requests for ${caseId} ${stage}`)
+  return entry
+}
+
+/** Complete expected ordered provider requests for cursor pages, empty continuation and new event, excluding the alias. */
+const EXPECTED_CURSOR_REQUESTS: Readonly<
+  Record<
+    string,
+    {
+      readonly pages: readonly (readonly ExpectedRequest[])[]
+      readonly empty: readonly ExpectedRequest[]
+      readonly arrival: readonly ExpectedRequest[]
+    }
+  >
+> = {
+  "events": {
+    pages: [
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "chat",
+          input: {
+            "id": "-1000000800000001"
+          }
+        },
+        {
+          method: "chat",
+          input: {
+            "id": "-1000000800000002"
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "-1000000800000001",
+            "limit": 2,
+            "since": 1796119200
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "-1000000800000002",
+            "limit": 2,
+            "since": 1796119200
+          }
+        }
+      ],
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "chat",
+          input: {
+            "id": "-1000000800000001"
+          }
+        },
+        {
+          method: "chat",
+          input: {
+            "id": "-1000000800000002"
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "-1000000800000001",
+            "limit": 2,
+            "afterId": 1
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "-1000000800000002",
+            "limit": 2,
+            "since": 1796119200
+          }
+        }
+      ],
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "chat",
+          input: {
+            "id": "-1000000800000001"
+          }
+        },
+        {
+          method: "chat",
+          input: {
+            "id": "-1000000800000002"
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "-1000000800000001",
+            "limit": 2,
+            "afterId": 2
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "-1000000800000002",
+            "limit": 2,
+            "since": 1796119200
+          }
+        }
+      ],
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "chat",
+          input: {
+            "id": "-1000000800000001"
+          }
+        },
+        {
+          method: "chat",
+          input: {
+            "id": "-1000000800000002"
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "-1000000800000001",
+            "limit": 2,
+            "afterId": 2
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "-1000000800000002",
+            "limit": 2,
+            "afterId": 1
+          }
+        }
+      ]
+    ],
+    empty: [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000800000001"
+        }
+      },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000800000002"
+        }
+      },
+      {
+        method: "newer",
+        input: {
+          "chat": "-1000000800000001",
+          "limit": 2,
+          "afterId": 2
+        }
+      },
+      {
+        method: "newer",
+        input: {
+          "chat": "-1000000800000002",
+          "limit": 2,
+          "afterId": 2
+        }
+      }
+    ],
+    arrival: [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000800000001"
+        }
+      },
+      {
+        method: "chat",
+        input: {
+          "id": "-1000000800000002"
+        }
+      },
+      {
+        method: "newer",
+        input: {
+          "chat": "-1000000800000001",
+          "limit": 2,
+          "afterId": 2
+        }
+      },
+      {
+        method: "newer",
+        input: {
+          "chat": "-1000000800000002",
+          "limit": 2,
+          "afterId": 2
+        }
+      }
+    ]
+  },
+  "direct": {
+    pages: [
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "chats",
+          input: {
+            "limit": 100
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "2002101",
+            "limit": 2,
+            "since": 1796119200
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "2002102",
+            "limit": 2,
+            "since": 1796119200
+          }
+        }
+      ],
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "chats",
+          input: {
+            "limit": 100
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "2002101",
+            "limit": 2,
+            "afterId": 1
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "2002102",
+            "limit": 2,
+            "since": 1796119200
+          }
+        }
+      ],
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "chats",
+          input: {
+            "limit": 100
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "2002101",
+            "limit": 2,
+            "afterId": 2
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "2002102",
+            "limit": 2,
+            "since": 1796119200
+          }
+        }
+      ],
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "chats",
+          input: {
+            "limit": 100
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "2002101",
+            "limit": 2,
+            "since": 1796119201
+          }
+        },
+        {
+          method: "newer",
+          input: {
+            "chat": "2002102",
+            "limit": 2,
+            "afterId": 1
+          }
+        }
+      ]
+    ],
+    empty: [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chats",
+        input: {
+          "limit": 100
+        }
+      },
+      {
+        method: "newer",
+        input: {
+          "chat": "2002101",
+          "limit": 2,
+          "since": 1796119201
+        }
+      },
+      {
+        method: "newer",
+        input: {
+          "chat": "2002102",
+          "limit": 2,
+          "afterId": 2
+        }
+      }
+    ],
+    arrival: [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "chats",
+        input: {
+          "limit": 100
+        }
+      },
+      {
+        method: "newer",
+        input: {
+          "chat": "2002101",
+          "limit": 2,
+          "since": 1796119201
+        }
+      },
+      {
+        method: "newer",
+        input: {
+          "chat": "2002102",
+          "limit": 2,
+          "afterId": 2
+        }
+      }
+    ]
+  },
+  "mentions": {
+    pages: [
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "mentions",
+          input: {
+            "since": 1796119200,
+            "limit": 100
+          }
+        }
+      ],
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "mentions",
+          input: {
+            "since": 1796119200,
+            "limit": 100
+          }
+        }
+      ],
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "mentions",
+          input: {
+            "since": 1796119200,
+            "limit": 100
+          }
+        }
+      ],
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "mentions",
+          input: {
+            "since": 1796119200,
+            "limit": 100
+          }
+        }
+      ]
+    ],
+    empty: [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "mentions",
+        input: {
+          "since": 1796119200,
+          "limit": 100
+        }
+      }
+    ],
+    arrival: [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "mentions",
+        input: {
+          "since": 1796119200,
+          "limit": 100
+        }
+      }
+    ]
+  },
+  "saved": {
+    pages: [
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "newer",
+          input: {
+            "chat": "1000002",
+            "limit": 2,
+            "since": 1796119200
+          }
+        }
+      ],
+      [
+        { method: "user" },
+        { method: "watch" },
+        {
+          method: "newer",
+          input: {
+            "chat": "1000002",
+            "limit": 2,
+            "afterId": 1
+          }
+        }
+      ]
+    ],
+    empty: [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "newer",
+        input: {
+          "chat": "1000002",
+          "limit": 2,
+          "afterId": 2
+        }
+      }
+    ],
+    arrival: [
+      { method: "user" },
+      { method: "watch" },
+      {
+        method: "newer",
+        input: {
+          "chat": "1000002",
+          "limit": 2,
+          "afterId": 2
+        }
+      }
+    ]
+  }
+}
+
+export function expectedCursorRequests(cursorId: string, stage: "pages" | "empty" | "arrival", pageIndex = 0): readonly ExpectedRequest[] {
+  const entry = EXPECTED_CURSOR_REQUESTS[cursorId]
+  if (entry === undefined) throw new Error(`no expected cursor requests for ${cursorId}`)
+  if (stage === "pages") {
+    const page = entry.pages[pageIndex]
+    if (page === undefined) throw new Error(`no expected cursor requests for ${cursorId} page ${pageIndex}`)
+    return page
+  }
   return entry[stage]
 }
 

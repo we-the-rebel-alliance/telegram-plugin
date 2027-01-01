@@ -7,7 +7,7 @@
  * real `register` and fake port instead. No connection, credential, sign-in or real provider call is made.
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { appendFileSync, chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -25,14 +25,17 @@ import {
   CONFORMANCE_NOW_MS,
   CONFORMANCE_T0,
   EFFECT_METHODS,
+  CONFORMANCE_ANSWER_ASK,
   PERSONAL_GROUP,
   PERSONAL_PRIVATE,
   POSTED_SEND,
   WORK_GROUP,
   conformanceData,
   conformanceFake,
-  expectedRequestMethods,
+  expectedCaseRequests,
+  expectedCursorRequests,
   expectedStateAfter,
+  initialWorkspaceFor,
   mutationAttemptsSince,
   prepareWorkingFolder,
   requestTraceSince,
@@ -41,6 +44,7 @@ import {
   transitionMismatch,
   type ReadbackContext,
   type TelegramConformanceCase,
+  type TelegramCursorCase,
 } from "../support/conformance-fixture.ts"
 import { createFixture } from "./synthetic-fixture.ts"
 import { runtimeFor } from "../support/handlers.ts"
@@ -94,8 +98,65 @@ function expectedAskResources(method: string, account: string): readonly string[
   return (entry.operations ?? []).map((operation) => `${account}:${operation}`).sort()
 }
 
-/** Require every protected provider attempt in a chronology slice to have a fresh allowed permission before it. */
-function assertProtectedChronology(plugin: Registered, marker: number, label: string): void {
+function expectedPermissionEffect(method: string): "allow" | "ask" {
+  const entry = manifest.methods[method as keyof typeof manifest.methods]
+  assert.ok(entry !== undefined, `manifest has no method ${method}`)
+  return entry.effect === "ask" ? "ask" : "allow"
+}
+
+/** Require every permission event in a chronology slice to name the exact method, resources, alias and decision. */
+function assertPermissionChronology(
+  plugin: Registered,
+  marker: number,
+  label: string,
+  expectedAccount: string,
+  expectedMethod?: string,
+  expectedEffect?: "allow" | "ask",
+): void {
+  const entries = plugin.chronology.slice(marker)
+  const permissions = entries.filter(
+    (entry): entry is Extract<ChronologyEntry, { readonly kind: "permission" }> => entry.kind === "permission",
+  )
+  if (expectedMethod !== undefined) {
+    assert.equal(permissions.length, 1, `${label} has one permission event for ${expectedMethod}`)
+    assert.equal(permissions[0]?.action, `telegram.${expectedMethod}`, `${label} permission method`)
+  }
+  for (const entry of permissions) {
+    assert.ok(entry.action.startsWith("telegram."), `${label} permission action is a Telegram method: ${entry.action}`)
+    const method = entry.action.slice("telegram.".length)
+    const methodEntry = manifest.methods[method as keyof typeof manifest.methods]
+    assert.ok(methodEntry !== undefined, `${label} permission names declared method ${entry.action}`)
+    const matchingAccounts = ["work", "personal"].filter(
+      (account) => mismatchOf([...entry.resources].sort(), expectedAskResources(method, account), `${label} resources`) === undefined,
+    )
+    assert.equal(
+      matchingAccounts.length,
+      1,
+      `${label} permission ${entry.action} resources ${JSON.stringify(entry.resources)} match exactly one alias`,
+    )
+    assert.equal(matchingAccounts[0], expectedAccount, `${label} permission ${entry.action} alias is ${expectedAccount}`)
+    const effect = expectedEffect ?? expectedPermissionEffect(method)
+    assert.equal(entry.effect, effect, `${label} permission ${entry.action} evaluated effect`)
+    if (effect === "ask") {
+      assert.equal(entry.required || entry.ruleEffect === "ask", true, `${label} permission ${entry.action} ask came from a rule or required metadata`)
+    }
+    assert.equal(entry.decision, entry.allowed ? "allow" : "deny", `${label} permission ${entry.action} decision matches allowed`)
+  }
+}
+
+interface ExpectedProtectedPermission {
+  readonly method: string
+  readonly account: string
+  readonly decision: "allow" | "deny"
+}
+
+/** Require every protected provider attempt in a chronology slice to have a fresh exact permission before it. */
+function assertProtectedChronology(
+  plugin: Registered,
+  marker: number,
+  label: string,
+  expected?: ExpectedProtectedPermission,
+): void {
   const entries = plugin.chronology.slice(marker)
   const firstProvider = entries.findIndex((entry: ChronologyEntry) => entry.kind === "provider")
   const firstPermission = entries.findIndex((entry: ChronologyEntry) => entry.kind === "permission")
@@ -116,14 +177,32 @@ function assertProtectedChronology(plugin: Registered, marker: number, label: st
     }
     assert.ok(permissionIndex >= 0, `${label} protected ${entry.method} on ${entry.alias} has a permission before its attempt`)
     assert.ok(permissionIndex > previousProtected, `${label} protected ${entry.method} on ${entry.alias} has a fresh permission after the previous protected call`)
-    const permission = entries[permissionIndex]
-    assert.equal(permission?.kind, "permission")
+    const permission = entries[permissionIndex] as Extract<ChronologyEntry, { readonly kind: "permission" }>
     assert.equal(permission.allowed, true, `${label} protected ${entry.method} permission is allowed`)
     assert.equal(
       permission.action === "telegram.file_read" || permission.action.startsWith("telegram.commit_"),
       true,
       `${label} protected ${entry.method} is covered by a file_read or commit permission`,
     )
+    if (expected !== undefined) {
+      assert.equal(entry.alias, expected.account, `${label} protected ${entry.method} alias`)
+      assert.equal(permission.action, `telegram.${expected.method}`, `${label} protected ${entry.method} permission method`)
+      assert.deepEqual(
+        [...permission.resources].sort(),
+        expectedAskResources(expected.method, expected.account),
+        `${label} protected ${entry.method} permission resources for ${expected.account}`,
+      )
+      assert.equal(permission.effect, expectedPermissionEffect(expected.method), `${label} protected ${entry.method} evaluated effect`)
+      assert.equal(permission.decision, expected.decision, `${label} protected ${entry.method} decision`)
+      assert.equal(permission.allowed, expected.decision === "allow", `${label} protected ${entry.method} allowed flag`)
+      if (expected.decision === "allow" && expectedPermissionEffect(expected.method) === "ask") {
+        assert.equal(
+          permission.required || permission.ruleEffect === "ask",
+          true,
+          `${label} protected ${entry.method} ask came from a rule or required metadata`,
+        )
+      }
+    }
     previousProtected = index
   }
 }
@@ -182,7 +261,8 @@ async function freshAsk(
     },
     `${method} chronological permission matches the fresh check`,
   )
-  assertProtectedChronology(plugin, chronologyStart, `${method} invocation`)
+  assertPermissionChronology(plugin, chronologyStart, `${method} invocation`, account, method)
+  assertProtectedChronology(plugin, chronologyStart, `${method} invocation`, { method, account, decision: expectedDecision })
   assert.deepEqual([...check.resources].sort(), expectedAskResources(method, account), `${method} ask resources`)
   assert.equal(check.effect, "ask", `${method} evaluated as an ask`)
   assert.equal(check.required || check.ruleEffect === "ask", true, `${method} ask came from a rule or required metadata`)
@@ -219,25 +299,44 @@ async function bracketedRefusal(
   return refused
 }
 
+function expectedRequestsForAccount(
+  requests: readonly { readonly method: string; readonly input?: unknown }[],
+  account: string,
+): ReadonlyArray<{ readonly method: string; readonly alias: string; readonly input?: unknown }> {
+  return requests.map((request) => ({
+    method: request.method,
+    alias: account,
+    ...(Object.hasOwn(request, "input") ? { input: request.input } : {}),
+  }))
+}
+
 function assertRequestMethods(
   fake: FakeTelegram,
   marker: number,
   caseId: string,
-  stage: "preview" | "approval" | "readback",
+  stage: "preview" | "approval" | "readback" | "repeated",
   account: string,
 ): ReadonlyArray<{ readonly method: string; readonly alias: string; readonly input?: unknown }> {
   const trace = requestTraceSince(fake, marker)
-  const base = expectedRequestMethods(caseId, stage)
-  assert.ok(base !== undefined, `${caseId} ${stage} expected request methods`)
-  const expected = stage === "preview" || (caseId === "file_read" && stage === "approval")
-    ? [base[0] as string, "watch", ...base.slice(1)]
-    : [...base]
+  const expected = expectedRequestsForAccount(expectedCaseRequests(caseId, stage), account)
   assert.equal(
-    mismatchOf(
-      trace.map((call) => ({ method: call.method, alias: call.alias })),
-      expected.map((method) => ({ method, alias: account })),
-      `${caseId} ${stage} complete ordered requests`,
-    ),
+    mismatchOf(trace, expected, `${caseId} ${stage} complete ordered requests`),
+    undefined,
+  )
+  return trace
+}
+
+function assertCursorRequests(
+  fake: FakeTelegram,
+  marker: number,
+  cursorId: string,
+  stage: "pages" | "empty" | "arrival",
+  pageIndex = 0,
+): ReadonlyArray<{ readonly method: string; readonly alias: string; readonly input?: unknown }> {
+  const trace = requestTraceSince(fake, marker)
+  const expected = expectedRequestsForAccount(expectedCursorRequests(cursorId, stage, pageIndex), "work")
+  assert.equal(
+    mismatchOf(trace, expected, `${cursorId} ${stage} complete ordered requests`),
     undefined,
   )
   return trace
@@ -347,6 +446,10 @@ function mismatchOf(actual: unknown, expected: unknown, label: string): string |
 
 async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState: Readonly<Record<string, unknown>>): Promise<void> {
   const location = prepareCase(caseItem)
+  const initialWorkspace = caseItem.useFolder ? initialWorkspaceFor(caseItem.id) : undefined
+  const caseInitialState = initialWorkspace === undefined
+    ? initialState
+    : { ...initialState, folderMode: initialWorkspace.folderMode, files: initialWorkspace.files }
   const fake = conformanceFake()
   try {
     let plugin = await openPlugin(fake, {
@@ -361,15 +464,20 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
       assert.equal(caseItem.effect.operation, caseItem.effectOperation, `${caseItem.id} fixture effect operation`)
       assert.equal(caseItem.effect.account, caseItem.account, `${caseItem.id} fixture effect account`)
       assert.equal(caseItem.effect.target, caseItem.effectTarget, `${caseItem.id} fixture effect target`)
-      stateMismatch(await snapshotState(fake, location.folder), initialState, `${caseItem.id} initial state`)
+      stateMismatch(await snapshotState(fake, location.folder), caseInitialState, `${caseItem.id} initial state`)
 
       let marker = fake.calls.length
       const previewChronology = plugin.chronology.length
       const preview = answerOf(await plugin.call(caseItem.plan, caseItem.planInput))
-      assertProtectedChronology(plugin, previewChronology, `${caseItem.id} preview`)
+      assertPermissionChronology(plugin, previewChronology, `${caseItem.id} preview`, caseItem.account, caseItem.plan)
+      assertProtectedChronology(plugin, previewChronology, `${caseItem.id} preview`, {
+        method: caseItem.plan,
+        account: caseItem.account,
+        decision: "allow",
+      })
       assertRequestMethods(fake, marker, caseItem.id, "preview", caseItem.account)
       assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${caseItem.id} preview mutation attempts`), undefined)
-      stateMismatch(await snapshotState(fake, location.folder), initialState, `${caseItem.id} preview state`)
+      stateMismatch(await snapshotState(fake, location.folder), caseInitialState, `${caseItem.id} preview state`)
       assert.equal(preview["method"], caseItem.commit, `${caseItem.id} preview method`)
       planId = String(preview["planId"])
       assert.ok(planId.length > 0, `${caseItem.id} planId`)
@@ -391,7 +499,7 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
       assert.equal(declined.refusal?.code, "PERMISSION_DENIED")
       assert.equal(mismatchOf(requestTraceSince(fake, marker), [], `${caseItem.id} decline complete request trace`), undefined)
       assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${caseItem.id} decline mutation attempts`), undefined)
-      stateMismatch(await snapshotState(fake, location.folder), initialState, `${caseItem.id} decline state`)
+      stateMismatch(await snapshotState(fake, location.folder), caseInitialState, `${caseItem.id} decline state`)
 
       plugin.setAnswer("allow")
       marker = fake.calls.length
@@ -404,15 +512,20 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
       assert.equal(mismatchOf(committed, caseItem.expectedResult, `${caseItem.id} result`), undefined)
       const attempts = mutationAttemptsSince(fake, marker)
       assert.equal(mismatchOf(attempts, [caseItem.expectedProvider], `${caseItem.id} approval mutation attempts`), undefined)
-      const expectedApproved = expectedStateAfter(initialState, caseItem.id)
+      const expectedApproved = expectedStateAfter(caseInitialState, caseItem.id)
       stateMismatch(await snapshotState(fake, location.folder), expectedApproved, `${caseItem.id} approval state`)
-      assert.equal(transitionMismatch(initialState, expectedApproved, caseItem.effect.state), undefined, `${caseItem.id} fixture transition`)
+      assert.equal(transitionMismatch(caseInitialState, expectedApproved, caseItem.effect.state), undefined, `${caseItem.id} fixture transition`)
 
       marker = fake.calls.length
       const readbackChronology = plugin.chronology.length
       const readbackContext: ReadbackContext = { plugin, fake, ...(location.folder === undefined ? {} : { folder: location.folder }) }
       const readback = await caseItem.readback(readbackContext)
-      assertProtectedChronology(plugin, readbackChronology, `${caseItem.id} readback`)
+      assertPermissionChronology(plugin, readbackChronology, `${caseItem.id} readback`, caseItem.account)
+      assertProtectedChronology(plugin, readbackChronology, `${caseItem.id} readback`, {
+        method: "file_read",
+        account: caseItem.account,
+        decision: "allow",
+      })
       assertRequestMethods(fake, marker, caseItem.id, "readback", caseItem.account)
       assert.equal(mismatchOf(readback, caseItem.expectedReadback, `${caseItem.id} readback`), undefined)
       const readbackAttemptsExpected =
@@ -428,7 +541,7 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
         mismatchOf(mutationAttemptsSince(fake, marker), readbackAttemptsExpected, `${caseItem.id} readback mutation attempts`),
         undefined,
       )
-      const expectedAfterReadback = expectedStateAfter(initialState, caseItem.id, { afterReadback: true })
+      const expectedAfterReadback = expectedStateAfter(caseInitialState, caseItem.id, { afterReadback: true })
       stateMismatch(await snapshotState(fake, location.folder), expectedAfterReadback, `${caseItem.id} readback state`)
     } finally {
       await plugin.dispose()
@@ -441,13 +554,15 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
     })
     try {
       const marker = fake.calls.length
+      const replayChronology = plugin.chronology.length
       const replay = answerOf(await plugin.rpc(caseItem.commit as string, { planId }))
+      assertPermissionChronology(plugin, replayChronology, `${caseItem.id} replay`, caseItem.account, caseItem.commit, "allow")
       assert.equal(mismatchOf(requestTraceSince(fake, marker), [], `${caseItem.id} replay complete request trace`), undefined)
       assert.equal(mismatchOf(replay, committed, `${caseItem.id} restart replay result`), undefined)
       assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${caseItem.id} replay mutation attempts`), undefined)
       stateMismatch(
         await snapshotState(fake, location.folder),
-        expectedStateAfter(initialState, caseItem.id, { afterReadback: true }),
+        expectedStateAfter(caseInitialState, caseItem.id, { afterReadback: true }),
         `${caseItem.id} replay state`,
       )
     } finally {
@@ -460,6 +575,10 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
 
 async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: Readonly<Record<string, unknown>>): Promise<void> {
   const location = prepareCase(caseItem)
+  const initialWorkspace = caseItem.useFolder ? initialWorkspaceFor(caseItem.id) : undefined
+  const caseInitialState = initialWorkspace === undefined
+    ? initialState
+    : { ...initialState, folderMode: initialWorkspace.folderMode, files: initialWorkspace.files }
   const fake = conformanceFake()
   try {
     let plugin = await openPlugin(fake, {
@@ -471,13 +590,13 @@ async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: 
     try {
       assert.equal(caseItem.effect.account, caseItem.account)
       assert.equal(caseItem.effect.target, caseItem.effectTarget)
-      stateMismatch(await snapshotState(fake, location.folder), initialState, "file_read initial state")
+      stateMismatch(await snapshotState(fake, location.folder), caseInitialState, "file_read initial state")
       const marker = fake.calls.length
       const denied = await freshAsk(plugin, "file_read", caseItem.account, "deny", () => plugin.rpc("file_read", caseItem.planInput))
       assert.equal(denied.refusal?.code, "PERMISSION_DENIED")
       assert.equal(mismatchOf(requestTraceSince(fake, marker), [], "file_read decline complete request trace"), undefined)
       assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], "file_read decline mutation attempts"), undefined)
-      stateMismatch(await snapshotState(fake, location.folder), initialState, "file_read decline state")
+      stateMismatch(await snapshotState(fake, location.folder), caseInitialState, "file_read decline state")
     } finally {
       await plugin.dispose()
     }
@@ -498,11 +617,18 @@ async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: 
         mismatchOf(mutationAttemptsSince(fake, marker), [caseItem.expectedProvider], "file_read approval mutation attempts"),
         undefined,
       )
-      const expectedAfter = expectedStateAfter(initialState, "file_read")
+      const expectedAfter = expectedStateAfter(caseInitialState, "file_read")
       stateMismatch(await snapshotState(fake, location.folder), expectedAfter, "file_read approval state")
-      assert.equal(transitionMismatch(initialState, expectedAfter, caseItem.effect.state), undefined, "file_read fixture transition")
+      assert.equal(transitionMismatch(caseInitialState, expectedAfter, caseItem.effect.state), undefined, "file_read fixture transition")
       const readbackMarker = fake.calls.length
+      const readbackChronology = plugin.chronology.length
       const readback = await caseItem.readback({ plugin, fake, ...(location.folder === undefined ? {} : { folder: location.folder }) })
+      assertPermissionChronology(plugin, readbackChronology, "file_read readback", caseItem.account)
+      assertProtectedChronology(plugin, readbackChronology, "file_read readback", {
+        method: "file_read",
+        account: caseItem.account,
+        decision: "allow",
+      })
       assertRequestMethods(fake, readbackMarker, "file_read", "readback", caseItem.account)
       assert.equal(mismatchOf(readback, caseItem.expectedReadback, "file_read readback"), undefined)
       stateMismatch(await snapshotState(fake, location.folder), expectedAfter, "file_read readback state")
@@ -521,12 +647,12 @@ async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: 
       const repeated = await freshAsk(plugin, "file_read", caseItem.account, "allow", () => plugin.rpc("file_read", caseItem.planInput))
       assert.equal(repeated.refusal?.code, "INPUT_INVALID")
       assert.match(repeated.refusal?.message ?? "", /already fetched/)
-      assertRequestMethods(fake, marker, "file_read", "approval", caseItem.account)
+      assertRequestMethods(fake, marker, "file_read", "repeated", caseItem.account)
       const attempts = mutationAttemptsSince(fake, marker)
       assert.equal(mismatchOf(attempts, [caseItem.expectedProvider], "file_read repeated attempt"), undefined)
       stateMismatch(
         await snapshotState(fake, location.folder),
-        expectedStateAfter(initialState, "file_read"),
+        expectedStateAfter(caseInitialState, "file_read"),
         "file_read repeated call state",
       )
     } finally {
@@ -539,11 +665,15 @@ async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: 
 
 test("the public syntheticProviderFixture factory covers the 18 pairs, file_read and four distinct cursors", async () => {
   let factoryCalls = 0
-  const fixture = await createFixture((spec) => {
+  let factoryArgs = 0
+  const injectedFactory = ((...args: unknown[]) => {
     factoryCalls += 1
-    return syntheticProviderFixture(spec)
-  })
+    factoryArgs = args.length
+    return syntheticProviderFixture(args[0] as Parameters<typeof syntheticProviderFixture>[0])
+  }) as typeof syntheticProviderFixture
+  const fixture = await createFixture(injectedFactory, isTrustedSyntheticFixture)
   assert.equal(factoryCalls, 1)
+  assert.equal(factoryArgs, 1)
   assert.equal(isTrustedSyntheticFixture(fixture), true)
   assert.equal(fixture.plugin, "telegram")
   assert.deepEqual(fixture.accounts.map((account) => account.alias), ["work", "personal"])
@@ -569,6 +699,188 @@ test("the public syntheticProviderFixture factory covers the 18 pairs, file_read
     assert.equal(caseItem.effect.account, caseItem.account)
     assert.equal(caseItem.effect.target, caseItem.effectTarget)
     assert.equal(caseItem.effect.operation, caseItem.effectOperation)
+  }
+})
+
+test("matching factory caller observes retained adapters, callbacks and hidden substitutions on a foreign graph", async () => {
+  const contractDist = fileURLToPath(new URL("../../node_modules/@we-the-rebel-alliance/plugin-contract/dist", import.meta.url))
+  const repoModules = fileURLToPath(new URL("../../node_modules", import.meta.url))
+  const root = mkdtempSync(join(tmpdir(), "tg-contract-observer-"))
+  try {
+    symlinkSync(repoModules, join(root, "node_modules"), "dir")
+    cpSync(contractDist, join(root, "kit"), { recursive: true })
+    const chunks = join(root, "kit", "chunks")
+    const entries = readdirSync(chunks)
+      .filter((name) => name.endsWith(".js"))
+      .map((name) => join(chunks, name))
+      .filter((file) => readFileSync(file, "utf8").includes("function serializeSyntheticFixture("))
+    assert.equal(entries.length, 1, "one chunk defines serializeSyntheticFixture")
+    appendFileSync(
+      entries[0] as string,
+      "\nexport { serializeSyntheticFixture as observeRealFixture }\nexport function mutateObservedRealFixture(fixture, change) { const spec = trusted.get(fixture); if (spec === undefined) throw new Error('SYNTHETIC_FIXTURE_UNTRUSTED: observed fixture is untrusted'); change(spec); }\n",
+    )
+    const foreign = (await import(pathToFileURL(join(root, "kit", "conformance.js")).href)) as {
+      readonly syntheticProviderFixture: typeof syntheticProviderFixture
+      readonly isTrustedSyntheticFixture: (value: unknown) => boolean
+    }
+    const observer = (await import(pathToFileURL(entries[0] as string).href)) as {
+      readonly observeRealFixture: (fixture: unknown) => {
+        readonly serialized: Record<string, unknown>
+        readonly adapters: { readonly answerAsk?: unknown; readonly fetch?: unknown; readonly mcpCall?: unknown }
+      }
+      readonly mutateObservedRealFixture: (fixture: unknown, change: (spec: Record<string, unknown>) => void) => void
+    }
+    const reference = structuredClone(await createFixture()) as unknown as Record<string, unknown>
+    const referenceFields = { ...reference }
+    delete referenceFields["kind"]
+    let calls = 0
+    let received: unknown[] = []
+    const injectedForeign = ((...args: unknown[]) => {
+      calls += 1
+      received = [...args]
+      return foreign.syntheticProviderFixture(args[0] as Parameters<typeof syntheticProviderFixture>[0])
+    }) as typeof syntheticProviderFixture
+    const fixture = await createFixture(injectedForeign)
+    assert.equal(calls, 1, "foreign factory is called once")
+    assert.equal(received.length, 1, "foreign factory receives the spec as its sole argument")
+    assert.equal(Object.isFrozen(received[0]), true, "foreign factory receives a frozen spec")
+    assert.equal((received[0] as Record<string, unknown>)["answerAsk"], CONFORMANCE_ANSWER_ASK)
+    assert.equal(foreign.isTrustedSyntheticFixture(fixture), true)
+    assert.equal(isTrustedSyntheticFixture(fixture), false)
+
+    const verifyObservedBoundary = (
+      candidate: SyntheticProviderFixture,
+      observed: ReturnType<typeof observer.observeRealFixture>,
+      label: string,
+    ): void => {
+      const { mcpTools, hasMcp, hasFetch, hasAnswerAsk, hasMcpCall, ...fields } = observed.serialized
+      assert.equal(mismatchOf(fields, referenceFields, `${label} serialized public fields`), undefined)
+      assert.deepEqual(mcpTools, [], `${label} no MCP tool declarations`)
+      assert.equal(hasMcp, false, `${label} no MCP adapter`)
+      assert.equal(hasFetch, false, `${label} no fetch adapter`)
+      assert.equal(hasAnswerAsk, true, `${label} answerAsk adapter retained`)
+      assert.equal(hasMcpCall, false, `${label} no MCP call adapter`)
+      assert.equal(observed.adapters.answerAsk, CONFORMANCE_ANSWER_ASK, `${label} answerAsk identity`)
+      assert.equal(observed.adapters.fetch, undefined, `${label} fetch identity absent`)
+      assert.equal(observed.adapters.mcpCall, undefined, `${label} MCP call identity absent`)
+      assert.equal(
+        (observed.adapters.answerAsk as () => unknown)(),
+        "approve",
+        `${label} answerAsk callback result`,
+      )
+      assert.equal(candidate.plugin, "telegram", `${label} public ownership`)
+      assert.equal(observed.serialized["plugin"], candidate.plugin, `${label} serialized ownership`)
+      assert.equal(Object.hasOwn(observed.serialized, "uncertain"), false, `${label} no uncertainty declaration`)
+    }
+
+    const positive = observer.observeRealFixture(fixture)
+    verifyObservedBoundary(fixture, positive, "foreign fixture")
+    const hiddenSubstitutions: ReadonlyArray<readonly [string, (spec: Record<string, unknown>) => void]> = [
+      [
+        "answerAsk callback",
+        (spec) => {
+          spec["answerAsk"] = () => "deny"
+        },
+      ],
+      [
+        "fetch callback",
+        (spec) => {
+          spec["fetch"] = () => ({ status: 200, body: {} })
+        },
+      ],
+      [
+        "MCP tool declaration",
+        (spec) => {
+          spec["mcp"] = { tools: [{ name: "unexpected_tool", mutating: true }], call: () => null }
+        },
+      ],
+      [
+        "uncertainty declaration",
+        (spec) => {
+          spec["uncertain"] = { method: "unexpected_method" }
+        },
+      ],
+      [
+        "ownership",
+        (spec) => {
+          spec["plugin"] = "wrong-fixture-owner"
+        },
+      ],
+    ]
+    for (const [label, change] of hiddenSubstitutions) {
+      let passedSpec: Record<string, unknown> | undefined
+      const mutatedFactory = ((...args: unknown[]) => {
+        const spec = args[0] as Record<string, unknown>
+        passedSpec = spec
+        const result = foreign.syntheticProviderFixture(spec as unknown as Parameters<typeof syntheticProviderFixture>[0])
+        observer.mutateObservedRealFixture(result, change)
+        return result
+      }) as typeof syntheticProviderFixture
+      const substituted = await createFixture(mutatedFactory)
+      assert.equal(passedSpec?.["plugin"], "telegram", `${label} original spec plugin stays intact`)
+      assert.equal(passedSpec?.["answerAsk"], CONFORMANCE_ANSWER_ASK, `${label} original spec callback stays intact`)
+      assert.equal(passedSpec?.["fetch"], undefined, `${label} original spec fetch stays intact`)
+      assert.equal(passedSpec?.["mcp"], undefined, `${label} original spec MCP stays intact`)
+      assert.equal(passedSpec?.["uncertain"], undefined, `${label} original spec uncertainty stays intact`)
+      const substitutedObservation = observer.observeRealFixture(substituted)
+      let detected = false
+      try {
+        verifyObservedBoundary(substituted, substitutedObservation, `${label} substituted`)
+      } catch {
+        detected = true
+      }
+      assert.equal(detected, true, `${label} substitution is detected by the matching caller`)
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("snapshotState covers the entire workspace including source upload, surprise files, directories and modes", async () => {
+  const root = mkdtempSync(join(tmpdir(), "tg-workspace-snapshot-"))
+  try {
+    const folder = join(root, "working")
+    prepareWorkingFolder("send_files", folder)
+    const fake = conformanceFake()
+    const initial = await snapshotState(fake, folder)
+    assert.equal(
+      mismatchOf(
+        { folderMode: initial["folderMode"], files: initial["files"] },
+        initialWorkspaceFor("send_files"),
+        "initial workspace",
+      ),
+      undefined,
+    )
+    writeFileSync(join(folder, "surprise.txt"), "surprise", { mode: 0o640 })
+    chmodSync(join(folder, "surprise.txt"), 0o640)
+    mkdirSync(join(folder, "surprise-dir"), { mode: 0o750 })
+    chmodSync(join(folder, "surprise-dir"), 0o750)
+    writeFileSync(join(folder, "surprise-dir", "nested.txt"), "nested", { mode: 0o600 })
+    chmodSync(join(folder, "surprise-dir", "nested.txt"), 0o600)
+    chmodSync(join(folder, "conformance-send.txt"), 0o600)
+    chmodSync(folder, 0o700)
+    const changed = await snapshotState(fake, folder)
+    assert.equal(changed["folderMode"], 0o700)
+    const entries = answerOf(changed["files"])
+    assert.deepEqual(entries["surprise.txt"], {
+      type: "file",
+      bytes: 8,
+      text: "surprise",
+      base64: Buffer.from("surprise").toString("base64"),
+      mode: 0o640,
+    })
+    assert.deepEqual(entries["surprise-dir"], { type: "directory", mode: 0o750 })
+    assert.deepEqual(entries["surprise-dir/nested.txt"], {
+      type: "file",
+      bytes: 6,
+      text: "nested",
+      base64: Buffer.from("nested").toString("base64"),
+      mode: 0o600,
+    })
+    assert.equal(answerOf(entries["conformance-send.txt"])["mode"], 0o600)
+    assert.notEqual(mismatchOf(changed, initial, "surprise workspace state"), undefined)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
   }
 })
 
@@ -604,8 +916,12 @@ test("four distinct cursors follow every page through restarts with typed nonrep
         const plugin = await openPlugin(fake, { journalPath: join(root, `page-${pages}.sqlite`), access: "all" })
         try {
           const marker = fake.calls.length
+          const chronologyMarker = plugin.chronology.length
           const input = cursor === undefined ? cursorCase.input : { ...cursorCase.input, cursor }
           const page = answerOf(await plugin.call(cursorCase.method, input))
+          assertPermissionChronology(plugin, chronologyMarker, `${cursorCase.method} page ${pages}`, "work", cursorCase.method)
+          assertProtectedChronology(plugin, chronologyMarker, `${cursorCase.method} page ${pages}`)
+          assertCursorRequests(fake, marker, cursorCase.id, "pages", pages - 1)
           const expectedEventId = cursorCase.expectedAll[pages - 1] as string
           const expectedText = cursorCase.id === "saved"
             ? expectedEventId.endsWith(":1")
@@ -630,9 +946,6 @@ test("four distinct cursors follow every page through restarts with typed nonrep
             mismatchOf(pageAnswer, expectedPage, `${cursorCase.method} page ${pages} complete answer`),
             undefined,
           )
-          const trace = requestTraceSince(fake, marker)
-          assert.ok(trace.length > 0, `${cursorCase.method} page ${pages} recorded reads`)
-          assert.equal(trace.every((call) => call.alias === "work"), true, `${cursorCase.method} page ${pages} request aliases`)
           assert.equal(
             mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} cursor read mutation attempts`),
             undefined,
@@ -681,14 +994,16 @@ test("four distinct cursors follow every page through restarts with typed nonrep
       let emptyCursor = ""
       try {
         const marker = fake.calls.length
+        const chronologyMarker = emptyPlugin.chronology.length
         const emptyPage = answerOf(await emptyPlugin.call(cursorCase.method, { ...cursorCase.input, cursor: finalCursor }))
+        assertPermissionChronology(emptyPlugin, chronologyMarker, `${cursorCase.method} empty continuation`, "work", cursorCase.method)
+        assertProtectedChronology(emptyPlugin, chronologyMarker, `${cursorCase.method} empty continuation`)
+        assertCursorRequests(fake, marker, cursorCase.id, "empty")
         const { cursor: _emptyCursor, ...emptyAnswer } = emptyPage
         assert.equal(
           mismatchOf(emptyAnswer, expectedCursorPage(cursorCase, [], false), `${cursorCase.method} empty continuation complete answer`),
           undefined,
         )
-        const emptyTrace = requestTraceSince(fake, marker)
-        assert.equal(emptyTrace.every((call) => call.alias === "work"), true, `${cursorCase.method} empty continuation aliases`)
         assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} empty continuation attempts`), undefined)
         assert.deepEqual(emptyPage["events"], [], `${cursorCase.method} empty continuation events`)
         assert.equal(emptyPage["more"], false, `${cursorCase.method} empty continuation more`)
@@ -711,7 +1026,11 @@ test("four distinct cursors follow every page through restarts with typed nonrep
       let cursorAfterNew = ""
       try {
         const marker = fake.calls.length
+        const chronologyMarker = arrivalPlugin.chronology.length
         const arrivalPage = answerOf(await arrivalPlugin.call(cursorCase.method, { ...cursorCase.input, cursor: emptyCursor }))
+        assertPermissionChronology(arrivalPlugin, chronologyMarker, `${cursorCase.method} new-event continuation`, "work", cursorCase.method)
+        assertProtectedChronology(arrivalPlugin, chronologyMarker, `${cursorCase.method} new-event continuation`)
+        assertCursorRequests(fake, marker, cursorCase.id, "arrival")
         {
           const { cursor: _arrivalCursor, ...arrivalAnswer } = arrivalPage
           const expectedArrivalPage = expectedCursorPage(
@@ -730,8 +1049,6 @@ test("four distinct cursors follow every page through restarts with typed nonrep
             undefined,
           )
         }
-        const arrivalTrace = requestTraceSince(fake, marker)
-        assert.equal(arrivalTrace.every((call) => call.alias === "work"), true, `${cursorCase.method} new-event continuation aliases`)
         assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${cursorCase.method} new-event continuation attempts`), undefined)
         const events = arrivalPage["events"] as readonly Record<string, unknown>[]
         assert.equal(events.length, 1, `${cursorCase.method} controlled new event returned once`)
@@ -790,13 +1107,15 @@ test("four distinct cursors follow every page through restarts with typed nonrep
   }
 })
 
-test("documents the owner-substitution runtime gap for all four cursors pending a production fix", async () => {
+async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCase["method"]): Promise<void> {
   const fixture = await createFixture()
   const accepted = await telegramConformanceCases(fixture)
+  const cursorCase = accepted.cursors.find((entry) => entry.method === cursorMethod)
+  assert.ok(cursorCase !== undefined, `cursor case ${cursorMethod}`)
   const replacementUser = { id: "9990001", name: "Replacement Owner" }
   const replacementOwner = { id: "telegram:9990001", label: "Replacement Owner" }
   const oldOwner = { id: "telegram:1000002", label: "Bo Example" }
-  for (const cursorCase of accepted.cursors) {
+  {
     const root = mkdtempSync(join(tmpdir(), "tg-conformance-owner-"))
     try {
       if (cursorCase.method === "saved_list") {
@@ -891,7 +1210,7 @@ test("documents the owner-substitution runtime gap for all four cursors pending 
         } finally {
           await second.dispose()
         }
-        continue
+        return
       }
       const fake = cursorCase.fake()
       let switched = false
@@ -931,7 +1250,14 @@ test("documents the owner-substitution runtime gap for all four cursors pending 
       rmSync(root, { recursive: true, force: true })
     }
   }
-})
+}
+
+for (const cursorMethod of ["events_list", "direct_list", "mentions_list", "saved_list"] as const) {
+  test(`documents owner-substitution runtime gap for ${cursorMethod} pending we-the-rebel-alliance/telegram-plugin#53`, async () => {
+    await expectOwnerSubstitutionRuntimeGap(cursorMethod)
+  })
+}
+
 
 test("deliberate wrong-answer controls fail for fixture, trust, plugin, account, target, argument, result, state, duplicate effect, undefined cursor and undeclared mutations", async () => {
   const fixture = await createFixture()
@@ -1130,8 +1456,8 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
       ["empty-state wrong-file_read fixture", () => telegramConformanceCases(emptyStateFixture)],
       ["wrong-file_read fixture", () => telegramConformanceCases(wrongFileReadFixture)],
       ["wrong-account fixture", () => telegramConformanceCases(wrongAccountFixture)],
-      ["wrong-state deletion fixture", () => createFixture(() => wrongStateFixture)],
-      ["wrong-plugin fixture", () => createFixture(() => wrongPluginFixture)],
+      ["wrong-state deletion fixture", () => createFixture(() => wrongStateFixture, (value) => value === wrongStateFixture)],
+      ["wrong-plugin fixture", () => createFixture(() => wrongPluginFixture, (value) => value === wrongPluginFixture)],
       ["wrong-plugin cases", () => telegramConformanceCases(wrongPluginFixture)],
     ] as const) {
       const refused = await bracketedRefusal(controlFake, undefined, controlExpected, label, action)
@@ -1141,7 +1467,7 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
     const notTrustedFactoryFixture = await bracketedRefusal(controlFake, undefined, controlExpected, "untrusted plain fixture", () =>
       createFixture(() => ({ kind: "synthetic-provider-fixture" }) as unknown as SyntheticProviderFixture),
     )
-    assert.equal(notTrustedFactoryFixture.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    assert.equal(notTrustedFactoryFixture.code, "SYNTHETIC_FIXTURE_INVALID")
 
     const frozenMutation = await bracketedRefusal(controlFake, undefined, controlExpected, "frozen spec mutation", () =>
       createFixture((spec) => {
@@ -1161,13 +1487,12 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
       readonly syntheticProviderFixture: typeof syntheticProviderFixture
       readonly isTrustedSyntheticFixture: (value: unknown) => boolean
     }
-    const noVerifier = await bracketedRefusal(controlFake, undefined, controlExpected, "second module without verifier", () =>
-      createFixture(secondKit.syntheticProviderFixture),
-    )
-    assert.equal(noVerifier.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
-    const externalFixture = await createFixture(secondKit.syntheticProviderFixture, secondKit.isTrustedSyntheticFixture)
+    const externalFixture = await createFixture(secondKit.syntheticProviderFixture)
     assert.equal(secondKit.isTrustedSyntheticFixture(externalFixture), true)
     assert.equal(isTrustedSyntheticFixture(externalFixture), false)
+    const verifiedExternalFixture = await createFixture(secondKit.syntheticProviderFixture, secondKit.isTrustedSyntheticFixture)
+    assert.equal(secondKit.isTrustedSyntheticFixture(verifiedExternalFixture), true)
+    assert.equal(isTrustedSyntheticFixture(verifiedExternalFixture), false)
     const noLocalTrust = await bracketedRefusal(controlFake, undefined, controlExpected, "second module fixture without verifier", () =>
       telegramConformanceCases(externalFixture),
     )
@@ -1188,10 +1513,8 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
       return Object.freeze(value)
     }
     const frozenClone = freezeClone(structuredClone(fixture)) as SyntheticProviderFixture
-    const frozenCloneFactoryRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "frozen clone from untrusted factory", () =>
-      createFixture(() => frozenClone),
-    )
-    assert.equal(frozenCloneFactoryRefusal.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    const frozenCloneFromFactory = await createFixture(() => frozenClone)
+    assert.equal(isTrustedSyntheticFixture(frozenCloneFromFactory), false)
     const frozenCloneCasesRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "frozen clone without local trust", () =>
       telegramConformanceCases(frozenClone),
     )
@@ -1201,11 +1524,26 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
     const mutableSpreadRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "mutable spread fixture", () =>
       createFixture(() => mutableSpread as SyntheticProviderFixture),
     )
-    assert.equal(mutableSpreadRefusal.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    assert.equal(mutableSpreadRefusal.code, "SYNTHETIC_FIXTURE_INVALID")
     const spreadCasesRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "mutable spread cases", () =>
       telegramConformanceCases(mutableSpread as SyntheticProviderFixture),
     )
     assert.equal(spreadCasesRefusal.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    const externalOnlyOptions = Object.freeze({
+      ...fixture,
+      options: Object.freeze({}),
+      mcpStatus: Object.freeze({}),
+    }) as unknown as SyntheticProviderFixture
+    const acceptedNewerPublicFields = await createFixture(() => externalOnlyOptions)
+    assert.equal(isTrustedSyntheticFixture(acceptedNewerPublicFields), false)
+    const badOptions = Object.freeze({
+      ...fixture,
+      options: Object.freeze({ unexpected: true }),
+    }) as unknown as SyntheticProviderFixture
+    const badOptionsRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "unexpected newer options", () =>
+      createFixture(() => badOptions),
+    )
+    assert.equal(badOptionsRefusal.code, "SYNTHETIC_FIXTURE_INVALID")
     const strayUncertain = Object.freeze({
       ...fixture,
       uncertain: Object.freeze({ method: "commit_send" }),
@@ -1213,7 +1551,7 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
     const strayUntrusted = await bracketedRefusal(controlFake, undefined, controlExpected, "stray uncertain without verifier", () =>
       createFixture(() => strayUncertain),
     )
-    assert.equal(strayUntrusted.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    assert.equal(strayUntrusted.code, "SYNTHETIC_FIXTURE_INVALID")
     const strayRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "stray uncertain fixture", () =>
       createFixture(() => strayUncertain, (value) => value === strayUncertain),
     )
@@ -1221,7 +1559,43 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
     const wrongKindFactory = await bracketedRefusal(controlFake, undefined, controlExpected, "wrong-kind factory", () =>
       createFixture(() => ({ kind: "wrong", plugin: "telegram" }) as unknown as SyntheticProviderFixture),
     )
-    assert.equal(wrongKindFactory.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
+    assert.equal(wrongKindFactory.code, "SYNTHETIC_FIXTURE_INVALID")
+    for (const [label, mutateSpec] of [
+      ["hidden answerAsk wrapper", (spec: Parameters<typeof syntheticProviderFixture>[0]) => ({ ...spec, answerAsk: () => "deny" as const })],
+      ["hidden fetch wrapper", (spec: Parameters<typeof syntheticProviderFixture>[0]) => ({ ...spec, fetch: () => ({ status: 200, body: {} }) })],
+      ["hidden mcp wrapper", (spec: Parameters<typeof syntheticProviderFixture>[0]) => ({ ...spec, mcp: { tools: [], call: () => null } })],
+    ] as const) {
+      const refused = await bracketedRefusal(controlFake, undefined, controlExpected, label, () =>
+        createFixture((spec) => syntheticProviderFixture(mutateSpec(spec))),
+      )
+      assert.equal(refused.code, "SYNTHETIC_FIXTURE_UNTRUSTED", label)
+    }
+    const hiddenFieldCopies: ReadonlyArray<readonly [string, () => SyntheticProviderFixture]> = [
+      ["null accounts copy", () => {
+        const copy = { ...fixture, accounts: null } as unknown as SyntheticProviderFixture
+        return freezeClone(copy) as SyntheticProviderFixture
+      }],
+      ["hidden uncertain copy", () => {
+        const copy = { ...fixture }
+        Object.defineProperty(copy, "uncertain", { value: Object.freeze({ method: "extra" }) })
+        return freezeClone(copy) as SyntheticProviderFixture
+      }],
+      ["extra field copy", () => {
+        const copy = { ...fixture, extra: null } as unknown as SyntheticProviderFixture
+        return freezeClone(copy) as SyntheticProviderFixture
+      }],
+      ["hidden symbol copy", () => {
+        const copy = { ...fixture }
+        Object.defineProperty(copy, Symbol("extra"), { value: true })
+        return freezeClone(copy) as SyntheticProviderFixture
+      }],
+    ]
+    for (const [label, makeCopy] of hiddenFieldCopies) {
+      const refused = await bracketedRefusal(controlFake, undefined, controlExpected, label, () =>
+        createFixture(() => makeCopy()),
+      )
+      assert.equal(refused.code, "SYNTHETIC_FIXTURE_INVALID", label)
+    }
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
