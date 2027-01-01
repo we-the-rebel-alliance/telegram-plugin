@@ -12,7 +12,7 @@ import { MtPeerNotFoundError } from "@mtcute/core"
 import { decodeBoundCursor, encodeBoundCursor } from "@we-the-rebel-alliance/plugin-contract/cursor"
 import type { TelegramChat, TelegramMessage, TelegramPort, TelegramSender, TelegramUser } from "../../src/provider/port.ts"
 import { createAdapter } from "../../src/provider/adapter.ts"
-import { createConnections } from "../../src/provider/connections.ts"
+import { createConnections, type Connections } from "../../src/provider/connections.ts"
 import type { LibraryClient } from "../../src/provider/client.ts"
 import { createNudges } from "../../src/nudges.ts"
 import { mustWait } from "../../src/provider/telegram.ts"
@@ -1319,6 +1319,96 @@ test("a queued changed timer rechecks current ownership when it fires and drops 
     assert.equal(emitted.length, 0)
     assert.equal(timing.pending(), 0)
     assert.equal(oldClient.calls.includes("stopUpdatesLoop"), true)
+  } finally {
+    nudges.dispose()
+    await connections.dispose()
+  }
+})
+
+test("a successful bound read keeps its guarded port for watch startup after the session changes", async () => {
+  const oldData = swapAccountData(WORK_USER, { group: 1, direct: 1, saved: 1 }, T0, "Old")
+  const oldFake = fakeTelegram({ data: { work: oldData } })
+  const oldPage = answerOf(
+    await run(runtimeFor(undefined, { provider: oldFake, now: () => FIXED_NOW }), "saved_list", {
+      account: "work",
+      since: SWAP_SINCE,
+      limit: 1,
+    }, "work"),
+  )
+  const cursor = String(oldPage["cursor"])
+  const registration = { id: 1, hash: "0".repeat(32) }
+  let stored: { readonly session: string; readonly registration: typeof registration } = {
+    session: "session-a",
+    registration,
+  }
+  let swapped = false
+  const opened: string[] = []
+  const oldClient = localFeedClient({
+    user: WORK_USER,
+    groupId: SWAP_GROUP,
+    privateId: "2100101",
+    prefix: "A",
+  })
+  const replacement = localFeedClient({
+    user: SWAP_OWNER,
+    groupId: SWAP_GROUP,
+    privateId: SWAP_PRIVATE,
+    prefix: "B",
+  })
+  const connections = createConnections({
+    sessions: async () => stored,
+    open: async (_registration, session) => {
+      opened.push(session ?? "missing")
+      return session === "session-a" ? oldClient.client : replacement.client
+    },
+  })
+  const raced: Connections = {
+    ...connections,
+    async bind(alias, signal, action) {
+      const result = await connections.bind(alias, signal, action)
+      if (!swapped) {
+        swapped = true
+        stored = { session: "session-b", registration }
+      }
+      return result
+    },
+  }
+  const adapter = createAdapter(raced)
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  const { bus, emitted } = recordingBus()
+  nudges.bindBus(bus)
+  const runtime = runtimeFor(undefined, { provider: adapter, now: () => FIXED_NOW })
+  try {
+    const first = answerOf(
+      await run(runtime, "saved_list", { account: "work", cursor, limit: 1 }, "work", { ok: true, agents: [] }, { nudges }),
+    )
+    assert.equal(swapped, true)
+    assert.equal((first["events"] as readonly unknown[]).length, 1)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.deepEqual(opened, ["session-a"], "the successful read never opens the replacement for its watch")
+    assert.equal(oldClient.calls.includes("getHistory"), true)
+    assert.equal(oldClient.calls.includes("startUpdatesLoop"), false)
+    assert.deepEqual(replacement.calls, [], "no replacement request or watch starts after the swap")
+    oldClient.emit()
+    replacement.emit()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    timing.tick(3000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(emitted.length, 0)
+
+    const fresh = answerOf(
+      await run(runtime, "saved_list", { account: "work", since: SWAP_SINCE, limit: 1 }, "work", { ok: true, agents: [] }, { nudges }),
+    )
+    assert.equal((fresh["events"] as readonly unknown[]).length, 1)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.deepEqual(opened, ["session-a", "session-b"])
+    assert.equal(replacement.calls.filter((call) => call === "startUpdatesLoop").length, 1)
+    replacement.emit()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    timing.tick(2000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(emitted.length, 3, "a fresh successful replacement read starts a valid watch")
   } finally {
     nudges.dispose()
     await connections.dispose()

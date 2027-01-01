@@ -33,11 +33,11 @@ interface TimerEntry {
   handle: unknown
   readonly firesAt: number
   again: boolean
-  readonly token: number
+  readonly generation: number
 }
 
 interface WatchState {
-  readonly token: number
+  readonly generation: number
   stop?: () => void
   guard?: () => Promise<boolean>
 }
@@ -63,7 +63,7 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
     })
   let bus: Bus | undefined
   let disposed = false
-  let sequence = 0
+  let nextGeneration = 0
   const entries = new Map<string, Map<string, TimerEntry>>()
   const watches = new Map<string, WatchState>()
 
@@ -92,10 +92,10 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
     entries.delete(account)
   }
 
-  const invalidate = (account: string, token?: number): void => {
+  const invalidate = (account: string, generation?: number): void => {
     const state = watches.get(account)
     if (state === undefined) return
-    if (token !== undefined && state.token !== token) return
+    if (generation !== undefined && state.generation !== generation) return
     watches.delete(account)
     clearAccountTimers(account)
     safeStop(state.stop)
@@ -126,18 +126,18 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
 
   const completeFire = (account: string, capability: string, entry: TimerEntry): void => {
     if (disposed || entryOf(account, capability) !== entry) return
-    if (watches.get(account)?.token !== entry.token) return
+    if (watches.get(account)?.generation !== entry.generation) return
     removeEntry(account, capability)
     emit(account, capability)
     if (entry.again && !disposed) {
-      arm(account, capability, AGAIN_DELAY_MS, entry.token)
+      arm(account, capability, AGAIN_DELAY_MS, entry.generation)
     }
   }
 
   const fire = (account: string, capability: string, entry: TimerEntry): void => {
     if (disposed || entryOf(account, capability) !== entry) return
     const state = watches.get(account)
-    if (state === undefined || state.token !== entry.token) return
+    if (state === undefined || state.generation !== entry.generation) return
     const guard = state.guard
     if (guard === undefined) {
       completeFire(account, capability, entry)
@@ -148,24 +148,24 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
       .then(
         (current) => {
           if (!current) {
-            invalidate(account, entry.token)
+            invalidate(account, entry.generation)
             return
           }
           completeFire(account, capability, entry)
         },
-        () => invalidate(account, entry.token),
+        () => invalidate(account, entry.generation),
       )
   }
 
-  const arm = (account: string, capability: string, delay: number, token: number): void => {
-    const entry: TimerEntry = { handle: undefined, firesAt: now() + delay, again: false, token }
+  const arm = (account: string, capability: string, delay: number, generation: number): void => {
+    const entry: TimerEntry = { handle: undefined, firesAt: now() + delay, again: false, generation }
     entry.handle = setTimer(() => fire(account, capability, entry), delay)
     unref(entry.handle)
     setEntry(account, capability, entry)
   }
 
-  const note = (account: string, received: TelegramNote, token: number): void => {
-    if (disposed || watches.get(account)?.token !== token) return
+  const note = (account: string, received: TelegramNote, generation: number): void => {
+    if (disposed || watches.get(account)?.generation !== generation) return
     try {
       const capabilities = [CHATS_CAPABILITY]
       if (!received.chatId.startsWith("-")) capabilities.push(DIRECT_CAPABILITY)
@@ -173,7 +173,7 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
       for (const capability of capabilities) {
         const current = entryOf(account, capability)
         if (current === undefined) {
-          arm(account, capability, FIRST_DELAY_MS, token)
+          arm(account, capability, FIRST_DELAY_MS, generation)
           continue
         }
         if (current.firesAt - now() < AGAIN_WINDOW_MS) current.again = true
@@ -183,14 +183,14 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
     }
   }
 
-  const receive = (account: string, token: number, received: TelegramNote): void => {
-    if (disposed || watches.get(account)?.token !== token) return
+  const receive = (account: string, generation: number, received: TelegramNote): void => {
+    if (disposed || watches.get(account)?.generation !== generation) return
     const state = watches.get(account)
     if (state === undefined) return
     const guard = state.guard
     if (guard === undefined) {
       if (state.stop === undefined) return
-      note(account, received, token)
+      note(account, received, generation)
       return
     }
     void Promise.resolve()
@@ -198,29 +198,29 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
       .then(
         (current) => {
           if (!current) {
-            invalidate(account, token)
+            invalidate(account, generation)
             return
           }
-          if (disposed || watches.get(account)?.token !== token) return
-          note(account, received, token)
+          if (disposed || watches.get(account)?.generation !== generation) return
+          note(account, received, generation)
         },
-        () => invalidate(account, token),
+        () => invalidate(account, generation),
       )
   }
 
   const beginWatch = (account: string, port: TelegramPort): void => {
     if (disposed || watches.has(account)) return
-    const token = sequence + 1
-    sequence = token
-    const state: WatchState = { token }
+    const generation = nextGeneration + 1
+    nextGeneration = generation
+    const state: WatchState = { generation }
     watches.set(account, state)
     let watch: Promise<WatchStop>
     try {
       watch = port.watch(
         account,
-        (received) => receive(account, token, received),
+        (received) => receive(account, generation, received),
         undefined,
-        () => invalidate(account, token),
+        () => invalidate(account, generation),
       )
     } catch {
       if (watches.get(account) === state) watches.delete(account)
@@ -268,8 +268,12 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
     return {
       async withSession(alias, signal, action) {
         if (!track) return port.withSession(alias, signal, (bound) => action(observe(bound, false)))
-        const result = await port.withSession(alias, signal, (bound) => action(observe(bound, false)))
-        after(alias)
+        let boundPort: TelegramPort | undefined
+        const result = await port.withSession(alias, signal, (bound) => {
+          boundPort = bound
+          return action(observe(bound, false))
+        })
+        if (boundPort !== undefined) used(alias, boundPort)
         return result
       },
       async user(alias, signal) {

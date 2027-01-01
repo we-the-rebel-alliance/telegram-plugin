@@ -108616,7 +108616,7 @@ function createNudges(timing = {}) {
   });
   let bus;
   let disposed = false;
-  let sequence = 0;
+  let nextGeneration = 0;
   const entries = /* @__PURE__ */ new Map();
   const watches = /* @__PURE__ */ new Map();
   const entryOf = (account, capability) => entries.get(account)?.get(capability);
@@ -108639,10 +108639,10 @@ function createNudges(timing = {}) {
     }
     entries.delete(account);
   };
-  const invalidate = (account, token) => {
+  const invalidate = (account, generation) => {
     const state = watches.get(account);
     if (state === void 0) return;
-    if (token !== void 0 && state.token !== token) return;
+    if (generation !== void 0 && state.generation !== generation) return;
     watches.delete(account);
     clearAccountTimers(account);
     safeStop(state.stop);
@@ -108668,17 +108668,17 @@ function createNudges(timing = {}) {
   };
   const completeFire = (account, capability, entry) => {
     if (disposed || entryOf(account, capability) !== entry) return;
-    if (watches.get(account)?.token !== entry.token) return;
+    if (watches.get(account)?.generation !== entry.generation) return;
     removeEntry(account, capability);
     emit2(account, capability);
     if (entry.again && !disposed) {
-      arm(account, capability, AGAIN_DELAY_MS, entry.token);
+      arm(account, capability, AGAIN_DELAY_MS, entry.generation);
     }
   };
   const fire = (account, capability, entry) => {
     if (disposed || entryOf(account, capability) !== entry) return;
     const state = watches.get(account);
-    if (state === void 0 || state.token !== entry.token) return;
+    if (state === void 0 || state.generation !== entry.generation) return;
     const guard = state.guard;
     if (guard === void 0) {
       completeFire(account, capability, entry);
@@ -108687,22 +108687,22 @@ function createNudges(timing = {}) {
     void Promise.resolve().then(() => guard()).then(
       (current) => {
         if (!current) {
-          invalidate(account, entry.token);
+          invalidate(account, entry.generation);
           return;
         }
         completeFire(account, capability, entry);
       },
-      () => invalidate(account, entry.token)
+      () => invalidate(account, entry.generation)
     );
   };
-  const arm = (account, capability, delay, token) => {
-    const entry = { handle: void 0, firesAt: now() + delay, again: false, token };
+  const arm = (account, capability, delay, generation) => {
+    const entry = { handle: void 0, firesAt: now() + delay, again: false, generation };
     entry.handle = setTimer(() => fire(account, capability, entry), delay);
     unref(entry.handle);
     setEntry(account, capability, entry);
   };
-  const note2 = (account, received, token) => {
-    if (disposed || watches.get(account)?.token !== token) return;
+  const note2 = (account, received, generation) => {
+    if (disposed || watches.get(account)?.generation !== generation) return;
     try {
       const capabilities = [CHATS_CAPABILITY];
       if (!received.chatId.startsWith("-")) capabilities.push(DIRECT_CAPABILITY);
@@ -108710,7 +108710,7 @@ function createNudges(timing = {}) {
       for (const capability of capabilities) {
         const current = entryOf(account, capability);
         if (current === void 0) {
-          arm(account, capability, FIRST_DELAY_MS, token);
+          arm(account, capability, FIRST_DELAY_MS, generation);
           continue;
         }
         if (current.firesAt - now() < AGAIN_WINDOW_MS) current.again = true;
@@ -108718,41 +108718,41 @@ function createNudges(timing = {}) {
     } catch {
     }
   };
-  const receive = (account, token, received) => {
-    if (disposed || watches.get(account)?.token !== token) return;
+  const receive = (account, generation, received) => {
+    if (disposed || watches.get(account)?.generation !== generation) return;
     const state = watches.get(account);
     if (state === void 0) return;
     const guard = state.guard;
     if (guard === void 0) {
       if (state.stop === void 0) return;
-      note2(account, received, token);
+      note2(account, received, generation);
       return;
     }
     void Promise.resolve().then(() => guard()).then(
       (current) => {
         if (!current) {
-          invalidate(account, token);
+          invalidate(account, generation);
           return;
         }
-        if (disposed || watches.get(account)?.token !== token) return;
-        note2(account, received, token);
+        if (disposed || watches.get(account)?.generation !== generation) return;
+        note2(account, received, generation);
       },
-      () => invalidate(account, token)
+      () => invalidate(account, generation)
     );
   };
   const beginWatch = (account, port) => {
     if (disposed || watches.has(account)) return;
-    const token = sequence + 1;
-    sequence = token;
-    const state = { token };
+    const generation = nextGeneration + 1;
+    nextGeneration = generation;
+    const state = { generation };
     watches.set(account, state);
     let watch;
     try {
       watch = port.watch(
         account,
-        (received) => receive(account, token, received),
+        (received) => receive(account, generation, received),
         void 0,
-        () => invalidate(account, token)
+        () => invalidate(account, generation)
       );
     } catch {
       if (watches.get(account) === state) watches.delete(account);
@@ -108797,8 +108797,12 @@ function createNudges(timing = {}) {
     return {
       async withSession(alias, signal, action2) {
         if (!track) return port.withSession(alias, signal, (bound) => action2(observe(bound, false)));
-        const result = await port.withSession(alias, signal, (bound) => action2(observe(bound, false)));
-        after(alias);
+        let boundPort;
+        const result = await port.withSession(alias, signal, (bound) => {
+          boundPort = bound;
+          return action2(observe(bound, false));
+        });
+        if (boundPort !== void 0) used(alias, boundPort);
         return result;
       },
       async user(alias, signal) {
