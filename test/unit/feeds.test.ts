@@ -3408,6 +3408,57 @@ test("folder feed cursors are bound to account, scope and state shape", async ()
   assert.ok(externalIdsOf(page).length > 0)
 })
 
+test("events_list with Saved Messages in a chat or folder scope keeps the owner id out of decoded cursors and continues", async () => {
+  const SELF_CHAT = PERSONAL_USER.id
+  const data = personalWith({
+    chats: [chatOf(SELF_CHAT, "self", "Saved Messages", TIE + 3)],
+    messages: {
+      [SELF_CHAT]: [
+        messageOf(SELF_CHAT, 1, TIE, ANA_SENDER, "Saved one", { out: true }),
+        messageOf(SELF_CHAT, 2, TIE + 1, ANA_SENDER, "Saved two", { out: true }),
+        messageOf(SELF_CHAT, 3, TIE + 2, ANA_SENDER, "Saved three", { out: true }),
+      ],
+    },
+    folders: [{ id: 1, title: "Self" }],
+    folderChats: { 1: [SELF_CHAT] },
+  })
+  const runtime = runtimeFor(
+    { accounts: { personal: {} } },
+    {
+      provider: providerWith(data),
+      now: () => TIE_NOW,
+      eventsChats: [SELF_CHAT],
+      eventsFolders: ["1"],
+    },
+  )
+  for (const scope of [{ chats: [SELF_CHAT] }, { folders: ["1"] }]) {
+    const first = await pageOf(runtime, "events_list", { scope, since: TIE_SINCE, limit: 1 }, "personal")
+    assert.deepEqual(externalIdsOf(first), [`${SELF_CHAT}:1`], JSON.stringify(scope))
+    const decoded = decodeBoundCursor(
+      { plugin: "telegram", source: "chats", account: "personal", scope },
+      first.cursor,
+    )
+    assert.equal(decoded.ok, true, JSON.stringify(scope))
+    if (decoded.ok) {
+      const raw = JSON.stringify(decoded.state)
+      assert.equal(raw.includes(SELF_CHAT), false, `decoded cursor hides the raw owner id for ${JSON.stringify(scope)}`)
+      if (Object.hasOwn(scope, "chats")) {
+        assert.deepEqual(decoded.state["c"], { self: 1 })
+      } else {
+        assert.equal(decoded.state["c"], "self")
+        assert.equal(decoded.state["i"], 1)
+      }
+    }
+    const second = await pageOf(
+      runtime,
+      "events_list",
+      { scope, cursor: first.cursor, limit: 1 },
+      "personal",
+    )
+    assert.deepEqual(externalIdsOf(second), [`${SELF_CHAT}:2`], JSON.stringify(scope))
+  }
+})
+
 test("events_list refuses malformed folder scope, unknown folders and unknown chats beside folders", async () => {
   const runtime = runtimeWith()
   const seventeen = Array.from({ length: 17 }, (_, index) => String(index + 1))

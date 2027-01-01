@@ -8,6 +8,7 @@
 import {
   EVENTS_LIST_INPUT_SCHEMA,
   PAGE_SCHEMA,
+  SourceError,
   eventsListResult,
   startTime,
   type SourceEvent,
@@ -73,11 +74,23 @@ async function runSaved(
   const query: { readonly since: number } | { readonly afterId: number } =
     afterCursor && position.i !== undefined ? { afterId: position.i } : { since: position.t }
 
-  const found = await provider.newer(
-    call.account,
-    { chat: user.id, limit: request.limit + 1, ...query },
-    call.signal,
-  )
+  let found: readonly TelegramMessage[]
+  try {
+    found = await provider.newer(
+      call.account,
+      { chat: user.id, limit: request.limit + 1, ...query },
+      call.signal,
+    )
+  } catch (error) {
+    if (error instanceof SourceError && error.code === "INPUT_INVALID") {
+      throw new SourceError({
+        code: "INPUT_INVALID",
+        what: "the account's Saved Messages chat could not be read",
+        next: "Check Saved Messages in Telegram, then try again.",
+      })
+    }
+    throw error
+  }
   const eligible = effectiveMessages(found, afterCursor ? { floor: position.t } : {})
   const anyFull = found.length > request.limit && eligible.length > 0
 

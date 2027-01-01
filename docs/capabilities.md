@@ -255,9 +255,11 @@ Every method, source, action and bus event the manifest declares.
   `chats.thread`, the alias, current owner digest and the scope the call gave, or the thread's chat. A cursor from
   another owner, account, method, source, scope or input, or a legacy feed cursor without an owner binding, is refused
   with `CURSOR_INVALID` before any event read or effect; read again without a cursor and pass `since`. Each feed
-  operation binds the exact session that verified the owner and refuses a session change before dispatch with
-  `ACCOUNT_MISMATCH`. The Saved Messages cursor stores only time, message id and owner digest, never the redundant
-  owner chat id. The plugin declares eight sources, eighteen
+  operation binds the exact session that verified the owner, including watch startup, and refuses a session change
+  before dispatch or after an awaited dispatch with `ACCOUNT_MISMATCH`. Selected Saved Messages chat ids use the safe
+  `self` cursor token, and the Saved Messages cursor stores only time, message id and owner digest, never the
+  redundant owner chat id. A missing Saved Messages chat refuses with a safe `INPUT_INVALID` sentence that carries no
+  raw user id. The plugin declares eight sources, eighteen
   actions (send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a
   poll, invite a person to a group, forward a message, pin a message, unpin a message, archive or unarchive a chat,
   close a poll and export a file attachment), and the `changed` event.

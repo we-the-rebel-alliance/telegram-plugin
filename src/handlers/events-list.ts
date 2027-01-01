@@ -29,6 +29,8 @@ import {
   compareChat,
   cursorFailure,
   decodeCursor,
+  decodeCursorChatId,
+  encodeCursorChatId,
   effectiveMessages,
   encodeCursor,
   fitPageItems,
@@ -47,7 +49,6 @@ import type { HandlerRuntime } from "./index.ts"
 import { SCOPE_KEYS, parseScopeKeys, refuseEmptyScopeKeys, type ParsedScope } from "./scope.ts"
 import { isPublicOrChannel, namedForEvents, ownerOf, privateChatsRefusal } from "./shared.ts"
 
-const CHAT_ID = /^-?\d+$/
 const MAX_DEFAULT_CHATS = 50
 const MAX_DEFAULT_CHAT_PAGES = 5
 
@@ -100,7 +101,7 @@ async function runEventsList(
       const positionOnly = hasX
         ? Object.fromEntries(Object.entries(state).filter(([key]) => key !== "x"))
         : state
-      position = parsePosition(positionOnly, "events_list")
+      position = parsePosition(positionOnly, "events_list", owner)
     }
     const eligible = new Map<string, TelegramChat>()
     let offset: string | undefined
@@ -166,8 +167,9 @@ async function runEventsList(
       isPlainObject(state["c"])
     if (!okShape) throw cursorFailure("events_list")
     const entries = Object.entries(state["c"] as Record<string, unknown>)
-    for (const [chatId, value] of entries) {
-      if (!CHAT_ID.test(chatId) || !chats.includes(chatId) || !isMessageId(value)) throw cursorFailure("events_list")
+    for (const [rawChatId, value] of entries) {
+      const chatId = decodeCursorChatId(rawChatId, owner)
+      if (chatId === undefined || !chats.includes(chatId) || !isMessageId(value)) throw cursorFailure("events_list")
       bounds.set(chatId, value)
     }
     startSeconds = state["t"] as number
@@ -232,7 +234,10 @@ async function runEventsList(
     if (previous === undefined || item.message.id > previous) nextBounds.set(item.chatId, item.message.id)
   }
   const refused: RefusedEvent[] = [...selected.refused, ...extraRefused]
-  const encoded = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list", owner)
+  const encodedBounds = Object.fromEntries(
+    [...nextBounds].map(([chatId, value]) => [encodeCursorChatId(chatId, owner), value]),
+  )
+  const encoded = encodeCursor(binding, { t: startSeconds, c: encodedBounds }, "events_list", owner)
   const more = selected.consumed < listed.length || anyFull
   const extras = pageExtras(packageName, now, scope, refused)
   return assertPageFits(

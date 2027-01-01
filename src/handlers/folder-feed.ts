@@ -75,7 +75,7 @@ export async function folderEventsList(
   const position: Position =
     state === undefined
       ? { t: Math.floor(startTime(request, now) / 1000) }
-      : parsePosition(state, "events_list")
+      : parsePosition(state, "events_list", owner)
 
   const chatNamed = (id: string): boolean => namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, id)
   const allChats = new Map<string, TelegramChat>()
@@ -213,8 +213,8 @@ export async function walkChatsByPosition(input: {
   const refused: RefusedEvent[] = [...selected.refused, ...extraRefused]
   const cursorState =
     extraCursorState === undefined
-      ? positionState(nextPosition)
-      : { ...positionState(nextPosition), ...extraCursorState }
+      ? positionState(nextPosition, owner)
+      : { ...positionState(nextPosition, owner), ...extraCursorState }
   const cursor = encodeCursor(binding, cursorState, "events_list", owner)
   const extras = pageExtras(packageName, now, scope, refused)
   return assertPageFits(

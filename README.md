@@ -111,8 +111,9 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   provider-reported current Telegram owner digest and scope. A cursor from another owner, account, source or scope, or
   a legacy cursor issued without an owner binding, is refused with `CURSOR_INVALID` before any event is read; read
   again without a cursor and pass `since`. Each feed operation stays bound to the exact session that verified the
-  owner, and a session change during the operation is refused with `ACCOUNT_MISMATCH` before dispatch. The Saved
-  Messages cursor keeps only its time and message id, never the owner's chat id. A folder scope
+  owner, including watch startup, and a session change before or after an awaited dispatch is refused with
+  `ACCOUNT_MISMATCH` before any result returns. A selected Saved Messages chat uses the safe `self` cursor token, and
+  the Saved Messages cursor keeps only its time, message id and owner digest, never the owner's chat id. A folder scope
   reads each chat in ascending message id order and merges by effective date, the running maximum of the dates so far
   in that chat's read, while events keep their real dates. It reads at most 100 active chats since the cursor, holds
   back messages whose effective date is in the current second with every later message of that chat, and keeps a 60

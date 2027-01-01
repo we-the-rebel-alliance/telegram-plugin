@@ -65,7 +65,7 @@ async function runMentions(
   if (state === undefined) {
     position = { t: Math.floor(startTime(request, now) / 1000) }
   } else {
-    position = parsePosition(state, "mentions_list")
+    position = parsePosition(state, "mentions_list", owner)
   }
   const isNew = (message: TelegramMessage): boolean => isAfterPosition(message, position)
 
@@ -101,7 +101,7 @@ async function runMentions(
   const screened = screenMessageEvents(listed)
   const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "mentions_list")
   const last = selected.consumed > 0 ? listed[selected.consumed - 1] : undefined
-  const nextState = positionState(last !== undefined ? positionOf(last.message) : position)
+  const nextState = positionState(last !== undefined ? positionOf(last.message) : position, owner)
   const encoded = encodeCursor(binding, nextState, "mentions_list", owner)
   const more = selected.consumed < listed.length
   const extras = pageExtras(packageName, now, undefined, selected.refused)

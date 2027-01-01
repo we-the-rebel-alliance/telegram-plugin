@@ -98196,24 +98196,50 @@ function createConnections(options) {
       acquired = true;
       heldClient = entry.client;
       heldKey = key;
+      const assertStillBound = async () => {
+        if (disposed) throw shuttingDown();
+        const stored = await options.sessions(alias);
+        if (disposed) throw shuttingDown();
+        if (stored === void 0) throw needsSignIn(alias);
+        if (keyOf(stored.session, stored.registration) !== key || entries.get(alias) !== entry) throw sessionChanged();
+      };
+      const assertBound = async (callSignal) => {
+        if (disposed) throw shuttingDown();
+        if (aborted2(callSignal)) throw failureOf2(void 0, { ...callSignal === void 0 ? {} : { signal: callSignal } });
+        await assertStillBound();
+        if (aborted2(callSignal)) throw failureOf2(void 0, { ...callSignal === void 0 ? {} : { signal: callSignal } });
+      };
       const bound = {
         async use(callAlias, callSignal, runAction) {
           if (callAlias !== alias) throw sessionChanged();
-          if (disposed) throw shuttingDown();
-          if (aborted2(callSignal)) throw failureOf2(void 0, { ...callSignal === void 0 ? {} : { signal: callSignal } });
-          const stored = await options.sessions(alias);
-          if (disposed) throw shuttingDown();
-          if (aborted2(callSignal)) throw failureOf2(void 0, { ...callSignal === void 0 ? {} : { signal: callSignal } });
-          if (stored === void 0) throw needsSignIn(alias);
-          if (keyOf(stored.session, stored.registration) !== key || entries.get(alias) !== entry) throw sessionChanged();
-          return runAction(entry.client);
+          await assertBound(callSignal);
+          const result = await runAction(entry.client);
+          await assertStillBound();
+          return result;
         },
-        async bind(callAlias, _callSignal, runAction) {
+        async bind(callAlias, callSignal, runAction) {
           if (callAlias !== alias) throw sessionChanged();
-          return runAction(bound);
+          await assertBound(callSignal);
+          const result = await runAction(bound);
+          await assertStillBound();
+          return result;
         },
-        watch(callAlias, listener, callSignal) {
-          return watch(callAlias, listener, callSignal);
+        async watch(callAlias, listener, callSignal) {
+          if (callAlias !== alias) throw sessionChanged();
+          await assertBound(callSignal);
+          let stop;
+          try {
+            stop = await attachWatch(alias, callSignal, entry.client, listener);
+            await assertStillBound();
+            return stop;
+          } catch (error2) {
+            stop?.();
+            if (isSessionGone(error2)) {
+              if (heldClient !== void 0 && heldKey !== void 0) await endSession(alias, heldClient, heldKey);
+              throw needsSignIn(alias);
+            }
+            throw error2;
+          }
         },
         closeSession(session) {
           return closeSession(session);
@@ -98223,6 +98249,7 @@ function createConnections(options) {
         }
       };
       const value = await action2(bound);
+      await assertStillBound();
       retryFailedLoop(alias, entry, failedBefore);
       return value;
     } catch (error2) {
@@ -98234,54 +98261,54 @@ function createConnections(options) {
       throw error2;
     }
   };
+  const attachWatch = async (alias, signal, client, listener) => {
+    if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
+    const wrappers = watchers.get(alias) ?? /* @__PURE__ */ new Set();
+    let watcher;
+    let stopped = false;
+    const wrapper = (message3) => {
+      if (disposed || stopped) return;
+      try {
+        listener(message3);
+      } catch {
+      }
+    };
+    watcher = { wrapper, attached: client };
+    wrappers.add(watcher);
+    watchers.set(alias, wrappers);
+    client.onNewMessage.add(wrapper);
+    try {
+      await startLoop(alias, client);
+    } catch (error2) {
+      wrappers.delete(watcher);
+      if (wrappers.size === 0 && watchers.get(alias) === wrappers) watchers.delete(alias);
+      client.onNewMessage.remove(wrapper);
+      watcher.attached = void 0;
+      throw error2;
+    }
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      const held = watchers.get(alias);
+      if (held !== void 0 && watcher !== void 0) {
+        held.delete(watcher);
+        const attached = watcher.attached;
+        if (attached !== void 0) attached.onNewMessage.remove(wrapper);
+        watcher.attached = void 0;
+        if (held.size === 0) {
+          watchers.delete(alias);
+          if (attached !== void 0) void stopLoop(alias, attached);
+        }
+      }
+      signal?.removeEventListener("abort", stop);
+    };
+    if (signal !== void 0) signal.addEventListener("abort", stop, { once: true });
+    return stop;
+  };
   const watch = async (alias, listener, signal) => {
     if (disposed) throw shuttingDown();
     if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
-    const stop = await use(alias, signal, async (client) => {
-      if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
-      const wrappers = watchers.get(alias) ?? /* @__PURE__ */ new Set();
-      let watcher;
-      let stopped = false;
-      const wrapper = (message3) => {
-        if (disposed || stopped) return;
-        try {
-          listener(message3);
-        } catch {
-        }
-      };
-      watcher = { wrapper, attached: client };
-      wrappers.add(watcher);
-      watchers.set(alias, wrappers);
-      client.onNewMessage.add(wrapper);
-      try {
-        await startLoop(alias, client);
-      } catch (error2) {
-        wrappers.delete(watcher);
-        if (wrappers.size === 0 && watchers.get(alias) === wrappers) watchers.delete(alias);
-        client.onNewMessage.remove(wrapper);
-        watcher.attached = void 0;
-        throw error2;
-      }
-      const stop2 = () => {
-        if (stopped) return;
-        stopped = true;
-        const held = watchers.get(alias);
-        if (held !== void 0 && watcher !== void 0) {
-          held.delete(watcher);
-          const attached = watcher.attached;
-          if (attached !== void 0) attached.onNewMessage.remove(wrapper);
-          watcher.attached = void 0;
-          if (held.size === 0) {
-            watchers.delete(alias);
-            if (attached !== void 0) void stopLoop(alias, attached);
-          }
-        }
-        signal?.removeEventListener("abort", stop2);
-      };
-      if (signal !== void 0) signal.addEventListener("abort", stop2, { once: true });
-      return stop2;
-    });
-    return stop;
+    return use(alias, signal, (client) => attachWatch(alias, signal, client, listener));
   };
   const closeSession = async (session) => {
     const held = [...entries.values()].filter((entry) => entry.session === session);
@@ -102297,6 +102324,17 @@ function isMessageId(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 var POSITION_CHAT_ID = /^-?\d+$/;
+var OWNER_CHAT_TOKEN = "self";
+function ownerChatIdOf(owner) {
+  return owner.id.startsWith("telegram:") ? owner.id.slice("telegram:".length) : owner.id;
+}
+function encodeCursorChatId(chatId, owner) {
+  return chatId === ownerChatIdOf(owner) ? OWNER_CHAT_TOKEN : chatId;
+}
+function decodeCursorChatId(value, owner) {
+  if (value === OWNER_CHAT_TOKEN) return owner === void 0 ? void 0 : ownerChatIdOf(owner);
+  return POSITION_CHAT_ID.test(value) ? value : void 0;
+}
 function compareChat(left, right) {
   const a = BigInt(left);
   const b = BigInt(right);
@@ -102319,7 +102357,7 @@ function compareMessages(left, right) {
   if (chat !== 0) return chat;
   return left.id - right.id;
 }
-function parsePosition(state, method) {
+function parsePosition(state, method, owner) {
   const keys = Object.keys(state);
   const t = state["t"];
   if (!keys.every((key) => key === "t" || key === "c" || key === "i") || !isSecond(t)) {
@@ -102329,9 +102367,10 @@ function parsePosition(state, method) {
   const hasI = Object.hasOwn(state, "i");
   if (hasC !== hasI) throw cursorFailure(method);
   if (hasC) {
-    const c = state["c"];
+    const rawC = state["c"];
+    const c = typeof rawC === "string" ? decodeCursorChatId(rawC, owner) : void 0;
     const i = state["i"];
-    if (typeof c !== "string" || !POSITION_CHAT_ID.test(c) || !isMessageId(i)) throw cursorFailure(method);
+    if (c === void 0 || !isMessageId(i)) throw cursorFailure(method);
     return { t, c, i };
   }
   return { t };
@@ -102347,8 +102386,8 @@ function isAfterPosition(message3, position) {
 function positionOf(message3) {
   return { t: message3.date, c: message3.chatId, i: message3.id };
 }
-function positionState(position) {
-  return position.c !== void 0 && position.i !== void 0 ? { t: position.t, c: position.c, i: position.i } : { t: position.t };
+function positionState(position, owner) {
+  return position.c !== void 0 && position.i !== void 0 ? { t: position.t, c: encodeCursorChatId(position.c, owner), i: position.i } : { t: position.t };
 }
 function parseSavedPosition(state, method) {
   const keys = Object.keys(state);
@@ -102752,7 +102791,7 @@ async function runDirect(plugin2, clock, provider, request, call) {
   const owner = ownerOf2(await provider.user(call.account, call.signal));
   const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "direct_list");
   const now = clock();
-  const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "direct_list");
+  const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "direct_list", owner);
   const afterCursor = position.c !== void 0 && position.i !== void 0;
   const candidates = [];
   const seenChats = /* @__PURE__ */ new Set();
@@ -102833,7 +102872,7 @@ async function runDirect(plugin2, clock, provider, request, call) {
   const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "direct_list", [], request.limit);
   const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
   const nextPosition = lastItem === void 0 ? position : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id };
-  const encoded = encodeCursor(binding, positionState(nextPosition), "direct_list", owner);
+  const encoded = encodeCursor(binding, positionState(nextPosition, owner), "direct_list", owner);
   const more = selected.consumed < listed.length || anyFull;
   const extras = pageExtras(packageName, now, void 0, selected.refused);
   return assertPageFits(
@@ -103242,7 +103281,7 @@ async function folderEventsList(runtime, call, request, parsed) {
   const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
   const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "events_list");
   const now = (runtime.now ?? Date.now)();
-  const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "events_list");
+  const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "events_list", owner);
   const chatNamed = (id) => namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, id);
   const allChats = /* @__PURE__ */ new Map();
   const explicitlyAllowed = /* @__PURE__ */ new Set();
@@ -103357,7 +103396,7 @@ async function walkChatsByPosition(input) {
     nextPosition = base.t < floor ? { t: floor } : base;
   }
   const refused = [...selected.refused, ...extraRefused];
-  const cursorState2 = extraCursorState === void 0 ? positionState(nextPosition) : { ...positionState(nextPosition), ...extraCursorState };
+  const cursorState2 = extraCursorState === void 0 ? positionState(nextPosition, owner) : { ...positionState(nextPosition, owner), ...extraCursorState };
   const cursor = encodeCursor(binding, cursorState2, "events_list", owner);
   const extras = pageExtras(packageName, now, scope2, refused);
   return assertPageFits(
@@ -103486,7 +103525,6 @@ async function resolveScopeChats(provider, alias, parsed, options) {
 }
 
 // src/handlers/events-list.ts
-var CHAT_ID5 = /^-?\d+$/;
 var MAX_DEFAULT_CHATS = 50;
 var MAX_DEFAULT_CHAT_PAGES = 5;
 function isDefaultChat(chat) {
@@ -103529,7 +103567,7 @@ async function runEventsList(runtime, call, request, parsedScope) {
         throw cursorFailure("events_list");
       }
       const positionOnly = hasX ? Object.fromEntries(Object.entries(state2).filter(([key]) => key !== "x")) : state2;
-      position = parsePosition(positionOnly, "events_list");
+      position = parsePosition(positionOnly, "events_list", owner2);
     }
     const eligible = /* @__PURE__ */ new Map();
     let offset;
@@ -103588,8 +103626,9 @@ async function runEventsList(runtime, call, request, parsedScope) {
     const okShape = Object.keys(state).every((key) => key === "t" || key === "c") && isSecond(state["t"]) && isPlainObject4(state["c"]);
     if (!okShape) throw cursorFailure("events_list");
     const entries = Object.entries(state["c"]);
-    for (const [chatId, value] of entries) {
-      if (!CHAT_ID5.test(chatId) || !chats.includes(chatId) || !isMessageId(value)) throw cursorFailure("events_list");
+    for (const [rawChatId, value] of entries) {
+      const chatId = decodeCursorChatId(rawChatId, owner);
+      if (chatId === void 0 || !chats.includes(chatId) || !isMessageId(value)) throw cursorFailure("events_list");
       bounds.set(chatId, value);
     }
     startSeconds = state["t"];
@@ -103643,7 +103682,10 @@ async function runEventsList(runtime, call, request, parsedScope) {
     if (previous === void 0 || item2.message.id > previous) nextBounds.set(item2.chatId, item2.message.id);
   }
   const refused = [...selected.refused, ...extraRefused];
-  const encoded = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list", owner);
+  const encodedBounds = Object.fromEntries(
+    [...nextBounds].map(([chatId, value]) => [encodeCursorChatId(chatId, owner), value])
+  );
+  const encoded = encodeCursor(binding, { t: startSeconds, c: encodedBounds }, "events_list", owner);
   const more = selected.consumed < listed.length || anyFull;
   const extras = pageExtras(packageName, now, scope2, refused);
   return assertPageFits(
@@ -105169,7 +105211,7 @@ async function runMentions(plugin2, clock, provider, request, call) {
   if (state === void 0) {
     position = { t: Math.floor(startTime(request, now) / 1e3) };
   } else {
-    position = parsePosition(state, "mentions_list");
+    position = parsePosition(state, "mentions_list", owner);
   }
   const isNew = (message3) => isAfterPosition(message3, position);
   const found = /* @__PURE__ */ new Map();
@@ -105201,7 +105243,7 @@ async function runMentions(plugin2, clock, provider, request, call) {
   const screened = screenMessageEvents(listed);
   const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "mentions_list");
   const last = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
-  const nextState = positionState(last !== void 0 ? positionOf(last.message) : position);
+  const nextState = positionState(last !== void 0 ? positionOf(last.message) : position, owner);
   const encoded = encodeCursor(binding, nextState, "mentions_list", owner);
   const more = selected.consumed < listed.length;
   const extras = pageExtras(packageName, now, void 0, selected.refused);
@@ -106649,11 +106691,23 @@ async function runSaved(plugin2, clock, provider, request, call) {
     mentions: 0
   };
   const query = afterCursor && position.i !== void 0 ? { afterId: position.i } : { since: position.t };
-  const found = await provider.newer(
-    call.account,
-    { chat: user.id, limit: request.limit + 1, ...query },
-    call.signal
-  );
+  let found;
+  try {
+    found = await provider.newer(
+      call.account,
+      { chat: user.id, limit: request.limit + 1, ...query },
+      call.signal
+    );
+  } catch (error2) {
+    if (error2 instanceof SourceError && error2.code === "INPUT_INVALID") {
+      throw new SourceError({
+        code: "INPUT_INVALID",
+        what: "the account's Saved Messages chat could not be read",
+        next: "Check Saved Messages in Telegram, then try again."
+      });
+    }
+    throw error2;
+  }
   const eligible = effectiveMessages(found, afterCursor ? { floor: position.t } : {});
   const anyFull = found.length > request.limit && eligible.length > 0;
   const listed = [];

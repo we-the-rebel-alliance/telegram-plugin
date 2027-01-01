@@ -70,7 +70,7 @@ async function runDirect(
   const position: Position =
     state === undefined
       ? { t: Math.floor(startTime(request, now) / 1000) }
-      : parsePosition(state, "direct_list")
+      : parsePosition(state, "direct_list", owner)
   const afterCursor = position.c !== undefined && position.i !== undefined
 
   const candidates: TelegramChat[] = []
@@ -160,7 +160,7 @@ async function runDirect(
     lastItem === undefined
       ? position
       : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id }
-  const encoded = encodeCursor(binding, positionState(nextPosition), "direct_list", owner)
+  const encoded = encodeCursor(binding, positionState(nextPosition, owner), "direct_list", owner)
   const more = selected.consumed < listed.length || anyFull
   const extras = pageExtras(packageName, now, undefined, selected.refused)
   return assertPageFits(

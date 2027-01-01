@@ -179,9 +179,12 @@ provider-reported current Telegram owner, so a cursor issued by another owner un
 any event is read, dispatched or turned into another effect, and refusals never carry a raw Telegram user id. A legacy
 feed cursor without an owner binding is refused the same way rather than accepted without an owner check; read again
 without a cursor and pass `since` to start a fresh owner-bound read. Each feed operation also binds the exact stored
-account session that verified the owner; a session change during the operation refuses with `ACCOUNT_MISMATCH` before
-any further port call is dispatched. The Saved Messages cursor holds only its time, last message id and owner digest,
-not the redundant owner chat id. `PERMISSION_DENIED`
+account session that verified the owner, including watch startup, and the binding is checked before and after every
+awaited dispatch; a session change during the operation refuses with `ACCOUNT_MISMATCH` before any further port call
+is dispatched or any result returned. Selected Saved Messages chat ids use the safe non-numeric `self` token in event
+and folder cursor positions, and the Saved Messages cursor holds only its time, last message id and owner digest, not
+the redundant owner chat id. A missing Saved Messages chat refuses `INPUT_INVALID` with a fixed sentence and next step
+that carry no raw user id. `PERMISSION_DENIED`
 refuses a declined ask on `file_read` or a commit, refuses a `thread_read` whose scope
 does not hold every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
 scheduled message that is not the account's own, refuses a poll in a chat that forbids it, refuses sending a file in a

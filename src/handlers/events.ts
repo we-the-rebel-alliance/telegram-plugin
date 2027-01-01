@@ -241,6 +241,22 @@ export function isMessageId(value: unknown): value is number {
 }
 
 const POSITION_CHAT_ID = /^-?\d+$/
+const OWNER_CHAT_TOKEN = "self"
+
+function ownerChatIdOf(owner: { readonly id: string }): string {
+  return owner.id.startsWith("telegram:") ? owner.id.slice("telegram:".length) : owner.id
+}
+
+/** Encode one cursor chat id, replacing the signed-in user's own Saved Messages chat id with a safe non-numeric token. */
+export function encodeCursorChatId(chatId: string, owner: { readonly id: string }): string {
+  return chatId === ownerChatIdOf(owner) ? OWNER_CHAT_TOKEN : chatId
+}
+
+/** Decode one cursor chat id for the current owner, keeping the safe token unambiguous from numeric ids. */
+export function decodeCursorChatId(value: string, owner?: { readonly id: string }): string | undefined {
+  if (value === OWNER_CHAT_TOKEN) return owner === undefined ? undefined : ownerChatIdOf(owner)
+  return POSITION_CHAT_ID.test(value) ? value : undefined
+}
 
 /** A position in the total order of messages: date, numeric chat id, then message id. */
 export interface Position {
@@ -294,7 +310,7 @@ export function compareMessages(
 }
 
 /** Parse a position state strictly, refusing any other shape with CURSOR_INVALID for the method. */
-export function parsePosition(state: Record<string, unknown>, method: string): Position {
+export function parsePosition(state: Record<string, unknown>, method: string, owner?: { readonly id: string }): Position {
   const keys = Object.keys(state)
   const t = state["t"]
   if (!keys.every((key) => key === "t" || key === "c" || key === "i") || !isSecond(t)) {
@@ -304,9 +320,10 @@ export function parsePosition(state: Record<string, unknown>, method: string): P
   const hasI = Object.hasOwn(state, "i")
   if (hasC !== hasI) throw cursorFailure(method)
   if (hasC) {
-    const c = state["c"]
+    const rawC = state["c"]
+    const c = typeof rawC === "string" ? decodeCursorChatId(rawC, owner) : undefined
     const i = state["i"]
-    if (typeof c !== "string" || !POSITION_CHAT_ID.test(c) || !isMessageId(i)) throw cursorFailure(method)
+    if (c === undefined || !isMessageId(i)) throw cursorFailure(method)
     return { t, c, i }
   }
   return { t }
@@ -330,10 +347,10 @@ export function positionOf(message: { readonly date: number; readonly chatId: st
   return { t: message.date, c: message.chatId, i: message.id }
 }
 
-/** A cursor state for a position. */
-export function positionState(position: Position): Record<string, unknown> {
+/** A cursor state for a position, with the owner's own chat id kept as the safe token. */
+export function positionState(position: Position, owner: { readonly id: string }): Record<string, unknown> {
   return position.c !== undefined && position.i !== undefined
-    ? { t: position.t, c: position.c, i: position.i }
+    ? { t: position.t, c: encodeCursorChatId(position.c, owner), i: position.i }
     : { t: position.t }
 }
 

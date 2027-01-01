@@ -230,9 +230,11 @@ cannot hold a known thread chat is refused with `PERMISSION_DENIED` before any p
 the plugin, source, full account alias, a digest of the provider-reported current Telegram owner and scope, checked
 before any event read; a cursor from another owner, source, account or scope, or a legacy cursor without an owner
 binding, is refused with `CURSOR_INVALID`. Each feed handler binds the operation to the exact stored session it
-verified through the port, and a session change during that operation refuses with `ACCOUNT_MISMATCH` before the next
-call is dispatched. The Saved Messages cursor omits the redundant owner chat id and keeps its time, message id and
-owner digest only. The thread cursor is bound to `chats.thread`, the alias, current owner digest
+verified through the port, including watch startup, and checks the binding both before and after every awaited
+dispatch. A session change during that operation refuses with `ACCOUNT_MISMATCH` before the next call is dispatched or
+any result returns. A selected Saved Messages chat id is kept as the safe `self` token in event and folder cursor
+positions, and the Saved Messages cursor omits the redundant owner chat id and keeps its time, message id and owner
+digest only. The thread cursor is bound to `chats.thread`, the alias, current owner digest
 and the scope the call gave, or the thread's chat when it gave none. The plugin declares eight sources: four events sources (`telegram.chats`,
 `telegram.direct`, `telegram.mentions` and `telegram.saved`) and four snapshot sources (`telegram.chats.list`,
 `telegram.inbox`, `telegram.folders` and `telegram.scheduled`), and eighteen actions: send, reply, edit, delete, mark
@@ -347,9 +349,9 @@ credential file and its clients use memory storage. Every read asks the
 port at the call, and every caller cursor is bound to its plugin, source or method; feed cursors also bind the full
 alias and a digest of the provider-reported current owner, so a changed owner refuses them before any event read and a
 legacy owner-unbound cursor restarts safely without a cursor and with `since`. The connections manager binds a feed
-operation to the exact stored session and refuses a session replacement before dispatch with `ACCOUNT_MISMATCH`; the
-real adapter keeps its stored cursors in process memory, at most 256 tokens bound to their alias and operation, so a
-restart makes them `CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps the whole preview, with message text and whatever the question shortens, and no sign-in token or key, in a local file, `opencode/plugin-data/telegram/execution.sqlite` in the user's data folder (`$XDG_DATA_HOME`, otherwise `~/.local/share`). A plan can be committed for 15 minutes, also after a restart; a preview's content is deleted when its commit ends, or at the next preview or start after its 15 minutes if nobody commits it; its ids and times and the answer of a successful commit stay for at least seven days, and a commit with an unknown outcome stays on record without the content, so nothing is sent twice. `status` reads each alias from the
+operation to the exact stored session, including its watch startup, and refuses a session replacement before dispatch
+or after an awaited dispatch with `ACCOUNT_MISMATCH`; the real adapter keeps its stored cursors in process memory, at
+most 256 tokens bound to their alias and operation, so a restart makes them `CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps the whole preview, with message text and whatever the question shortens, and no sign-in token or key, in a local file, `opencode/plugin-data/telegram/execution.sqlite` in the user's data folder (`$XDG_DATA_HOME`, otherwise `~/.local/share`). A plan can be committed for 15 minutes, also after a restart; a preview's content is deleted when its commit ends, or at the next preview or start after its 15 minutes if nobody commits it; its ids and times and the answer of a successful commit stay for at least seven days, and a commit with an unknown outcome stays on record without the content, so nothing is sent twice. `status` reads each alias from the
 Telegram port on demand and never reads content. Reads never mark anything read, message reads and feeds carry files as
 metadata only, and `file_read` alone fetches one file's bytes into the working folder and answers a relative path inside
 it. A send plan stores each attached file's relative path, name, size and SHA-256, never its bytes or an absolute path.

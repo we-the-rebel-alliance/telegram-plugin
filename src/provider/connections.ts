@@ -344,6 +344,19 @@ export function createConnections(options: ConnectionsOptions): Connections {
       acquired = true
       heldClient = entry.client
       heldKey = key
+      const assertStillBound = async (): Promise<void> => {
+        if (disposed) throw shuttingDown()
+        const stored = await options.sessions(alias)
+        if (disposed) throw shuttingDown()
+        if (stored === undefined) throw needsSignIn(alias)
+        if (keyOf(stored.session, stored.registration) !== key || entries.get(alias) !== entry) throw sessionChanged()
+      }
+      const assertBound = async (callSignal: AbortSignal | undefined): Promise<void> => {
+        if (disposed) throw shuttingDown()
+        if (aborted(callSignal)) throw failureOf(undefined, { ...(callSignal === undefined ? {} : { signal: callSignal }) })
+        await assertStillBound()
+        if (aborted(callSignal)) throw failureOf(undefined, { ...(callSignal === undefined ? {} : { signal: callSignal }) })
+      }
       const bound: Connections = {
         async use<T>(
           callAlias: string,
@@ -351,25 +364,38 @@ export function createConnections(options: ConnectionsOptions): Connections {
           runAction: (client: LibraryClient) => Promise<T>,
         ): Promise<T> {
           if (callAlias !== alias) throw sessionChanged()
-          if (disposed) throw shuttingDown()
-          if (aborted(callSignal)) throw failureOf(undefined, { ...(callSignal === undefined ? {} : { signal: callSignal }) })
-          const stored = await options.sessions(alias)
-          if (disposed) throw shuttingDown()
-          if (aborted(callSignal)) throw failureOf(undefined, { ...(callSignal === undefined ? {} : { signal: callSignal }) })
-          if (stored === undefined) throw needsSignIn(alias)
-          if (keyOf(stored.session, stored.registration) !== key || entries.get(alias) !== entry) throw sessionChanged()
-          return runAction(entry.client)
+          await assertBound(callSignal)
+          const result = await runAction(entry.client)
+          await assertStillBound()
+          return result
         },
         async bind<T>(
           callAlias: string,
-          _callSignal: AbortSignal | undefined,
+          callSignal: AbortSignal | undefined,
           runAction: (next: Connections) => Promise<T>,
         ): Promise<T> {
           if (callAlias !== alias) throw sessionChanged()
-          return runAction(bound)
+          await assertBound(callSignal)
+          const result = await runAction(bound)
+          await assertStillBound()
+          return result
         },
-        watch(callAlias, listener, callSignal) {
-          return watch(callAlias, listener, callSignal)
+        async watch(callAlias, listener, callSignal) {
+          if (callAlias !== alias) throw sessionChanged()
+          await assertBound(callSignal)
+          let stop: (() => void) | undefined
+          try {
+            stop = await attachWatch(alias, callSignal, entry.client, listener)
+            await assertStillBound()
+            return stop
+          } catch (error) {
+            stop?.()
+            if (isSessionGone(error)) {
+              if (heldClient !== undefined && heldKey !== undefined) await endSession(alias, heldClient, heldKey)
+              throw needsSignIn(alias)
+            }
+            throw error
+          }
         },
         closeSession(session) {
           return closeSession(session)
@@ -379,6 +405,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
         },
       }
       const value = await action(bound)
+      await assertStillBound()
       retryFailedLoop(alias, entry, failedBefore)
       return value
     } catch (error) {
@@ -391,55 +418,61 @@ export function createConnections(options: ConnectionsOptions): Connections {
     }
   }
 
+  const attachWatch = async (
+    alias: string,
+    signal: AbortSignal | undefined,
+    client: LibraryClient,
+    listener: (message: Message) => void,
+  ): Promise<() => void> => {
+    if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
+    const wrappers = watchers.get(alias) ?? new Set<Watcher>()
+    let watcher: Watcher | undefined
+    let stopped = false
+    const wrapper = (message: Message): void => {
+      if (disposed || stopped) return
+      try {
+        listener(message)
+      } catch {
+        // A watch listener never breaks the port.
+      }
+    }
+    watcher = { wrapper, attached: client }
+    wrappers.add(watcher)
+    watchers.set(alias, wrappers)
+    client.onNewMessage.add(wrapper)
+    try {
+      await startLoop(alias, client)
+    } catch (error) {
+      wrappers.delete(watcher)
+      if (wrappers.size === 0 && watchers.get(alias) === wrappers) watchers.delete(alias)
+      client.onNewMessage.remove(wrapper)
+      watcher.attached = undefined
+      throw error
+    }
+    const stop = (): void => {
+      if (stopped) return
+      stopped = true
+      const held = watchers.get(alias)
+      if (held !== undefined && watcher !== undefined) {
+        held.delete(watcher)
+        const attached = watcher.attached
+        if (attached !== undefined) attached.onNewMessage.remove(wrapper)
+        watcher.attached = undefined
+        if (held.size === 0) {
+          watchers.delete(alias)
+          if (attached !== undefined) void stopLoop(alias, attached)
+        }
+      }
+      signal?.removeEventListener("abort", stop)
+    }
+    if (signal !== undefined) signal.addEventListener("abort", stop, { once: true })
+    return stop
+  }
+
   const watch: Connections["watch"] = async (alias, listener, signal) => {
     if (disposed) throw shuttingDown()
     if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
-    const stop = await use(alias, signal, async (client) => {
-      if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
-      const wrappers = watchers.get(alias) ?? new Set<Watcher>()
-      let watcher: Watcher | undefined
-      let stopped = false
-      const wrapper = (message: Message): void => {
-        if (disposed || stopped) return
-        try {
-          listener(message)
-        } catch {
-          // A watch listener never breaks the port.
-        }
-      }
-      watcher = { wrapper, attached: client }
-      wrappers.add(watcher)
-      watchers.set(alias, wrappers)
-      client.onNewMessage.add(wrapper)
-      try {
-        await startLoop(alias, client)
-      } catch (error) {
-        wrappers.delete(watcher)
-        if (wrappers.size === 0 && watchers.get(alias) === wrappers) watchers.delete(alias)
-        client.onNewMessage.remove(wrapper)
-        watcher.attached = undefined
-        throw error
-      }
-      const stop = (): void => {
-        if (stopped) return
-        stopped = true
-        const held = watchers.get(alias)
-        if (held !== undefined && watcher !== undefined) {
-          held.delete(watcher)
-          const attached = watcher.attached
-          if (attached !== undefined) attached.onNewMessage.remove(wrapper)
-          watcher.attached = undefined
-          if (held.size === 0) {
-            watchers.delete(alias)
-            if (attached !== undefined) void stopLoop(alias, attached)
-          }
-        }
-        signal?.removeEventListener("abort", stop)
-      }
-      if (signal !== undefined) signal.addEventListener("abort", stop, { once: true })
-      return stop
-    })
-    return stop
+    return use(alias, signal, (client) => attachWatch(alias, signal, client, listener))
   }
 
   const closeSession: Connections["closeSession"] = async (session) => {

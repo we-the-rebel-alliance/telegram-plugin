@@ -243,4 +243,20 @@ test("saved_list streams personal Saved Messages with cursor pagination, secret 
 
   const withScope = await refusalOf(() => run(runtime, "saved_list", { scope: { chats: [WORK_USER.id] } }, "work"))
   assert.equal(withScope.code, "INPUT_INVALID")
+
+  const missingSaved = fakeTelegram({
+    data: {
+      work: {
+        ...WORK,
+        chats: WORK.chats.filter((chat) => chat.id !== WORK_USER.id),
+        messages: Object.fromEntries(Object.entries(WORK.messages).filter(([chatId]) => chatId !== WORK_USER.id)),
+      },
+    },
+  })
+  const missing = await refusalOf(() =>
+    run(runtimeFor(undefined, { provider: missingSaved, now: () => FIXTURE_NOW }), "saved_list", { since: SINCE }, "work"),
+  )
+  assert.equal(missing.code, "INPUT_INVALID")
+  assert.match(missing.what, /Saved Messages chat could not be read/)
+  assert.equal(missing.message.includes(WORK_USER.id), false, "saved_list refusal hides the raw owner id")
 })

@@ -916,10 +916,20 @@ test("connections bind refuses a changed stored session before dispatch and keep
       }
       assert.ok(caught instanceof SourceError)
       assert.equal(caught.code, "ACCOUNT_MISMATCH")
+      let watchCaught: unknown
+      try {
+        await bound.watch("work", () => undefined, undefined)
+      } catch (error) {
+        watchCaught = error
+      }
+      assert.ok(watchCaught instanceof SourceError)
+      assert.equal(watchCaught.code, "ACCOUNT_MISMATCH")
+      stored["work"] = { session: "fake-session-1", registration: REGISTRATION }
     })
     assert.equal(firstCalls, 1)
     assert.equal(secondCalls, 0)
     assert.equal(clients.length, 1)
+    assert.equal(clients[0]?.updatesStarted(), 0)
   } finally {
     await connections.dispose()
   }

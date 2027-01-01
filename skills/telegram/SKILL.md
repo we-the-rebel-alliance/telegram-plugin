@@ -174,8 +174,8 @@ candidate groups for a mentions read, or more than 500 mentions since the cursor
 is too wide has a next step to use a later `since`. Feed cursors belong to one full account alias, current Telegram
 owner, source and scope; a cursor from another owner, account, source or scope, or a legacy cursor without an owner
 binding, is refused with `CURSOR_INVALID` before any event is read. A feed read stays bound to the exact account
-session that verified the owner, so a session change during the read is refused with `ACCOUNT_MISMATCH` before
-dispatch.
+session that verified the owner, including watch startup, so a session change before or after an awaited dispatch is
+refused with `ACCOUNT_MISMATCH` before any result returns.
 
 Each feed event carries a `url` when a Telegram link can be built. The forms are
 `https://t.me/<username>/<message id>` for a message in a public supergroup or channel,
