@@ -13,6 +13,7 @@ import { failure, RefusalError } from "../errors.ts"
 import type { SharedRegistrationSource } from "../registration.ts"
 import { failureOf, isSessionGone } from "./failures.ts"
 import { openClient, type ClientOpener, type LibraryClient } from "./client.ts"
+import type { WatchStop } from "./port.ts"
 import type { StoredSession, TelegramRegistration } from "./sign-in.ts"
 import { needsSignIn, noRegistration, registrationUnavailable, shuttingDown } from "./telegram.ts"
 
@@ -37,7 +38,12 @@ export interface Connections {
     signal: AbortSignal | undefined,
     action: (bound: Connections) => Promise<T>,
   ): Promise<T>
-  watch(alias: string, listener: (message: Message) => void, signal?: AbortSignal): Promise<() => void>
+  watch(
+    alias: string,
+    listener: (message: Message) => void,
+    signal?: AbortSignal,
+    onInvalid?: () => void,
+  ): Promise<WatchStop>
   closeSession(session: string): Promise<void>
   dispose(): Promise<void>
 }
@@ -59,6 +65,7 @@ interface Opening {
 interface Watcher {
   readonly wrapper: (message: Message) => void
   readonly entry: Entry
+  readonly onInvalid: (() => void) | undefined
   attached: LibraryClient | undefined
   active: boolean
 }
@@ -135,6 +142,13 @@ export function createConnections(options: ConnectionsOptions): Connections {
         watcher.attached = undefined
       }
       held.delete(watcher)
+      if (watcher.onInvalid !== undefined) {
+        try {
+          watcher.onInvalid()
+        } catch {
+          // Invalidating a watcher never breaks the connection manager.
+        }
+      }
     }
     if (held.size === 0) watchers.delete(alias)
   }
@@ -391,12 +405,12 @@ export function createConnections(options: ConnectionsOptions): Connections {
           await assertStillBound()
           return result
         },
-        async watch(callAlias, listener, callSignal) {
+        async watch(callAlias, listener, callSignal, onInvalid) {
           if (callAlias !== alias) throw sessionChanged()
           await assertBound(callSignal)
-          let stop: (() => void) | undefined
+          let stop: WatchStop | undefined
           try {
-            stop = await attachWatch(alias, callSignal, entry, listener)
+            stop = await attachWatch(alias, callSignal, entry, listener, onInvalid)
             await assertStillBound()
             return stop
           } catch (error) {
@@ -435,7 +449,8 @@ export function createConnections(options: ConnectionsOptions): Connections {
     signal: AbortSignal | undefined,
     entry: Entry,
     listener: (message: Message) => void,
-  ): Promise<() => void> => {
+    onInvalid?: () => void,
+  ): Promise<WatchStop> => {
     if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
     const client = entry.client
     const wrappers = watchers.get(alias) ?? new Set<Watcher>()
@@ -462,7 +477,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
         // A watch listener never breaks the port.
       }
     }
-    watcher = { wrapper, entry, attached: client, active: true }
+    watcher = { wrapper, entry, onInvalid, attached: client, active: true }
     wrappers.add(watcher)
     watchers.set(alias, wrappers)
     client.onNewMessage.add(wrapper)
@@ -476,28 +491,49 @@ export function createConnections(options: ConnectionsOptions): Connections {
       watcher.attached = undefined
       throw error
     }
-    const stop = (): void => {
-      if (stopped) return
-      stopped = true
-      if (watcher !== undefined) watcher.active = false
+    const stillCurrent = async (): Promise<boolean> => {
+      if (disposed || stopped || watcher === undefined || !watcher.active) return false
       const held = watchers.get(alias)
-      if (held !== undefined && watcher !== undefined) {
-        held.delete(watcher)
-        const attached = watcher.attached
-        if (attached !== undefined) attached.onNewMessage.remove(wrapper)
-        watcher.attached = undefined
-        if (held.size === 0) {
-          watchers.delete(alias)
-          if (attached !== undefined) void stopLoop(alias, attached)
-        }
+      if (entries.get(alias) !== entry || held === undefined || !held.has(watcher)) return false
+      let stored: StoredSession | undefined
+      try {
+        stored = await options.sessions(alias)
+      } catch {
+        if (entries.get(alias) === entry) await dropAlias(alias)
+        return false
       }
-      signal?.removeEventListener("abort", stop)
+      if (disposed || stopped || watcher === undefined || !watcher.active) return false
+      const heldAfter = watchers.get(alias)
+      if (entries.get(alias) !== entry || heldAfter === undefined || !heldAfter.has(watcher)) return false
+      if (stored !== undefined && keyOf(stored.session, stored.registration) === entry.key) return true
+      if (entries.get(alias) === entry) await dropAlias(alias)
+      return false
     }
+    const stop = Object.assign(
+      (): void => {
+        if (stopped) return
+        stopped = true
+        if (watcher !== undefined) watcher.active = false
+        const held = watchers.get(alias)
+        if (held !== undefined && watcher !== undefined) {
+          held.delete(watcher)
+          const attached = watcher.attached
+          if (attached !== undefined) attached.onNewMessage.remove(wrapper)
+          watcher.attached = undefined
+          if (held.size === 0) {
+            watchers.delete(alias)
+            if (attached !== undefined) void stopLoop(alias, attached)
+          }
+        }
+        signal?.removeEventListener("abort", stop)
+      },
+      { stillCurrent },
+    )
     if (signal !== undefined) signal.addEventListener("abort", stop, { once: true })
     return stop
   }
 
-  const watch: Connections["watch"] = async (alias, listener, signal) => {
+  const watch: Connections["watch"] = async (alias, listener, signal, onInvalid) => {
     if (disposed) throw shuttingDown()
     if (aborted(signal)) throw failureOf(undefined, { ...(signal === undefined ? {} : { signal }) })
     let heldClient: LibraryClient | undefined
@@ -508,7 +544,7 @@ export function createConnections(options: ConnectionsOptions): Connections {
       heldKey = key
       const checkpoint = (): Promise<void> => assertBoundEntry(alias, entry, key)
       await checkpoint()
-      const stop = await attachWatch(alias, signal, entry, listener)
+      const stop = await attachWatch(alias, signal, entry, listener, onInvalid)
       try {
         await checkpoint()
       } catch (error) {

@@ -242,7 +242,8 @@ Every method, source, action and bus event the manifest declares.
   20 candidate groups for `mentions_list`, or more than 500 mentions since the cursor. The message watch is best effort, so a consumer still reads on
   its cadence. `status` and `accounts_list` read every account and so start every account's watch; each watch,
   listener and updates loop is pinned to the exact session entry that established it and fails closed on a session
-  change or unreadable session, with no replacement watch started.
+  change or unreadable session, with no replacement watch started. A failed bound call starts no watch, and notes or
+  timer firings stop when the stored session is no longer current.
 - **Feed events carry Telegram links when one can be built, and files as labels only.** `messageEvent` builds one
   contract event per message: the external id is `<chat id>:<message id>`, the thread is the thread key when the
   message has one, `url` is a Telegram link when one can be built (see "Events in a Decisions queue" in
@@ -256,29 +257,31 @@ Every method, source, action and bus event the manifest declares.
   `chats.thread`, the alias, current owner digest and the scope the call gave, or the thread's chat. A cursor from
   another owner, account, method, source, scope or input, or a legacy feed cursor without an owner binding, is refused
   with `CURSOR_INVALID` before any event read or effect; read again without a cursor and pass `since`. Each feed
-  operation binds the exact session that verified the owner, including watch startup, and refuses a session change
-  before dispatch, before every library call after an intermediate await and after an awaited dispatch with
-  `ACCOUNT_MISMATCH`; an unreadable or locally missing session is not provider revocation and recovers once readable.
-  Selected Saved Messages chat ids use the safe
-  `self` cursor token, and the Saved Messages cursor stores only time, message id and owner digest, never the
-  redundant owner chat id. A missing Saved Messages chat refuses with a safe `INPUT_INVALID` sentence that carries no
-  raw user id. The plugin declares eight sources, eighteen
+  operation binds the exact session that verified the owner, starts its watch only after the whole validated read
+  succeeds, and refuses a session change before dispatch, before every library call after an intermediate await and
+  after an awaited dispatch with `ACCOUNT_MISMATCH`; an unreadable or locally missing session is not provider
+  revocation and recovers once readable. Selected Saved Messages chat ids use the safe `self` cursor token, and the
+  Saved Messages cursor stores only time, message id and owner digest, never the redundant owner chat id. A missing
+  or unreadable Saved Messages chat, including an explicit or mixed scope history lookup, refuses with a safe
+  `INPUT_INVALID` sentence that carries no raw user id. The plugin declares eight sources, eighteen
   actions (send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a
   poll, invite a person to a group, forward a message, pin a message, unpin a message, archive or unarchive a chat,
   close a poll and export a file attachment), and the `changed` event.
 - **Changes are nudges.** After the first successful port call for an alias the plugin opens one watch per account
-  through the guarded port. Each watch, listener and updates loop is pinned to the exact session entry that
-  established it and fails closed on a session change, failed validation or unreadable session, with no replacement
-  watch started. The first watcher starts the client's updates loop, and the last watcher or dispose stops it;
-  sign-in clients do not run the loop. A failed loop start drops its watcher and a later watch on that session can
-  start it again; a start that settles after replacement or dispose stops the loop on the old client. A note
-  carries the chat id, sender id when present and whether it mentions
-  the signed-in user, never text, a title or a name. A new message emits `changed` with reason `message` for
-  `telegram.chats`, also for `telegram.direct` on a private chat and `telegram.mentions` when mentioned. Per alias and
-  capability a two second window coalesces notes, a note in its last second arms one more 1000 millisecond window,
-  emits are at most once a second, timers do not keep the process alive, failures are ignored, and dispose stops every
-  watch and clears every timer. The event carries only capability, account and reason, and is bound to the bus after
-  `register` returns.
+  through the guarded port; a bound operation waits for the whole call to succeed, so a failed call starts no watch.
+  Each watch, listener and updates loop is pinned to the exact session entry that established it and fails closed on a
+  session change, failed validation or unreadable session, with no replacement watch started. Every note and every
+  timer firing rechecks that the watch still belongs to the current stored session; a stale watch and its queued
+  timers are dropped without emitting, and a later genuinely successful call can start a fresh watch. The first
+  watcher starts the client's updates loop, and the last watcher or dispose stops it; sign-in clients do not run the
+  loop. A failed loop start drops its watcher and a later watch on that session can start it again; a start that
+  settles after replacement or dispose stops the loop on the old client. A note carries the chat id, sender id when
+  present and whether it mentions the signed-in user, never text, a title or a name. A new message emits `changed`
+  with reason `message` for `telegram.chats`, also for `telegram.direct` on a private chat and `telegram.mentions`
+  when mentioned. Per alias and capability a two second window coalesces notes, a note in its last second arms one
+  more 1000 millisecond window, emits are at most once a second, timers do not keep the process alive, failures are
+  ignored, and dispose stops every watch and clears every timer. The event carries only capability, account and
+  reason, and is bound to the bus after `register` returns.
 - **Writes are previewed, then committed.** All eighteen action pairs take an optional account. A plan writes nothing
   and answers a `planId`, the output, changes, cost and trust. Mark read, draft, note, cancel a scheduled message,
   unpin, archive and export a file attachment are `local`; send, reply, edit, react, schedule, create a poll, invite,

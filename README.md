@@ -111,9 +111,11 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   provider-reported current Telegram owner digest and scope. A cursor from another owner, account, source or scope, or
   a legacy cursor issued without an owner binding, is refused with `CURSOR_INVALID` before any event is read; read
   again without a cursor and pass `since`. Each feed operation stays bound to the exact session that verified the
-  owner, including watch startup, and a session change before or after an awaited dispatch is refused with
-  `ACCOUNT_MISMATCH` before any result returns. A selected Saved Messages chat uses the safe `self` cursor token, and
-  the Saved Messages cursor keeps only its time, message id and owner digest, never the owner's chat id. A folder scope
+  owner; a watch starts only after the whole validated feed read succeeds, and a session change before, during or
+  after an awaited call is refused with `ACCOUNT_MISMATCH` before any result returns. A selected Saved Messages chat
+  uses the safe `self` cursor token, and the Saved Messages cursor keeps only its time, message id and owner digest,
+  never the owner's chat id. A Saved Messages chat that cannot be read, including an explicit or mixed scope chat
+  whose history lookup fails, refuses safely without the owner id. A folder scope
   reads each chat in ascending message id order and merges by effective date, the running maximum of the dates so far
   in that chat's read, while events keep their real dates. It reads at most 100 active chats since the cursor, holds
   back messages whose effective date is in the current second with every later message of that chat, and keeps a 60
@@ -125,10 +127,12 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   the account. A new message emits `changed` with reason `message` for `telegram.chats`, also `telegram.direct` for a
   private chat and `telegram.mentions` when mentioned. Events carry only capability, account and reason, never message
   text, and a two second window coalesces a burst to at most one emit a second. Notes are best effort, so read on the
-  source's cadence as well. `status` and `accounts_list` read every account and so start every account's watch. Each
-  watch, listener and updates loop is pinned to the exact session entry that established it and fails closed on a
-  session change or unreadable session, with no replacement watch started. The first watcher starts the
-  client's updates loop, and the last watcher or dispose stops it; sign-in clients do not run the loop.
+  source's cadence as well. `status` and `accounts_list` read every account and so start every account's watch. A
+  bound operation starts its watch only after the whole read succeeds, so a failed call never tracks a substitute.
+  Each watch, listener and updates loop is pinned to the exact session entry that established it; every note and
+  timer firing rechecks that the stored session is still current, and a changed or unreadable session drops the watch
+  and its queued timers without emitting, never transferring them. The first watcher starts the client's updates loop,
+  and the last watcher or dispose stops it; sign-in clients do not run the loop.
 - **Sends, replies, edits, deletes and forwards with a preview and a commit.** `plan_send`, `plan_reply`, `plan_edit`,
   `plan_delete` and `plan_forward` write nothing and answer a `planId`, the output, changes, cost and trust; send,
   reply, edit and forward also name who the message reaches. A chat is a chat id or `@username` from `chats_list`,

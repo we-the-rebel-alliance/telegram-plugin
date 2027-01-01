@@ -171,7 +171,8 @@ function guardPort(port: TelegramPort): TelegramPort {
       alias: string,
       listener: (note: TelegramNote) => void,
       signal?: AbortSignal,
-    ): Promise<() => void> {
+      onInvalid?: () => void,
+    ) {
       return port.watch(
         alias,
         (note) => {
@@ -180,6 +181,7 @@ function guardPort(port: TelegramPort): TelegramPort {
           listener(note)
         },
         signal,
+        onInvalid,
       )
     },
     async send(

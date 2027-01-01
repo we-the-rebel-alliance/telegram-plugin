@@ -86588,7 +86588,7 @@ function guardPort(port) {
       if (found === void 0) return void 0;
       return found.filter((chat) => chat.id !== SERVICE_CHAT_ID);
     },
-    async watch(alias, listener, signal) {
+    async watch(alias, listener, signal, onInvalid) {
       return port.watch(
         alias,
         (note2) => {
@@ -86596,7 +86596,8 @@ function guardPort(port) {
           if (note2.chatId === SERVICE_CHAT_ID || note2.fromId === SERVICE_CHAT_ID) return;
           listener(note2);
         },
-        signal
+        signal,
+        onInvalid
       );
     },
     async send(alias, input, signal) {
@@ -87782,7 +87783,7 @@ function createAdapter(connections, options = {}) {
           return chats;
         });
       },
-      async watch(alias, listener, signal) {
+      async watch(alias, listener, signal, onInvalid) {
         if (signal?.aborted === true) throw failureOf2(void 0, { signal });
         try {
           return await active.watch(
@@ -87790,7 +87791,8 @@ function createAdapter(connections, options = {}) {
             (message3) => {
               listener(noteOf(message3));
             },
-            signal
+            signal,
+            onInvalid
           );
         } catch (error2) {
           throw failureOf2(error2, { op: "watch", ...signal === void 0 ? {} : { signal }, alias });
@@ -98069,6 +98071,12 @@ function createConnections(options) {
         watcher.attached = void 0;
       }
       held.delete(watcher);
+      if (watcher.onInvalid !== void 0) {
+        try {
+          watcher.onInvalid();
+        } catch {
+        }
+      }
     }
     if (held.size === 0) watchers.delete(alias);
   };
@@ -98289,12 +98297,12 @@ function createConnections(options) {
           await assertStillBound();
           return result;
         },
-        async watch(callAlias, listener, callSignal) {
+        async watch(callAlias, listener, callSignal, onInvalid) {
           if (callAlias !== alias) throw sessionChanged();
           await assertBound(callSignal);
           let stop;
           try {
-            stop = await attachWatch(alias, callSignal, entry, listener);
+            stop = await attachWatch(alias, callSignal, entry, listener, onInvalid);
             await assertStillBound();
             return stop;
           } catch (error2) {
@@ -98327,7 +98335,7 @@ function createConnections(options) {
       throw error2;
     }
   };
-  const attachWatch = async (alias, signal, entry, listener) => {
+  const attachWatch = async (alias, signal, entry, listener, onInvalid) => {
     if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
     const client = entry.client;
     const wrappers = watchers.get(alias) ?? /* @__PURE__ */ new Set();
@@ -98349,7 +98357,7 @@ function createConnections(options) {
       } catch {
       }
     };
-    watcher = { wrapper, entry, attached: client, active: true };
+    watcher = { wrapper, entry, onInvalid, attached: client, active: true };
     wrappers.add(watcher);
     watchers.set(alias, wrappers);
     client.onNewMessage.add(wrapper);
@@ -98363,27 +98371,48 @@ function createConnections(options) {
       watcher.attached = void 0;
       throw error2;
     }
-    const stop = () => {
-      if (stopped) return;
-      stopped = true;
-      if (watcher !== void 0) watcher.active = false;
+    const stillCurrent = async () => {
+      if (disposed || stopped || watcher === void 0 || !watcher.active) return false;
       const held = watchers.get(alias);
-      if (held !== void 0 && watcher !== void 0) {
-        held.delete(watcher);
-        const attached = watcher.attached;
-        if (attached !== void 0) attached.onNewMessage.remove(wrapper);
-        watcher.attached = void 0;
-        if (held.size === 0) {
-          watchers.delete(alias);
-          if (attached !== void 0) void stopLoop(alias, attached);
-        }
+      if (entries.get(alias) !== entry || held === void 0 || !held.has(watcher)) return false;
+      let stored;
+      try {
+        stored = await options.sessions(alias);
+      } catch {
+        if (entries.get(alias) === entry) await dropAlias(alias);
+        return false;
       }
-      signal?.removeEventListener("abort", stop);
+      if (disposed || stopped || watcher === void 0 || !watcher.active) return false;
+      const heldAfter = watchers.get(alias);
+      if (entries.get(alias) !== entry || heldAfter === void 0 || !heldAfter.has(watcher)) return false;
+      if (stored !== void 0 && keyOf(stored.session, stored.registration) === entry.key) return true;
+      if (entries.get(alias) === entry) await dropAlias(alias);
+      return false;
     };
+    const stop = Object.assign(
+      () => {
+        if (stopped) return;
+        stopped = true;
+        if (watcher !== void 0) watcher.active = false;
+        const held = watchers.get(alias);
+        if (held !== void 0 && watcher !== void 0) {
+          held.delete(watcher);
+          const attached = watcher.attached;
+          if (attached !== void 0) attached.onNewMessage.remove(wrapper);
+          watcher.attached = void 0;
+          if (held.size === 0) {
+            watchers.delete(alias);
+            if (attached !== void 0) void stopLoop(alias, attached);
+          }
+        }
+        signal?.removeEventListener("abort", stop);
+      },
+      { stillCurrent }
+    );
     if (signal !== void 0) signal.addEventListener("abort", stop, { once: true });
     return stop;
   };
-  const watch = async (alias, listener, signal) => {
+  const watch = async (alias, listener, signal, onInvalid) => {
     if (disposed) throw shuttingDown();
     if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
     let heldClient;
@@ -98394,7 +98423,7 @@ function createConnections(options) {
       heldKey = key;
       const checkpoint = () => assertBoundEntry(alias, entry, key);
       await checkpoint();
-      const stop = await attachWatch(alias, signal, entry, listener);
+      const stop = await attachWatch(alias, signal, entry, listener, onInvalid);
       try {
         await checkpoint();
       } catch (error2) {
@@ -103465,11 +103494,19 @@ async function walkChatsByPosition(input) {
       else if (order === 0) query = { afterId: position.i };
       else query = { since: position.t };
     }
-    const found = await runtime.provider.newer(
-      call.account,
-      { chat: chat.id, limit: request.limit + 1, ...query },
-      call.signal
-    );
+    let found;
+    try {
+      found = await runtime.provider.newer(
+        call.account,
+        { chat: chat.id, limit: request.limit + 1, ...query },
+        call.signal
+      );
+    } catch (error2) {
+      if (chat.id === ownerChatIdOf(owner) && error2 instanceof SourceError && error2.code === "INPUT_INVALID") {
+        throw savedChatFailure();
+      }
+      throw error2;
+    }
     const eligible = effectiveMessages(found, {
       ...ownChat ? { floor: position.t } : {},
       holdBackBefore: currentSecond
@@ -103760,15 +103797,23 @@ async function runEventsList(runtime, call, request, parsedScope) {
   let anyFull = false;
   for (const [order, chatId] of readableChats.entries()) {
     const bound = bounds.get(chatId);
-    const found = await runtime.provider.newer(
-      call.account,
-      {
-        chat: chatId,
-        limit: request.limit + 1,
-        ...bound === void 0 ? { since: startSeconds } : { afterId: bound }
-      },
-      call.signal
-    );
+    let found;
+    try {
+      found = await runtime.provider.newer(
+        call.account,
+        {
+          chat: chatId,
+          limit: request.limit + 1,
+          ...bound === void 0 ? { since: startSeconds } : { afterId: bound }
+        },
+        call.signal
+      );
+    } catch (error2) {
+      if (chatId === ownerChatIdOf(owner) && error2 instanceof SourceError && error2.code === "INPUT_INVALID") {
+        throw savedChatFailure();
+      }
+      throw error2;
+    }
     if (found.length > request.limit) anyFull = true;
     for (const item2 of effectiveMessages(found)) {
       listed.push({
@@ -108571,11 +108616,37 @@ function createNudges(timing = {}) {
   });
   let bus;
   let disposed = false;
+  let sequence = 0;
   const entries = /* @__PURE__ */ new Map();
-  const pending = /* @__PURE__ */ new Set();
-  const started = /* @__PURE__ */ new Set();
-  const stops = /* @__PURE__ */ new Map();
+  const watches = /* @__PURE__ */ new Map();
   const entryOf = (account, capability) => entries.get(account)?.get(capability);
+  const safeStop = (stop) => {
+    if (typeof stop !== "function") return;
+    try {
+      ;
+      stop();
+    } catch {
+    }
+  };
+  const clearAccountTimers = (account) => {
+    const byCapability = entries.get(account);
+    if (byCapability === void 0) return;
+    for (const entry of byCapability.values()) {
+      try {
+        clearTimer(entry.handle);
+      } catch {
+      }
+    }
+    entries.delete(account);
+  };
+  const invalidate = (account, token) => {
+    const state = watches.get(account);
+    if (state === void 0) return;
+    if (token !== void 0 && state.token !== token) return;
+    watches.delete(account);
+    clearAccountTimers(account);
+    safeStop(state.stop);
+  };
   const removeEntry = (account, capability) => {
     const byCapability = entries.get(account);
     if (byCapability === void 0) return;
@@ -108595,22 +108666,43 @@ function createNudges(timing = {}) {
     } catch {
     }
   };
-  const fire = (account, capability, entry) => {
+  const completeFire = (account, capability, entry) => {
     if (disposed || entryOf(account, capability) !== entry) return;
+    if (watches.get(account)?.token !== entry.token) return;
     removeEntry(account, capability);
     emit2(account, capability);
     if (entry.again && !disposed) {
-      arm(account, capability, AGAIN_DELAY_MS);
+      arm(account, capability, AGAIN_DELAY_MS, entry.token);
     }
   };
-  const arm = (account, capability, delay) => {
-    const entry = { handle: void 0, firesAt: now() + delay, again: false };
+  const fire = (account, capability, entry) => {
+    if (disposed || entryOf(account, capability) !== entry) return;
+    const state = watches.get(account);
+    if (state === void 0 || state.token !== entry.token) return;
+    const guard = state.guard;
+    if (guard === void 0) {
+      completeFire(account, capability, entry);
+      return;
+    }
+    void Promise.resolve().then(() => guard()).then(
+      (current) => {
+        if (!current) {
+          invalidate(account, entry.token);
+          return;
+        }
+        completeFire(account, capability, entry);
+      },
+      () => invalidate(account, entry.token)
+    );
+  };
+  const arm = (account, capability, delay, token) => {
+    const entry = { handle: void 0, firesAt: now() + delay, again: false, token };
     entry.handle = setTimer(() => fire(account, capability, entry), delay);
     unref(entry.handle);
     setEntry(account, capability, entry);
   };
-  const note2 = (account, received) => {
-    if (disposed) return;
+  const note2 = (account, received, token) => {
+    if (disposed || watches.get(account)?.token !== token) return;
     try {
       const capabilities = [CHATS_CAPABILITY];
       if (!received.chatId.startsWith("-")) capabilities.push(DIRECT_CAPABILITY);
@@ -108618,7 +108710,7 @@ function createNudges(timing = {}) {
       for (const capability of capabilities) {
         const current = entryOf(account, capability);
         if (current === void 0) {
-          arm(account, capability, FIRST_DELAY_MS);
+          arm(account, capability, FIRST_DELAY_MS, token);
           continue;
         }
         if (current.firesAt - now() < AGAIN_WINDOW_MS) current.again = true;
@@ -108626,33 +108718,69 @@ function createNudges(timing = {}) {
     } catch {
     }
   };
+  const receive = (account, token, received) => {
+    if (disposed || watches.get(account)?.token !== token) return;
+    const state = watches.get(account);
+    if (state === void 0) return;
+    const guard = state.guard;
+    if (guard === void 0) {
+      if (state.stop === void 0) return;
+      note2(account, received, token);
+      return;
+    }
+    void Promise.resolve().then(() => guard()).then(
+      (current) => {
+        if (!current) {
+          invalidate(account, token);
+          return;
+        }
+        if (disposed || watches.get(account)?.token !== token) return;
+        note2(account, received, token);
+      },
+      () => invalidate(account, token)
+    );
+  };
   const beginWatch = (account, port) => {
-    if (disposed || started.has(account) || pending.has(account)) return;
-    pending.add(account);
+    if (disposed || watches.has(account)) return;
+    const token = sequence + 1;
+    sequence = token;
+    const state = { token };
+    watches.set(account, state);
     let watch;
     try {
-      watch = port.watch(account, (received) => note2(account, received));
+      watch = port.watch(
+        account,
+        (received) => receive(account, token, received),
+        void 0,
+        () => invalidate(account, token)
+      );
     } catch {
-      pending.delete(account);
+      if (watches.get(account) === state) watches.delete(account);
       return;
     }
     void Promise.resolve(watch).then(
       (stop) => {
-        pending.delete(account);
         if (disposed) {
-          if (typeof stop === "function") {
-            try {
-              stop();
-            } catch {
-            }
-          }
+          safeStop(stop);
           return;
         }
-        started.add(account);
-        if (typeof stop === "function") stops.set(account, stop);
+        if (watches.get(account) !== state) {
+          safeStop(stop);
+          return;
+        }
+        if (typeof stop === "function") {
+          state.stop = stop;
+          if (typeof stop.stillCurrent === "function") {
+            const current = stop.stillCurrent;
+            state.guard = () => current.call(stop);
+          }
+        }
       },
       () => {
-        pending.delete(account);
+        if (watches.get(account) === state) {
+          watches.delete(account);
+          clearAccountTimers(account);
+        }
       }
     );
   };
@@ -108662,155 +108790,163 @@ function createNudges(timing = {}) {
     } catch {
     }
   };
-  const observe = (port) => ({
-    async withSession(alias, signal, action2) {
-      return port.withSession(alias, signal, (bound) => action2(observe(bound)));
-    },
-    async user(alias, signal) {
-      const result = await port.user(alias, signal);
-      used(alias, port);
-      return result;
-    },
-    async chats(alias, input, signal) {
-      const result = await port.chats(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async chat(alias, ref, signal) {
-      const result = await port.chat(alias, ref, signal);
-      used(alias, port);
-      return result;
-    },
-    async history(alias, input, signal) {
-      const result = await port.history(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async newer(alias, input, signal) {
-      const result = await port.newer(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async message(alias, input, signal) {
-      const result = await port.message(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async download(alias, input, signal) {
-      const result = await port.download(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async search(alias, input, signal) {
-      const result = await port.search(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async thread(alias, input, signal) {
-      const result = await port.thread(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async mentions(alias, input, signal) {
-      const result = await port.mentions(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async folders(alias, signal) {
-      const result = await port.folders(alias, signal);
-      used(alias, port);
-      return result;
-    },
-    async folderChats(alias, input, signal) {
-      const result = await port.folderChats(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async send(alias, input, signal) {
-      const result = await port.send(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async sendFiles(alias, input, signal) {
-      const result = await port.sendFiles(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async edit(alias, input, signal) {
-      const result = await port.edit(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async remove(alias, input, signal) {
-      await port.remove(alias, input, signal);
-      used(alias, port);
-    },
-    async markRead(alias, input, signal) {
-      await port.markRead(alias, input, signal);
-      used(alias, port);
-    },
-    async saveDraft(alias, input, signal) {
-      await port.saveDraft(alias, input, signal);
-      used(alias, port);
-    },
-    async react(alias, input, signal) {
-      await port.react(alias, input, signal);
-      used(alias, port);
-    },
-    async schedule(alias, input, signal) {
-      const result = await port.schedule(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async scheduled(alias, input, signal) {
-      const result = await port.scheduled(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async cancelScheduled(alias, input, signal) {
-      await port.cancelScheduled(alias, input, signal);
-      used(alias, port);
-    },
-    async createPoll(alias, input, signal) {
-      const result = await port.createPoll(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async poll(alias, input, signal) {
-      const result = await port.poll(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async invite(alias, input, signal) {
-      await port.invite(alias, input, signal);
-      used(alias, port);
-    },
-    async forward(alias, input, signal) {
-      const result = await port.forward(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    async pin(alias, input, signal) {
-      await port.pin(alias, input, signal);
-      used(alias, port);
-    },
-    async unpin(alias, input, signal) {
-      await port.unpin(alias, input, signal);
-      used(alias, port);
-    },
-    async archive(alias, input, signal) {
-      await port.archive(alias, input, signal);
-      used(alias, port);
-    },
-    async closePoll(alias, input, signal) {
-      const result = await port.closePoll(alias, input, signal);
-      used(alias, port);
-      return result;
-    },
-    watch(alias, listener, signal) {
-      return port.watch(alias, listener, signal);
-    }
-  });
+  const observe = (port, track = true) => {
+    const after = (account) => {
+      if (track) used(account, port);
+    };
+    return {
+      async withSession(alias, signal, action2) {
+        if (!track) return port.withSession(alias, signal, (bound) => action2(observe(bound, false)));
+        const result = await port.withSession(alias, signal, (bound) => action2(observe(bound, false)));
+        after(alias);
+        return result;
+      },
+      async user(alias, signal) {
+        const result = await port.user(alias, signal);
+        after(alias);
+        return result;
+      },
+      async chats(alias, input, signal) {
+        const result = await port.chats(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async chat(alias, ref, signal) {
+        const result = await port.chat(alias, ref, signal);
+        after(alias);
+        return result;
+      },
+      async history(alias, input, signal) {
+        const result = await port.history(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async newer(alias, input, signal) {
+        const result = await port.newer(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async message(alias, input, signal) {
+        const result = await port.message(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async download(alias, input, signal) {
+        const result = await port.download(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async search(alias, input, signal) {
+        const result = await port.search(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async thread(alias, input, signal) {
+        const result = await port.thread(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async mentions(alias, input, signal) {
+        const result = await port.mentions(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async folders(alias, signal) {
+        const result = await port.folders(alias, signal);
+        after(alias);
+        return result;
+      },
+      async folderChats(alias, input, signal) {
+        const result = await port.folderChats(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async send(alias, input, signal) {
+        const result = await port.send(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async sendFiles(alias, input, signal) {
+        const result = await port.sendFiles(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async edit(alias, input, signal) {
+        const result = await port.edit(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async remove(alias, input, signal) {
+        await port.remove(alias, input, signal);
+        after(alias);
+      },
+      async markRead(alias, input, signal) {
+        await port.markRead(alias, input, signal);
+        after(alias);
+      },
+      async saveDraft(alias, input, signal) {
+        await port.saveDraft(alias, input, signal);
+        after(alias);
+      },
+      async react(alias, input, signal) {
+        await port.react(alias, input, signal);
+        after(alias);
+      },
+      async schedule(alias, input, signal) {
+        const result = await port.schedule(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async scheduled(alias, input, signal) {
+        const result = await port.scheduled(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async cancelScheduled(alias, input, signal) {
+        await port.cancelScheduled(alias, input, signal);
+        after(alias);
+      },
+      async createPoll(alias, input, signal) {
+        const result = await port.createPoll(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async poll(alias, input, signal) {
+        const result = await port.poll(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async invite(alias, input, signal) {
+        await port.invite(alias, input, signal);
+        after(alias);
+      },
+      async forward(alias, input, signal) {
+        const result = await port.forward(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async pin(alias, input, signal) {
+        await port.pin(alias, input, signal);
+        after(alias);
+      },
+      async unpin(alias, input, signal) {
+        await port.unpin(alias, input, signal);
+        after(alias);
+      },
+      async archive(alias, input, signal) {
+        await port.archive(alias, input, signal);
+        after(alias);
+      },
+      async closePoll(alias, input, signal) {
+        const result = await port.closePoll(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      watch(alias, listener, signal, onInvalid) {
+        return port.watch(alias, listener, signal, onInvalid);
+      }
+    };
+  };
   return {
     observe,
     bindBus(next) {
@@ -108829,16 +108965,9 @@ function createNudges(timing = {}) {
         }
       }
       entries.clear();
-      pending.clear();
-      const held = [...stops.values()];
-      stops.clear();
-      started.clear();
-      for (const stop of held) {
-        try {
-          stop();
-        } catch {
-        }
-      }
+      const held = [...watches.values()];
+      watches.clear();
+      for (const state of held) safeStop(state.stop);
     }
   };
 }

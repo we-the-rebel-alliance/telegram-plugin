@@ -8,6 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { MtPeerNotFoundError } from "@mtcute/core"
 import { decodeBoundCursor, encodeBoundCursor } from "@we-the-rebel-alliance/plugin-contract/cursor"
 import type { TelegramChat, TelegramMessage, TelegramPort, TelegramSender, TelegramUser } from "../../src/provider/port.ts"
 import { createAdapter } from "../../src/provider/adapter.ts"
@@ -736,6 +737,8 @@ function localFeedClient(options: {
   readonly prefix: string
   readonly onGetMe?: () => void
   readonly onDispatch?: (method: string) => void
+  readonly selfChat?: boolean
+  readonly historyError?: (peer: unknown) => Error | undefined
 }): LocalFeedClient {
   const calls: string[] = []
   const listeners = new Set<(message: unknown) => void>()
@@ -749,7 +752,7 @@ function localFeedClient(options: {
     firstName: options.user.name.split(" ")[0] ?? options.user.name,
     lastName: options.user.name.split(" ").slice(1).join(" ") || null,
     username: options.user.username ?? null,
-    isSelf: false,
+    isSelf: options.selfChat === true,
     isBot: false,
   }
   const groupPeer = {
@@ -833,6 +836,7 @@ function localFeedClient(options: {
     },
     async findDialogs(input: unknown) {
       note("findDialogs")
+      if (options.selfChat === true && input === ownerPeer.id) return [dialogFor(ownerPeer, savedMessage)]
       return input === groupPeer.id ? [groupDialog] : input === privatePeer.id ? [privateDialog] : []
     },
     iterDialogs(params: unknown) {
@@ -846,6 +850,8 @@ function localFeedClient(options: {
     },
     async getHistory(peer: unknown) {
       note("getHistory")
+      const failed = options.historyError?.(peer)
+      if (failed !== undefined) throw failed
       if (peer === groupPeer.id) return [groupMessage, groupMention]
       if (peer === privatePeer.id) return [privateMessage]
       if (peer === ownerPeer.id) return [savedMessage]
@@ -1069,7 +1075,9 @@ test("established watches stay pinned, fail closed before cursor validation and 
     await new Promise<void>((resolve) => setImmediate(resolve))
     assert.equal(oldClient.calls.filter((call) => call === "startUpdatesLoop").length, 1)
     oldClient.emit()
+    await new Promise<void>((resolve) => setImmediate(resolve))
     timing.tick(2000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
     assert.equal(emitted.length, 3, "the established watch emits its three changed routes")
     const baseline = emitted.length
 
@@ -1088,6 +1096,7 @@ test("established watches stay pinned, fail closed before cursor validation and 
     replacementClient.emit()
     oldClient.emit()
     timing.tick(3000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
     assert.equal(emitted.length, baseline, "a failed cursor validation emits no replacement change")
     assert.equal(openedCount, 2)
   } finally {
@@ -1159,6 +1168,279 @@ test("an unreadable session fails closed an established watch without ending the
     assert.equal(openedCount, 2)
   } finally {
     nudges.dispose()
+    await connections.dispose()
+  }
+})
+
+test("a failed owner-bound saved cursor on a fresh runtime starts no watch and emits no changed event", async () => {
+  const oldData = swapAccountData(WORK_USER, { group: 1, direct: 1, saved: 1 }, T0, "Old")
+  const oldFake = fakeTelegram({ data: { work: oldData } })
+  const oldPage = answerOf(
+    await run(runtimeFor(undefined, { provider: oldFake, now: () => FIXED_NOW }), "saved_list", {
+      account: "work",
+      since: SWAP_SINCE,
+      limit: 1,
+    }, "work"),
+  )
+  const cursor = String(oldPage["cursor"])
+  const registration = { id: 1, hash: "0".repeat(32) }
+  const replacement = localFeedClient({
+    user: SWAP_OWNER,
+    groupId: SWAP_GROUP,
+    privateId: SWAP_PRIVATE,
+    prefix: "Replacement",
+  })
+  const connections = createConnections({
+    sessions: async () => ({ session: "session-replacement", registration }),
+    open: async () => replacement.client,
+  })
+  const adapter = createAdapter(connections)
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  const { bus, emitted } = recordingBus()
+  nudges.bindBus(bus)
+  const runtime = runtimeFor(undefined, { provider: adapter, now: () => FIXED_NOW })
+  try {
+    const refused = await refusal(() =>
+      run(runtime, "saved_list", { account: "work", cursor, limit: 1 }, "work", { ok: true, agents: [] }, { nudges }),
+    )
+    assert.equal(refused.code, "CURSOR_INVALID")
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(replacement.calls.includes("startUpdatesLoop"), false, "a failed read starts no watch")
+    replacement.emit()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    timing.tick(3000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(emitted.length, 0, "a failed read emits no changed event from the replacement")
+  } finally {
+    nudges.dispose()
+    await connections.dispose()
+  }
+})
+
+test("queued changed timers drop after replacement and failed validation while a fresh success starts a valid watch", async () => {
+  const registration = { id: 1, hash: "0".repeat(32) }
+  let stored: { readonly session: string; readonly registration: typeof registration } = {
+    session: "session-old",
+    registration,
+  }
+  let opens = 0
+  const oldClient = localFeedClient({
+    user: WORK_USER,
+    groupId: SWAP_GROUP,
+    privateId: "2100101",
+    prefix: "Old",
+  })
+  const replacement = localFeedClient({
+    user: SWAP_OWNER,
+    groupId: SWAP_GROUP,
+    privateId: SWAP_PRIVATE,
+    prefix: "Replacement",
+  })
+  const connections = createConnections({
+    sessions: async () => stored,
+    open: async () => {
+      opens += 1
+      return opens === 1 ? oldClient.client : replacement.client
+    },
+  })
+  const adapter = createAdapter(connections)
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  const { bus, emitted } = recordingBus()
+  nudges.bindBus(bus)
+  const runtime = runtimeFor(undefined, { provider: adapter, now: () => FIXED_NOW })
+  try {
+    const first = answerOf(
+      await run(runtime, "saved_list", { account: "work", since: SWAP_SINCE, limit: 1 }, "work", { ok: true, agents: [] }, { nudges }),
+    )
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(oldClient.calls.filter((call) => call === "startUpdatesLoop").length, 1)
+    oldClient.emit()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    stored = { session: "session-new", registration }
+    const refused = await refusal(() =>
+      run(runtime, "saved_list", { account: "work", cursor: String(first["cursor"]), limit: 1 }, "work", {
+        ok: true,
+        agents: [],
+      }, { nudges }),
+    )
+    assert.equal(refused.code, "CURSOR_INVALID")
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(replacement.calls.includes("startUpdatesLoop"), false)
+    timing.tick(3000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(emitted.length, 0, "queued timers emit nothing after the replacement refuses the cursor")
+
+    await run(runtime, "saved_list", { account: "work", since: SWAP_SINCE, limit: 1 }, "work", { ok: true, agents: [] }, { nudges })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(replacement.calls.filter((call) => call === "startUpdatesLoop").length, 1)
+    replacement.emit()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    timing.tick(2000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(emitted.length, 3, "a later successful read starts a valid watch for the replacement owner")
+  } finally {
+    nudges.dispose()
+    await connections.dispose()
+  }
+})
+
+test("a queued changed timer rechecks current ownership when it fires and drops after a stored session change", async () => {
+  const registration = { id: 1, hash: "0".repeat(32) }
+  let stored = { session: "session-old", registration }
+  const oldClient = localFeedClient({
+    user: WORK_USER,
+    groupId: SWAP_GROUP,
+    privateId: "2100101",
+    prefix: "Old",
+  })
+  const connections = createConnections({
+    sessions: async () => stored,
+    open: async () => oldClient.client,
+  })
+  const adapter = createAdapter(connections)
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  const { bus, emitted } = recordingBus()
+  nudges.bindBus(bus)
+  const runtime = runtimeFor(undefined, { provider: adapter, now: () => FIXED_NOW })
+  try {
+    await run(runtime, "saved_list", { account: "work", since: SWAP_SINCE, limit: 1 }, "work", { ok: true, agents: [] }, { nudges })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    oldClient.emit()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(timing.pending(), 3)
+
+    stored = { session: "session-new", registration }
+    timing.tick(2000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(emitted.length, 0)
+    assert.equal(timing.pending(), 0)
+    assert.equal(oldClient.calls.includes("stopUpdatesLoop"), true)
+  } finally {
+    nudges.dispose()
+    await connections.dispose()
+  }
+})
+
+test("messages while the stored session is unreadable emit nothing and a later fresh read starts a valid watch", async () => {
+  const registration = { id: 1, hash: "0".repeat(32) }
+  let unreadable = false
+  let opens = 0
+  let ended = 0
+  const firstClient = localFeedClient({
+    user: WORK_USER,
+    groupId: SWAP_GROUP,
+    privateId: "2100101",
+    prefix: "First",
+  })
+  const recoveredClient = localFeedClient({
+    user: WORK_USER,
+    groupId: SWAP_GROUP,
+    privateId: "2100101",
+    prefix: "Recovered",
+  })
+  const connections = createConnections({
+    sessions: async () => {
+      if (unreadable) throw new Error("local store offline")
+      return { session: "session-old", registration }
+    },
+    ended: () => {
+      ended += 1
+    },
+    open: async () => {
+      opens += 1
+      return opens === 1 ? firstClient.client : recoveredClient.client
+    },
+  })
+  const adapter = createAdapter(connections)
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  const { bus, emitted } = recordingBus()
+  nudges.bindBus(bus)
+  const runtime = runtimeFor(undefined, { provider: adapter, now: () => FIXED_NOW })
+  try {
+    await run(runtime, "saved_list", { account: "work", since: SWAP_SINCE, limit: 1 }, "work", { ok: true, agents: [] }, { nudges })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(firstClient.calls.filter((call) => call === "startUpdatesLoop").length, 1)
+    firstClient.emit()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(timing.pending(), 3, "a valid note queues its three changed timers")
+
+    unreadable = true
+    firstClient.emit()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    timing.tick(3000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(emitted.length, 0, "a note and queued timers while unreadable emit nothing")
+    assert.equal(timing.pending(), 0)
+    assert.equal(firstClient.calls.includes("stopUpdatesLoop"), true)
+    assert.equal(ended, 0)
+
+    unreadable = false
+    const recovered = answerOf(
+      await run(runtime, "saved_list", { account: "work", since: SWAP_SINCE, limit: 1 }, "work", { ok: true, agents: [] }, { nudges }),
+    )
+    assert.equal((recovered["events"] as readonly unknown[]).length, 1)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(recoveredClient.calls.filter((call) => call === "startUpdatesLoop").length, 1)
+    recoveredClient.emit()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    timing.tick(2000)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(emitted.length, 3, "the fresh successful read starts a valid watch")
+    assert.equal(ended, 0)
+  } finally {
+    nudges.dispose()
+    await connections.dispose()
+  }
+})
+
+test("events_list self chat history peer-not-found refuses safely in chat-only and mixed scopes", async () => {
+  const registration = { id: 1, hash: "0".repeat(32) }
+  const client = localFeedClient({
+    user: WORK_USER,
+    groupId: SWAP_GROUP,
+    privateId: "2100101",
+    prefix: "Self",
+    selfChat: true,
+    historyError: (peer) =>
+      peer === Number(WORK_USER.id) ? new MtPeerNotFoundError("missing fixture history") : undefined,
+  })
+  const connections = createConnections({
+    sessions: async () => ({ session: "self-session", registration }),
+    open: async () => client.client,
+  })
+  const adapter = createAdapter(connections)
+  const runtime = runtimeFor(
+    { accounts: { work: {} } },
+    {
+      provider: adapter,
+      now: () => FIXED_NOW,
+      eventsChats: [WORK_USER.id],
+      eventsFolders: ["1"],
+    },
+  )
+  try {
+    for (const scope of [{ chats: [WORK_USER.id] }, { chats: [WORK_USER.id], folders: ["1"] }]) {
+      const beforeHistory = client.calls.filter((call) => call === "getHistory").length
+      const refused = await refusal(() =>
+        run(runtime, "events_list", { account: "work", scope, since: SWAP_SINCE, limit: 1 }, "work", {
+          ok: true,
+          agents: [],
+        }),
+      )
+      assert.equal(refused.code, "INPUT_INVALID", JSON.stringify(scope))
+      assert.match(refused.message, /Saved Messages chat could not be read/, JSON.stringify(scope))
+      assert.equal(refused.message.includes(WORK_USER.id), false, JSON.stringify(scope))
+      assert.ok(
+        client.calls.filter((call) => call === "getHistory").length > beforeHistory,
+        `${JSON.stringify(scope)} reads history`,
+      )
+    }
+  } finally {
     await connections.dispose()
   }
 })

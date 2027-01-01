@@ -1,14 +1,16 @@
 /**
  * The message watch behind `rpc.telegram.changed`: notes from the guarded port become coalesced, content-free nudges.
  *
- * One connection per account opens after the first successful port call for its alias. A note carries only where the
- * message is, who sent it and whether it mentions the signed-in user, and each affected capability emits at most once
- * a second after a two second window. Timers call `unref`, failures are ignored and disposing stops every watch and
- * clears every timer.
+ * One connection per account opens after the first successful port call for its alias; a bound operation defers it
+ * until the whole operation succeeds. A note carries only where the message is, who sent it and whether it mentions
+ * the signed-in user, and each affected capability emits at most once a second after a two second window. Both a note
+ * and the timer firing recheck that the watch still belongs to the current stored session; a stale watch, its queued
+ * timers and its state are dropped without emitting, so a later successful call can start a fresh watch. Timers call
+ * `unref`, failures are ignored and disposing stops every watch and clears every timer.
  */
 import type { Bus } from "@we-the-rebel-alliance/plugin-contract/bus"
 import { CHATS_CAPABILITY, DIRECT_CAPABILITY, MENTIONS_CAPABILITY } from "./handlers/capabilities.ts"
-import type { TelegramNote, TelegramPort } from "./provider/port.ts"
+import type { TelegramNote, TelegramPort, WatchStop } from "./provider/port.ts"
 
 /** The clock and timer functions the nudges use; the globals by default. */
 export interface NudgeTiming {
@@ -31,6 +33,13 @@ interface TimerEntry {
   handle: unknown
   readonly firesAt: number
   again: boolean
+  readonly token: number
+}
+
+interface WatchState {
+  readonly token: number
+  stop?: () => void
+  guard?: () => Promise<boolean>
 }
 
 const FIRST_DELAY_MS = 2000
@@ -54,13 +63,43 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
     })
   let bus: Bus | undefined
   let disposed = false
+  let sequence = 0
   const entries = new Map<string, Map<string, TimerEntry>>()
-  const pending = new Set<string>()
-  const started = new Set<string>()
-  const stops = new Map<string, () => void>()
+  const watches = new Map<string, WatchState>()
 
   const entryOf = (account: string, capability: string): TimerEntry | undefined =>
     entries.get(account)?.get(capability)
+
+  const safeStop = (stop: unknown): void => {
+    if (typeof stop !== "function") return
+    try {
+      ;(stop as () => void)()
+    } catch {
+      // Stopping a watch never throws to the caller.
+    }
+  }
+
+  const clearAccountTimers = (account: string): void => {
+    const byCapability = entries.get(account)
+    if (byCapability === undefined) return
+    for (const entry of byCapability.values()) {
+      try {
+        clearTimer(entry.handle)
+      } catch {
+        // Clearing an expired or invalid timer is ignored.
+      }
+    }
+    entries.delete(account)
+  }
+
+  const invalidate = (account: string, token?: number): void => {
+    const state = watches.get(account)
+    if (state === undefined) return
+    if (token !== undefined && state.token !== token) return
+    watches.delete(account)
+    clearAccountTimers(account)
+    safeStop(state.stop)
+  }
 
   const removeEntry = (account: string, capability: string): void => {
     const byCapability = entries.get(account)
@@ -85,24 +124,48 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
     }
   }
 
-  const fire = (account: string, capability: string, entry: TimerEntry): void => {
+  const completeFire = (account: string, capability: string, entry: TimerEntry): void => {
     if (disposed || entryOf(account, capability) !== entry) return
+    if (watches.get(account)?.token !== entry.token) return
     removeEntry(account, capability)
     emit(account, capability)
     if (entry.again && !disposed) {
-      arm(account, capability, AGAIN_DELAY_MS)
+      arm(account, capability, AGAIN_DELAY_MS, entry.token)
     }
   }
 
-  const arm = (account: string, capability: string, delay: number): void => {
-    const entry: TimerEntry = { handle: undefined, firesAt: now() + delay, again: false }
+  const fire = (account: string, capability: string, entry: TimerEntry): void => {
+    if (disposed || entryOf(account, capability) !== entry) return
+    const state = watches.get(account)
+    if (state === undefined || state.token !== entry.token) return
+    const guard = state.guard
+    if (guard === undefined) {
+      completeFire(account, capability, entry)
+      return
+    }
+    void Promise.resolve()
+      .then(() => guard())
+      .then(
+        (current) => {
+          if (!current) {
+            invalidate(account, entry.token)
+            return
+          }
+          completeFire(account, capability, entry)
+        },
+        () => invalidate(account, entry.token),
+      )
+  }
+
+  const arm = (account: string, capability: string, delay: number, token: number): void => {
+    const entry: TimerEntry = { handle: undefined, firesAt: now() + delay, again: false, token }
     entry.handle = setTimer(() => fire(account, capability, entry), delay)
     unref(entry.handle)
     setEntry(account, capability, entry)
   }
 
-  const note = (account: string, received: TelegramNote): void => {
-    if (disposed) return
+  const note = (account: string, received: TelegramNote, token: number): void => {
+    if (disposed || watches.get(account)?.token !== token) return
     try {
       const capabilities = [CHATS_CAPABILITY]
       if (!received.chatId.startsWith("-")) capabilities.push(DIRECT_CAPABILITY)
@@ -110,7 +173,7 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
       for (const capability of capabilities) {
         const current = entryOf(account, capability)
         if (current === undefined) {
-          arm(account, capability, FIRST_DELAY_MS)
+          arm(account, capability, FIRST_DELAY_MS, token)
           continue
         }
         if (current.firesAt - now() < AGAIN_WINDOW_MS) current.again = true
@@ -120,34 +183,72 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
     }
   }
 
+  const receive = (account: string, token: number, received: TelegramNote): void => {
+    if (disposed || watches.get(account)?.token !== token) return
+    const state = watches.get(account)
+    if (state === undefined) return
+    const guard = state.guard
+    if (guard === undefined) {
+      if (state.stop === undefined) return
+      note(account, received, token)
+      return
+    }
+    void Promise.resolve()
+      .then(() => guard())
+      .then(
+        (current) => {
+          if (!current) {
+            invalidate(account, token)
+            return
+          }
+          if (disposed || watches.get(account)?.token !== token) return
+          note(account, received, token)
+        },
+        () => invalidate(account, token),
+      )
+  }
+
   const beginWatch = (account: string, port: TelegramPort): void => {
-    if (disposed || started.has(account) || pending.has(account)) return
-    pending.add(account)
-    let watch: Promise<() => void>
+    if (disposed || watches.has(account)) return
+    const token = sequence + 1
+    sequence = token
+    const state: WatchState = { token }
+    watches.set(account, state)
+    let watch: Promise<WatchStop>
     try {
-      watch = port.watch(account, (received) => note(account, received))
+      watch = port.watch(
+        account,
+        (received) => receive(account, token, received),
+        undefined,
+        () => invalidate(account, token),
+      )
     } catch {
-      pending.delete(account)
+      if (watches.get(account) === state) watches.delete(account)
       return
     }
     void Promise.resolve(watch).then(
       (stop) => {
-        pending.delete(account)
         if (disposed) {
-          if (typeof stop === "function") {
-            try {
-              stop()
-            } catch {
-              // Disposing ignores a stop failure.
-            }
-          }
+          safeStop(stop)
           return
         }
-        started.add(account)
-        if (typeof stop === "function") stops.set(account, stop)
+        if (watches.get(account) !== state) {
+          safeStop(stop)
+          return
+        }
+        if (typeof stop === "function") {
+          state.stop = stop
+          if (typeof stop.stillCurrent === "function") {
+            const current = stop.stillCurrent
+            state.guard = () => current.call(stop)
+          }
+        }
       },
       () => {
-        pending.delete(account)
+        if (watches.get(account) === state) {
+          watches.delete(account)
+          clearAccountTimers(account)
+        }
       },
     )
   }
@@ -160,155 +261,163 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
     }
   }
 
-  const observe = (port: TelegramPort): TelegramPort => ({
-    async withSession(alias, signal, action) {
-      return port.withSession(alias, signal, (bound) => action(observe(bound)))
-    },
-    async user(alias, signal) {
-          const result = await port.user(alias, signal)
-          used(alias, port)
-          return result
-        },
-        async chats(alias, input, signal) {
-          const result = await port.chats(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async chat(alias, ref, signal) {
-          const result = await port.chat(alias, ref, signal)
-          used(alias, port)
-          return result
-        },
-        async history(alias, input, signal) {
-          const result = await port.history(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async newer(alias, input, signal) {
-          const result = await port.newer(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async message(alias, input, signal) {
-          const result = await port.message(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async download(alias, input, signal) {
-          const result = await port.download(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async search(alias, input, signal) {
-          const result = await port.search(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async thread(alias, input, signal) {
-          const result = await port.thread(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async mentions(alias, input, signal) {
-          const result = await port.mentions(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async folders(alias, signal) {
-          const result = await port.folders(alias, signal)
-          used(alias, port)
-          return result
-        },
-        async folderChats(alias, input, signal) {
-          const result = await port.folderChats(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async send(alias, input, signal) {
-          const result = await port.send(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async sendFiles(alias, input, signal) {
-          const result = await port.sendFiles(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async edit(alias, input, signal) {
-          const result = await port.edit(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async remove(alias, input, signal) {
-          await port.remove(alias, input, signal)
-          used(alias, port)
-        },
-        async markRead(alias, input, signal) {
-          await port.markRead(alias, input, signal)
-          used(alias, port)
-        },
-        async saveDraft(alias, input, signal) {
-          await port.saveDraft(alias, input, signal)
-          used(alias, port)
-        },
-        async react(alias, input, signal) {
-          await port.react(alias, input, signal)
-          used(alias, port)
-        },
-        async schedule(alias, input, signal) {
-          const result = await port.schedule(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async scheduled(alias, input, signal) {
-          const result = await port.scheduled(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async cancelScheduled(alias, input, signal) {
-          await port.cancelScheduled(alias, input, signal)
-          used(alias, port)
-        },
-        async createPoll(alias, input, signal) {
-          const result = await port.createPoll(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async poll(alias, input, signal) {
-          const result = await port.poll(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async invite(alias, input, signal) {
-          await port.invite(alias, input, signal)
-          used(alias, port)
-        },
-        async forward(alias, input, signal) {
-          const result = await port.forward(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-        async pin(alias, input, signal) {
-          await port.pin(alias, input, signal)
-          used(alias, port)
-        },
-        async unpin(alias, input, signal) {
-          await port.unpin(alias, input, signal)
-          used(alias, port)
-        },
-        async archive(alias, input, signal) {
-          await port.archive(alias, input, signal)
-          used(alias, port)
-        },
-        async closePoll(alias, input, signal) {
-          const result = await port.closePoll(alias, input, signal)
-          used(alias, port)
-          return result
-        },
-    watch(alias, listener, signal) {
-      return port.watch(alias, listener, signal)
-    },
-  })
+  const observe = (port: TelegramPort, track = true): TelegramPort => {
+    const after = (account: string): void => {
+      if (track) used(account, port)
+    }
+    return {
+      async withSession(alias, signal, action) {
+        if (!track) return port.withSession(alias, signal, (bound) => action(observe(bound, false)))
+        const result = await port.withSession(alias, signal, (bound) => action(observe(bound, false)))
+        after(alias)
+        return result
+      },
+      async user(alias, signal) {
+        const result = await port.user(alias, signal)
+        after(alias)
+        return result
+      },
+      async chats(alias, input, signal) {
+        const result = await port.chats(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async chat(alias, ref, signal) {
+        const result = await port.chat(alias, ref, signal)
+        after(alias)
+        return result
+      },
+      async history(alias, input, signal) {
+        const result = await port.history(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async newer(alias, input, signal) {
+        const result = await port.newer(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async message(alias, input, signal) {
+        const result = await port.message(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async download(alias, input, signal) {
+        const result = await port.download(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async search(alias, input, signal) {
+        const result = await port.search(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async thread(alias, input, signal) {
+        const result = await port.thread(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async mentions(alias, input, signal) {
+        const result = await port.mentions(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async folders(alias, signal) {
+        const result = await port.folders(alias, signal)
+        after(alias)
+        return result
+      },
+      async folderChats(alias, input, signal) {
+        const result = await port.folderChats(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async send(alias, input, signal) {
+        const result = await port.send(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async sendFiles(alias, input, signal) {
+        const result = await port.sendFiles(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async edit(alias, input, signal) {
+        const result = await port.edit(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async remove(alias, input, signal) {
+        await port.remove(alias, input, signal)
+        after(alias)
+      },
+      async markRead(alias, input, signal) {
+        await port.markRead(alias, input, signal)
+        after(alias)
+      },
+      async saveDraft(alias, input, signal) {
+        await port.saveDraft(alias, input, signal)
+        after(alias)
+      },
+      async react(alias, input, signal) {
+        await port.react(alias, input, signal)
+        after(alias)
+      },
+      async schedule(alias, input, signal) {
+        const result = await port.schedule(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async scheduled(alias, input, signal) {
+        const result = await port.scheduled(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async cancelScheduled(alias, input, signal) {
+        await port.cancelScheduled(alias, input, signal)
+        after(alias)
+      },
+      async createPoll(alias, input, signal) {
+        const result = await port.createPoll(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async poll(alias, input, signal) {
+        const result = await port.poll(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async invite(alias, input, signal) {
+        await port.invite(alias, input, signal)
+        after(alias)
+      },
+      async forward(alias, input, signal) {
+        const result = await port.forward(alias, input, signal)
+        after(alias)
+        return result
+      },
+      async pin(alias, input, signal) {
+        await port.pin(alias, input, signal)
+        after(alias)
+      },
+      async unpin(alias, input, signal) {
+        await port.unpin(alias, input, signal)
+        after(alias)
+      },
+      async archive(alias, input, signal) {
+        await port.archive(alias, input, signal)
+        after(alias)
+      },
+      async closePoll(alias, input, signal) {
+        const result = await port.closePoll(alias, input, signal)
+        after(alias)
+        return result
+      },
+      watch(alias, listener, signal, onInvalid) {
+        return port.watch(alias, listener, signal, onInvalid)
+      },
+    }
+  }
 
   return {
     observe,
@@ -329,17 +438,9 @@ export function createNudges(timing: NudgeTiming = {}): Nudges {
         }
       }
       entries.clear()
-      pending.clear()
-      const held = [...stops.values()]
-      stops.clear()
-      started.clear()
-      for (const stop of held) {
-        try {
-          stop()
-        } catch {
-          // Disposing ignores a stop failure.
-        }
-      }
+      const held = [...watches.values()]
+      watches.clear()
+      for (const state of held) safeStop(state.stop)
     },
   }
 }

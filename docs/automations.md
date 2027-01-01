@@ -36,9 +36,10 @@ access level without a prompt unless an explicit OpenCode rule narrows them.
 
 The `changed` bus event is a nudge to read again and carries only capability, account and reason. A new message emits
 `reason: "message"` for `telegram.chats`, for `telegram.direct` on a private chat and for `telegram.mentions` when it
-mentions the signed-in user. The watch opens after the first successful port call for an alias, coalesces notes with a
-two second window and at most one emit a second, and carries no message content. Notes are best effort, so an
-automation still polls on its cadence as well. Each commit emits `changed` for `telegram.chats` and, on a private chat
+mentions the signed-in user. The watch opens after the first successful port call for an alias (for a bound read, only
+after the whole validated read succeeds), coalesces notes with a two second window and at most one emit a second, and
+carries no message content. Notes and timer firings recheck the current stored session, so stale watches and queued
+timers emit nothing. Notes are best effort, so an automation still polls on its cadence as well. Each commit emits `changed` for `telegram.chats` and, on a private chat
 other than Saved Messages, also for `telegram.direct`, with reason `send`, `reply`, `edit`, `delete`, `mark_read`,
 `draft`, `note`, `react`, `schedule`, `"schedule_cancel"`, `poll`, `poll_close`, `invite`, `forward`, `pin`, `unpin`,
 `archive` or `file_export`.

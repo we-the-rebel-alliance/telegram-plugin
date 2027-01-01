@@ -201,15 +201,23 @@ async function runEventsList(
   let anyFull = false
   for (const [order, chatId] of readableChats.entries()) {
     const bound = bounds.get(chatId)
-    const found = await runtime.provider.newer(
-      call.account,
-      {
-        chat: chatId,
-        limit: request.limit + 1,
-        ...(bound === undefined ? { since: startSeconds } : { afterId: bound }),
-      },
-      call.signal,
-    )
+    let found: readonly TelegramMessage[]
+    try {
+      found = await runtime.provider.newer(
+        call.account,
+        {
+          chat: chatId,
+          limit: request.limit + 1,
+          ...(bound === undefined ? { since: startSeconds } : { afterId: bound }),
+        },
+        call.signal,
+      )
+    } catch (error) {
+      if (chatId === ownerChatIdOf(owner) && error instanceof SourceError && error.code === "INPUT_INVALID") {
+        throw savedChatFailure()
+      }
+      throw error
+    }
     if (found.length > request.limit) anyFull = true
     for (const item of effectiveMessages(found)) {
       listed.push({

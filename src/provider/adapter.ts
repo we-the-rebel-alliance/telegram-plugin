@@ -1441,7 +1441,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
       })
     },
 
-    async watch(alias, listener, signal) {
+    async watch(alias, listener, signal, onInvalid) {
       if (signal?.aborted === true) throw failureOf(undefined, { signal })
       try {
         return await active.watch(
@@ -1450,6 +1450,7 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
             listener(noteOf(message))
           },
           signal,
+          onInvalid,
         )
       } catch (error) {
         throw failureOf(error, { op: "watch", ...(signal === undefined ? {} : { signal }), alias })

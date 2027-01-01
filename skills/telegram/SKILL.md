@@ -202,11 +202,13 @@ when the message mentions the signed-in user. Each commit emits `changed` with r
 `"delete"`, `"mark_read"`, `"draft"`, `"note"`, `"react"`, `"schedule"`, `"schedule_cancel"`, `"poll"` or `"invite"`
 for `telegram.chats` and, on a private chat other than Saved
 Messages, also for `telegram.direct`. The event carries no message text, title or sender name. The watch opens once per
-alias after the first successful port call and notes are best effort, so read on the source's cadence as well. A two
-second window coalesces a burst to at most one event per capability per second, and a note in the last second of the
-window emits once more 1000 milliseconds later. `status` and `accounts_list` read every account and so start every
-account's watch; each watch, listener and updates loop is pinned to the exact session entry that established it and
-fails closed on a session change or unreadable session, with no replacement watch started.
+alias after the first successful port call (for a bound read, only after the whole validated read succeeds), and notes
+are best effort, so read on the source's cadence as well. A two second window coalesces a burst to at most one event
+per capability per second, and a note in the last second of the window emits once more 1000 milliseconds later.
+`status` and `accounts_list` read every account and so start every account's watch; each watch, listener and updates
+loop is pinned to the exact session entry that established it and fails closed on a session change or unreadable
+session, with no replacement watch started. Every note and timer firing rechecks current stored-session ownership,
+drops stale state and queued timers without emitting, and a later successful call can start a fresh watch.
 
 ## Changing messages and chat state
 

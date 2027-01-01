@@ -168,11 +168,19 @@ export async function walkChatsByPosition(input: {
       else if (order === 0) query = { afterId: position.i }
       else query = { since: position.t }
     }
-    const found = await runtime.provider.newer(
-      call.account,
-      { chat: chat.id, limit: request.limit + 1, ...query },
-      call.signal,
-    )
+    let found: readonly TelegramMessage[]
+    try {
+      found = await runtime.provider.newer(
+        call.account,
+        { chat: chat.id, limit: request.limit + 1, ...query },
+        call.signal,
+      )
+    } catch (error) {
+      if (chat.id === ownerChatIdOf(owner) && error instanceof SourceError && error.code === "INPUT_INVALID") {
+        throw savedChatFailure()
+      }
+      throw error
+    }
     const eligible = effectiveMessages(found, {
       ...(ownChat ? { floor: position.t } : {}),
       holdBackBefore: currentSecond,

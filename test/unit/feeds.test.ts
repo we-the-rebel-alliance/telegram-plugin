@@ -3496,6 +3496,58 @@ test("events_list refuses a missing Saved Messages scope chat safely in chat-onl
   }
 })
 
+test("events_list maps a self chat newer INPUT_INVALID to the safe refusal and preserves unrelated errors", async () => {
+  const cases = [
+    {
+      code: "INPUT_INVALID",
+      what: `no chat has the id ${PERSONAL_USER.id}`,
+      next: "Run chats_list and pass a chat id from it.",
+      safe: true,
+    },
+    { code: "UNAVAILABLE", what: "an unrelated read failure", next: "Try again.", safe: false },
+  ] as const
+  for (const failure of cases) {
+    const base = providerWith(PERSONAL)
+    let selfReads = 0
+    const provider: TelegramPort = {
+      ...base,
+      async newer(alias, input, signal) {
+        if (input.chat === PERSONAL_USER.id) {
+          selfReads += 1
+          throw new SourceError({ code: failure.code, what: failure.what, next: failure.next })
+        }
+        return base.newer(alias, input, signal)
+      },
+    }
+    const runtime = runtimeFor(
+      { accounts: { personal: {} } },
+      {
+        provider,
+        now: () => TIE_NOW,
+        eventsChats: [PERSONAL_USER.id],
+        eventsFolders: ["1"],
+      },
+    )
+    for (const scope of [{ chats: [PERSONAL_USER.id] }, { chats: [PERSONAL_USER.id], folders: ["1"] }]) {
+      const before = selfReads
+      const error = await refusalOf(() =>
+        run(runtime, "events_list", { scope, since: "2026-11-18T00:00:00Z", limit: 1 }, "personal"),
+      )
+      assert.ok(selfReads > before, `newer is called for ${JSON.stringify(scope)}`)
+      if (failure.safe) {
+        assert.equal(error.code, "INPUT_INVALID", JSON.stringify(scope))
+        assert.equal(error.what, "the account's Saved Messages chat could not be read", JSON.stringify(scope))
+        assert.equal(error.next, "Check Saved Messages in Telegram, then try again.", JSON.stringify(scope))
+        assert.equal(error.message.includes(PERSONAL_USER.id), false, JSON.stringify(scope))
+      } else {
+        assert.equal(error.code, failure.code, JSON.stringify(scope))
+        assert.equal(error.what, failure.what, JSON.stringify(scope))
+        assert.equal(error.next, failure.next, JSON.stringify(scope))
+      }
+    }
+  }
+})
+
 test("events_list refuses malformed folder scope, unknown folders and unknown chats beside folders", async () => {
   const runtime = runtimeWith()
   const seventeen = Array.from({ length: 17 }, (_, index) => String(index + 1))
