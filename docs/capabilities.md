@@ -240,8 +240,9 @@ Every method, source, action and bus event the manifest declares.
   becomes visible late is caught for up to 60 seconds only after a read that drained, not in the middle of paging.
   `direct_list` and `mentions_list` still refuse with `TOO_LARGE` after a long idle: over 50 private chats, more than
   20 candidate groups for `mentions_list`, or more than 500 mentions since the cursor. The message watch is best effort, so a consumer still reads on
-  its cadence. `status` and `accounts_list` read every account and so start every account's watch; a watch stays with
-  the alias and moves to the replacement client after a session changes.
+  its cadence. `status` and `accounts_list` read every account and so start every account's watch; each watch,
+  listener and updates loop is pinned to the exact session entry that established it and fails closed on a session
+  change or unreadable session, with no replacement watch started.
 - **Feed events carry Telegram links when one can be built, and files as labels only.** `messageEvent` builds one
   contract event per message: the external id is `<chat id>:<message id>`, the thread is the thread key when the
   message has one, `url` is a Telegram link when one can be built (see "Events in a Decisions queue" in
@@ -256,7 +257,9 @@ Every method, source, action and bus event the manifest declares.
   another owner, account, method, source, scope or input, or a legacy feed cursor without an owner binding, is refused
   with `CURSOR_INVALID` before any event read or effect; read again without a cursor and pass `since`. Each feed
   operation binds the exact session that verified the owner, including watch startup, and refuses a session change
-  before dispatch or after an awaited dispatch with `ACCOUNT_MISMATCH`. Selected Saved Messages chat ids use the safe
+  before dispatch, before every library call after an intermediate await and after an awaited dispatch with
+  `ACCOUNT_MISMATCH`; an unreadable or locally missing session is not provider revocation and recovers once readable.
+  Selected Saved Messages chat ids use the safe
   `self` cursor token, and the Saved Messages cursor stores only time, message id and owner digest, never the
   redundant owner chat id. A missing Saved Messages chat refuses with a safe `INPUT_INVALID` sentence that carries no
   raw user id. The plugin declares eight sources, eighteen
@@ -264,9 +267,11 @@ Every method, source, action and bus event the manifest declares.
   poll, invite a person to a group, forward a message, pin a message, unpin a message, archive or unarchive a chat,
   close a poll and export a file attachment), and the `changed` event.
 - **Changes are nudges.** After the first successful port call for an alias the plugin opens one watch per account
-  through the guarded port. The first watcher starts the client's updates loop, and the last watcher or dispose stops
-  it; sign-in clients do not run the loop. A failed loop start is retried on the next successful port call while
-  watchers exist, and a start that settles after replacement or dispose stops the loop on the old client. A note
+  through the guarded port. Each watch, listener and updates loop is pinned to the exact session entry that
+  established it and fails closed on a session change, failed validation or unreadable session, with no replacement
+  watch started. The first watcher starts the client's updates loop, and the last watcher or dispose stops it;
+  sign-in clients do not run the loop. A failed loop start drops its watcher and a later watch on that session can
+  start it again; a start that settles after replacement or dispose stops the loop on the old client. A note
   carries the chat id, sender id when present and whether it mentions
   the signed-in user, never text, a title or a name. A new message emits `changed` with reason `message` for
   `telegram.chats`, also for `telegram.direct` on a private chat and `telegram.mentions` when mentioned. Per alias and

@@ -30,6 +30,7 @@ import {
   pageExtras,
   parsePageInput,
   parseSavedPosition,
+  savedChatFailure,
   savedPositionState,
   screenMessageEvents,
   type Position,
@@ -82,13 +83,7 @@ async function runSaved(
       call.signal,
     )
   } catch (error) {
-    if (error instanceof SourceError && error.code === "INPUT_INVALID") {
-      throw new SourceError({
-        code: "INPUT_INVALID",
-        what: "the account's Saved Messages chat could not be read",
-        next: "Check Saved Messages in Telegram, then try again.",
-      })
-    }
+    if (error instanceof SourceError && error.code === "INPUT_INVALID") throw savedChatFailure()
     throw error
   }
   const eligible = effectiveMessages(found, afterCursor ? { floor: position.t } : {})

@@ -243,8 +243,18 @@ export function isMessageId(value: unknown): value is number {
 const POSITION_CHAT_ID = /^-?\d+$/
 const OWNER_CHAT_TOKEN = "self"
 
-function ownerChatIdOf(owner: { readonly id: string }): string {
+/** The raw Telegram user id that is also the Saved Messages chat id of a cursor owner. */
+export function ownerChatIdOf(owner: { readonly id: string }): string {
   return owner.id.startsWith("telegram:") ? owner.id.slice("telegram:".length) : owner.id
+}
+
+/** The safe refusal for a Saved Messages chat that cannot be read, with no raw owner chat id. */
+export function savedChatFailure(): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "the account's Saved Messages chat could not be read",
+    next: "Check Saved Messages in Telegram, then try again.",
+  })
 }
 
 /** Encode one cursor chat id, replacing the signed-in user's own Saved Messages chat id with a safe non-numeric token. */

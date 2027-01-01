@@ -87164,16 +87164,17 @@ function createAdapter(connections, options = {}) {
     });
   };
   const refillPeers = (client) => {
-    const existing = refills.get(client);
+    const key = cacheClient(client);
+    const existing = refills.get(key);
     if (existing !== void 0) return existing;
     const task = (async () => {
       for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
       }
-      refilledAt.set(client, now());
+      refilledAt.set(key, now());
     })();
-    refills.set(client, task);
+    refills.set(key, task);
     const clear = () => {
-      if (refills.get(client) === task) refills.delete(client);
+      if (refills.get(key) === task) refills.delete(key);
     };
     void task.then(clear, clear);
     return task;
@@ -87187,8 +87188,9 @@ function createAdapter(connections, options = {}) {
       if (!isPeerNotFound(error2)) throw error2;
     }
     stopped(signal);
-    const last = refilledAt.get(client);
-    if (refills.get(client) === void 0 && last !== void 0 && now() - last < REFILL_INTERVAL_MS) return false;
+    const key = cacheClient(client);
+    const last = refilledAt.get(key);
+    if (refills.get(key) === void 0 && last !== void 0 && now() - last < REFILL_INTERVAL_MS) return false;
     await waitForRefill(refillPeers(client), signal);
     stopped(signal);
     try {
@@ -87292,13 +87294,64 @@ function createAdapter(connections, options = {}) {
     }
     return { messages: slice, ...next === void 0 ? {} : { next } };
   };
+  const rawClients = /* @__PURE__ */ new WeakMap();
+  const wrapClient = (client, checkpoint) => {
+    const wrapped = new Proxy(client, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        const call = value;
+        if (prop === "iterDialogs") {
+          return (...args) => ({
+            [Symbol.asyncIterator]() {
+              let iterator;
+              return {
+                async next() {
+                  await checkpoint();
+                  if (iterator === void 0) {
+                    const iterable = call.apply(target, args);
+                    iterator = iterable[Symbol.asyncIterator]();
+                  }
+                  return iterator.next();
+                },
+                async return(value2) {
+                  await checkpoint();
+                  if (iterator !== void 0 && typeof iterator.return === "function") return iterator.return(value2);
+                  return { done: true, value: value2 };
+                },
+                async throw(error2) {
+                  await checkpoint();
+                  if (iterator !== void 0 && typeof iterator.throw === "function") return iterator.throw(error2);
+                  throw error2;
+                },
+                [Symbol.asyncIterator]() {
+                  return this;
+                }
+              };
+            }
+          });
+        }
+        return async (...args) => {
+          await checkpoint();
+          return call.apply(target, args);
+        };
+      }
+    });
+    rawClients.set(wrapped, client);
+    return wrapped;
+  };
+  const cacheClient = (client) => rawClients.get(client) ?? client;
   const makePort = (active, boundAlias) => {
     const run = async (alias, signal, context, action2) => {
       if (signal?.aborted === true) throw failureOf2(void 0, { signal });
       try {
-        return await active.use(alias, signal, async (client) => {
+        return await active.use(alias, signal, async (raw, checkpoint) => {
           if (signal?.aborted === true) throw failureOf2(void 0, { signal });
-          return action2(client);
+          const check2 = checkpoint ?? (async () => void 0);
+          const client = checkpoint === void 0 ? raw : wrapClient(raw, check2);
+          const result = await action2(client, check2);
+          await check2();
+          return result;
         });
       } catch (error2) {
         throw failureOf2(error2, { ...context, ...signal === void 0 ? {} : { signal }, alias });
@@ -87306,13 +87359,17 @@ function createAdapter(connections, options = {}) {
     };
     const port = {
       async withSession(alias, signal, action2) {
-        if (boundAlias !== void 0) {
-          if (alias !== boundAlias) {
-            throw failure4("ACCOUNT_MISMATCH", "the operation is bound to another account", "Use the account the read named.");
+        try {
+          if (boundAlias !== void 0) {
+            if (alias !== boundAlias) {
+              throw failure4("ACCOUNT_MISMATCH", "the operation is bound to another account", "Use the account the read named.");
+            }
+            return await action2(port);
           }
-          return action2(port);
+          return await active.bind(alias, signal, (bound) => action2(makePort(bound, alias)));
+        } catch (error2) {
+          throw failureOf2(error2, { ...signal === void 0 ? {} : { signal }, alias });
         }
-        return active.bind(alias, signal, (bound) => action2(makePort(bound, alias)));
       },
       async user(alias, signal) {
         return run(alias, signal, operation("user"), async (client) => {
@@ -98001,37 +98058,26 @@ function createConnections(options) {
       await stopClientLoop(client);
     }
   };
-  const attach = (alias, client) => {
-    const held = watchers.get(alias);
-    if (held === void 0 || held.size === 0) return;
-    let attached = false;
-    for (const watcher of held) {
-      if (watcher.attached === client) continue;
-      if (watcher.attached !== void 0) watcher.attached.onNewMessage.remove(watcher.wrapper);
-      client.onNewMessage.add(watcher.wrapper);
-      watcher.attached = client;
-      attached = true;
-    }
-    if (attached || loops.get(alias) !== client) {
-      void startLoop(alias, client).catch(() => void 0);
-    }
-  };
-  const detachAll = (alias, client) => {
+  const dropEntryWatchers = (alias, entry) => {
     const held = watchers.get(alias);
     if (held === void 0) return;
-    for (const watcher of held) {
-      if (watcher.attached === client) {
-        client.onNewMessage.remove(watcher.wrapper);
+    for (const watcher of [...held]) {
+      if (watcher.entry !== entry) continue;
+      watcher.active = false;
+      if (watcher.attached !== void 0) {
+        watcher.attached.onNewMessage.remove(watcher.wrapper);
         watcher.attached = void 0;
       }
+      held.delete(watcher);
     }
+    if (held.size === 0) watchers.delete(alias);
   };
   const dropAlias = async (alias) => {
     loopFailed.delete(alias);
     const entry = entries.get(alias);
     if (entry === void 0) return;
     entries.delete(alias);
-    detachAll(alias, entry.client);
+    dropEntryWatchers(alias, entry);
     await stopLoop(alias, entry.client);
     await destroyClient(entry.client);
   };
@@ -98101,16 +98147,43 @@ function createConnections(options) {
       if (current !== void 0) await dropAlias(alias);
       const entry = { alias, key, session, registration, client };
       entries.set(alias, entry);
-      attach(alias, client);
       resolveEntry(entry);
     })();
     return promise2;
   };
   const sessionChanged = () => failure4("ACCOUNT_MISMATCH", "the account's session changed during the read", "Read again from a fresh call.");
+  const assertBoundEntry = async (alias, entry, key) => {
+    if (disposed) throw shuttingDown();
+    let stored;
+    try {
+      stored = await options.sessions(alias);
+    } catch (error2) {
+      if (entries.get(alias) === entry) await dropAlias(alias);
+      throw error2;
+    }
+    if (disposed) {
+      if (entries.get(alias) === entry) await dropAlias(alias);
+      throw shuttingDown();
+    }
+    if (stored === void 0) {
+      if (entries.get(alias) === entry) await dropAlias(alias);
+      throw needsSignIn(alias);
+    }
+    if (keyOf(stored.session, stored.registration) !== key || entries.get(alias) !== entry) {
+      if (entries.get(alias) === entry) await dropAlias(alias);
+      throw sessionChanged();
+    }
+  };
   const acquire = async (alias, signal) => {
     if (disposed) throw shuttingDown();
     if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
-    const stored = await options.sessions(alias);
+    let stored;
+    try {
+      stored = await options.sessions(alias);
+    } catch (error2) {
+      if (entries.has(alias)) await dropAlias(alias);
+      throw error2;
+    }
     if (disposed) throw shuttingDown();
     if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
     if (stored === void 0) {
@@ -98169,18 +98242,18 @@ function createConnections(options) {
   const use = async (alias, signal, action2) => {
     let heldClient;
     let heldKey;
-    let acquired = false;
     try {
       const { entry, key, failedBefore } = await acquire(alias, signal);
-      acquired = true;
       heldClient = entry.client;
       heldKey = key;
-      const value = await action2(entry.client);
+      const checkpoint = () => assertBoundEntry(alias, entry, key);
+      const value = await action2(entry.client, checkpoint);
+      await checkpoint();
       retryFailedLoop(alias, entry, failedBefore);
       return value;
     } catch (error2) {
+      if (error2 instanceof RefusalError) throw error2;
       if (isSessionGone(error2)) {
-        if (!acquired && error2 instanceof RefusalError) throw error2;
         if (heldClient !== void 0 && heldKey !== void 0) await endSession(alias, heldClient, heldKey);
         throw needsSignIn(alias);
       }
@@ -98190,19 +98263,11 @@ function createConnections(options) {
   const bind = async (alias, signal, action2) => {
     let heldClient;
     let heldKey;
-    let acquired = false;
     try {
       const { entry, key, failedBefore } = await acquire(alias, signal);
-      acquired = true;
       heldClient = entry.client;
       heldKey = key;
-      const assertStillBound = async () => {
-        if (disposed) throw shuttingDown();
-        const stored = await options.sessions(alias);
-        if (disposed) throw shuttingDown();
-        if (stored === void 0) throw needsSignIn(alias);
-        if (keyOf(stored.session, stored.registration) !== key || entries.get(alias) !== entry) throw sessionChanged();
-      };
+      const assertStillBound = () => assertBoundEntry(alias, entry, key);
       const assertBound = async (callSignal) => {
         if (disposed) throw shuttingDown();
         if (aborted2(callSignal)) throw failureOf2(void 0, { ...callSignal === void 0 ? {} : { signal: callSignal } });
@@ -98213,7 +98278,7 @@ function createConnections(options) {
         async use(callAlias, callSignal, runAction) {
           if (callAlias !== alias) throw sessionChanged();
           await assertBound(callSignal);
-          const result = await runAction(entry.client);
+          const result = await runAction(entry.client, assertStillBound);
           await assertStillBound();
           return result;
         },
@@ -98229,11 +98294,12 @@ function createConnections(options) {
           await assertBound(callSignal);
           let stop;
           try {
-            stop = await attachWatch(alias, callSignal, entry.client, listener);
+            stop = await attachWatch(alias, callSignal, entry, listener);
             await assertStillBound();
             return stop;
           } catch (error2) {
             stop?.();
+            if (error2 instanceof RefusalError) throw error2;
             if (isSessionGone(error2)) {
               if (heldClient !== void 0 && heldKey !== void 0) await endSession(alias, heldClient, heldKey);
               throw needsSignIn(alias);
@@ -98253,33 +98319,44 @@ function createConnections(options) {
       retryFailedLoop(alias, entry, failedBefore);
       return value;
     } catch (error2) {
+      if (error2 instanceof RefusalError) throw error2;
       if (isSessionGone(error2)) {
-        if (!acquired && error2 instanceof RefusalError) throw error2;
         if (heldClient !== void 0 && heldKey !== void 0) await endSession(alias, heldClient, heldKey);
         throw needsSignIn(alias);
       }
       throw error2;
     }
   };
-  const attachWatch = async (alias, signal, client, listener) => {
+  const attachWatch = async (alias, signal, entry, listener) => {
     if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
+    const client = entry.client;
     const wrappers = watchers.get(alias) ?? /* @__PURE__ */ new Set();
     let watcher;
     let stopped = false;
     const wrapper = (message3) => {
-      if (disposed || stopped) return;
+      if (disposed || stopped || watcher === void 0 || !watcher.active) return;
+      const held = watchers.get(alias);
+      if (entries.get(alias) !== entry || held === void 0 || !held.has(watcher)) {
+        watcher.active = false;
+        if (watcher.attached !== void 0) {
+          watcher.attached.onNewMessage.remove(wrapper);
+          watcher.attached = void 0;
+        }
+        return;
+      }
       try {
         listener(message3);
       } catch {
       }
     };
-    watcher = { wrapper, attached: client };
+    watcher = { wrapper, entry, attached: client, active: true };
     wrappers.add(watcher);
     watchers.set(alias, wrappers);
     client.onNewMessage.add(wrapper);
     try {
       await startLoop(alias, client);
     } catch (error2) {
+      watcher.active = false;
       wrappers.delete(watcher);
       if (wrappers.size === 0 && watchers.get(alias) === wrappers) watchers.delete(alias);
       client.onNewMessage.remove(wrapper);
@@ -98289,6 +98366,7 @@ function createConnections(options) {
     const stop = () => {
       if (stopped) return;
       stopped = true;
+      if (watcher !== void 0) watcher.active = false;
       const held = watchers.get(alias);
       if (held !== void 0 && watcher !== void 0) {
         held.delete(watcher);
@@ -98308,14 +98386,38 @@ function createConnections(options) {
   const watch = async (alias, listener, signal) => {
     if (disposed) throw shuttingDown();
     if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
-    return use(alias, signal, (client) => attachWatch(alias, signal, client, listener));
+    let heldClient;
+    let heldKey;
+    try {
+      const { entry, key, failedBefore } = await acquire(alias, signal);
+      heldClient = entry.client;
+      heldKey = key;
+      const checkpoint = () => assertBoundEntry(alias, entry, key);
+      await checkpoint();
+      const stop = await attachWatch(alias, signal, entry, listener);
+      try {
+        await checkpoint();
+      } catch (error2) {
+        stop();
+        throw error2;
+      }
+      retryFailedLoop(alias, entry, failedBefore);
+      return stop;
+    } catch (error2) {
+      if (error2 instanceof RefusalError) throw error2;
+      if (isSessionGone(error2)) {
+        if (heldClient !== void 0 && heldKey !== void 0) await endSession(alias, heldClient, heldKey);
+        throw needsSignIn(alias);
+      }
+      throw error2;
+    }
   };
   const closeSession = async (session) => {
     const held = [...entries.values()].filter((entry) => entry.session === session);
     for (const entry of held) {
       loopFailed.delete(entry.alias);
       entries.delete(entry.alias);
-      detachAll(entry.alias, entry.client);
+      dropEntryWatchers(entry.alias, entry);
       await stopLoop(entry.alias, entry.client);
       await destroyClient(entry.client);
     }
@@ -98325,7 +98427,7 @@ function createConnections(options) {
         if (entry.session === session && entries.get(entry.alias) === entry) {
           loopFailed.delete(entry.alias);
           entries.delete(entry.alias);
-          detachAll(entry.alias, entry.client);
+          dropEntryWatchers(entry.alias, entry);
           await stopLoop(entry.alias, entry.client);
           await destroyClient(entry.client);
         }
@@ -98341,7 +98443,7 @@ function createConnections(options) {
       entries.clear();
       loopFailed.clear();
       for (const entry of openEntries) {
-        detachAll(entry.alias, entry.client);
+        dropEntryWatchers(entry.alias, entry);
         await stopLoop(entry.alias, entry.client);
         await destroyClient(entry.client);
       }
@@ -98349,6 +98451,7 @@ function createConnections(options) {
       openings.clear();
       for (const [alias, held] of watchers) {
         for (const watcher of held) {
+          watcher.active = false;
           if (watcher.attached !== void 0) watcher.attached.onNewMessage.remove(watcher.wrapper);
           watcher.attached = void 0;
         }
@@ -102328,6 +102431,13 @@ var OWNER_CHAT_TOKEN = "self";
 function ownerChatIdOf(owner) {
   return owner.id.startsWith("telegram:") ? owner.id.slice("telegram:".length) : owner.id;
 }
+function savedChatFailure() {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "the account's Saved Messages chat could not be read",
+    next: "Check Saved Messages in Telegram, then try again."
+  });
+}
 function encodeCursorChatId(chatId, owner) {
   return chatId === ownerChatIdOf(owner) ? OWNER_CHAT_TOKEN : chatId;
 }
@@ -103287,7 +103397,7 @@ async function folderEventsList(runtime, call, request, parsed) {
   const explicitlyAllowed = /* @__PURE__ */ new Set();
   for (const chatId of parsed.chats) {
     const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal);
-    if (found === void 0) throw noChat(chatId);
+    if (found === void 0) throw chatId === ownerChatIdOf(owner) ? savedChatFailure() : noChat(chatId);
     if (!allChats.has(found.id)) allChats.set(found.id, found);
     if (chatNamed(found.id)) explicitlyAllowed.add(found.id);
   }
@@ -103638,7 +103748,7 @@ async function runEventsList(runtime, call, request, parsedScope) {
   let skippedPrivate = 0;
   for (const chatId of chats) {
     const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal);
-    if (found === void 0) throw noChat(chatId);
+    if (found === void 0) throw chatId === ownerChatIdOf(owner) ? savedChatFailure() : noChat(chatId);
     if (!isPublicOrChannel(found) && !namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, found.id)) {
       skippedPrivate += 1;
       continue;
@@ -106699,13 +106809,7 @@ async function runSaved(plugin2, clock, provider, request, call) {
       call.signal
     );
   } catch (error2) {
-    if (error2 instanceof SourceError && error2.code === "INPUT_INVALID") {
-      throw new SourceError({
-        code: "INPUT_INVALID",
-        what: "the account's Saved Messages chat could not be read",
-        next: "Check Saved Messages in Telegram, then try again."
-      });
-    }
+    if (error2 instanceof SourceError && error2.code === "INPUT_INVALID") throw savedChatFailure();
     throw error2;
   }
   const eligible = effectiveMessages(found, afterCursor ? { floor: position.t } : {});

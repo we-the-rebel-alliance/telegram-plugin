@@ -48,8 +48,9 @@ maximum of the dates so far in that chat's read. It reads at most 100 chats that
 refuses with `TOO_LARGE` beyond that; it holds back messages whose effective date is in the current second, with every
 later message of that chat, and a drained cursor keeps a 60 second floor behind the clock. `direct_list` and
 `mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats, more than 20
-candidate groups for `mentions_list` or more than 500 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
-stays with the alias and moves to the replacement client after a session changes.
+candidate groups for `mentions_list` or more than 500 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; each watch,
+listener and updates loop is pinned to the exact session entry that established it and fails closed on a session
+change or unreadable session, with no replacement watch started.
 
 ## Events in a Decisions queue
 

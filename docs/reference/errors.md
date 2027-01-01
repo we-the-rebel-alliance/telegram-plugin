@@ -180,11 +180,14 @@ any event is read, dispatched or turned into another effect, and refusals never 
 feed cursor without an owner binding is refused the same way rather than accepted without an owner check; read again
 without a cursor and pass `since` to start a fresh owner-bound read. Each feed operation also binds the exact stored
 account session that verified the owner, including watch startup, and the binding is checked before and after every
-awaited dispatch; a session change during the operation refuses with `ACCOUNT_MISMATCH` before any further port call
-is dispatched or any result returned. Selected Saved Messages chat ids use the safe non-numeric `self` token in event
-and folder cursor positions, and the Saved Messages cursor holds only its time, last message id and owner digest, not
-the redundant owner chat id. A missing Saved Messages chat refuses `INPUT_INVALID` with a fixed sentence and next step
-that carry no raw user id. `PERMISSION_DENIED`
+awaited dispatch; each intermediate await before another library call is also rechecked, and a session change during
+the operation refuses with `ACCOUNT_MISMATCH` before any further port or library call is dispatched or any result
+returned. An unreadable session is not provider revocation: it calls no ended callback and reads work again once the
+stored session is readable. Watches, listeners and updates are pinned to the exact establishing session and fail
+closed on a session change or unreadable session. Selected Saved Messages chat ids use the safe non-numeric `self`
+token in event and folder cursor positions, and the Saved Messages cursor holds only its time, last message id and
+owner digest, not the redundant owner chat id. A missing Saved Messages chat, including an explicit or mixed scope
+chat, refuses `INPUT_INVALID` with a fixed sentence and next step that carry no raw user id. `PERMISSION_DENIED`
 refuses a declined ask on `file_read` or a commit, refuses a `thread_read` whose scope
 does not hold every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
 scheduled message that is not the account's own, refuses a poll in a chat that forbids it, refuses sending a file in a

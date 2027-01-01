@@ -47,7 +47,8 @@
  * that arrives after the first call and is newer than the anchor is not answered by later pages of that same read; the
  * next read from `since` finds it. Stored `next` values live in this process's memory, at most 256 of them, are bound to
  * their alias and operation, and a restart makes them `CURSOR_INVALID`. `withSession` binds every port call in its
- * action to the same connection manager lease, so a changed stored session is refused before dispatch.
+ * action to the same connection manager lease, so a changed stored session is refused before dispatch; the bound
+ * client also rechecks the lease before every library call after an intermediate await and before the result returns.
  */
 import {
   InputMedia,
@@ -739,17 +740,18 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
   }
 
   const refillPeers = (client: LibraryClient): Promise<void> => {
-    const existing = refills.get(client)
+    const key = cacheClient(client)
+    const existing = refills.get(key)
     if (existing !== undefined) return existing
     const task = (async () => {
       for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
         // Reading the list fills the library's peer cache; nothing is kept from the dialogs.
       }
-      refilledAt.set(client, now())
+      refilledAt.set(key, now())
     })()
-    refills.set(client, task)
+    refills.set(key, task)
     const clear = (): void => {
-      if (refills.get(client) === task) refills.delete(client)
+      if (refills.get(key) === task) refills.delete(key)
     }
     void task.then(clear, clear)
     return task
@@ -768,8 +770,9 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
       if (!isPeerNotFound(error)) throw error
     }
     stopped(signal)
-    const last = refilledAt.get(client)
-    if (refills.get(client) === undefined && last !== undefined && now() - last < REFILL_INTERVAL_MS) return false
+    const key = cacheClient(client)
+    const last = refilledAt.get(key)
+    if (refills.get(key) === undefined && last !== undefined && now() - last < REFILL_INTERVAL_MS) return false
     await waitForRefill(refillPeers(client), signal)
     stopped(signal)
     try {
@@ -913,18 +916,72 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
     return { messages: slice, ...(next === undefined ? {} : { next }) }
   }
 
+  const rawClients = new WeakMap<LibraryClient, LibraryClient>()
+
+  const wrapClient = (client: LibraryClient, checkpoint: () => Promise<void>): LibraryClient => {
+    const wrapped = new Proxy(client, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target)
+        if (typeof value !== "function") return value
+        const call = value as (...args: unknown[]) => unknown
+        if (prop === "iterDialogs") {
+          return (...args: unknown[]) => ({
+            [Symbol.asyncIterator]() {
+              let iterator: AsyncIterator<unknown> | undefined
+              return {
+                async next() {
+                  await checkpoint()
+                  if (iterator === undefined) {
+                    const iterable = call.apply(target, args) as AsyncIterable<unknown>
+                    iterator = iterable[Symbol.asyncIterator]()
+                  }
+                  return iterator.next()
+                },
+                async return(value?: unknown) {
+                  await checkpoint()
+                  if (iterator !== undefined && typeof iterator.return === "function") return iterator.return(value)
+                  return { done: true as const, value }
+                },
+                async throw(error?: unknown) {
+                  await checkpoint()
+                  if (iterator !== undefined && typeof iterator.throw === "function") return iterator.throw(error)
+                  throw error
+                },
+                [Symbol.asyncIterator]() {
+                  return this
+                },
+              }
+            },
+          })
+        }
+        return async (...args: unknown[]) => {
+          await checkpoint()
+          return call.apply(target, args)
+        }
+      },
+    }) as LibraryClient
+    rawClients.set(wrapped, client)
+    return wrapped
+  }
+
+  const cacheClient = (client: LibraryClient): LibraryClient => rawClients.get(client) ?? client
+
   const makePort = (active: Connections, boundAlias?: string): TelegramPort => {
     const run = async <T>(
       alias: string,
       signal: AbortSignal | undefined,
       context: Omit<FailureContext, "alias" | "signal">,
-      action: (client: LibraryClient) => Promise<T>,
+      action: (client: LibraryClient, checkpoint: () => Promise<void>) => Promise<T>,
     ): Promise<T> => {
       if (signal?.aborted === true) throw failureOf(undefined, { signal })
       try {
-        return await active.use(alias, signal, async (client) => {
+        return await active.use(alias, signal, async (raw, checkpoint) => {
           if (signal?.aborted === true) throw failureOf(undefined, { signal })
-          return action(client)
+          const check = checkpoint ?? (async () => undefined)
+          const client = checkpoint === undefined ? raw : wrapClient(raw, check)
+          const result = await action(client, check)
+          await check()
+          return result
         })
       } catch (error) {
         throw failureOf(error, { ...context, ...(signal === undefined ? {} : { signal }), alias })
@@ -933,13 +990,17 @@ export function createAdapter(connections: Connections, options: AdapterOptions 
 
     const port: TelegramPort = {
       async withSession(alias, signal, action) {
-        if (boundAlias !== undefined) {
-          if (alias !== boundAlias) {
-            throw failure("ACCOUNT_MISMATCH", "the operation is bound to another account", "Use the account the read named.")
+        try {
+          if (boundAlias !== undefined) {
+            if (alias !== boundAlias) {
+              throw failure("ACCOUNT_MISMATCH", "the operation is bound to another account", "Use the account the read named.")
+            }
+            return await action(port)
           }
-          return action(port)
+          return await active.bind(alias, signal, (bound) => action(makePort(bound, alias)))
+        } catch (error) {
+          throw failureOf(error, { ...(signal === undefined ? {} : { signal }), alias })
         }
-        return active.bind(alias, signal, (bound) => action(makePort(bound, alias)))
       },
 
       async user(alias, signal) {

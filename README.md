@@ -125,8 +125,9 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   the account. A new message emits `changed` with reason `message` for `telegram.chats`, also `telegram.direct` for a
   private chat and `telegram.mentions` when mentioned. Events carry only capability, account and reason, never message
   text, and a two second window coalesces a burst to at most one emit a second. Notes are best effort, so read on the
-  source's cadence as well. `status` and `accounts_list` read every account and so start every account's watch. A watch
-  stays with the alias and moves to the replacement client after a session changes. The first watcher starts the
+  source's cadence as well. `status` and `accounts_list` read every account and so start every account's watch. Each
+  watch, listener and updates loop is pinned to the exact session entry that established it and fails closed on a
+  session change or unreadable session, with no replacement watch started. The first watcher starts the
   client's updates loop, and the last watcher or dispose stops it; sign-in clients do not run the loop.
 - **Sends, replies, edits, deletes and forwards with a preview and a commit.** `plan_send`, `plan_reply`, `plan_edit`,
   `plan_delete` and `plan_forward` write nothing and answer a `planId`, the output, changes, cost and trust; send,

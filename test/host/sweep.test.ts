@@ -17,7 +17,8 @@ import { createNudges } from "../../src/nudges.ts"
 import { mustWait } from "../../src/provider/telegram.ts"
 import { AGENT_LINE } from "../../src/handlers/attribution.ts"
 import { fakeTelegram, WORK, WORK_USER, type FakeAccountData, type FakeArrival, type FakeTelegram } from "../support/fake.ts"
-import { run, runtimeFor } from "../support/handlers.ts"
+import { recordingBus, run, runtimeFor } from "../support/handlers.ts"
+import { manualTiming } from "../support/timing.ts"
 import { registered, type Registered } from "../support/register.ts"
 
 type Answer = Record<string, unknown>
@@ -725,6 +726,7 @@ test("registered feed cursors refuse an alias whose Telegram owner changed, even
 interface LocalFeedClient {
   readonly client: LibraryClient
   readonly calls: readonly string[]
+  emit(): void
 }
 
 function localFeedClient(options: {
@@ -736,6 +738,7 @@ function localFeedClient(options: {
   readonly onDispatch?: (method: string) => void
 }): LocalFeedClient {
   const calls: string[] = []
+  const listeners = new Set<(message: unknown) => void>()
   const note = (method: string): void => {
     calls.push(method)
     options.onDispatch?.(method)
@@ -809,8 +812,16 @@ function localFeedClient(options: {
   const groupDialog = dialogFor(groupPeer, groupMention)
   const privateDialog = dialogFor(privatePeer, privateMessage)
   const folder = { _: "dialogFilter", id: 1, title: { text: "Swap Folder" } }
+  const watchMessage = message(30, T0 + 20, privatePeer, privatePeer, `${options.prefix} watched`, { mentioned: true })
   const client = {
-    onNewMessage: { add() {}, remove() {} },
+    onNewMessage: {
+      add(listener: (message: unknown) => void) {
+        listeners.add(listener)
+      },
+      remove(listener: (message: unknown) => void) {
+        listeners.delete(listener)
+      },
+    },
     async getMe() {
       note("getMe")
       options.onGetMe?.()
@@ -852,10 +863,18 @@ function localFeedClient(options: {
     async startUpdatesLoop() {
       note("startUpdatesLoop")
     },
-    async stopUpdatesLoop() {},
+    async stopUpdatesLoop() {
+      note("stopUpdatesLoop")
+    },
     async destroy() {},
   }
-  return { client: client as unknown as LibraryClient, calls }
+  return {
+    client: client as unknown as LibraryClient,
+    calls,
+    emit() {
+      for (const listener of [...listeners]) listener(watchMessage)
+    },
+  }
 }
 
 test("in-flight account-session swap refuses all six feed routes before any replacement read", async () => {
@@ -1004,6 +1023,217 @@ test("session swap during the final awaited dispatch refuses all six routes and 
       assert.equal(oldClient.calls.includes(swapOn), true, `${method} dispatched the old read before the post-check`)
       assert.deepEqual(newClient.calls, [], `${method} reads nothing from the replacement session`)
       assert.deepEqual(opened, ["swap-session-old"], `${method} opens no replacement session or watch`)
+    } finally {
+      nudges.dispose()
+      await connections.dispose()
+    }
+  }
+})
+
+test("established watches stay pinned, fail closed before cursor validation and never watch a replacement", async () => {
+  const registration = { id: 1, hash: "0".repeat(32) }
+  let stored: { readonly session: string; readonly registration: typeof registration } | undefined = {
+    session: "session-old",
+    registration,
+  }
+  let openedCount = 0
+  const oldClient = localFeedClient({
+    user: WORK_USER,
+    groupId: SWAP_GROUP,
+    privateId: "2100101",
+    prefix: "Old",
+  })
+  const replacementClient = localFeedClient({
+    user: SWAP_OWNER,
+    groupId: SWAP_GROUP,
+    privateId: SWAP_PRIVATE,
+    prefix: "Replacement",
+  })
+  const connections = createConnections({
+    sessions: async () => stored,
+    open: async (_registration, session) => {
+      openedCount += 1
+      return session === "session-old" ? oldClient.client : replacementClient.client
+    },
+  })
+  const adapter = createAdapter(connections)
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  const { bus, emitted } = recordingBus()
+  nudges.bindBus(bus)
+  const runtime = runtimeFor(undefined, { provider: adapter, now: () => FIXED_NOW })
+  try {
+    const first = answerOf(
+      await run(runtime, "direct_list", { account: "work", since: SWAP_SINCE, limit: 1 }, "work", { ok: true, agents: [] }, { nudges }),
+    )
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(oldClient.calls.filter((call) => call === "startUpdatesLoop").length, 1)
+    oldClient.emit()
+    timing.tick(2000)
+    assert.equal(emitted.length, 3, "the established watch emits its three changed routes")
+    const baseline = emitted.length
+
+    stored = { session: "session-new", registration }
+    const refused = await refusal(() =>
+      run(runtime, "direct_list", { account: "work", cursor: String(first["cursor"]), limit: 1 }, "work", {
+        ok: true,
+        agents: [],
+      }, { nudges }),
+    )
+    assert.equal(refused.code, "CURSOR_INVALID")
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(oldClient.calls.includes("stopUpdatesLoop"), true, "the old updates loop stops")
+    assert.equal(replacementClient.calls.includes("startUpdatesLoop"), false, "no replacement updates loop starts")
+    assert.equal(replacementClient.calls.includes("getMe"), true)
+    replacementClient.emit()
+    oldClient.emit()
+    timing.tick(3000)
+    assert.equal(emitted.length, baseline, "a failed cursor validation emits no replacement change")
+    assert.equal(openedCount, 2)
+  } finally {
+    nudges.dispose()
+    await connections.dispose()
+  }
+})
+
+test("an unreadable session fails closed an established watch without ending the account and recovers", async () => {
+  const registration = { id: 1, hash: "0".repeat(32) }
+  const oldSession = { session: "session-old", registration }
+  let unreadable = false
+  let openedCount = 0
+  let ended = 0
+  const firstClient = localFeedClient({
+    user: WORK_USER,
+    groupId: SWAP_GROUP,
+    privateId: "2100101",
+    prefix: "First",
+  })
+  const recoveredClient = localFeedClient({
+    user: WORK_USER,
+    groupId: SWAP_GROUP,
+    privateId: "2100101",
+    prefix: "Recovered",
+  })
+  const connections = createConnections({
+    sessions: async () => {
+      if (unreadable) throw new Error("session store unreadable")
+      return oldSession
+    },
+    ended: () => {
+      ended += 1
+    },
+    open: async () => {
+      openedCount += 1
+      return openedCount === 1 ? firstClient.client : recoveredClient.client
+    },
+  })
+  const adapter = createAdapter(connections)
+  const timing = manualTiming()
+  const nudges = createNudges(timing.timing)
+  const { bus, emitted } = recordingBus()
+  nudges.bindBus(bus)
+  const runtime = runtimeFor(undefined, { provider: adapter, now: () => FIXED_NOW })
+  try {
+    await run(runtime, "direct_list", { account: "work", since: SWAP_SINCE, limit: 1 }, "work", { ok: true, agents: [] }, { nudges })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    assert.equal(firstClient.calls.filter((call) => call === "startUpdatesLoop").length, 1)
+    const baseline = emitted.length
+
+    unreadable = true
+    const refused = await refusal(() =>
+      run(runtime, "direct_list", { account: "work", since: SWAP_SINCE, limit: 1 }, "work", { ok: true, agents: [] }, { nudges }),
+    )
+    assert.equal(refused.code, "UNAVAILABLE")
+    assert.equal(ended, 0)
+    assert.equal(firstClient.calls.includes("stopUpdatesLoop"), true)
+    firstClient.emit()
+    timing.tick(3000)
+    assert.equal(emitted.length, baseline, "an unreadable session emits no changed event")
+
+    unreadable = false
+    const recovered = answerOf(
+      await run(runtime, "direct_list", { account: "work", since: SWAP_SINCE, limit: 1 }, "work", { ok: true, agents: [] }, { nudges }),
+    )
+    assert.equal((recovered["events"] as readonly unknown[]).length, 1)
+    assert.equal(ended, 0)
+    assert.equal(openedCount, 2)
+  } finally {
+    nudges.dispose()
+    await connections.dispose()
+  }
+})
+
+test("session swap during an intermediate await refuses before the next client method on all six routes", async () => {
+  const oldData = swapAccountData(WORK_USER, { group: 1, direct: 1, saved: 1 }, T0, "Old")
+  const methods: ReadonlyArray<{
+    readonly method: "events_list" | "direct_list" | "mentions_list" | "saved_list"
+    readonly input: Readonly<Record<string, unknown>>
+    readonly swapOn: string
+    readonly nextCall: string
+  }> = [
+    { method: "events_list", input: { scope: { chats: [SWAP_GROUP] } }, swapOn: "resolvePeer", nextCall: "getHistory" },
+    { method: "events_list", input: {}, swapOn: "resolvePeer", nextCall: "getHistory" },
+    { method: "events_list", input: { scope: { folders: ["1"] } }, swapOn: "resolvePeer", nextCall: "getHistory" },
+    { method: "direct_list", input: {}, swapOn: "resolvePeer", nextCall: "getHistory" },
+    { method: "mentions_list", input: {}, swapOn: "iterDialogs", nextCall: "searchMessages" },
+    { method: "saved_list", input: {}, swapOn: "resolvePeer", nextCall: "getHistory" },
+  ]
+  for (const { method, input, swapOn, nextCall } of methods) {
+    const oldFake = fakeTelegram({ data: { work: oldData } })
+    const oldPage = answerOf(
+      await run(runtimeFor(undefined, { provider: oldFake, now: () => FIXED_NOW }), method, {
+        account: "work",
+        ...input,
+        since: SWAP_SINCE,
+        limit: 1,
+      }, "work"),
+    )
+    const cursor = String(oldPage["cursor"])
+    const registration = { id: 1, hash: "0".repeat(32) }
+    let stored: { readonly session: string; readonly registration: typeof registration } = {
+      session: "swap-session-old",
+      registration,
+    }
+    const oldClient = localFeedClient({
+      user: WORK_USER,
+      groupId: SWAP_GROUP,
+      privateId: "2100101",
+      prefix: "Old",
+      onDispatch: (called) => {
+        if (called === swapOn) stored = { session: "swap-session-new", registration }
+      },
+    })
+    const newClient = localFeedClient({
+      user: SWAP_OWNER,
+      groupId: SWAP_GROUP,
+      privateId: SWAP_PRIVATE,
+      prefix: "Replacement",
+    })
+    const opened: string[] = []
+    const connections = createConnections({
+      sessions: async () => stored,
+      open: async (_registration, session) => {
+        opened.push(session ?? "missing")
+        return session === "swap-session-old" ? oldClient.client : newClient.client
+      },
+    })
+    const nudges = createNudges()
+    try {
+      const adapter = createAdapter(connections)
+      const refused = await refusal(() =>
+        run(runtimeFor(undefined, { provider: adapter, now: () => FIXED_NOW }), method, {
+          account: "work",
+          ...input,
+          cursor,
+          limit: 1,
+        }, "work", { ok: true, agents: [] }, { nudges }),
+      )
+      await new Promise<void>((resolve) => setImmediate(resolve))
+      assert.equal(refused.code, "ACCOUNT_MISMATCH", method)
+      assert.equal(oldClient.calls.includes(swapOn), true, `${method} reached ${swapOn}`)
+      assert.equal(oldClient.calls.includes(nextCall), false, `${method} did not dispatch ${nextCall} on the old client`)
+      assert.deepEqual(newClient.calls, [], `${method} made no replacement request`)
+      assert.deepEqual(opened, ["swap-session-old"], `${method} opened no replacement session`)
     } finally {
       nudges.dispose()
       await connections.dispose()

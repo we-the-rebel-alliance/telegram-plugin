@@ -177,13 +177,17 @@ provider-reported current Telegram owner, checked against the port before any ev
 owner under the same alias, another source, account or scope, or a legacy feed cursor without an owner binding is
 refused with `CURSOR_INVALID`, with no event read, dispatch or other effect, and errors carry no raw Telegram user id.
 The whole feed operation is bound to the exact stored session that verified the owner, including watch startup, and
-the binding is rechecked after each awaited dispatch before any result is returned. An alias session replaced
-mid-operation is refused with `ACCOUNT_MISMATCH` before the next port call is dispatched or any replacement watch
-starts, and no replacement account peeks into the read. A valid owner-bound cursor resumes across a restart from the
-same owner and ordered position. A selected Saved Messages chat id is encoded in event and folder cursor positions as
-the safe non-numeric token `self`, which cannot collide with a numeric chat id, and the Saved Messages cursor carries
-only its time, last message id and owner digest, not the redundant owner chat id. A missing Saved Messages chat refuses
-with a fixed `INPUT_INVALID` sentence and next step that carry no raw user id.
+the binding is rechecked before every library call after an intermediate await and after each awaited dispatch before
+any result is returned. An alias session replaced mid-operation is refused with `ACCOUNT_MISMATCH` before the next
+port call or library call is dispatched or any replacement watch starts, and no replacement account peeks into the
+read. Watches, listeners and updates loops are pinned to the exact session entry that established them: a session
+change, unreadable session or failed validation detaches and stops them and never transfers them to a replacement
+client. An unreadable session is not treated as a provider revocation, so it calls no ended callback and preserves
+recoverability after the session reads again. A valid owner-bound cursor resumes across a restart from the same owner
+and ordered position. A selected Saved Messages chat id is encoded in event and folder cursor positions as the safe
+non-numeric token `self`, which cannot collide with a numeric chat id, and the Saved Messages cursor carries only its
+time, last message id and owner digest, not the redundant owner chat id. A missing Saved Messages chat, including an
+explicit or mixed scope chat, refuses with a fixed `INPUT_INVALID` sentence and next step that carry no raw user id.
 Message reads also bind a digest of the other inputs, so one account's cursor cannot page another account's data. The
 real adapter keeps its stored cursors in process memory, at most 256 tokens bound to their alias and operation, and a
 restart makes them `CURSOR_INVALID`.

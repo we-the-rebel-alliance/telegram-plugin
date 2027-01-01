@@ -40,9 +40,11 @@ import {
   encodeCursor,
   fitPageItems,
   messageEvent,
+  ownerChatIdOf,
   pageExtras,
   parsePosition,
   positionState,
+  savedChatFailure,
   screenMessageEvents,
   type Position,
 } from "./events.ts"
@@ -82,7 +84,7 @@ export async function folderEventsList(
   const explicitlyAllowed = new Set<string>()
   for (const chatId of parsed.chats) {
     const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal)
-    if (found === undefined) throw noChat(chatId)
+    if (found === undefined) throw chatId === ownerChatIdOf(owner) ? savedChatFailure() : noChat(chatId)
     if (!allChats.has(found.id)) allChats.set(found.id, found)
     if (chatNamed(found.id)) explicitlyAllowed.add(found.id)
   }

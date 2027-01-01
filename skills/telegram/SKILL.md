@@ -205,7 +205,8 @@ Messages, also for `telegram.direct`. The event carries no message text, title o
 alias after the first successful port call and notes are best effort, so read on the source's cadence as well. A two
 second window coalesces a burst to at most one event per capability per second, and a note in the last second of the
 window emits once more 1000 milliseconds later. `status` and `accounts_list` read every account and so start every
-account's watch; a watch stays with the alias and moves to the replacement client after a session changes.
+account's watch; each watch, listener and updates loop is pinned to the exact session entry that established it and
+fails closed on a session change or unreadable session, with no replacement watch started.
 
 ## Changing messages and chat state
 

@@ -38,9 +38,11 @@ import {
   isPlainObject,
   isSecond,
   messageEvent,
+  ownerChatIdOf,
   pageExtras,
   parsePageInput,
   parsePosition,
+  savedChatFailure,
   screenMessageEvents,
   type Position,
 } from "./events.ts"
@@ -180,7 +182,7 @@ async function runEventsList(
   let skippedPrivate = 0
   for (const chatId of chats) {
     const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal)
-    if (found === undefined) throw noChat(chatId)
+    if (found === undefined) throw chatId === ownerChatIdOf(owner) ? savedChatFailure() : noChat(chatId)
     if (!isPublicOrChannel(found) && !namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, found.id)) {
       skippedPrivate += 1
       continue

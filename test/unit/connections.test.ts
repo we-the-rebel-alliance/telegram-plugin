@@ -331,7 +331,7 @@ test("each listed session-gone name ends the session once and an unknown 401 doe
   }
 })
 
-test("watch listeners survive a session change and detach on stop and dispose", async () => {
+test("watch listeners stay pinned and fail closed on a session change and detach on stop and dispose", async () => {
   const stored: Record<string, StoredSession> = {
     work: { session: "fake-session-1", registration: REGISTRATION },
   }
@@ -353,9 +353,11 @@ test("watch listeners survive a session change and detach on stop and dispose", 
     await connections.use("work", undefined, async () => undefined)
     assert.equal(clients[0]?.destroyed(), 1)
     assert.equal(clients[0]?.listenerCount(), 0)
-    assert.equal(clients[1]?.listenerCount(), 1)
+    assert.equal(clients[1]?.listenerCount(), 0)
+    assert.equal(clients[1]?.updatesStarted(), 0)
+    assert.equal(clients[1]?.updatesRunning(), false)
     clients[1]?.emit({ id: "new" })
-    assert.deepEqual(notes, [{ id: "old" }, { id: "new" }])
+    assert.deepEqual(notes, [{ id: "old" }])
     stop()
     stop()
     assert.equal(clients[1]?.listenerCount(), 0)
@@ -396,22 +398,16 @@ test("watch starts the updates loop once for the first watcher and stops it when
   }
 })
 
-test("a failed updates loop on a replacement client is retried on the next successful port call while watchers exist", async () => {
-  const stored: Record<string, StoredSession> = {
-    work: { session: "fake-session-1", registration: REGISTRATION },
-  }
+test("a failed updates loop leaves no watcher and a later watch on the same session starts it again", async () => {
   const clients: Stub[] = []
-  let replacementStarts = 0
+  let starts = 0
   const connections = createConnections({
-    sessions: async (alias) => stored[alias],
+    sessions: async () => ({ session: "fake-session-1", registration: REGISTRATION }),
     open: () => {
-      const index = clients.length
       const next = stubClient({
         startUpdatesLoop: () => {
-          if (index === 1) {
-            replacementStarts += 1
-            if (replacementStarts === 1) throw new Error("updates loop failed")
-          }
+          starts += 1
+          if (starts === 1) throw new Error("updates loop failed")
         },
       })
       clients.push(next)
@@ -419,25 +415,20 @@ test("a failed updates loop on a replacement client is retried on the next succe
     },
   })
   try {
+    await assert.rejects(() => connections.watch("work", () => undefined), /updates loop failed/)
+    assert.equal(clients[0]?.updatesStarted(), 1)
+    assert.equal(clients[0]?.listenerCount(), 0)
     const stop = await connections.watch("work", () => undefined)
+    assert.equal(clients[0]?.updatesStarted(), 2)
     assert.equal(clients[0]?.updatesRunning(), true)
-    stored["work"] = { session: "fake-session-2", registration: REGISTRATION }
-    await connections.use("work", undefined, async () => undefined)
-    for (let turn = 0; turn < 20 && clients[1]?.updatesStarted() !== 1; turn += 1) await Promise.resolve()
-    for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
-    assert.equal(clients[1]?.updatesStarted(), 1)
-    assert.equal(clients[1]?.updatesRunning(), false)
-    await connections.use("work", undefined, async () => undefined)
-    for (let turn = 0; turn < 50 && clients[1]?.updatesRunning() !== true; turn += 1) await Promise.resolve()
-    assert.equal(clients[1]?.updatesStarted(), 2)
-    assert.equal(clients[1]?.updatesRunning(), true)
+    assert.equal(clients[0]?.listenerCount(), 1)
     stop()
   } finally {
     await connections.dispose()
   }
 })
 
-test("a startUpdatesLoop that settles after replacement stops the loop on the old client", async () => {
+test("a startUpdatesLoop that settles after replacement stops on the old client and the replacement stays unwatched", async () => {
   const stored: Record<string, StoredSession> = {
     work: { session: "fake-session-1", registration: REGISTRATION },
   }
@@ -469,15 +460,21 @@ test("a startUpdatesLoop that settles after replacement stops the loop on the ol
     stored["work"] = { session: "fake-session-2", registration: REGISTRATION }
     await connections.use("work", undefined, async () => undefined)
     assert.equal(clients[0]?.destroyed(), 1)
-    assert.equal(clients[1]?.updatesStarted(), 1)
-    assert.equal(clients[1]?.updatesRunning(), true)
+    assert.equal(clients[1]?.updatesStarted(), 0)
+    assert.equal(clients[1]?.updatesRunning(), false)
     const release = releaseOldStart
     release()
     for (let turn = 0; turn < 100 && (clients[0]?.updatesStopped() ?? 0) < 2; turn += 1) await Promise.resolve()
     assert.ok((clients[0]?.updatesStopped() ?? 0) >= 2)
-    assert.equal(clients[1]?.updatesRunning(), true)
-    const stop = await watching
-    stop()
+    assert.equal(clients[1]?.updatesRunning(), false)
+    let refused: unknown
+    try {
+      await watching
+    } catch (error) {
+      refused = error
+    }
+    assert.ok(refused instanceof SourceError)
+    assert.equal(refused.code, "ACCOUNT_MISMATCH")
   } finally {
     releaseOldStart?.()
     await connections.dispose()
@@ -588,51 +585,48 @@ test("dispose closes every client, clears listeners, is idempotent and refuses l
   assert.equal(shuttingDown().next, "Try again after OpenCode restarts the plugin.")
 })
 
-test("dropAlias and closeSession clear the failed updates loop for the alias", async () => {
-  for (const mode of ["drop", "close"] as const) {
-    const stored: Record<string, StoredSession> = {
-      work: { session: "fake-session-1", registration: REGISTRATION },
-    }
-    const clients: Stub[] = []
-    let failStarts = false
-    const connections = createConnections({
-      sessions: async (alias) => stored[alias],
-      open: () => {
-        if (clients.length === 2) return (clients[1] as Stub).client
-        const next = stubClient({
-          startUpdatesLoop: () => {
-            if (failStarts) throw new Error("updates loop failed")
-          },
-        })
-        clients.push(next)
-        return next.client
-      },
-    })
-    try {
-      await connections.watch("work", () => undefined)
-      failStarts = true
-      stored["work"] = { session: "fake-session-2", registration: REGISTRATION }
-      await connections.use("work", undefined, async () => undefined)
-      for (let turn = 0; turn < 30 && clients[1]?.updatesStarted() !== 1; turn += 1) await Promise.resolve()
-      for (let turn = 0; turn < 30; turn += 1) await Promise.resolve()
-      assert.equal(clients[1]?.updatesStarted(), 1, mode)
-      assert.equal(clients[1]?.updatesRunning(), false, mode)
-      if (mode === "drop") {
-        delete stored["work"]
-        await rejectsWith(() => connections.use("work", undefined, async () => undefined), needsSignIn("work"))
-        stored["work"] = { session: "fake-session-3", registration: REGISTRATION }
-      } else {
-        await connections.closeSession("fake-session-2")
-        stored["work"] = { session: "fake-session-3", registration: REGISTRATION }
-      }
-      await connections.use("work", undefined, async () => {
-        for (let turn = 0; turn < 30; turn += 1) await Promise.resolve()
+test("a failed loop start retries on a later successful port call while another watcher remains", async () => {
+  const clients: Stub[] = []
+  let attempts = 0
+  let failStart: (() => void) | undefined
+  const connections = createConnections({
+    sessions: async () => ({ session: "fake-session-1", registration: REGISTRATION }),
+    open: () => {
+      const next = stubClient({
+        startUpdatesLoop: () => {
+          attempts += 1
+          if (attempts === 1) {
+            return new Promise<void>((_resolve, reject) => {
+              failStart = () => reject(new Error("updates loop failed"))
+            })
+          }
+          return undefined
+        },
       })
-      for (let turn = 0; turn < 30; turn += 1) await Promise.resolve()
-      assert.equal(clients[1]?.updatesStarted(), 2, mode)
-    } finally {
-      await connections.dispose()
-    }
+      clients.push(next)
+      return next.client
+    },
+  })
+  try {
+    const first = connections.watch("work", () => undefined)
+    for (let turn = 0; turn < 50 && failStart === undefined; turn += 1) await Promise.resolve()
+    assert.equal(clients[0]?.updatesStarted(), 1)
+    assert.ok(failStart !== undefined)
+    const second = await connections.watch("work", () => undefined)
+    assert.equal(clients[0]?.updatesStarted(), 1)
+    failStart()
+    await assert.rejects(() => first, /updates loop failed/)
+    assert.equal(clients[0]?.listenerCount(), 1)
+    assert.equal(clients[0]?.updatesRunning(), false)
+    await connections.use("work", undefined, async () => undefined)
+    for (let turn = 0; turn < 50 && clients[0]?.updatesRunning() !== true; turn += 1) await Promise.resolve()
+    assert.equal(clients[0]?.updatesStarted(), 2)
+    assert.equal(clients[0]?.updatesRunning(), true)
+    assert.equal(clients[0]?.listenerCount(), 1)
+    second()
+  } finally {
+    failStart?.()
+    await connections.dispose()
   }
 })
 
@@ -899,39 +893,96 @@ test("connections bind refuses a changed stored session before dispatch and keep
   try {
     let firstCalls = 0
     let secondCalls = 0
-    await connections.bind("work", undefined, async (bound) => {
-      await bound.use("work", undefined, async (client) => {
-        assert.equal(client, clients[0]?.client)
-        firstCalls += 1
-      })
-      stored["work"] = { session: "fake-session-2", registration: REGISTRATION }
-      let caught: unknown
-      try {
+    let outer: unknown
+    try {
+      await connections.bind("work", undefined, async (bound) => {
         await bound.use("work", undefined, async (client) => {
-          secondCalls += 1
-          return client
+          assert.equal(client, clients[0]?.client)
+          firstCalls += 1
         })
-      } catch (error) {
-        caught = error
-      }
-      assert.ok(caught instanceof SourceError)
-      assert.equal(caught.code, "ACCOUNT_MISMATCH")
-      let watchCaught: unknown
-      try {
-        await bound.watch("work", () => undefined, undefined)
-      } catch (error) {
-        watchCaught = error
-      }
-      assert.ok(watchCaught instanceof SourceError)
-      assert.equal(watchCaught.code, "ACCOUNT_MISMATCH")
-      stored["work"] = { session: "fake-session-1", registration: REGISTRATION }
-    })
+        stored["work"] = { session: "fake-session-2", registration: REGISTRATION }
+        let caught: unknown
+        try {
+          await bound.use("work", undefined, async (client) => {
+            secondCalls += 1
+            return client
+          })
+        } catch (error) {
+          caught = error
+        }
+        assert.ok(caught instanceof SourceError)
+        assert.equal(caught.code, "ACCOUNT_MISMATCH")
+        let watchCaught: unknown
+        try {
+          await bound.watch("work", () => undefined, undefined)
+        } catch (error) {
+          watchCaught = error
+        }
+        assert.ok(watchCaught instanceof SourceError)
+        assert.equal(watchCaught.code, "ACCOUNT_MISMATCH")
+      })
+    } catch (error) {
+      outer = error
+    }
+    assert.ok(outer instanceof SourceError)
+    assert.equal(outer.code, "ACCOUNT_MISMATCH")
     assert.equal(firstCalls, 1)
     assert.equal(secondCalls, 0)
     assert.equal(clients.length, 1)
     assert.equal(clients[0]?.updatesStarted(), 0)
   } finally {
     await connections.dispose()
+  }
+})
+
+test("an unreadable session during a bound operation is not provider revocation and recovers", async () => {
+  for (const mode of ["missing", "throw"] as const) {
+    let current: StoredSession | undefined = { session: "fake-session-1", registration: REGISTRATION }
+    let unreadable = false
+    let ended = 0
+    const clients: Stub[] = []
+    const connections = createConnections({
+      sessions: async () => {
+        if (unreadable) throw new Error("session store unreadable")
+        return current
+      },
+      ended: () => {
+        ended += 1
+      },
+      open: () => {
+        const next = stubClient()
+        clients.push(next)
+        return next.client
+      },
+    })
+    try {
+      const first = connections.bind("work", undefined, async (bound) => {
+        await bound.use("work", undefined, async () => {
+          if (mode === "missing") current = undefined
+          else unreadable = true
+        })
+      })
+      if (mode === "missing") {
+        await rejectsWith(() => first, needsSignIn("work"))
+      } else {
+        await assert.rejects(() => first, /session store unreadable/)
+      }
+      assert.equal(ended, 0, mode)
+      assert.equal(clients[0]?.destroyed(), 1, mode)
+      current = { session: "fake-session-1", registration: REGISTRATION }
+      unreadable = false
+      let used: LibraryClient | undefined
+      await connections.bind("work", undefined, async (bound) => {
+        await bound.use("work", undefined, async (client) => {
+          used = client
+        })
+      })
+      assert.equal(used, clients[1]?.client, mode)
+      assert.equal(ended, 0, mode)
+      assert.equal(clients.length, 2, mode)
+    } finally {
+      await connections.dispose()
+    }
   }
 })
 

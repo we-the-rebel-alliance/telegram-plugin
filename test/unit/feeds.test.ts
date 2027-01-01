@@ -3459,6 +3459,43 @@ test("events_list with Saved Messages in a chat or folder scope keeps the owner 
   }
 })
 
+test("events_list refuses a missing Saved Messages scope chat safely in chat-only and mixed scopes", async () => {
+  const data = personalWith({
+    chats: PERSONAL.chats.filter((chat) => chat.id !== PERSONAL_USER.id),
+    messages: Object.fromEntries(
+      Object.entries(PERSONAL.messages).filter(([chatId]) => chatId !== PERSONAL_USER.id),
+    ),
+    folders: [{ id: 1, title: "Self" }],
+    folderChats: { 1: [PERSONAL_USER.id] },
+  })
+  const fake = providerWith(data)
+  const runtime = runtimeFor(
+    { accounts: { personal: {} } },
+    {
+      provider: fake,
+      now: () => TIE_NOW,
+      eventsChats: [PERSONAL_USER.id],
+      eventsFolders: ["1"],
+    },
+  )
+  for (const scope of [
+    { chats: [PERSONAL_USER.id] },
+    { chats: [PERSONAL_USER.id], folders: ["1"] },
+  ]) {
+    const before = fake.calls.length
+    const error = await refusalOf(() => run(runtime, "events_list", { scope, since: TIE_SINCE }, "personal"))
+    assert.equal(error.code, "INPUT_INVALID", JSON.stringify(scope))
+    assert.equal(error.what, "the account's Saved Messages chat could not be read", JSON.stringify(scope))
+    assert.equal(error.next, "Check Saved Messages in Telegram, then try again.", JSON.stringify(scope))
+    assert.equal(error.message.includes(PERSONAL_USER.id), false, JSON.stringify(scope))
+    assert.equal(
+      fake.calls.slice(before).some((call) => call.method === "newer"),
+      false,
+      `${JSON.stringify(scope)} reads no messages`,
+    )
+  }
+})
+
 test("events_list refuses malformed folder scope, unknown folders and unknown chats beside folders", async () => {
   const runtime = runtimeWith()
   const seventeen = Array.from({ length: 17 }, (_, index) => String(index + 1))
