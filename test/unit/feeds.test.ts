@@ -6,8 +6,10 @@ import type { JsonSchema } from "@we-the-rebel-alliance/plugin-contract/manifest
 import { inlineOutputSchema } from "@we-the-rebel-alliance/plugin-contract/outputs"
 import { manifest } from "../../src/manifest.ts"
 import { handlersFor } from "../../src/handlers/index.ts"
+import { ownerDigestOf } from "../../src/handlers/events.ts"
 import { cursorBinding, cursorFor } from "../../src/handlers/inputs.ts"
 import { messageLink } from "../../src/handlers/links.ts"
+import { ownerOf } from "../../src/handlers/shared.ts"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
 import type { TelegramChat, TelegramMessage, TelegramPort, TelegramSender } from "../../src/provider/port.ts"
 import { fakeTelegram, PERSONAL, PERSONAL_USER, SERVICE_TEXT, WORK_USER, type FakeAccountData } from "../support/fake.ts"
@@ -30,6 +32,7 @@ interface PagedAnswer extends Record<string, unknown> {
 const NOW = Date.parse("2026-11-21T09:00:00Z")
 const AS_OF = new Date(NOW).toISOString()
 const PACKAGE = "@we-the-rebel-alliance/telegram-plugin"
+const PERSONAL_DIGEST = ownerDigestOf(ownerOf(PERSONAL_USER))
 const KAI = "2000101"
 const PRIYA = "2100101"
 const DESIGN = "-1000000500000001"
@@ -593,7 +596,7 @@ test("thread_read answers a supergroup reply thread the same from a reply and it
     fromTop.cursor,
   )
   assert.equal(decoded.ok, true)
-  if (decoded.ok) assert.deepEqual(decoded.state, { t: 1 })
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: 1, o: PERSONAL_DIGEST })
 })
 
 test("thread_read answers a forum topic and starts at the first reply when the top is absent", async () => {
@@ -652,7 +655,7 @@ test("thread_read answers a channel post's comments with the discussion group's 
     page.cursor,
   )
   assert.equal(decoded.ok, true)
-  if (decoded.ok) assert.deepEqual(decoded.state, { t: 1 })
+  if (decoded.ok) assert.deepEqual(decoded.state, { t: 1, o: PERSONAL_DIGEST })
 })
 
 test("thread_read answers a reply chain in a private chat oldest first, ending with the message", async () => {
@@ -906,7 +909,7 @@ test("direct_list reaches the cursor chat on a later chat page whose last messag
       return { chats: [chatOf(C, "user", "Cursor Chat", T0)] }
     },
   }
-  const cursor = cursorFor(cursorBinding("telegram", "direct", "personal"), { t: T0 + 5, c: C, i: 1 })
+  const cursor = cursorFor(cursorBinding("telegram", "direct", "personal"), { o: PERSONAL_DIGEST, t: T0 + 5, c: C, i: 1 })
   const page = await pageOf(runtimeWith(port, TIE_NOW), "direct_list", { cursor, limit: 10 }, "personal")
   assert.deepEqual(externalIdsOf(page), [`${C}:2`])
   assert.equal(page.more, false)
@@ -1105,19 +1108,19 @@ test("feed cursors are bound to account, method, scope and state shape", async (
     account: "personal",
     scope: { chats: [KAI] },
   }
-  const badEvents = encodeBoundCursor(eventsBinding, { t: "not a second", c: {} })
+  const badEvents = encodeBoundCursor(eventsBinding, { o: PERSONAL_DIGEST, t: "not a second", c: {} })
   const badEventsError = await refusalOf(() =>
     run(runtime, "events_list", { scope: { chats: [KAI] }, cursor: badEvents }, "personal"),
   )
   assert.equal(badEventsError.code, "CURSOR_INVALID")
   assert.equal(badEventsError.next, "Read again without a cursor, with since, to start again.")
 
-  const badDirect = cursorFor(cursorBinding("telegram", "direct", "personal"), { t: "not a second" })
+  const badDirect = cursorFor(cursorBinding("telegram", "direct", "personal"), { o: PERSONAL_DIGEST, t: "not a second" })
   const badDirectError = await refusalOf(() => run(runtime, "direct_list", { cursor: badDirect }, "personal"))
   assert.equal(badDirectError.code, "CURSOR_INVALID")
   assert.equal(badDirectError.next, "Read again without a cursor, with since, to start again.")
 
-  const badMentions = cursorFor(cursorBinding("telegram", "mentions", "personal"), { t: 1, k: "not a list" })
+  const badMentions = cursorFor(cursorBinding("telegram", "mentions", "personal"), { o: PERSONAL_DIGEST, t: 1, k: "not a list" })
   const badMentionsError = await refusalOf(() => run(runtime, "mentions_list", { cursor: badMentions }, "personal"))
   assert.equal(badMentionsError.code, "CURSOR_INVALID")
   assert.equal(badMentionsError.next, "Read again without a cursor, with since, to start again.")
@@ -1899,12 +1902,12 @@ test("mentions_list cursor holds a total-order position and refuses wrong shape"
     { t: 1, k: ["x"] },
   ]
   for (const state of invalidStates) {
-    const cursor = cursorFor(cursorBinding("telegram", "mentions", "personal"), state)
+    const cursor = cursorFor(cursorBinding("telegram", "mentions", "personal"), { o: PERSONAL_DIGEST, ...state })
     const error = await refusalOf(() => run(runtime, "mentions_list", { cursor }, "personal"))
     assert.equal(error.code, "CURSOR_INVALID", JSON.stringify(state))
     assert.equal(error.next, "Read again without a cursor, with since, to start again.")
   }
-  const valid = cursorFor(cursorBinding("telegram", "mentions", "personal"), { t: 1, c: "200", i: 1 })
+  const valid = cursorFor(cursorBinding("telegram", "mentions", "personal"), { o: PERSONAL_DIGEST, t: 1, c: "200", i: 1 })
   const page = await pageOf(runtime, "mentions_list", { cursor: valid, limit: 100 }, "personal")
   assert.deepEqual(externalIdsOf(page), [`${DESIGN}:4`])
 })
@@ -1933,7 +1936,7 @@ test("thread_read refuses a channel post whose comments are outside the scope an
     both.cursor,
   )
   assert.equal(decoded.ok, true)
-  if (decoded.ok) assert.deepEqual(decoded.state, { t: 1 })
+  if (decoded.ok) assert.deepEqual(decoded.state, { o: PERSONAL_DIGEST, t: 1 })
 
   const titleError = await refusalOf(() =>
     run(runtime, "thread_read", { chat: "Project Alpha Design", message: 1, scope: { chats: [KAI] } }, "personal"),
@@ -2556,7 +2559,7 @@ test("folder events_list holds back a current-second message and every later id,
   })
   const fake = providerWith(data)
   const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
-  const cursor = encodeBoundCursor(binding, { t: T0, c: A, i: 1 })
+  const cursor = encodeBoundCursor(binding, { o: PERSONAL_DIGEST, t: T0, c: A, i: 1 })
   const first = await pageOf(
     runtimeWith(fake, (T0 + 30) * 1000),
     "events_list",
@@ -2567,7 +2570,7 @@ test("folder events_list holds back a current-second message and every later id,
   assert.equal(first.more, false)
   const held = decodeBoundCursor(binding, first.cursor)
   assert.equal(held.ok, true)
-  if (held.ok) assert.deepEqual(held.state, { t: T0, c: A, i: 1 })
+  if (held.ok) assert.deepEqual(held.state, { o: PERSONAL_DIGEST, t: T0, c: A, i: 1 })
   const second = await pageOf(
     runtimeWith(fake, (T0 + 31) * 1000),
     "events_list",
@@ -2665,7 +2668,7 @@ test("folder events_list includes an old-dated higher id in a chat before the cu
   })
   const runtime = runtimeWith(providerWith(data), TIE_NOW)
   const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
-  const cursor = encodeBoundCursor(binding, { t: T0, c: B, i: 1 })
+  const cursor = encodeBoundCursor(binding, { o: PERSONAL_DIGEST, t: T0, c: B, i: 1 })
   const first = await pageOf(
     runtime,
     "events_list",
@@ -3070,7 +3073,7 @@ test("events_list keeps a chat's messages dated before the cursor when it advanc
   })
   const runtime = runtimeWith(providerWith(data), TIE_NOW)
   const binding = { plugin: "telegram", source: "chats", account: "personal", scope: { folders: ["1"] } }
-  const cursor = encodeBoundCursor(binding, { t: T0, c: A, i: 1 })
+  const cursor = encodeBoundCursor(binding, { o: PERSONAL_DIGEST, t: T0, c: A, i: 1 })
   const seen: string[] = []
   const occurred = new Map<string, string>()
   let next = cursor
@@ -3120,7 +3123,7 @@ test("events_list holds back folder messages dated in the current second", async
     first.cursor,
   )
   assert.equal(decoded.ok, true)
-  if (decoded.ok) assert.deepEqual(decoded.state, { t: T0 - 60 })
+  if (decoded.ok) assert.deepEqual(decoded.state, { o: PERSONAL_DIGEST, t: T0 - 60 })
   const second = await pageOf(
     runtimeWith(fake, (T0 + 1) * 1000),
     "events_list",
@@ -3159,7 +3162,7 @@ test("events_list moves a drained folder cursor to the 60 second floor and skips
     first.cursor,
   )
   assert.equal(decoded.ok, true)
-  if (decoded.ok) assert.deepEqual(decoded.state, { t: currentSecond - 60 })
+  if (decoded.ok) assert.deepEqual(decoded.state, { o: PERSONAL_DIGEST, t: currentSecond - 60 })
   const before = fake.calls.length
   const second = await pageOf(
     runtime,
@@ -3197,7 +3200,7 @@ test("events_list answers a message that becomes visible late after a drained re
     first.cursor,
   )
   assert.equal(decoded.ok, true)
-  if (decoded.ok) assert.deepEqual(decoded.state, { t: T0 + 40 })
+  if (decoded.ok) assert.deepEqual(decoded.state, { o: PERSONAL_DIGEST, t: T0 + 40 })
 
   fake.arrive("personal", { chatId: A, id: 2, date: T0 + 99, from: KAI_SENDER, text: "Late arrival" })
   const second = await pageOf(
@@ -3234,7 +3237,7 @@ test("events_list answers nothing twice across a drained read inside and after t
   assert.deepEqual(externalIdsOf(first), [`${A}:1`, `${A}:2`])
   const inside = decodeBoundCursor(binding, first.cursor)
   assert.equal(inside.ok, true)
-  if (inside.ok) assert.deepEqual(inside.state, { t: T0 + 55, c: A, i: 2 })
+  if (inside.ok) assert.deepEqual(inside.state, { o: PERSONAL_DIGEST, t: T0 + 55, c: A, i: 2 })
 
   const second = await pageOf(
     runtimeWith(fake, (T0 + 100) * 1000),
@@ -3245,7 +3248,7 @@ test("events_list answers nothing twice across a drained read inside and after t
   assert.deepEqual(externalIdsOf(second), [])
   const stillInside = decodeBoundCursor(binding, second.cursor)
   assert.equal(stillInside.ok, true)
-  if (stillInside.ok) assert.deepEqual(stillInside.state, { t: T0 + 55, c: A, i: 2 })
+  if (stillInside.ok) assert.deepEqual(stillInside.state, { o: PERSONAL_DIGEST, t: T0 + 55, c: A, i: 2 })
 
   const third = await pageOf(
     runtimeWith(fake, (T0 + 130) * 1000),
@@ -3256,7 +3259,7 @@ test("events_list answers nothing twice across a drained read inside and after t
   assert.deepEqual(externalIdsOf(third), [])
   const after = decodeBoundCursor(binding, third.cursor)
   assert.equal(after.ok, true)
-  if (after.ok) assert.deepEqual(after.state, { t: T0 + 70 })
+  if (after.ok) assert.deepEqual(after.state, { o: PERSONAL_DIGEST, t: T0 + 70 })
 
   const fourth = await pageOf(
     runtimeWith(fake, (T0 + 130) * 1000),
@@ -3289,7 +3292,7 @@ test("events_list keeps a future since in the drained folder cursor", async () =
     page.cursor,
   )
   assert.equal(decoded.ok, true)
-  if (decoded.ok) assert.deepEqual(decoded.state, { t: Math.floor(Date.parse(future) / 1000) })
+  if (decoded.ok) assert.deepEqual(decoded.state, { o: PERSONAL_DIGEST, t: Math.floor(Date.parse(future) / 1000) })
 })
 
 test("events_list refuses more than 100 active folder chats and reads exactly 100", async () => {
@@ -3388,14 +3391,14 @@ test("folder feed cursors are bound to account, scope and state shape", async ()
     { t: 1, k: ["x"] },
   ]
   for (const state of invalidStates) {
-    const cursor = encodeBoundCursor(binding, state)
+    const cursor = encodeBoundCursor(binding, { o: PERSONAL_DIGEST, ...state })
     const error = await refusalOf(() =>
       run(runtime, "events_list", { scope: { folders: ["1"] }, cursor }, "personal"),
     )
     assert.equal(error.code, "CURSOR_INVALID", JSON.stringify(state))
     assert.equal(error.next, "Read again without a cursor, with since, to start again.")
   }
-  const valid = encodeBoundCursor(binding, { t: 1, c: KAI, i: 2 })
+  const valid = encodeBoundCursor(binding, { o: PERSONAL_DIGEST, t: 1, c: KAI, i: 2 })
   const page = await pageOf(
     runtime,
     "events_list",

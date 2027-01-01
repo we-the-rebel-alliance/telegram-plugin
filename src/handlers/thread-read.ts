@@ -331,7 +331,7 @@ export function threadReadHandler(runtime: HandlerRuntime): MethodHandler {
         account: call.account,
         scope: pageScope ?? { chats: [chatId] },
       }
-      const cursor = encodeCursor(binding, { t: topId }, "thread_read")
+      const cursor = encodeCursor(binding, { t: topId }, "thread_read", owner)
       const page = eventsListResult(
         { source: CHATS_SOURCE, account: call.account, owner },
         screened.events,

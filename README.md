@@ -107,7 +107,10 @@ see the [decision record](docs/decisions/0001-personal-accounts-only.md).
   or channel, `tg://user?id=<chat id>` for a positive user or bot chat id, and `url: null` for a basic group; the read
   holds no chat, so it never builds a username link. The `direct` and `mentions` sources add the Decisions labels
   `self`, `self-reply`, `direct`, `dm`, `group` and `channel:<chat id>` as they apply, files stay `file:<kind>` labels
-  only, secrets are screened into `refused`, and cursors bind to the plugin, source, account and scope. A folder scope
+  only, secrets are screened into `refused`, and cursors bind to the plugin, source, full account alias, the
+  provider-reported current Telegram owner digest and scope. A cursor from another owner, account, source or scope, or
+  a legacy cursor issued without an owner binding, is refused with `CURSOR_INVALID` before any event is read; read
+  again without a cursor and pass `since`. A folder scope
   reads each chat in ascending message id order and merges by effective date, the running maximum of the dates so far
   in that chat's read, while events keep their real dates. It reads at most 100 active chats since the cursor, holds
   back messages whose effective date is in the current second with every later message of that chat, and keeps a 60

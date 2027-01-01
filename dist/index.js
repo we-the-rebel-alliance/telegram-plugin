@@ -102017,6 +102017,9 @@ function chatsListHandler(runtime) {
   };
 }
 
+// src/handlers/events.ts
+import { createHash as createHash9 } from "node:crypto";
+
 // src/handlers/links.ts
 var CHAT_ID3 = /^-?[1-9]\d{0,19}$/;
 var USERNAME3 = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
@@ -102158,22 +102161,46 @@ function parsePageInput(input, options, method) {
   }
   return parsed.value;
 }
+var OWNER_DIGEST = /^[0-9a-f]{16}$/;
+var CURSOR_NEXT = "Read again without a cursor, with since, to start again.";
+function ownerDigestOf(owner) {
+  return createHash9("sha256").update(owner.id).digest("hex").slice(0, 16);
+}
 function cursorFailure(method) {
   return new SourceError({
     code: "CURSOR_INVALID",
-    what: `the cursor was not issued by ${method} for this Telegram account, source and scope`,
-    next: "Read again without a cursor, with since, to start again."
+    what: `the cursor was not issued by ${method} for this Telegram account, owner, source and scope`,
+    next: CURSOR_NEXT
   });
 }
 function decodeCursor(binding, cursor, method) {
   if (cursor === void 0) return void 0;
   const decoded = decodeBoundCursor(binding, cursor);
   if (!decoded.ok) throw cursorFailure(method);
-  return decoded.state;
+  const ownerDigest = decoded.state["o"];
+  if (typeof ownerDigest !== "string" || !OWNER_DIGEST.test(ownerDigest)) {
+    throw new SourceError({
+      code: "CURSOR_INVALID",
+      what: `the cursor for ${method} has no verified Telegram owner binding and cannot be resumed`,
+      next: CURSOR_NEXT
+    });
+  }
+  const { o: _owner, ...state } = decoded.state;
+  return { state, ownerDigest };
 }
-function encodeCursor(binding, state, method) {
+function checkCursorOwner(cursor, owner, method) {
+  if (cursor.ownerDigest !== ownerDigestOf(owner)) {
+    throw new SourceError({
+      code: "CURSOR_INVALID",
+      what: `the cursor for ${method} belongs to a different Telegram owner of this account`,
+      next: CURSOR_NEXT
+    });
+  }
+  return cursor.state;
+}
+function encodeCursor(binding, state, method, owner) {
   try {
-    return encodeBoundCursor(binding, state);
+    return encodeBoundCursor(binding, { ...state, o: ownerDigestOf(owner) });
   } catch {
     throw new SourceError({
       code: "TOO_LARGE",
@@ -102636,11 +102663,12 @@ function directListHandler(runtime) {
         source: DIRECT_SOURCE,
         account: call.account
       };
-      const state = decodeCursor(binding, request.cursor, "direct_list");
+      const cursor = decodeCursor(binding, request.cursor, "direct_list");
+      const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
+      const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "direct_list");
       const now = (runtime.now ?? Date.now)();
       const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "direct_list");
       const afterCursor = position.c !== void 0 && position.i !== void 0;
-      const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
       const candidates = [];
       const seenChats = /* @__PURE__ */ new Set();
       let offset;
@@ -102720,11 +102748,11 @@ function directListHandler(runtime) {
       const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "direct_list", [], request.limit);
       const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
       const nextPosition = lastItem === void 0 ? position : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id };
-      const cursor = encodeCursor(binding, positionState(nextPosition), "direct_list");
+      const encoded = encodeCursor(binding, positionState(nextPosition), "direct_list", owner);
       const more = selected.consumed < listed.length || anyFull;
       const extras = pageExtras(packageName, now, void 0, selected.refused);
       return assertPageFits(
-        eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
         65536,
         "direct_list"
       );
@@ -103098,7 +103126,7 @@ function commitEditHandler(runtime) {
 }
 
 // src/handlers/events-list.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 
 // src/handlers/folder-feed.ts
 var MAX_CANDIDATES2 = 100;
@@ -103111,7 +103139,9 @@ async function folderEventsList(runtime, call, request, parsed) {
     account: call.account,
     scope: scope2
   };
-  const state = decodeCursor(binding, request.cursor, "events_list");
+  const cursor = decodeCursor(binding, request.cursor, "events_list");
+  const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
+  const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "events_list");
   const now = (runtime.now ?? Date.now)();
   const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "events_list");
   const chatNamed = (id) => namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, id);
@@ -103152,6 +103182,7 @@ async function folderEventsList(runtime, call, request, parsed) {
     call,
     request,
     binding,
+    owner,
     position,
     now,
     readable,
@@ -103160,9 +103191,8 @@ async function folderEventsList(runtime, call, request, parsed) {
   });
 }
 async function walkChatsByPosition(input) {
-  const { runtime, call, request, binding, position, now, readable, skippedPrivate, scope: scope2, extraCursorState } = input;
+  const { runtime, call, request, binding, owner, position, now, readable, skippedPrivate, scope: scope2, extraCursorState } = input;
   const currentSecond = Math.floor(now / 1e3);
-  const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
   const ownCursorChat = position.c !== void 0 && position.i !== void 0 ? position.c : void 0;
   const candidates = readable.filter(
     (chat) => chat.id === ownCursorChat || chat.lastMessageAt === void 0 || chat.lastMessageAt >= position.t
@@ -103229,7 +103259,7 @@ async function walkChatsByPosition(input) {
   }
   const refused = [...selected.refused, ...extraRefused];
   const cursorState2 = extraCursorState === void 0 ? positionState(nextPosition) : { ...positionState(nextPosition), ...extraCursorState };
-  const cursor = encodeCursor(binding, cursorState2, "events_list");
+  const cursor = encodeCursor(binding, cursorState2, "events_list", owner);
   const extras = pageExtras(packageName, now, scope2, refused);
   return assertPageFits(
     eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
@@ -103375,7 +103405,7 @@ function excludedDigestFor(list2, accounts, account) {
   }
   if (matched.size === 0) return void 0;
   const canonical = [...matched].sort((left, right) => left < right ? -1 : left > right ? 1 : 0).join(",");
-  return createHash9("sha256").update(canonical).digest("hex").slice(0, 16);
+  return createHash10("sha256").update(canonical).digest("hex").slice(0, 16);
 }
 function eventsListHandler(runtime) {
   return {
@@ -103406,7 +103436,9 @@ function eventsListHandler(runtime) {
           ...scope3 === void 0 ? {} : { scope: scope3 }
         };
         const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, runtime.accounts.length, call.account);
-        const state2 = decodeCursor(binding2, request.cursor, "events_list");
+        const cursor2 = decodeCursor(binding2, request.cursor, "events_list");
+        const owner2 = ownerOf2(await runtime.provider.user(call.account, call.signal));
+        const state2 = cursor2 === void 0 ? void 0 : checkCursorOwner(cursor2, owner2, "events_list");
         let position;
         if (state2 === void 0) {
           position = { t: Math.floor(startTime(request, now2) / 1e3) };
@@ -103443,6 +103475,7 @@ function eventsListHandler(runtime) {
           call,
           request,
           binding: binding2,
+          owner: owner2,
           position,
           now: now2,
           readable,
@@ -103462,7 +103495,9 @@ function eventsListHandler(runtime) {
         account: call.account,
         scope: scope2
       };
-      const state = decodeCursor(binding, request.cursor, "events_list");
+      const cursor = decodeCursor(binding, request.cursor, "events_list");
+      const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
+      const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "events_list");
       const now = (runtime.now ?? Date.now)();
       const bounds = /* @__PURE__ */ new Map();
       let startSeconds;
@@ -103478,7 +103513,6 @@ function eventsListHandler(runtime) {
         }
         startSeconds = state["t"];
       }
-      const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
       const chatsById = /* @__PURE__ */ new Map();
       const readableChats = [];
       let skippedPrivate = 0;
@@ -103528,11 +103562,11 @@ function eventsListHandler(runtime) {
         if (previous === void 0 || item2.message.id > previous) nextBounds.set(item2.chatId, item2.message.id);
       }
       const refused = [...selected.refused, ...extraRefused];
-      const cursor = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list");
+      const encoded = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list", owner);
       const more = selected.consumed < listed.length || anyFull;
       const extras = pageExtras(packageName, now, scope2, refused);
       return assertPageFits(
-        eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
         65536,
         "events_list"
       );
@@ -103545,7 +103579,7 @@ import { lstat, mkdir, open as open3, realpath as realpath2, unlink } from "node
 import path2 from "node:path";
 
 // src/handlers/folder.ts
-import { createHash as createHash10 } from "node:crypto";
+import { createHash as createHash11 } from "node:crypto";
 import { constants } from "node:fs";
 import { open as open2, realpath, stat } from "node:fs/promises";
 import os from "node:os";
@@ -103682,7 +103716,7 @@ async function fileInFolder(root, given, limit, position = 1) {
     }
     const bytes2 = await readAtMost(handle, info.size);
     if (bytes2 === void 0) return notAFile(position);
-    const sha256 = createHash10("sha256").update(bytes2).digest("hex");
+    const sha256 = createHash11("sha256").update(bytes2).digest("hex");
     return { path: relative, name, size: info.size, sha256, bytes: bytes2 };
   } finally {
     await handle.close().catch(() => void 0);
@@ -103722,7 +103756,7 @@ async function plannedFile(root, entry) {
     if (info.size === 0 || info.size !== entry.size) throw refuse3();
     const bytes2 = await readAtMost(handle, entry.size);
     if (bytes2 === void 0) throw refuse3();
-    if (createHash10("sha256").update(bytes2).digest("hex") !== entry.sha256) throw refuse3();
+    if (createHash11("sha256").update(bytes2).digest("hex") !== entry.sha256) throw refuse3();
     return bytes2;
   } finally {
     await handle.close().catch(() => void 0);
@@ -105027,7 +105061,9 @@ function mentionsListHandler(runtime) {
         source: MENTIONS_SOURCE,
         account: call.account
       };
-      const state = decodeCursor(binding, request.cursor, "mentions_list");
+      const cursor = decodeCursor(binding, request.cursor, "mentions_list");
+      const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
+      const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "mentions_list");
       const now = (runtime.now ?? Date.now)();
       const currentSecond = Math.floor(now / 1e3);
       let position;
@@ -105037,7 +105073,6 @@ function mentionsListHandler(runtime) {
         position = parsePosition(state, "mentions_list");
       }
       const isNew = (message3) => isAfterPosition(message3, position);
-      const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
       const found = /* @__PURE__ */ new Map();
       let offset;
       for (let page = 0; page < MENTION_PAGES; page += 1) {
@@ -105068,11 +105103,11 @@ function mentionsListHandler(runtime) {
       const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "mentions_list");
       const last = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
       const nextState = positionState(last !== void 0 ? positionOf(last.message) : position);
-      const cursor = encodeCursor(binding, nextState, "mentions_list");
+      const encoded = encodeCursor(binding, nextState, "mentions_list", owner);
       const more = selected.consumed < listed.length;
       const extras = pageExtras(packageName, now, void 0, selected.refused);
       return assertPageFits(
-        eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
         65536,
         "mentions_list"
       );
@@ -106491,12 +106526,13 @@ function savedListHandler(runtime) {
         source: SAVED_SOURCE,
         account: call.account
       };
-      const state = decodeCursor(binding, request.cursor, "saved_list");
+      const cursor = decodeCursor(binding, request.cursor, "saved_list");
+      const user = await runtime.provider.user(call.account, call.signal);
+      const owner = ownerOf2(user);
+      const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "saved_list");
       const now = (runtime.now ?? Date.now)();
       const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "saved_list");
       const afterCursor = position.c !== void 0 && position.i !== void 0;
-      const user = await runtime.provider.user(call.account, call.signal);
-      const owner = ownerOf2(user);
       const savedChat = {
         id: user.id,
         kind: "self",
@@ -106527,11 +106563,11 @@ function savedListHandler(runtime) {
       const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "saved_list", [], request.limit);
       const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
       const nextPosition = lastItem === void 0 ? position : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id };
-      const cursor = encodeCursor(binding, positionState(nextPosition), "saved_list");
+      const encoded = encodeCursor(binding, positionState(nextPosition), "saved_list", owner);
       const more = selected.consumed < listed.length || anyFull;
       const extras = pageExtras(packageName, now, void 0, selected.refused);
       return assertPageFits(
-        eventsListResult({ source: SAVED_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        eventsListResult({ source: SAVED_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
         65536,
         "saved_list"
       );
@@ -108005,7 +108041,7 @@ function threadReadHandler(runtime) {
         account: call.account,
         scope: pageScope ?? { chats: [chatId] }
       };
-      const cursor = encodeCursor(binding, { t: topId }, "thread_read");
+      const cursor = encodeCursor(binding, { t: topId }, "thread_read", owner);
       const page = eventsListResult(
         { source: CHATS_SOURCE, account: call.account, owner },
         screened.events,

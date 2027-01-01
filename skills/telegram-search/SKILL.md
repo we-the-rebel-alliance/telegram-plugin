@@ -83,9 +83,10 @@ run without a prompt unless an explicit user OpenCode rule asks or denies, under
 because they are not mutating, and under `read-only` they are allowed; if an explicit rule or host prompt asks and the
 person declines, stop.
 
-Keep one cursor per source, account and scope. A cursor from another account or scope is refused with
-`CURSOR_INVALID`; read again without a cursor and pass `since` to start again. `refused` entries on a page name what
-was left out, such as a message holding a secret, and the cursor moves past them.
+Keep one cursor per source, full account alias, current Telegram owner and scope. A cursor from another owner, account,
+source or scope, or a legacy cursor without an owner binding, is refused with `CURSOR_INVALID`; read again without a
+cursor and pass `since` to start again. `refused` entries on a page name what was left out, such as a message holding a
+secret, and the cursor moves past them.
 
 ## Files, polls and scheduled messages
 

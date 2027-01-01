@@ -29,6 +29,7 @@ import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import {
   DIRECT_SOURCE,
   assertPageFits,
+  checkCursorOwner,
   checkSource,
   compareChat,
   compareMessages,
@@ -64,7 +65,9 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
         source: DIRECT_SOURCE,
         account: call.account,
       }
-      const state = decodeCursor(binding, request.cursor, "direct_list")
+      const cursor = decodeCursor(binding, request.cursor, "direct_list")
+      const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
+      const state = cursor === undefined ? undefined : checkCursorOwner(cursor, owner, "direct_list")
       const now = (runtime.now ?? Date.now)()
       const position: Position =
         state === undefined
@@ -72,7 +75,6 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
           : parsePosition(state, "direct_list")
       const afterCursor = position.c !== undefined && position.i !== undefined
 
-      const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
       const candidates: TelegramChat[] = []
       const seenChats = new Set<string>()
       let offset: string | undefined
@@ -160,11 +162,11 @@ export function directListHandler(runtime: HandlerRuntime): MethodHandler {
         lastItem === undefined
           ? position
           : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id }
-      const cursor = encodeCursor(binding, positionState(nextPosition), "direct_list")
+      const encoded = encodeCursor(binding, positionState(nextPosition), "direct_list", owner)
       const more = selected.consumed < listed.length || anyFull
       const extras = pageExtras(packageName, now, undefined, selected.refused)
       return assertPageFits(
-        eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
         65536,
         "direct_list",
       )

@@ -24,6 +24,7 @@ import { noChat } from "../provider/telegram.ts"
 import {
   CHATS_SOURCE,
   assertPageFits,
+  checkCursorOwner,
   checkSource,
   compareChat,
   cursorFailure,
@@ -99,7 +100,9 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
           ...(scope === undefined ? {} : { scope }),
         }
         const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, runtime.accounts.length, call.account)
-        const state = decodeCursor(binding, request.cursor, "events_list")
+        const cursor = decodeCursor(binding, request.cursor, "events_list")
+        const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
+        const state = cursor === undefined ? undefined : checkCursorOwner(cursor, owner, "events_list")
         let position: Position
         if (state === undefined) {
           position = { t: Math.floor(startTime(request, now) / 1000) }
@@ -142,6 +145,7 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
           call,
           request,
           binding,
+          owner,
           position,
           now,
           readable,
@@ -161,7 +165,9 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
         account: call.account,
         scope,
       }
-      const state = decodeCursor(binding, request.cursor, "events_list")
+      const cursor = decodeCursor(binding, request.cursor, "events_list")
+      const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
+      const state = cursor === undefined ? undefined : checkCursorOwner(cursor, owner, "events_list")
       const now = (runtime.now ?? Date.now)()
       const bounds = new Map<string, number>()
       let startSeconds: number
@@ -181,7 +187,6 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
         startSeconds = state["t"] as number
       }
 
-      const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
       const chatsById = new Map<string, TelegramChat>()
       const readableChats: string[] = []
       let skippedPrivate = 0
@@ -241,11 +246,11 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
         if (previous === undefined || item.message.id > previous) nextBounds.set(item.chatId, item.message.id)
       }
       const refused: RefusedEvent[] = [...selected.refused, ...extraRefused]
-      const cursor = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list")
+      const encoded = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list", owner)
       const more = selected.consumed < listed.length || anyFull
       const extras = pageExtras(packageName, now, scope, refused)
       return assertPageFits(
-        eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
         65536,
         "events_list",
       )

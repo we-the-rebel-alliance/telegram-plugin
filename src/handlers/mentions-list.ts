@@ -22,6 +22,7 @@ import type { TelegramMessage } from "../provider/port.ts"
 import {
   MENTIONS_SOURCE,
   assertPageFits,
+  checkCursorOwner,
   checkSource,
   compareMessages,
   decodeCursor,
@@ -57,7 +58,9 @@ export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
         source: MENTIONS_SOURCE,
         account: call.account,
       }
-      const state = decodeCursor(binding, request.cursor, "mentions_list")
+      const cursor = decodeCursor(binding, request.cursor, "mentions_list")
+      const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
+      const state = cursor === undefined ? undefined : checkCursorOwner(cursor, owner, "mentions_list")
       const now = (runtime.now ?? Date.now)()
       const currentSecond = Math.floor(now / 1000)
       let position: Position
@@ -68,7 +71,6 @@ export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
       }
       const isNew = (message: TelegramMessage): boolean => isAfterPosition(message, position)
 
-      const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
       const found = new Map<string, TelegramMessage>()
       let offset: string | undefined
       for (let page = 0; page < MENTION_PAGES; page += 1) {
@@ -102,11 +104,11 @@ export function mentionsListHandler(runtime: HandlerRuntime): MethodHandler {
       const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "mentions_list")
       const last = selected.consumed > 0 ? listed[selected.consumed - 1] : undefined
       const nextState = positionState(last !== undefined ? positionOf(last.message) : position)
-      const cursor = encodeCursor(binding, nextState, "mentions_list")
+      const encoded = encodeCursor(binding, nextState, "mentions_list", owner)
       const more = selected.consumed < listed.length
       const extras = pageExtras(packageName, now, undefined, selected.refused)
       return assertPageFits(
-        eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
         65536,
         "mentions_list",
       )

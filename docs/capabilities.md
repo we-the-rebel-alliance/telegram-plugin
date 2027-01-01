@@ -249,10 +249,12 @@ Every method, source, action and bus event the manifest declares.
   file kind, and the Decisions labels for the `direct` and `mentions` sources. No event carries a file name, size, path
   or file URL.
 - **Paged reads use bound cursors.** `chats_list`, `chat_read` and `search` bind their cursor to the plugin, method and
-  account, and keep a digest of the resolved chat, query, sender and time window. `events_list`, `direct_list` and
-  `mentions_list` bind their page cursors to the plugin, source, account and, when given, scope. `thread_read` binds
-  its cursor to `chats.thread`, the account and the scope the call gave, or the thread's chat. A cursor from another
-  account, method, source, scope or input is refused with `CURSOR_INVALID`. The plugin declares eight sources, eighteen
+  account, and keep a digest of the resolved chat, query, sender and time window. `events_list`, `direct_list`,
+  `mentions_list` and `saved_list` bind their page cursors to the plugin, source, full account alias, the
+  provider-reported current Telegram owner digest and, when given, scope. `thread_read` binds its cursor to
+  `chats.thread`, the alias, current owner digest and the scope the call gave, or the thread's chat. A cursor from
+  another owner, account, method, source, scope or input, or a legacy feed cursor without an owner binding, is refused
+  with `CURSOR_INVALID` before any event read or effect; read again without a cursor and pass `since`. The plugin declares eight sources, eighteen
   actions (send, reply, edit, delete, mark read, draft, note, react, schedule, cancel a scheduled message, create a
   poll, invite a person to a group, forward a message, pin a message, unpin a message, archive or unarchive a chat,
   close a poll and export a file attachment), and the `changed` event.

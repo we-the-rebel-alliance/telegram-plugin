@@ -172,9 +172,13 @@ carries no poll. It also refuses a file position a message does not have, any ki
 `audio` and `sticker` or a `video/` MIME type for `file_read`, a hidden path, a path not to a plain non-empty file
 inside the working folder, a duplicate real file, an unsafe file name, a caption over 1024 UTF-8 bytes with files, and
 an eleventh file on a send.
-`CURSOR_INVALID` covers a cursor from another account, method, source, alias, operation or scope, and a token the
-real adapter did not issue; stored cursors live in process memory, at most 256 of them, and a restart makes them
-`CURSOR_INVALID`. `PERMISSION_DENIED`
+`CURSOR_INVALID` covers a cursor from another owner, account, method, source, alias, operation or scope, a legacy feed
+cursor issued before owner binding, and a token the real adapter did not issue; stored cursors live in process memory,
+at most 256 of them, and a restart makes them `CURSOR_INVALID`. The four feed sources bind a digest of the
+provider-reported current Telegram owner, so a cursor issued by another owner under the same alias is refused before
+any event is read, dispatched or turned into another effect, and refusals never carry a raw Telegram user id. A legacy
+feed cursor without an owner binding is refused the same way rather than accepted without an owner check; read again
+without a cursor and pass `since` to start a fresh owner-bound read. `PERMISSION_DENIED`
 refuses a declined ask on `file_read` or a commit, refuses a `thread_read` whose scope
 does not hold every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
 scheduled message that is not the account's own, refuses a poll in a chat that forbids it, refuses sending a file in a

@@ -219,6 +219,7 @@ const isUnixSecondsPath = (path: string): boolean =>
 const isCursorPath = (path: string): boolean =>
   /^fixture\.sources\.[A-Za-z0-9_.]+\.(?:cases\[\d+\]\.(?:input|answer)\.cursor|details\[\d+\]\.answer\.cursor)$/.test(path)
 const isCursorBindingPath = (path: string): boolean => /\.cursor\[decoded\]\.b$/.test(path)
+const isCursorOwnerDigestPath = (path: string): boolean => /\.cursor\[decoded\]\.o$/.test(path)
 const isCursorTimePath = (path: string): boolean => /\.cursor\[decoded\]\.t$/.test(path)
 const isCursorMessageIdPath = (path: string): boolean =>
   /\.cursor\[decoded\]\.(?:i|m)$/.test(path) || /\.cursor\[decoded\]\.c\.[^.]+$/.test(path)
@@ -336,6 +337,9 @@ export function fixtureSafetyFindings(value: unknown): string[] {
     } else if (isCursorBindingPath(path)) {
       if (typeof entry === "string" && CURSOR_BINDING_HASH.test(entry)) return
       findings.push(`${path} is not a cursor binding hash`)
+    } else if (isCursorOwnerDigestPath(path)) {
+      if (typeof entry === "string" && CURSOR_BINDING_HASH.test(entry)) return
+      findings.push(`${path} is not a cursor owner digest`)
     } else if (isCursorTimePath(path)) {
       if (isUnixSeconds(entry) || isCursorMessageId(entry)) return
       findings.push(`${path} is not a cursor time`)

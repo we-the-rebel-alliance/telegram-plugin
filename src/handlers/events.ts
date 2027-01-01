@@ -2,6 +2,7 @@
  * Shared pieces for the feed reads: one contract event for one Telegram message, page extras, cursors, the source
  * names the four feed methods answer and the total-order positions `mentions_list` and the folder feed share.
  */
+import { createHash } from "node:crypto"
 import { decodeBoundCursor, encodeBoundCursor, type CursorBinding } from "@we-the-rebel-alliance/plugin-contract/cursor"
 import {
   EVENT_LIMITS,
@@ -150,12 +151,26 @@ export function parsePageInput(input: unknown, options: ParseOptions, method: st
   return parsed.value
 }
 
+const OWNER_DIGEST = /^[0-9a-f]{16}$/
+const CURSOR_NEXT = "Read again without a cursor, with since, to start again."
+
+/** A decoded feed cursor: the method's state without the owner digest, and the bound owner digest. */
+export interface FeedCursor {
+  readonly state: Record<string, unknown>
+  readonly ownerDigest: string
+}
+
+/** A short SHA-256 digest of the provider-reported Telegram owner, never the raw user id. */
+export function ownerDigestOf(owner: { readonly id: string }): string {
+  return createHash("sha256").update(owner.id).digest("hex").slice(0, 16)
+}
+
 /** The refusal for a cursor that does not decode or has the wrong shape for a feed method. */
 export function cursorFailure(method: string): SourceError {
   return new SourceError({
     code: "CURSOR_INVALID",
-    what: `the cursor was not issued by ${method} for this Telegram account, source and scope`,
-    next: "Read again without a cursor, with since, to start again.",
+    what: `the cursor was not issued by ${method} for this Telegram account, owner, source and scope`,
+    next: CURSOR_NEXT,
   })
 }
 
@@ -164,17 +179,43 @@ export function decodeCursor(
   binding: CursorBinding,
   cursor: string | undefined,
   method: string,
-): Record<string, unknown> | undefined {
+): FeedCursor | undefined {
   if (cursor === undefined) return undefined
   const decoded = decodeBoundCursor(binding, cursor)
   if (!decoded.ok) throw cursorFailure(method)
-  return decoded.state
+  const ownerDigest = decoded.state["o"]
+  if (typeof ownerDigest !== "string" || !OWNER_DIGEST.test(ownerDigest)) {
+    throw new SourceError({
+      code: "CURSOR_INVALID",
+      what: `the cursor for ${method} has no verified Telegram owner binding and cannot be resumed`,
+      next: CURSOR_NEXT,
+    })
+  }
+  const { o: _owner, ...state } = decoded.state
+  return { state, ownerDigest }
 }
 
-/** Encode a feed cursor; a state too long for one cursor is refused with TOO_LARGE. */
-export function encodeCursor(binding: CursorBinding, state: Readonly<Record<string, unknown>>, method: string): string {
+/** Check a decoded cursor against the provider-reported current owner and return its state. */
+export function checkCursorOwner(cursor: FeedCursor, owner: { readonly id: string }, method: string): Record<string, unknown> {
+  if (cursor.ownerDigest !== ownerDigestOf(owner)) {
+    throw new SourceError({
+      code: "CURSOR_INVALID",
+      what: `the cursor for ${method} belongs to a different Telegram owner of this account`,
+      next: CURSOR_NEXT,
+    })
+  }
+  return cursor.state
+}
+
+/** Encode a feed cursor with its current owner digest; a state too long for one cursor is refused with TOO_LARGE. */
+export function encodeCursor(
+  binding: CursorBinding,
+  state: Readonly<Record<string, unknown>>,
+  method: string,
+  owner: { readonly id: string },
+): string {
   try {
-    return encodeBoundCursor(binding, state)
+    return encodeBoundCursor(binding, { ...state, o: ownerDigestOf(owner) })
   } catch {
     throw new SourceError({
       code: "TOO_LARGE",

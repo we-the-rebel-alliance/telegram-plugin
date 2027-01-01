@@ -18,6 +18,7 @@ import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import {
   SAVED_SOURCE,
   assertPageFits,
+  checkCursorOwner,
   checkSource,
   decodeCursor,
   effectiveMessages,
@@ -50,7 +51,10 @@ export function savedListHandler(runtime: HandlerRuntime): MethodHandler {
         source: SAVED_SOURCE,
         account: call.account,
       }
-      const state = decodeCursor(binding, request.cursor, "saved_list")
+      const cursor = decodeCursor(binding, request.cursor, "saved_list")
+      const user = await runtime.provider.user(call.account, call.signal)
+      const owner = ownerOf(user)
+      const state = cursor === undefined ? undefined : checkCursorOwner(cursor, owner, "saved_list")
       const now = (runtime.now ?? Date.now)()
       const position: Position =
         state === undefined
@@ -58,8 +62,6 @@ export function savedListHandler(runtime: HandlerRuntime): MethodHandler {
           : parsePosition(state, "saved_list")
       const afterCursor = position.c !== undefined && position.i !== undefined
 
-      const user = await runtime.provider.user(call.account, call.signal)
-      const owner = ownerOf(user)
       const savedChat: TelegramChat = {
         id: user.id,
         kind: "self",
@@ -101,11 +103,11 @@ export function savedListHandler(runtime: HandlerRuntime): MethodHandler {
         lastItem === undefined
           ? position
           : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id }
-      const cursor = encodeCursor(binding, positionState(nextPosition), "saved_list")
+      const encoded = encodeCursor(binding, positionState(nextPosition), "saved_list", owner)
       const more = selected.consumed < listed.length || anyFull
       const extras = pageExtras(packageName, now, undefined, selected.refused)
       return assertPageFits(
-        eventsListResult({ source: SAVED_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
+        eventsListResult({ source: SAVED_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
         65536,
         "saved_list",
       )
