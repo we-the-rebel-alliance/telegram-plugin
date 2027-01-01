@@ -58,14 +58,109 @@ function answerOf(value: unknown): Answer {
   return value as Answer
 }
 
-async function refusal(action: () => Promise<unknown>): Promise<{ readonly code: string; readonly message: string }> {
+function requirePlanId(value: unknown, label: string): string {
+  assert.equal(typeof value, "string", `${label} is a string`)
+  assert.ok(typeof value === "string" && value.length > 0, `${label} is nonempty`)
+  return value
+}
+
+interface RawRefusal {
+  readonly message: string
+  readonly data?: Readonly<Record<string, unknown>>
+  readonly name?: "Error" | "TypeError"
+}
+
+function rawRefusal(message: string, data?: Readonly<Record<string, unknown>>, name: "Error" | "TypeError" = "Error"): RawRefusal {
+  return { message, name, ...(data === undefined ? {} : { data }) }
+}
+
+function assertRawRefusal(error: unknown, expected: RawRefusal, label: string): void {
+  assert.ok(error instanceof Error, `${label} raw refusal is an Error`)
+  const name = expected.name ?? "Error"
+  assert.equal(error.name, name, `${label} raw refusal name`)
+  assert.equal(Object.getPrototypeOf(error), name === "TypeError" ? TypeError.prototype : Error.prototype, `${label} raw refusal prototype`)
+  const ownKeys = Reflect.ownKeys(error)
+  assert.equal(ownKeys.every((key) => typeof key === "string"), true, `${label} raw refusal has no hidden symbol fields`)
+  const actualKeys = (ownKeys as string[]).filter((key) => key !== "stack").sort()
+  const expectedKeys = ["message", ...(expected.data === undefined ? [] : ["data"])].sort()
+  assert.equal(mismatchOf(actualKeys, expectedKeys, `${label} raw refusal own fields`), undefined)
+  const messageDescriptor = Object.getOwnPropertyDescriptor(error, "message")
+  assert.ok(messageDescriptor !== undefined && "value" in messageDescriptor && messageDescriptor.enumerable === false, `${label} raw refusal message descriptor`)
+  assert.equal(messageDescriptor?.value, expected.message, `${label} raw refusal exact message`)
+  assert.ok(
+    typeof error.stack === "string" && error.stack.startsWith(`${name}: ${expected.message}`),
+    `${label} raw refusal stack starts with exact message`,
+  )
+  const dataDescriptor = Object.getOwnPropertyDescriptor(error, "data")
+  if (expected.data === undefined) {
+    assert.equal(dataDescriptor, undefined, `${label} raw refusal has no unexpected data field`)
+  } else {
+    assert.ok(dataDescriptor !== undefined && "value" in dataDescriptor, `${label} raw refusal data descriptor`)
+    assert.equal(mismatchOf(dataDescriptor.value, expected.data, `${label} raw refusal exact data`), undefined)
+  }
+}
+
+function rawErrorOf(error: unknown, expected: RawRefusal, label: string): { readonly code: string; readonly message: string } {
+  assertRawRefusal(error, expected, label)
+  const held = error as { readonly data?: { readonly code?: unknown }; readonly code?: unknown }
+  const message = error instanceof Error ? error.message : ""
+  const code = String(held.data?.code ?? held.code ?? /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1] ?? "")
+  return { code, message }
+}
+
+const PERMISSION_DENIED_NEXT =
+  "The person declined this change, or cannot be asked in this run. Do not ask again, do not try another tool for the same change, and do not look for another way. Tell the person it was not done."
+
+function permissionDeniedRefusal(method: string): RawRefusal {
+  return rawRefusal(
+    `PERMISSION_DENIED: telegram.${method} was refused: Permission denied: telegram.${method}. Next step: ${PERMISSION_DENIED_NEXT}`,
+    { code: "PERMISSION_DENIED", next: PERMISSION_DENIED_NEXT },
+  )
+}
+
+function cursorInvalidRefusal(method: string): RawRefusal {
+  return rawRefusal(
+    `CURSOR_INVALID: the cursor was not issued by ${method} for this Telegram account, source and scope. Next step: Read again without a cursor, with since, to start again.`,
+  )
+}
+
+const PLAN_INVALID_REFUSAL = rawRefusal(
+  "PLAN_INVALID: commit_send commits a plan and takes only { planId }; the grant names the account. Next step: Remove account from the commit input.",
+  { code: "PLAN_INVALID", next: "Remove account from the commit input." },
+)
+
+const FILE_ALREADY_FETCHED_REFUSAL = rawRefusal(
+  "INPUT_INVALID: the file was already fetched to telegram-files/work-2100101-2-0-work-report.txt. Next step: Read it there, or move it away and fetch it again.",
+  { code: "INPUT_INVALID", next: "Read it there, or move it away and fetch it again." },
+)
+
+const SAVED_OWNER_REFUSAL = rawRefusal(
+  "INPUT_INVALID: no chat has the id 9990001. Next step: Run chats_list and pass a chat id from it.",
+)
+
+function fixtureInvalid(message: string): RawRefusal {
+  return rawRefusal(`SYNTHETIC_FIXTURE_INVALID: ${message}`)
+}
+
+function fixtureUntrusted(message: string): RawRefusal {
+  return rawRefusal(`SYNTHETIC_FIXTURE_UNTRUSTED: ${message}`)
+}
+
+function fixtureMismatch(label: string, actual: unknown, expected: unknown): RawRefusal {
+  const mismatch = mismatchOf(actual, expected, label)
+  assert.ok(mismatch !== undefined, `${label} must differ for the negative control`)
+  return fixtureInvalid(mismatch)
+}
+
+async function refusal(
+  action: () => Promise<unknown>,
+  expected: RawRefusal,
+  label: string,
+): Promise<{ readonly code: string; readonly message: string }> {
   try {
     await action()
   } catch (error) {
-    const held = error as { readonly data?: { readonly code?: unknown }; readonly code?: unknown }
-    const message = error instanceof Error ? error.message : String(error)
-    const code = String(held.data?.code ?? held.code ?? /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1] ?? "")
-    return { code, message }
+    return rawErrorOf(error, expected, label)
   }
   assert.fail("expected a refusal")
 }
@@ -217,18 +312,26 @@ async function freshAsk(
   account: string,
   expectedDecision: "allow" | "deny",
   invocation: () => Promise<unknown>,
+  expectedRefusal?: RawRefusal,
 ): Promise<{ readonly value?: unknown; readonly refusal?: { readonly code: string; readonly message: string } }> {
   const start = plugin.permissionChecks.length
   const chronologyStart = plugin.chronology.length
   let value: unknown
-  let refused: { readonly code: string; readonly message: string } | undefined
+  let caught: unknown
   try {
     value = await invocation()
   } catch (error) {
-    const held = error as { readonly data?: { readonly code?: unknown }; readonly code?: unknown }
-    const message = error instanceof Error ? error.message : String(error)
-    const code = String(held.data?.code ?? held.code ?? /^([A-Z][A-Z0-9_]+):/.exec(message)?.[1] ?? "")
-    refused = { code, message }
+    caught = error
+  }
+  let refused: { readonly code: string; readonly message: string } | undefined
+  if (expectedDecision === "deny") {
+    assert.ok(caught !== undefined, `${method} denied invocation refused`)
+    refused = rawErrorOf(caught, expectedRefusal ?? permissionDeniedRefusal(method), `${method} denial`)
+  } else if (expectedRefusal !== undefined) {
+    assert.ok(caught !== undefined, `${method} expected refusal`)
+    refused = rawErrorOf(caught, expectedRefusal, `${method} refusal`)
+  } else if (caught !== undefined) {
+    assert.fail(`${method} allowed invocation unexpectedly refused: ${caught instanceof Error ? caught.message : String(caught)}`)
   }
   const entries = plugin.chronology.slice(chronologyStart)
   const checks = plugin.permissionChecks
@@ -272,8 +375,7 @@ async function freshAsk(
   assert.equal(check.decision, expectedDecision, `${method} fresh decision`)
   assert.equal(check.allowed, expectedDecision === "allow", `${method} fresh allowed flag`)
   if (expectedDecision === "deny") {
-    assert.ok(refused !== undefined, `${method} denied invocation refused`)
-    assert.equal(refused.code, "PERMISSION_DENIED", `${method} denial code`)
+    assert.equal(refused?.code, "PERMISSION_DENIED", `${method} denial code`)
     assert.equal(
       entries.some((entry: ChronologyEntry) => entry.kind === "provider"),
       false,
@@ -290,11 +392,12 @@ async function bracketedRefusal(
   folder: string | undefined,
   expectedState: unknown,
   label: string,
+  expectedRefusal: RawRefusal,
   action: () => Promise<unknown>,
 ): Promise<{ readonly code: string; readonly message: string }> {
   stateMismatch(await snapshotState(fake, folder), expectedState, `${label} pre-refusal state`)
   const marker = fake.calls.length
-  const refused = await refusal(action)
+  const refused = await refusal(action, expectedRefusal, label)
   const trace = requestTraceSince(fake, marker)
   assert.equal(mismatchOf(trace, [], `${label} complete request trace`), undefined)
   assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${label} mutation attempts`), undefined)
@@ -533,8 +636,7 @@ async function runPlanCommitCase(caseItem: TelegramConformanceCase, initialState
       assert.equal(mismatchOf(mutationAttemptsSince(fake, marker), [], `${caseItem.id} preview mutation attempts`), undefined)
       stateMismatch(await snapshotState(fake, location.folder), caseInitialState, `${caseItem.id} preview state`)
       assert.equal(preview["method"], caseItem.commit, `${caseItem.id} preview method`)
-      planId = String(preview["planId"])
-      assert.ok(planId.length > 0, `${caseItem.id} planId`)
+      planId = requirePlanId(preview["planId"], `${caseItem.id} planId`)
       const previewAnswer = { ...preview }
       delete previewAnswer["planId"]
       assert.equal(
@@ -699,7 +801,14 @@ async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: 
     })
     try {
       const marker = fake.calls.length
-      const repeated = await freshAsk(plugin, "file_read", caseItem.account, "allow", () => plugin.rpc("file_read", caseItem.planInput))
+      const repeated = await freshAsk(
+        plugin,
+        "file_read",
+        caseItem.account,
+        "allow",
+        () => plugin.rpc("file_read", caseItem.planInput),
+        FILE_ALREADY_FETCHED_REFUSAL,
+      )
       assert.equal(repeated.refusal?.code, "INPUT_INVALID")
       assert.match(repeated.refusal?.message ?? "", /already fetched/)
       assertRequestMethods(fake, marker, "file_read", "repeated", caseItem.account)
@@ -717,6 +826,93 @@ async function runFileReadCase(caseItem: TelegramConformanceCase, initialState: 
     rmSync(location.root, { recursive: true, force: true })
   }
 }
+
+test("raw refusal assertions reject altered denial messages and unexpected data before projection", () => {
+  const denialRefusals = [
+    ...Object.entries(manifest.methods)
+      .filter(([, entry]) => entry.effect === "ask")
+      .map(([method]) => permissionDeniedRefusal(method)),
+    FILE_ALREADY_FETCHED_REFUSAL,
+  ]
+  assert.equal(denialRefusals.length, 20)
+  for (const expected of denialRefusals) {
+    const altered = Object.assign(new Error(`${expected.message} altered`), {
+      data: structuredClone(expected.data),
+    })
+    assert.throws(() => rawErrorOf(altered, expected, "altered denial"), /raw refusal/)
+  }
+  const first = denialRefusals[0] as RawRefusal
+  const good = Object.assign(new Error(first.message), { data: structuredClone(first.data) })
+  assert.deepEqual(rawErrorOf(good, first, "exact denial"), { code: "PERMISSION_DENIED", message: first.message })
+  const unexpectedData = Object.assign(new Error(SAVED_OWNER_REFUSAL.message), { data: { code: "INPUT_INVALID" } })
+  assert.throws(() => rawErrorOf(unexpectedData, SAVED_OWNER_REFUSAL, "unexpected data"), /raw refusal/)
+  const extraOwnField = Object.assign(new Error(SAVED_OWNER_REFUSAL.message), { unexpected: true })
+  assert.throws(() => rawErrorOf(extraOwnField, SAVED_OWNER_REFUSAL, "unexpected own field"), /raw refusal/)
+  const alteredData = Object.assign(new Error(first.message), {
+    data: { ...(first.data as Record<string, unknown>), code: "OTHER" },
+  })
+  assert.throws(() => rawErrorOf(alteredData, first, "altered data"), /raw refusal/)
+  let getterRead = false
+  const beforeProjection = new Error("altered denial message")
+  Object.defineProperty(beforeProjection, "data", {
+    enumerable: true,
+    configurable: true,
+    get() {
+      getterRead = true
+      return { code: "PERMISSION_DENIED", next: PERMISSION_DENIED_NEXT }
+    },
+  })
+  assert.throws(() => rawErrorOf(beforeProjection, first, "before extraction"), /raw refusal/)
+  assert.equal(getterRead, false, "raw refusal check rejects before any projection reads data")
+  for (const badPlanId of [[], ["plan"], "", null, undefined, 123]) {
+    assert.throws(() => requirePlanId(badPlanId, "planId negative"), /planId negative/)
+  }
+  assert.equal(requirePlanId("plan_ok", "planId positive"), "plan_ok")
+})
+
+test("fake port preserves whole positional argument lists and exposes four-send extra positional nulls", async () => {
+  const sends: ReadonlyArray<{
+    readonly method: "send" | "sendFiles"
+    readonly alias: string
+    readonly input: Readonly<Record<string, unknown>>
+  }> = [
+    { method: "send", alias: "work", input: { chat: WORK_GROUP, text: POSTED_SEND } },
+    { method: "send", alias: "personal", input: { chat: PERSONAL_GROUP, text: POSTED_SEND } },
+    { method: "send", alias: "work", input: { chat: "1000002", text: POSTED_SEND } },
+    {
+      method: "sendFiles",
+      alias: "personal",
+      input: { chat: PERSONAL_PRIVATE, caption: "files", files: [{ name: "x.txt", bytes: new Uint8Array([1]) }] },
+    },
+  ]
+  for (const sendCase of sends) {
+    const fake = conformanceFake()
+    const marker = fake.calls.length
+    const method = fake[sendCase.method] as unknown as (...args: unknown[]) => Promise<unknown>
+    await method(sendCase.alias, sendCase.input, undefined, null)
+    const call = fake.calls[marker]
+    assert.ok(call !== undefined)
+    assert.equal(call.method, sendCase.method)
+    assert.equal(call.args.length, 4)
+    assert.equal(call.args[0], sendCase.alias)
+    assert.deepEqual(call.args[1], sendCase.input)
+    assert.equal(call.args[2], undefined)
+    assert.equal(call.args[3], null)
+    assert.deepEqual(call.extraArguments, [null])
+    const trace = requestTraceSince(fake, marker)
+    assert.equal(trace.length, 1)
+    assert.deepEqual(trace[0]?.extraArguments, [null])
+    const expectedNormal = expectedRequestsForAccount(
+      [{ method: sendCase.method, input: sendCase.input }],
+      sendCase.alias,
+    )
+    assert.notEqual(mismatchOf(trace, expectedNormal, `${sendCase.method} extra positional argument trace`), undefined)
+    assert.notEqual(
+      mismatchOf(mutationAttemptsSince(fake, marker), [], `${sendCase.method} extra positional argument attempts`),
+      undefined,
+    )
+  }
+})
 
 test("the public syntheticProviderFixture factory covers the 18 pairs, file_read and four distinct cursors", async () => {
   let factoryCalls = 0
@@ -1241,8 +1437,13 @@ test("four distinct cursors follow every page through restarts with typed nonrep
 
       const control = await openPlugin(fake, { journalPath: join(root, "control.sqlite"), access: "all" })
       try {
-        const wrongAlias = await bracketedRefusal(fake, undefined, expectedStateAfterArrival, `${cursorCase.method} same source other alias`, () =>
-          control.call(cursorCase.method, { ...cursorCase.input, account: "personal", cursor: cursorAfterNew }),
+        const wrongAlias = await bracketedRefusal(
+          fake,
+          undefined,
+          expectedStateAfterArrival,
+          `${cursorCase.method} same source other alias`,
+          cursorInvalidRefusal(cursorCase.method),
+          () => control.call(cursorCase.method, { ...cursorCase.input, account: "personal", cursor: cursorAfterNew }),
         )
         assert.equal(wrongAlias.code, "CURSOR_INVALID", `${cursorCase.method} refuses another alias`)
         const wrongMethod = cursorCase.method === "events_list" ? "direct_list" : "events_list"
@@ -1250,18 +1451,33 @@ test("four distinct cursors follow every page through restarts with typed nonrep
           wrongMethod === "events_list"
             ? { account: "work", scope: { chats: ["-1000000800000001"] }, cursor: cursorAfterNew, limit: 1 }
             : { account: "work", cursor: cursorAfterNew, limit: 1 }
-        const wrong = await bracketedRefusal(fake, undefined, expectedStateAfterArrival, `${cursorCase.method} other source`, () =>
-          control.call(wrongMethod, wrongMethodInput),
+        const wrong = await bracketedRefusal(
+          fake,
+          undefined,
+          expectedStateAfterArrival,
+          `${cursorCase.method} other source`,
+          cursorInvalidRefusal(wrongMethod),
+          () => control.call(wrongMethod, wrongMethodInput),
         )
         assert.equal(wrong.code, "CURSOR_INVALID", `${cursorCase.method} cursor refuses another method`)
         if (cursorCase.method === "events_list") {
-          const wrongScope = await bracketedRefusal(fake, undefined, expectedStateAfterArrival, `${cursorCase.method} same source other scope`, () =>
-            control.call("events_list", { account: "work", scope: { chats: ["-1000000800000001"] }, cursor: cursorAfterNew, limit: 1 }),
+          const wrongScope = await bracketedRefusal(
+            fake,
+            undefined,
+            expectedStateAfterArrival,
+            `${cursorCase.method} same source other scope`,
+            cursorInvalidRefusal("events_list"),
+            () => control.call("events_list", { account: "work", scope: { chats: ["-1000000800000001"] }, cursor: cursorAfterNew, limit: 1 }),
           )
           assert.equal(wrongScope.code, "CURSOR_INVALID", "events cursor refuses another scope")
         }
-        const tampered = await bracketedRefusal(fake, undefined, expectedStateAfterArrival, `${cursorCase.method} tampered cursor`, () =>
-          control.call(cursorCase.method, { ...cursorCase.input, cursor: `${cursorAfterNew.slice(0, -2)}xx` }),
+        const tampered = await bracketedRefusal(
+          fake,
+          undefined,
+          expectedStateAfterArrival,
+          `${cursorCase.method} tampered cursor`,
+          cursorInvalidRefusal(cursorCase.method),
+          () => control.call(cursorCase.method, { ...cursorCase.input, cursor: `${cursorAfterNew.slice(0, -2)}xx` }),
         )
         assert.equal(tampered.code, "CURSOR_INVALID", `${cursorCase.method} refuses a tampered cursor`)
       } finally {
@@ -1283,6 +1499,7 @@ async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCas
   const oldOwner = { id: "telegram:1000002", label: "Bo Example" }
   const replacementSavedTrace = expectedRequestsForAccount(
     [
+      { method: "user" },
       { method: "watch" },
       { method: "newer", input: { chat: "9990001", limit: 2, afterId: 1 } },
     ],
@@ -1290,6 +1507,7 @@ async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCas
   )
   const plainSavedRefusalTrace = expectedRequestsForAccount(
     [
+      { method: "user" },
       { method: "watch" },
       { method: "newer", input: { chat: "9990001", limit: 2, afterId: 1 } },
     ],
@@ -1319,12 +1537,14 @@ async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCas
       const plainRoot = mkdtempSync(join(tmpdir(), "tg-conformance-owner-plain-"))
       try {
         const expectedPlainState = await snapshotState(plain)
+        const plainUserCalls: Array<readonly unknown[]> = []
         let plainSwitched = false
         const plainProvider = {
           ...plain,
-          async user(alias: string, signal?: AbortSignal) {
-            if (alias === "work" && plainSwitched) return replacementUser
-            return plain.user(alias, signal)
+          async user(...args: unknown[]) {
+            plainUserCalls.push([...args])
+            const answered = (await Reflect.apply(plain.user, plain, args)) as Awaited<ReturnType<FakeTelegram["user"]>>
+            return args[0] === "work" && plainSwitched ? replacementUser : answered
           },
         }
         const first = await registered(runtimeFor(undefined, { provider: plainProvider, now: () => CONFORMANCE_NOW_MS }), {
@@ -1363,7 +1583,11 @@ async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCas
           stateMismatch(await snapshotState(plain), expectedPlainState, "plain saved pre-refusal complete state")
           const marker = plain.calls.length
           const chronologyMarker = second.chronology.length
-          const failed = await refusal(() => second.call("saved_list", { ...cursorCase.input, cursor: firstCursor }))
+          const failed = await refusal(
+            () => second.call("saved_list", { ...cursorCase.input, cursor: firstCursor }),
+            SAVED_OWNER_REFUSAL,
+            "plain saved refusal",
+          )
           assert.equal(failed.code, "INPUT_INVALID", "saved_list without a replacement chat fails on the new saved chat id")
           assertPermissionChronology(second, chronologyMarker, "plain saved refusal", "work", "saved_list")
           assertProtectedChronology(second, chronologyMarker, "plain saved refusal")
@@ -1379,6 +1603,14 @@ async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCas
         } finally {
           await second.dispose()
         }
+        assert.deepEqual(
+          plainUserCalls.map((args) => [args[0], args.length, args[1] instanceof AbortSignal]),
+          [
+            ["work", 2, true],
+            ["work", 2, true],
+          ],
+          "plain saved records every user call from beginning through refusal and disposal",
+        )
       } finally {
         rmSync(plainRoot, { recursive: true, force: true })
       }
@@ -1387,12 +1619,14 @@ async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCas
         now: () => CONFORMANCE_NOW_MS,
       })
       const expectedState = await snapshotState(fake)
+      const userCalls: Array<readonly unknown[]> = []
       let switched = false
       const provider = {
         ...fake,
-        async user(alias: string, signal?: AbortSignal) {
-          if (alias === "work" && switched) return replacementUser
-          return fake.user(alias, signal)
+        async user(...args: unknown[]) {
+          userCalls.push([...args])
+          const answered = (await Reflect.apply(fake.user, fake, args)) as Awaited<ReturnType<FakeTelegram["user"]>>
+          return args[0] === "work" && switched ? replacementUser : answered
         },
       }
       const first = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
@@ -1463,17 +1697,27 @@ async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCas
       } finally {
         await second.dispose()
       }
+      assert.deepEqual(
+        userCalls.map((args) => [args[0], args.length, args[1] instanceof AbortSignal]),
+        [
+          ["work", 2, true],
+          ["work", 2, true],
+        ],
+        "saved replacement records every user call from beginning through disposal",
+      )
       return
     }
     const fake = cursorCase.fake()
     const expectedState = await snapshotState(fake)
-    const switchedGenericTrace = expectedRequestsForAccount(expectedCursorRequests(cursorCase.id, "pages", 1).slice(1), "work")
+    const switchedGenericTrace = expectedRequestsForAccount(expectedCursorRequests(cursorCase.id, "pages", 1), "work")
+    const userCalls: Array<readonly unknown[]> = []
     let switched = false
     const provider = {
       ...fake,
-      async user(alias: string, signal?: AbortSignal) {
-        if (alias === "work" && switched) return replacementUser
-        return fake.user(alias, signal)
+      async user(...args: unknown[]) {
+        userCalls.push([...args])
+        const answered = (await Reflect.apply(fake.user, fake, args)) as Awaited<ReturnType<FakeTelegram["user"]>>
+        return args[0] === "work" && switched ? replacementUser : answered
       },
     }
     const first = await registered(runtimeFor(undefined, { provider, now: () => CONFORMANCE_NOW_MS }), {
@@ -1553,6 +1797,14 @@ async function expectOwnerSubstitutionRuntimeGap(cursorMethod: TelegramCursorCas
     } finally {
       await second.dispose()
     }
+    assert.deepEqual(
+      userCalls.map((args) => [args[0], args.length, args[1] instanceof AbortSignal]),
+      [
+        ["work", 2, true],
+        ["work", 2, true],
+      ],
+      `${cursorCase.method} owner-gap records every user call from beginning through disposal`,
+    )
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -1578,9 +1830,14 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
     stateMismatch(await snapshotState(fake), initialExpected, "wrong-controls initial state")
     try {
       const preview = answerOf(await plugin.call(sendCase.plan, sendCase.planInput))
-      const planId = String(preview["planId"])
-      const wrongCommit = await bracketedRefusal(fake, undefined, initialExpected, "wrong-account failed send", () =>
-        plugin.rpc(sendCase.commit as string, { planId, account: "personal" }),
+      const planId = requirePlanId(preview["planId"], "wrong-controls planId")
+      const wrongCommit = await bracketedRefusal(
+        fake,
+        undefined,
+        initialExpected,
+        "wrong-account failed send",
+        PLAN_INVALID_REFUSAL,
+        () => plugin.rpc(sendCase.commit as string, { planId, account: "personal" }),
       )
       assert.equal(wrongCommit.code, "PLAN_INVALID")
       const approvalMarker = fake.calls.length
@@ -1758,29 +2015,65 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
       },
     })
 
-    for (const [label, action] of [
-      ["empty-state wrong-file_read fixture", () => telegramConformanceCases(emptyStateFixture)],
-      ["wrong-file_read fixture", () => telegramConformanceCases(wrongFileReadFixture)],
-      ["wrong-account fixture", () => telegramConformanceCases(wrongAccountFixture)],
-      ["wrong-state deletion fixture", () => createFixture(() => wrongStateFixture, (value) => value === wrongStateFixture)],
-      ["wrong-plugin fixture", () => createFixture(() => wrongPluginFixture, (value) => value === wrongPluginFixture)],
-      ["wrong-plugin cases", () => telegramConformanceCases(wrongPluginFixture)],
-    ] as const) {
-      const refused = await bracketedRefusal(controlFake, undefined, controlExpected, label, action)
+    const fixtureRefusals: ReadonlyArray<readonly [string, RawRefusal, () => Promise<unknown>]> = [
+      [
+        "empty-state wrong-file_read fixture",
+        fixtureMismatch("fixture.state", emptyStateFixture.state, fixture.state),
+        () => telegramConformanceCases(emptyStateFixture),
+      ],
+      [
+        "wrong-file_read fixture",
+        fixtureMismatch("fixture.expectedEffects", wrongFileReadFixture.expectedEffects, fixture.expectedEffects),
+        () => telegramConformanceCases(wrongFileReadFixture),
+      ],
+      [
+        "wrong-account fixture",
+        fixtureMismatch("fixture.expectedEffects", wrongAccountFixture.expectedEffects, fixture.expectedEffects),
+        () => telegramConformanceCases(wrongAccountFixture),
+      ],
+      [
+        "wrong-state deletion fixture",
+        fixtureMismatch("factory fixture.state", wrongStateFixture.state, fixture.state),
+        () => createFixture(() => wrongStateFixture, (value) => value === wrongStateFixture),
+      ],
+      [
+        "wrong-plugin fixture",
+        fixtureInvalid("factory fixture plugin is wrong, expected telegram"),
+        () => createFixture(() => wrongPluginFixture, (value) => value === wrongPluginFixture),
+      ],
+      [
+        "wrong-plugin cases",
+        fixtureInvalid("fixture plugin is wrong, expected telegram"),
+        () => telegramConformanceCases(wrongPluginFixture),
+      ],
+    ]
+    for (const [label, expectedRefusal, action] of fixtureRefusals) {
+      const refused = await bracketedRefusal(controlFake, undefined, controlExpected, label, expectedRefusal, action)
       assert.equal(refused.code, "SYNTHETIC_FIXTURE_INVALID", label)
     }
 
-    const notTrustedFactoryFixture = await bracketedRefusal(controlFake, undefined, controlExpected, "untrusted plain fixture", () =>
-      createFixture(() => ({ kind: "synthetic-provider-fixture" }) as unknown as SyntheticProviderFixture),
+    const notTrustedFactoryFixture = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "untrusted plain fixture",
+      fixtureInvalid("factory fixture is not frozen"),
+      () => createFixture(() => ({ kind: "synthetic-provider-fixture" }) as unknown as SyntheticProviderFixture),
     )
     assert.equal(notTrustedFactoryFixture.code, "SYNTHETIC_FIXTURE_INVALID")
 
-    const frozenMutation = await bracketedRefusal(controlFake, undefined, controlExpected, "frozen spec mutation", () =>
-      createFixture((spec) => {
-        const state = (spec as unknown as { state: { accounts?: unknown } }).state
-        delete state.accounts
-        return syntheticProviderFixture(spec)
-      }),
+    const frozenMutation = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "frozen spec mutation",
+      rawRefusal("Cannot delete property 'accounts' of #<Object>", undefined, "TypeError"),
+      () =>
+        createFixture((spec) => {
+          const state = (spec as unknown as { state: { accounts?: unknown } }).state
+          delete state.accounts
+          return syntheticProviderFixture(spec)
+        }),
     )
     assert.ok(frozenMutation.message.length > 0, "mutating the supplied frozen spec is refused")
 
@@ -1799,15 +2092,25 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
     const verifiedExternalFixture = await createFixture(secondKit.syntheticProviderFixture, secondKit.isTrustedSyntheticFixture)
     assert.equal(secondKit.isTrustedSyntheticFixture(verifiedExternalFixture), true)
     assert.equal(isTrustedSyntheticFixture(verifiedExternalFixture), false)
-    const noLocalTrust = await bracketedRefusal(controlFake, undefined, controlExpected, "second module fixture without verifier", () =>
-      telegramConformanceCases(externalFixture),
+    const noLocalTrust = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "second module fixture without verifier",
+      fixtureUntrusted("pass a fixture trusted by the matching contract module or verifier"),
+      () => telegramConformanceCases(externalFixture),
     )
     assert.equal(noLocalTrust.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
     const externalCases = await telegramConformanceCases(externalFixture, secondKit.isTrustedSyntheticFixture)
     assert.equal(externalCases.cases.length, 19)
     assert.equal(externalCases.fixture, externalFixture)
-    const refusedVerifier = await bracketedRefusal(controlFake, undefined, controlExpected, "refused injected verifier", () =>
-      telegramConformanceCases(externalFixture, () => false),
+    const refusedVerifier = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "refused injected verifier",
+      fixtureUntrusted("the supplied trust verifier refused the fixture"),
+      () => telegramConformanceCases(externalFixture, () => false),
     )
     assert.equal(refusedVerifier.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
     const allowedVerifier = await telegramConformanceCases(externalFixture, (value) => value === externalFixture)
@@ -1821,18 +2124,33 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
     const frozenClone = freezeClone(structuredClone(fixture)) as SyntheticProviderFixture
     const frozenCloneFromFactory = await createFixture(() => frozenClone)
     assert.equal(isTrustedSyntheticFixture(frozenCloneFromFactory), false)
-    const frozenCloneCasesRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "frozen clone without local trust", () =>
-      telegramConformanceCases(frozenClone),
+    const frozenCloneCasesRefusal = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "frozen clone without local trust",
+      fixtureUntrusted("pass a fixture trusted by the matching contract module or verifier"),
+      () => telegramConformanceCases(frozenClone),
     )
     assert.equal(frozenCloneCasesRefusal.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
 
     const mutableSpread = { ...fixture }
-    const mutableSpreadRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "mutable spread fixture", () =>
-      createFixture(() => mutableSpread as SyntheticProviderFixture),
+    const mutableSpreadRefusal = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "mutable spread fixture",
+      fixtureInvalid("factory fixture is not frozen"),
+      () => createFixture(() => mutableSpread as SyntheticProviderFixture),
     )
     assert.equal(mutableSpreadRefusal.code, "SYNTHETIC_FIXTURE_INVALID")
-    const spreadCasesRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "mutable spread cases", () =>
-      telegramConformanceCases(mutableSpread as SyntheticProviderFixture),
+    const spreadCasesRefusal = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "mutable spread cases",
+      fixtureUntrusted("pass a fixture trusted by the matching contract module or verifier"),
+      () => telegramConformanceCases(mutableSpread as SyntheticProviderFixture),
     )
     assert.equal(spreadCasesRefusal.code, "SYNTHETIC_FIXTURE_UNTRUSTED")
     const externalOnlyOptions = Object.freeze({
@@ -1846,24 +2164,44 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
       ...fixture,
       options: Object.freeze({ unexpected: true }),
     }) as unknown as SyntheticProviderFixture
-    const badOptionsRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "unexpected newer options", () =>
-      createFixture(() => badOptions),
+    const badOptionsRefusal = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "unexpected newer options",
+      fixtureMismatch("factory fixture.options", (badOptions as unknown as Record<string, unknown>)["options"], {}),
+      () => createFixture(() => badOptions),
     )
     assert.equal(badOptionsRefusal.code, "SYNTHETIC_FIXTURE_INVALID")
     const strayUncertain = Object.freeze({
       ...fixture,
       uncertain: Object.freeze({ method: "commit_send" }),
     }) as unknown as SyntheticProviderFixture
-    const strayUntrusted = await bracketedRefusal(controlFake, undefined, controlExpected, "stray uncertain without verifier", () =>
-      createFixture(() => strayUncertain),
+    const strayUntrusted = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "stray uncertain without verifier",
+      fixtureInvalid("factory fixture has an unexpected own field uncertain"),
+      () => createFixture(() => strayUncertain),
     )
     assert.equal(strayUntrusted.code, "SYNTHETIC_FIXTURE_INVALID")
-    const strayRefusal = await bracketedRefusal(controlFake, undefined, controlExpected, "stray uncertain fixture", () =>
-      createFixture(() => strayUncertain, (value) => value === strayUncertain),
+    const strayRefusal = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "stray uncertain fixture",
+      fixtureInvalid("factory fixture has an unexpected own field uncertain"),
+      () => createFixture(() => strayUncertain, (value) => value === strayUncertain),
     )
     assert.equal(strayRefusal.code, "SYNTHETIC_FIXTURE_INVALID")
-    const wrongKindFactory = await bracketedRefusal(controlFake, undefined, controlExpected, "wrong-kind factory", () =>
-      createFixture(() => ({ kind: "wrong", plugin: "telegram" }) as unknown as SyntheticProviderFixture),
+    const wrongKindFactory = await bracketedRefusal(
+      controlFake,
+      undefined,
+      controlExpected,
+      "wrong-kind factory",
+      fixtureInvalid("factory fixture is not frozen"),
+      () => createFixture(() => ({ kind: "wrong", plugin: "telegram" }) as unknown as SyntheticProviderFixture),
     )
     assert.equal(wrongKindFactory.code, "SYNTHETIC_FIXTURE_INVALID")
     for (const [label, mutateSpec] of [
@@ -1871,34 +2209,60 @@ test("deliberate wrong-answer controls fail for fixture, trust, plugin, account,
       ["hidden fetch wrapper", (spec: Parameters<typeof syntheticProviderFixture>[0]) => ({ ...spec, fetch: () => ({ status: 200, body: {} }) })],
       ["hidden mcp wrapper", (spec: Parameters<typeof syntheticProviderFixture>[0]) => ({ ...spec, mcp: { tools: [], call: () => null } })],
     ] as const) {
-      const refused = await bracketedRefusal(controlFake, undefined, controlExpected, label, () =>
-        createFixture((spec) => syntheticProviderFixture(mutateSpec(spec))),
+      const refused = await bracketedRefusal(
+        controlFake,
+        undefined,
+        controlExpected,
+        label,
+        fixtureUntrusted("a wrapped local factory must be the default factory or supply an explicit verifier"),
+        () => createFixture((spec) => syntheticProviderFixture(mutateSpec(spec))),
       )
       assert.equal(refused.code, "SYNTHETIC_FIXTURE_UNTRUSTED", label)
     }
-    const hiddenFieldCopies: ReadonlyArray<readonly [string, () => SyntheticProviderFixture]> = [
-      ["null accounts copy", () => {
-        const copy = { ...fixture, accounts: null } as unknown as SyntheticProviderFixture
-        return freezeClone(copy) as SyntheticProviderFixture
-      }],
-      ["hidden uncertain copy", () => {
-        const copy = { ...fixture }
-        Object.defineProperty(copy, "uncertain", { value: Object.freeze({ method: "extra" }) })
-        return freezeClone(copy) as SyntheticProviderFixture
-      }],
-      ["extra field copy", () => {
-        const copy = { ...fixture, extra: null } as unknown as SyntheticProviderFixture
-        return freezeClone(copy) as SyntheticProviderFixture
-      }],
-      ["hidden symbol copy", () => {
-        const copy = { ...fixture }
-        Object.defineProperty(copy, Symbol("extra"), { value: true })
-        return freezeClone(copy) as SyntheticProviderFixture
-      }],
+    const hiddenFieldCopies: ReadonlyArray<readonly [string, RawRefusal, () => SyntheticProviderFixture]> = [
+      [
+        "null accounts copy",
+        fixtureMismatch("factory fixture.accounts", null, fixture.accounts),
+        () => {
+          const copy = { ...fixture, accounts: null } as unknown as SyntheticProviderFixture
+          return freezeClone(copy) as SyntheticProviderFixture
+        },
+      ],
+      [
+        "hidden uncertain copy",
+        fixtureInvalid("factory fixture.uncertain is not an enumerable frozen data field"),
+        () => {
+          const copy = { ...fixture }
+          Object.defineProperty(copy, "uncertain", { value: Object.freeze({ method: "extra" }) })
+          return freezeClone(copy) as SyntheticProviderFixture
+        },
+      ],
+      [
+        "extra field copy",
+        fixtureInvalid("factory fixture has an unexpected own field extra"),
+        () => {
+          const copy = { ...fixture, extra: null } as unknown as SyntheticProviderFixture
+          return freezeClone(copy) as SyntheticProviderFixture
+        },
+      ],
+      [
+        "hidden symbol copy",
+        fixtureInvalid("factory fixture has a hidden symbol field"),
+        () => {
+          const copy = { ...fixture }
+          Object.defineProperty(copy, Symbol("extra"), { value: true })
+          return freezeClone(copy) as SyntheticProviderFixture
+        },
+      ],
     ]
-    for (const [label, makeCopy] of hiddenFieldCopies) {
-      const refused = await bracketedRefusal(controlFake, undefined, controlExpected, label, () =>
-        createFixture(() => makeCopy()),
+    for (const [label, expectedRefusal, makeCopy] of hiddenFieldCopies) {
+      const refused = await bracketedRefusal(
+        controlFake,
+        undefined,
+        controlExpected,
+        label,
+        expectedRefusal,
+        () => createFixture(() => makeCopy()),
       )
       assert.equal(refused.code, "SYNTHETIC_FIXTURE_INVALID", label)
     }

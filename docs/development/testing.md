@@ -65,7 +65,10 @@ arrays and objects. `telegramConformanceCases(fixture)` validates every field an
 or expectations explicitly. It checks fresh evaluated permissions with exact method, alias, resources and decision in
 ordered per-invocation chronology before every protected provider call and every readback invocation (including both
 chat reads and both file downloads in forward readback), a complete immutable ordered request trace recorded at entry
-with exact inputs, null/extra-field sensitivity and no unexpected reads, exact arguments, results and complete independent preview, readback and cursor-page answers, all
+with complete positional argument lists, extra-argument and null sensitivity and no unexpected reads or bypassed
+replacement-owner user calls from beginning through disposal, exact raw refusal shape/message/data checked before any
+projection with intentional altered-message and unexpected-data negatives, strict nonempty string plan ids, exact
+arguments, results and complete independent preview, readback and cursor-page answers, all
 mutation attempts across methods and accounts (including failures), independent complete states after each stage,
 attachment bytes for reads and forwards, a complete recursive workspace snapshot including the source upload,
 surprise files, directories and modes, two aliases, restart replay, typed nonrepeated cursors across every page with a

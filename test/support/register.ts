@@ -120,6 +120,8 @@ export type ChronologyEntry =
       readonly kind: "provider"
       readonly method: string
       readonly alias: string
+      readonly args: readonly unknown[]
+      readonly extraArguments?: readonly unknown[]
     }
 
 /** One fresh evaluated permission assertion, including the effective ask and decision for that invocation. */
@@ -407,7 +409,15 @@ export async function registered(runtime: HandlerRuntime, options: RegisteredOpt
       const method = String(property)
       return (...args: unknown[]) => {
         const alias = typeof args[0] === "string" ? args[0] : ""
-        chronology.push({ kind: "provider", method, alias })
+        const declared = method === "user" || method === "folders" ? 2 : 3
+        const extra = args.length > declared ? args.slice(declared) : []
+        chronology.push({
+          kind: "provider",
+          method,
+          alias,
+          args: Object.freeze([...args]),
+          ...(extra.length === 0 ? {} : { extraArguments: Object.freeze([...extra]) }),
+        })
         return Reflect.apply(value as (...inner: unknown[]) => unknown, target, args)
       }
     },

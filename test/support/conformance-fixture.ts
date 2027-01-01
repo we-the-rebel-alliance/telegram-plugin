@@ -2011,22 +2011,28 @@ export function expectedStateAfter(
 export function mutationAttemptsSince(
   fake: FakeTelegram,
   fromIndex: number,
-): ReadonlyArray<{ readonly method: string; readonly alias: string; readonly input: unknown }> {
+): ReadonlyArray<{ readonly method: string; readonly alias: string; readonly input: unknown; readonly extraArguments?: readonly unknown[] }> {
   return fake.calls
     .slice(fromIndex)
     .filter((call) => EFFECT_METHODS.has(call.method))
-    .map((call) => ({ method: call.method, alias: call.alias, input: call.input }))
+    .map((call) => ({
+      method: call.method,
+      alias: call.alias,
+      input: call.input,
+      ...(call.extraArguments === undefined ? {} : { extraArguments: call.extraArguments }),
+    }))
 }
 
 /** Complete ordered provider requests, including reads, after an index. Inputs are immutable entry snapshots. */
 export function requestTraceSince(
   fake: FakeTelegram,
   fromIndex: number,
-): ReadonlyArray<{ readonly method: string; readonly alias: string; readonly input?: unknown }> {
+): ReadonlyArray<{ readonly method: string; readonly alias: string; readonly input?: unknown; readonly extraArguments?: readonly unknown[] }> {
   return fake.calls.slice(fromIndex).map((call) => ({
     method: call.method,
     alias: call.alias,
     ...(Object.hasOwn(call, "input") ? { input: call.input } : {}),
+    ...(call.extraArguments === undefined ? {} : { extraArguments: call.extraArguments }),
   }))
 }
 
