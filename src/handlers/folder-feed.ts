@@ -14,6 +14,7 @@
  * counting refused ones, so a full chat is not overtaken and consumed messages stay a prefix by id.
  */
 import type { CursorBinding } from "@we-the-rebel-alliance/plugin-contract/cursor"
+import type { Owner } from "@we-the-rebel-alliance/plugin-contract/manifest"
 import {
   SourceError,
   eventsListResult,
@@ -31,6 +32,7 @@ import { noChat } from "../provider/telegram.ts"
 import {
   CHATS_SOURCE,
   assertPageFits,
+  checkCursorOwner,
   compareChat,
   compareMessages,
   decodeCursor,
@@ -38,9 +40,11 @@ import {
   encodeCursor,
   fitPageItems,
   messageEvent,
+  ownerChatIdOf,
   pageExtras,
   parsePosition,
   positionState,
+  savedChatFailure,
   screenMessageEvents,
   type Position,
 } from "./events.ts"
@@ -66,19 +70,21 @@ export async function folderEventsList(
     account: call.account,
     scope,
   }
-  const state = decodeCursor(binding, request.cursor, "events_list")
+  const cursor = decodeCursor(binding, request.cursor, "events_list")
+  const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
+  const state = cursor === undefined ? undefined : checkCursorOwner(cursor, owner, "events_list")
   const now = (runtime.now ?? Date.now)()
   const position: Position =
     state === undefined
       ? { t: Math.floor(startTime(request, now) / 1000) }
-      : parsePosition(state, "events_list")
+      : parsePosition(state, "events_list", owner)
 
   const chatNamed = (id: string): boolean => namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, id)
   const allChats = new Map<string, TelegramChat>()
   const explicitlyAllowed = new Set<string>()
   for (const chatId of parsed.chats) {
     const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal)
-    if (found === undefined) throw noChat(chatId)
+    if (found === undefined) throw chatId === ownerChatIdOf(owner) ? savedChatFailure() : noChat(chatId)
     if (!allChats.has(found.id)) allChats.set(found.id, found)
     if (chatNamed(found.id)) explicitlyAllowed.add(found.id)
   }
@@ -111,6 +117,7 @@ export async function folderEventsList(
     call,
     request,
     binding,
+    owner,
     position,
     now,
     readable,
@@ -125,6 +132,7 @@ export async function walkChatsByPosition(input: {
   readonly call: MethodCall
   readonly request: EventsListRequest
   readonly binding: CursorBinding
+  readonly owner: Owner
   readonly position: Position
   readonly now: number
   readonly readable: readonly TelegramChat[]
@@ -132,9 +140,8 @@ export async function walkChatsByPosition(input: {
   readonly scope: Scope | undefined
   readonly extraCursorState?: Readonly<Record<string, unknown>>
 }): Promise<EventsListResult> {
-  const { runtime, call, request, binding, position, now, readable, skippedPrivate, scope, extraCursorState } = input
+  const { runtime, call, request, binding, owner, position, now, readable, skippedPrivate, scope, extraCursorState } = input
   const currentSecond = Math.floor(now / 1000)
-  const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
   const ownCursorChat = position.c !== undefined && position.i !== undefined ? position.c : undefined
   const candidates = readable.filter(
     (chat) =>
@@ -161,11 +168,19 @@ export async function walkChatsByPosition(input: {
       else if (order === 0) query = { afterId: position.i }
       else query = { since: position.t }
     }
-    const found = await runtime.provider.newer(
-      call.account,
-      { chat: chat.id, limit: request.limit + 1, ...query },
-      call.signal,
-    )
+    let found: readonly TelegramMessage[]
+    try {
+      found = await runtime.provider.newer(
+        call.account,
+        { chat: chat.id, limit: request.limit + 1, ...query },
+        call.signal,
+      )
+    } catch (error) {
+      if (chat.id === ownerChatIdOf(owner) && error instanceof SourceError && error.code === "INPUT_INVALID") {
+        throw savedChatFailure()
+      }
+      throw error
+    }
     const eligible = effectiveMessages(found, {
       ...(ownChat ? { floor: position.t } : {}),
       holdBackBefore: currentSecond,
@@ -208,9 +223,9 @@ export async function walkChatsByPosition(input: {
   const refused: RefusedEvent[] = [...selected.refused, ...extraRefused]
   const cursorState =
     extraCursorState === undefined
-      ? positionState(nextPosition)
-      : { ...positionState(nextPosition), ...extraCursorState }
-  const cursor = encodeCursor(binding, cursorState, "events_list")
+      ? positionState(nextPosition, owner)
+      : { ...positionState(nextPosition, owner), ...extraCursorState }
+  const cursor = encodeCursor(binding, cursorState, "events_list", owner)
   const extras = pageExtras(packageName, now, scope, refused)
   return assertPageFits(
     eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),

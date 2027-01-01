@@ -280,6 +280,9 @@ test("real adapter maps forward, pin, unpin, archive and closePoll to @mtcute/co
     async use(_alias, _signal, action) {
       return action(client)
     },
+    async bind(_alias, _signal, action) {
+      return action(connections)
+    },
     async watch() {
       return () => undefined
     },

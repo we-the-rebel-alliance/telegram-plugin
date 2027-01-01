@@ -17,17 +17,20 @@ import {
   type Scope,
   type SourceEvent,
 } from "@we-the-rebel-alliance/plugin-contract/events"
-import type { MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
+import type { MethodCall, MethodHandler } from "@we-the-rebel-alliance/plugin-contract/register"
 import { packageName } from "../manifest.ts"
 import type { TelegramChat, TelegramMessage } from "../provider/port.ts"
 import { noChat } from "../provider/telegram.ts"
 import {
   CHATS_SOURCE,
   assertPageFits,
+  checkCursorOwner,
   checkSource,
   compareChat,
   cursorFailure,
   decodeCursor,
+  decodeCursorChatId,
+  encodeCursorChatId,
   effectiveMessages,
   encodeCursor,
   fitPageItems,
@@ -35,18 +38,19 @@ import {
   isPlainObject,
   isSecond,
   messageEvent,
+  ownerChatIdOf,
   pageExtras,
   parsePageInput,
   parsePosition,
+  savedChatFailure,
   screenMessageEvents,
   type Position,
 } from "./events.ts"
 import { folderEventsList, walkChatsByPosition } from "./folder-feed.ts"
 import type { HandlerRuntime } from "./index.ts"
-import { SCOPE_KEYS, parseScopeKeys, refuseEmptyScopeKeys } from "./scope.ts"
+import { SCOPE_KEYS, parseScopeKeys, refuseEmptyScopeKeys, type ParsedScope } from "./scope.ts"
 import { isPublicOrChannel, namedForEvents, ownerOf, privateChatsRefusal } from "./shared.ts"
 
-const CHAT_ID = /^-?\d+$/
 const MAX_DEFAULT_CHATS = 50
 const MAX_DEFAULT_CHAT_PAGES = 5
 
@@ -69,6 +73,190 @@ function excludedDigestFor(list: readonly string[] | undefined, accounts: number
   return createHash("sha256").update(canonical).digest("hex").slice(0, 16)
 }
 
+async function runEventsList(
+  runtime: HandlerRuntime,
+  call: MethodCall,
+  request: ReturnType<typeof parsePageInput>,
+  parsedScope: ParsedScope,
+) {
+  if (parsedScope.chats.length === 0 && parsedScope.folders.length === 0) {
+    const now = (runtime.now ?? Date.now)()
+    const scope = request.scope
+    const binding = {
+      plugin: runtime.manifest.plugin.name,
+      source: CHATS_SOURCE,
+      account: call.account,
+      ...(scope === undefined ? {} : { scope }),
+    }
+    const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, runtime.accounts.length, call.account)
+    const cursor = decodeCursor(binding, request.cursor, "events_list")
+    const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
+    const state = cursor === undefined ? undefined : checkCursorOwner(cursor, owner, "events_list")
+    let position: Position
+    if (state === undefined) {
+      position = { t: Math.floor(startTime(request, now) / 1000) }
+    } else {
+      const hasX = Object.hasOwn(state, "x")
+      if (excludeDigest === undefined ? hasX : !hasX || state["x"] !== excludeDigest) {
+        throw cursorFailure("events_list")
+      }
+      const positionOnly = hasX
+        ? Object.fromEntries(Object.entries(state).filter(([key]) => key !== "x"))
+        : state
+      position = parsePosition(positionOnly, "events_list", owner)
+    }
+    const eligible = new Map<string, TelegramChat>()
+    let offset: string | undefined
+    for (let pages = 0; pages < MAX_DEFAULT_CHAT_PAGES; pages += 1) {
+      const answer = await runtime.provider.chats(
+        call.account,
+        { limit: 100, ...(offset === undefined ? {} : { offset }) },
+        call.signal,
+      )
+      for (const chat of answer.chats) {
+        if (!isDefaultChat(chat)) continue
+        if (chat.lastMessageAt === undefined) continue
+        if (namedForEvents(runtime.eventsExcludeChats, runtime.accounts.length, call.account, chat.id)) continue
+        if (!eligible.has(chat.id)) eligible.set(chat.id, chat)
+      }
+      if (answer.next === undefined) break
+      offset = answer.next
+    }
+    const readable = [...eligible.values()]
+      .sort(
+        (left, right) =>
+          (right.lastMessageAt ?? -1) - (left.lastMessageAt ?? -1) ||
+          compareChat(left.id, right.id),
+      )
+      .slice(0, MAX_DEFAULT_CHATS)
+    return walkChatsByPosition({
+      runtime,
+      call,
+      request,
+      binding,
+      owner,
+      position,
+      now,
+      readable,
+      skippedPrivate: 0,
+      scope,
+      ...(excludeDigest === undefined ? {} : { extraCursorState: { x: excludeDigest } }),
+    })
+  }
+  if (parsedScope.folders.length > 0) {
+    return folderEventsList(runtime, call, request, parsedScope)
+  }
+  const chats = parsedScope.chats
+  const scope = request.scope as Scope
+  const binding = {
+    plugin: runtime.manifest.plugin.name,
+    source: CHATS_SOURCE,
+    account: call.account,
+    scope,
+  }
+  const cursor = decodeCursor(binding, request.cursor, "events_list")
+  const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
+  const state = cursor === undefined ? undefined : checkCursorOwner(cursor, owner, "events_list")
+  const now = (runtime.now ?? Date.now)()
+  const bounds = new Map<string, number>()
+  let startSeconds: number
+  if (state === undefined) {
+    startSeconds = Math.floor(startTime(request, now) / 1000)
+  } else {
+    const okShape =
+      Object.keys(state).every((key) => key === "t" || key === "c") &&
+      isSecond(state["t"]) &&
+      isPlainObject(state["c"])
+    if (!okShape) throw cursorFailure("events_list")
+    const entries = Object.entries(state["c"] as Record<string, unknown>)
+    for (const [rawChatId, value] of entries) {
+      const chatId = decodeCursorChatId(rawChatId, owner)
+      if (chatId === undefined || !chats.includes(chatId) || !isMessageId(value)) throw cursorFailure("events_list")
+      bounds.set(chatId, value)
+    }
+    startSeconds = state["t"] as number
+  }
+
+  const chatsById = new Map<string, TelegramChat>()
+  const readableChats: string[] = []
+  let skippedPrivate = 0
+  for (const chatId of chats) {
+    const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal)
+    if (found === undefined) throw chatId === ownerChatIdOf(owner) ? savedChatFailure() : noChat(chatId)
+    if (!isPublicOrChannel(found) && !namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, found.id)) {
+      skippedPrivate += 1
+      continue
+    }
+    chatsById.set(chatId, found)
+    readableChats.push(chatId)
+  }
+
+  const listed: Array<{
+    readonly chatId: string
+    readonly order: number
+    readonly message: TelegramMessage
+    readonly event: SourceEvent
+    readonly at: number
+  }> = []
+  let anyFull = false
+  for (const [order, chatId] of readableChats.entries()) {
+    const bound = bounds.get(chatId)
+    let found: readonly TelegramMessage[]
+    try {
+      found = await runtime.provider.newer(
+        call.account,
+        {
+          chat: chatId,
+          limit: request.limit + 1,
+          ...(bound === undefined ? { since: startSeconds } : { afterId: bound }),
+        },
+        call.signal,
+      )
+    } catch (error) {
+      if (chatId === ownerChatIdOf(owner) && error instanceof SourceError && error.code === "INPUT_INVALID") {
+        throw savedChatFailure()
+      }
+      throw error
+    }
+    if (found.length > request.limit) anyFull = true
+    for (const item of effectiveMessages(found)) {
+      listed.push({
+        chatId,
+        order,
+        message: item.message,
+        event: messageEvent(CHATS_SOURCE, call.account, item.message, true, chatsById.get(chatId)),
+        at: item.at,
+      })
+    }
+  }
+  listed.sort(
+    (left, right) =>
+      left.at - right.at ||
+      left.order - right.order ||
+      left.message.id - right.message.id,
+  )
+  const screened = screenMessageEvents(listed)
+  const extraRefused: RefusedEvent[] = skippedPrivate > 0 ? [privateChatsRefusal(skippedPrivate)] : []
+  const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "events_list", extraRefused)
+  const nextBounds = new Map(bounds)
+  for (const item of listed.slice(0, selected.consumed)) {
+    const previous = nextBounds.get(item.chatId)
+    if (previous === undefined || item.message.id > previous) nextBounds.set(item.chatId, item.message.id)
+  }
+  const refused: RefusedEvent[] = [...selected.refused, ...extraRefused]
+  const encodedBounds = Object.fromEntries(
+    [...nextBounds].map(([chatId, value]) => [encodeCursorChatId(chatId, owner), value]),
+  )
+  const encoded = encodeCursor(binding, { t: startSeconds, c: encodedBounds }, "events_list", owner)
+  const more = selected.consumed < listed.length || anyFull
+  const extras = pageExtras(packageName, now, scope, refused)
+  return assertPageFits(
+    eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
+    65536,
+    "events_list",
+  )
+}
+
 /** `events_list`: the messages of the named chats or folders, or default active chats when no scope is given, oldest first. */
 export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
   return {
@@ -82,172 +270,20 @@ export function eventsListHandler(runtime: HandlerRuntime): MethodHandler {
       const rawScope = isPlainObject(rawInput["scope"]) ? rawInput["scope"] : undefined
       const parsedScope = parseScopeKeys(rawScope, "events_list")
       refuseEmptyScopeKeys(parsedScope)
-      if (parsedScope.chats.length === 0 && parsedScope.folders.length === 0) {
-        if (Object.hasOwn(rawInput, "scope") && rawInput["scope"] !== undefined) {
-          throw new SourceError({
-            code: "INPUT_INVALID",
-            what: '"scope" must name at least one chat or folder id',
-            next: "Omit scope to read default active chats, or pass scope.chats or scope.folders.",
-          })
-        }
-        const now = (runtime.now ?? Date.now)()
-        const scope = request.scope
-        const binding = {
-          plugin: runtime.manifest.plugin.name,
-          source: CHATS_SOURCE,
-          account: call.account,
-          ...(scope === undefined ? {} : { scope }),
-        }
-        const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, runtime.accounts.length, call.account)
-        const state = decodeCursor(binding, request.cursor, "events_list")
-        let position: Position
-        if (state === undefined) {
-          position = { t: Math.floor(startTime(request, now) / 1000) }
-        } else {
-          const hasX = Object.hasOwn(state, "x")
-          if (excludeDigest === undefined ? hasX : !hasX || state["x"] !== excludeDigest) {
-            throw cursorFailure("events_list")
-          }
-          const positionOnly = hasX
-            ? Object.fromEntries(Object.entries(state).filter(([key]) => key !== "x"))
-            : state
-          position = parsePosition(positionOnly, "events_list")
-        }
-        const eligible = new Map<string, TelegramChat>()
-        let offset: string | undefined
-        for (let pages = 0; pages < MAX_DEFAULT_CHAT_PAGES; pages += 1) {
-          const answer = await runtime.provider.chats(
-            call.account,
-            { limit: 100, ...(offset === undefined ? {} : { offset }) },
-            call.signal,
-          )
-          for (const chat of answer.chats) {
-            if (!isDefaultChat(chat)) continue
-            if (chat.lastMessageAt === undefined) continue
-            if (namedForEvents(runtime.eventsExcludeChats, runtime.accounts.length, call.account, chat.id)) continue
-            if (!eligible.has(chat.id)) eligible.set(chat.id, chat)
-          }
-          if (answer.next === undefined) break
-          offset = answer.next
-        }
-        const readable = [...eligible.values()]
-          .sort(
-            (left, right) =>
-              (right.lastMessageAt ?? -1) - (left.lastMessageAt ?? -1) ||
-              compareChat(left.id, right.id),
-          )
-          .slice(0, MAX_DEFAULT_CHATS)
-        return walkChatsByPosition({
-          runtime,
-          call,
-          request,
-          binding,
-          position,
-          now,
-          readable,
-          skippedPrivate: 0,
-          scope,
-          ...(excludeDigest === undefined ? {} : { extraCursorState: { x: excludeDigest } }),
+      if (
+        parsedScope.chats.length === 0 &&
+        parsedScope.folders.length === 0 &&
+        Object.hasOwn(rawInput, "scope") &&
+        rawInput["scope"] !== undefined
+      ) {
+        throw new SourceError({
+          code: "INPUT_INVALID",
+          what: '"scope" must name at least one chat or folder id',
+          next: "Omit scope to read default active chats, or pass scope.chats or scope.folders.",
         })
       }
-      if (parsedScope.folders.length > 0) {
-        return folderEventsList(runtime, call, request, parsedScope)
-      }
-      const chats = parsedScope.chats
-      const scope = request.scope as Scope
-      const binding = {
-        plugin: runtime.manifest.plugin.name,
-        source: CHATS_SOURCE,
-        account: call.account,
-        scope,
-      }
-      const state = decodeCursor(binding, request.cursor, "events_list")
-      const now = (runtime.now ?? Date.now)()
-      const bounds = new Map<string, number>()
-      let startSeconds: number
-      if (state === undefined) {
-        startSeconds = Math.floor(startTime(request, now) / 1000)
-      } else {
-        const okShape =
-          Object.keys(state).every((key) => key === "t" || key === "c") &&
-          isSecond(state["t"]) &&
-          isPlainObject(state["c"])
-        if (!okShape) throw cursorFailure("events_list")
-        const entries = Object.entries(state["c"] as Record<string, unknown>)
-        for (const [chatId, value] of entries) {
-          if (!CHAT_ID.test(chatId) || !chats.includes(chatId) || !isMessageId(value)) throw cursorFailure("events_list")
-          bounds.set(chatId, value)
-        }
-        startSeconds = state["t"] as number
-      }
-
-      const owner = ownerOf(await runtime.provider.user(call.account, call.signal))
-      const chatsById = new Map<string, TelegramChat>()
-      const readableChats: string[] = []
-      let skippedPrivate = 0
-      for (const chatId of chats) {
-        const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal)
-        if (found === undefined) throw noChat(chatId)
-        if (!isPublicOrChannel(found) && !namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, found.id)) {
-          skippedPrivate += 1
-          continue
-        }
-        chatsById.set(chatId, found)
-        readableChats.push(chatId)
-      }
-
-      const listed: Array<{
-        readonly chatId: string
-        readonly order: number
-        readonly message: TelegramMessage
-        readonly event: SourceEvent
-        readonly at: number
-      }> = []
-      let anyFull = false
-      for (const [order, chatId] of readableChats.entries()) {
-        const bound = bounds.get(chatId)
-        const found = await runtime.provider.newer(
-          call.account,
-          {
-            chat: chatId,
-            limit: request.limit + 1,
-            ...(bound === undefined ? { since: startSeconds } : { afterId: bound }),
-          },
-          call.signal,
-        )
-        if (found.length > request.limit) anyFull = true
-        for (const item of effectiveMessages(found)) {
-          listed.push({
-            chatId,
-            order,
-            message: item.message,
-            event: messageEvent(CHATS_SOURCE, call.account, item.message, true, chatsById.get(chatId)),
-            at: item.at,
-          })
-        }
-      }
-      listed.sort(
-        (left, right) =>
-          left.at - right.at ||
-          left.order - right.order ||
-          left.message.id - right.message.id,
-      )
-      const screened = screenMessageEvents(listed)
-      const extraRefused: RefusedEvent[] = skippedPrivate > 0 ? [privateChatsRefusal(skippedPrivate)] : []
-      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "events_list", extraRefused)
-      const nextBounds = new Map(bounds)
-      for (const item of listed.slice(0, selected.consumed)) {
-        const previous = nextBounds.get(item.chatId)
-        if (previous === undefined || item.message.id > previous) nextBounds.set(item.chatId, item.message.id)
-      }
-      const refused: RefusedEvent[] = [...selected.refused, ...extraRefused]
-      const cursor = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list")
-      const more = selected.consumed < listed.length || anyFull
-      const extras = pageExtras(packageName, now, scope, refused)
-      return assertPageFits(
-        eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
-        65536,
-        "events_list",
+      return runtime.provider.withSession(call.account, call.signal, (provider) =>
+        runEventsList({ ...runtime, provider }, call, request, parsedScope),
       )
     },
   }

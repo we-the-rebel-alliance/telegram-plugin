@@ -172,9 +172,28 @@ plugin never does. Feed events pass through `screenEvents`, so a message holding
 never reaches `events`. A `changed` event is a content-free nudge: it carries only capability, account and reason, and
 never message text, a title or a sender name. A folder scope confirms the chats in the folder at each call, never a
 stored membership, and confirming a channel does not confirm its linked discussion group. Paged cursors are bound to
-the plugin, method or source, account and scope, and message reads also bind a digest of the other inputs, so one
-account's cursor cannot page another account's data. The real adapter keeps its stored cursors in process memory, at
-most 256 tokens bound to their alias and operation, and a restart makes them `CURSOR_INVALID`.
+the plugin, method or source, account alias and scope; the four feed sources also bind a digest of the
+provider-reported current Telegram owner, checked against the port before any event is read. A cursor from another
+owner under the same alias, another source, account or scope, or a legacy feed cursor without an owner binding is
+refused with `CURSOR_INVALID`, with no event read, dispatch or other effect, and errors carry no raw Telegram user id.
+The whole feed operation is bound to the exact stored session that verified the owner; its watch starts only after
+the whole validated read succeeds, so a failed call never tracks a substitute. The binding is rechecked before every
+library call after an intermediate await and after each awaited dispatch before any result is returned. An alias
+session replaced mid-operation is refused with `ACCOUNT_MISMATCH` before the next port call or library call is
+dispatched or any replacement watch starts, and no replacement account peeks into the read. Watches, listeners and
+updates loops are pinned to the exact session entry that established them: a session change, unreadable session or
+failed validation detaches and stops them and never transfers them to a replacement client. Every watch note and
+every timer firing rechecks that the watch still belongs to the current stored session; a stale watch drops with its
+queued timers without emitting, and a later successful call can start a fresh watch. An unreadable session is not
+treated as a provider revocation, so it calls no ended callback and preserves recoverability after the session reads
+again. A valid owner-bound cursor resumes across a restart from the same owner
+and ordered position. A selected Saved Messages chat id is encoded in event and folder cursor positions as the safe
+non-numeric token `self`, which cannot collide with a numeric chat id, and the Saved Messages cursor carries only its
+time, last message id and owner digest, not the redundant owner chat id. A missing or unreadable Saved Messages chat, including an
+explicit or mixed scope chat and a history lookup that answers no peer, refuses with a fixed `INPUT_INVALID` sentence
+and next step that carry no raw user id. Message reads also bind a digest of the other inputs, so one account's cursor cannot page another account's data. The
+real adapter keeps its stored cursors in process memory, at most 256 tokens bound to their alias and operation, and a
+restart makes them `CURSOR_INVALID`.
 
 ## Redaction
 
@@ -264,8 +283,9 @@ On plain OpenCode the person's rules and questions decide what may run, and `reg
 - **Read authority.** A managed host authenticates the principal, consumer, tenant, account and credential binding,
   stores the grant and its revision, checks the current source, consent projection and manifest hash, and enforces the
   source, operation and scope. The plugin declares its eight private sources and the `chats` and `folders` scope keys,
-  refuses malformed, empty or out-of-scope reads before the port where possible, binds cursors to plugin, source, account
-  and scope, screens secrets from feed events and marks provider content untrusted. The plugin does not mint, widen or
+  refuses malformed, empty or out-of-scope reads before the port where possible, binds cursors to plugin, source, full
+  account alias, current owner digest and scope, refuses legacy owner-unbound feed cursors, screens secrets from feed
+  events and marks provider content untrusted. The plugin does not mint, widen or
   reconstruct a read grant and never derives authority from installed bytes or user configuration. Without such a host, OpenCode's permission rules and questions decide.
 - **Durable execution.** The contract's `register` keeps plans, commits and uncertain outcomes in a local file (`opencode/plugin-data/telegram/execution.sqlite` in `$XDG_DATA_HOME`, otherwise `~/.local/share`) across restarts, readable only by the person's account, holding the whole preview, with message text and names and whatever the question shortens, and no sign-in token or key; a managed host may supply this journal instead. `src/grants.ts` only reads the host's published Ed25519 public key and
   supplies a durable single-use receipt ledger to the contract `register`; it never signs a grant, stores a private key

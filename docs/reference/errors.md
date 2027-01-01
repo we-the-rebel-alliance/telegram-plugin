@@ -172,9 +172,25 @@ carries no poll. It also refuses a file position a message does not have, any ki
 `audio` and `sticker` or a `video/` MIME type for `file_read`, a hidden path, a path not to a plain non-empty file
 inside the working folder, a duplicate real file, an unsafe file name, a caption over 1024 UTF-8 bytes with files, and
 an eleventh file on a send.
-`CURSOR_INVALID` covers a cursor from another account, method, source, alias, operation or scope, and a token the
-real adapter did not issue; stored cursors live in process memory, at most 256 of them, and a restart makes them
-`CURSOR_INVALID`. `PERMISSION_DENIED`
+`CURSOR_INVALID` covers a cursor from another owner, account, method, source, alias, operation or scope, a legacy feed
+cursor issued before owner binding, and a token the real adapter did not issue; stored cursors live in process memory,
+at most 256 of them, and a restart makes them `CURSOR_INVALID`. The four feed sources bind a digest of the
+provider-reported current Telegram owner, so a cursor issued by another owner under the same alias is refused before
+any event is read, dispatched or turned into another effect, and refusals never carry a raw Telegram user id. A legacy
+feed cursor without an owner binding is refused the same way rather than accepted without an owner check; read again
+without a cursor and pass `since` to start a fresh owner-bound read. Each feed operation also binds the exact stored
+account session that verified the owner, and the binding is checked before and after every awaited dispatch; each
+intermediate await before another library call is also rechecked, and a session change during the operation refuses
+with `ACCOUNT_MISMATCH` before any further port or library call is dispatched or any result returned. A watch starts
+only after the whole validated feed read succeeds, so a failed call starts no watch. An unreadable session is not
+provider revocation: it calls no ended callback and reads work again once the stored session is readable. Watches,
+listeners and updates are pinned to the exact establishing session and fail closed on a session change or unreadable
+session; every note and timer firing rechecks current stored-session ownership, drops stale state and queued timers
+without emitting, and a later successful call can start a fresh watch. Selected Saved Messages chat ids use the safe
+non-numeric `self` token in event and folder cursor positions, and the Saved Messages cursor holds only its time,
+last message id and owner digest, not the redundant owner chat id. A missing or unreadable Saved Messages chat,
+including an explicit or mixed scope chat and a history lookup that answers no peer, refuses `INPUT_INVALID` with a
+fixed sentence and next step that carry no raw user id. `PERMISSION_DENIED`
 refuses a declined ask on `file_read` or a commit, refuses a `thread_read` whose scope
 does not hold every chat of the page, refuses edit or delete of a message that is not the account's own, refuses cancelling a
 scheduled message that is not the account's own, refuses a poll in a chat that forbids it, refuses sending a file in a

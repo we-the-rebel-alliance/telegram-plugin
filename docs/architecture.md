@@ -227,8 +227,17 @@ up to five reply pages, or a reply chain of at most 20 steps in a private chat. 
 65,536 bytes or over 500 replies, whichever comes first, and a scope of chats, folders or both must hold every chat of
 the messages the page would answer. An empty scope object or empty scope list is `INPUT_INVALID`, and a scope that
 cannot hold a known thread chat is refused with `PERMISSION_DENIED` before any provider call. Feed cursors are bound to
-the plugin, source, account and scope; the thread cursor is bound to `chats.thread` and the scope the call gave, or the
-thread's chat when it gave none. The plugin declares eight sources: four events sources (`telegram.chats`,
+the plugin, source, full account alias, a digest of the provider-reported current Telegram owner and scope, checked
+before any event read; a cursor from another owner, source, account or scope, or a legacy cursor without an owner
+binding, is refused with `CURSOR_INVALID`. Each feed handler binds the operation to the exact stored session it
+verified through the port, starts its watch only after the whole validated read succeeds, and checks the binding
+before every library call after an intermediate await and after every awaited dispatch. A session change during that
+operation refuses with `ACCOUNT_MISMATCH` before the next port or library call is dispatched or any result returns,
+and a failed call starts no watch. A selected Saved Messages chat id is kept as the safe `self` token in event and
+folder cursor positions, and the Saved Messages cursor omits the redundant owner chat id and keeps its time, message
+id and owner digest only. A Saved Messages chat that cannot be read, including an explicit or mixed scope history
+lookup that answers no peer, refuses with a fixed safe sentence that carries no owner id. The thread cursor is bound to `chats.thread`, the alias, current owner digest
+and the scope the call gave, or the thread's chat when it gave none. The plugin declares eight sources: four events sources (`telegram.chats`,
 `telegram.direct`, `telegram.mentions` and `telegram.saved`) and four snapshot sources (`telegram.chats.list`,
 `telegram.inbox`, `telegram.folders` and `telegram.scheduled`), and eighteen actions: send, reply, edit, delete, mark
 read, draft, note, react, schedule, cancel a scheduled message, create a poll, invite a person to a group, forward a
@@ -237,9 +246,10 @@ message, pin a message, unpin a message, archive or unarchive a chat, close a po
 ## The message watch and nudges
 
 `handlersFor` wraps the guarded port with the watch observer. After the first port call for an alias resolves
-successfully, the observer calls `watch` once for that alias through the guarded port without awaiting it, so the call
-that triggered it is neither delayed nor failed. A rejected watch counts the alias as not watched and the next
-successful call tries again; an alias with no successful call is not watched. `src/nudges.ts` receives each
+successfully (for a bound operation, only after the whole `withSession` operation succeeds), the observer calls
+`watch` once for that alias through the guarded port without awaiting it, so the call that triggered it is neither
+delayed nor failed. A failed bound read never starts a watch, a rejected watch counts the alias as not watched and
+the next successful call tries again; an alias with no successful call is not watched. `src/nudges.ts` receives each
 guarded note, selects `telegram.chats`, adds `telegram.direct` when the chat id does not start with `-` and adds
 `telegram.mentions` when `mentioned` is true, and coalesces per alias and capability. The first note arms a 2000
 millisecond timer; a note arriving less than 1000 milliseconds before it fires marks the key again, so the timer emits
@@ -248,12 +258,17 @@ throws or rejects is ignored, and a listener never throws into the port. `wireTe
 returns, so a nudge
 whose timer fires before binding is dropped. `WiredTelegram.dispose` stops the nudges first and then the registration,
 and the entry calls it in a `finally` around the skills dispose; disposing stops every watch once, clears every timer
-and emits nothing afterwards. A watch stays with the alias and moves to the replacement client after a session changes,
-and `status` and `accounts_list` read every account and so start every account's watch. The connections manager starts
-the client's updates loop with the first watcher and stops it when the last watcher leaves or on dispose; a sign-in
-client opened without a stored session disables updates. A failed loop start is retried on the next successful port
-call for that alias while watchers exist, and a start that settles after replacement or dispose stops the loop on the
-old client. A `changed` event carries only capability,
+and emits nothing afterwards. Each watch, listener and updates loop is pinned to the exact session entry that
+established it and fails closed on a session change, failed validation or unreadable session; a replacement client
+starts no replacement watch or loop. Every received note and every timer firing rechecks that the watch still belongs
+to the current stored session: a changed, missing or unreadable session drops the watch, clears its queued timers and
+emits nothing, while a later genuinely successful call can start a fresh watch for the current session. `status` and
+`accounts_list` read every account and so start every account's watch. The connections manager starts the client's
+updates loop with the first watcher and stops it when the last
+watcher leaves or on dispose; a sign-in client opened without a stored session disables updates. A failed loop start
+drops its watcher, and a later watch on that session can start the loop again; a failed start on one client with
+another watcher still attached is retried on a later successful port call. A start that settles after replacement
+or dispose stops the loop on the old client. A `changed` event carries only capability,
 account and reason `"message"`, never message content; notes are best effort and a consumer still reads on its source's
 cadence.
 
@@ -339,9 +354,14 @@ The plugin keeps no content cache and no credential of its own. OpenCode's crede
 own Telegram registration; a shared Telegram registration comes from the environment first, else lazily from the host's
 connector broker, and stays in memory only for its stated life and never more than ten minutes; the plugin keeps no
 credential file and its clients use memory storage. Every read asks the
-port at the call, and every caller cursor is bound to its plugin, source or method; the real adapter keeps its stored
-cursors in process memory, at most 256 tokens bound to their alias and operation, so a restart makes them
-`CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps the whole preview, with message text and whatever the question shortens, and no sign-in token or key, in a local file, `opencode/plugin-data/telegram/execution.sqlite` in the user's data folder (`$XDG_DATA_HOME`, otherwise `~/.local/share`). A plan can be committed for 15 minutes, also after a restart; a preview's content is deleted when its commit ends, or at the next preview or start after its 15 minutes if nobody commits it; its ids and times and the answer of a successful commit stay for at least seven days, and a commit with an unknown outcome stays on record without the content, so nothing is sent twice. `status` reads each alias from the
+port at the call, and every caller cursor is bound to its plugin, source or method; feed cursors also bind the full
+alias and a digest of the provider-reported current owner, so a changed owner refuses them before any event read and a
+legacy owner-unbound cursor restarts safely without a cursor and with `since`. The connections manager binds a feed
+operation to the exact stored session, starts its watch only after the validated read succeeds, and refuses a session
+replacement before dispatch, before every library call after an intermediate await and after an awaited dispatch with
+`ACCOUNT_MISMATCH`; an unreadable or locally missing session is not provider revocation and recovers once readable;
+watch notes and timers recheck current session ownership and drop stale state; the real adapter keeps its stored cursors in process memory, at
+most 256 tokens bound to their alias and operation, so a restart makes them `CURSOR_INVALID`. Folder membership is resolved at each call and never stored. `register` keeps the whole preview, with message text and whatever the question shortens, and no sign-in token or key, in a local file, `opencode/plugin-data/telegram/execution.sqlite` in the user's data folder (`$XDG_DATA_HOME`, otherwise `~/.local/share`). A plan can be committed for 15 minutes, also after a restart; a preview's content is deleted when its commit ends, or at the next preview or start after its 15 minutes if nobody commits it; its ids and times and the answer of a successful commit stay for at least seven days, and a commit with an unknown outcome stays on record without the content, so nothing is sent twice. `status` reads each alias from the
 Telegram port on demand and never reads content. Reads never mark anything read, message reads and feeds carry files as
 metadata only, and `file_read` alone fetches one file's bytes into the working folder and answers a relative path inside
 it. A send plan stores each attached file's relative path, name, size and SHA-256, never its bytes or an absolute path.

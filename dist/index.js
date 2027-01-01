@@ -86485,7 +86485,15 @@ function visibleMessage(message3) {
 }
 function withLoginCodeGuard(port) {
   if (guarded.has(port)) return port;
-  const wrapped = {
+  const wrapped = guardPort(port);
+  guarded.add(wrapped);
+  return wrapped;
+}
+function guardPort(port) {
+  return {
+    async withSession(alias, signal, action2) {
+      return port.withSession(alias, signal, (bound) => action2(withLoginCodeGuard(bound)));
+    },
     async user(alias, signal) {
       return port.user(alias, signal);
     },
@@ -86580,7 +86588,7 @@ function withLoginCodeGuard(port) {
       if (found === void 0) return void 0;
       return found.filter((chat) => chat.id !== SERVICE_CHAT_ID);
     },
-    async watch(alias, listener, signal) {
+    async watch(alias, listener, signal, onInvalid) {
       return port.watch(
         alias,
         (note2) => {
@@ -86588,7 +86596,8 @@ function withLoginCodeGuard(port) {
           if (note2.chatId === SERVICE_CHAT_ID || note2.fromId === SERVICE_CHAT_ID) return;
           listener(note2);
         },
-        signal
+        signal,
+        onInvalid
       );
     },
     async send(alias, input, signal) {
@@ -86669,8 +86678,6 @@ function withLoginCodeGuard(port) {
       return port.closePoll(alias, input, signal);
     }
   };
-  guarded.add(wrapped);
-  return wrapped;
 }
 
 // src/provider/adapter.ts
@@ -87122,17 +87129,6 @@ function createAdapter(connections, options = {}) {
     }
     return held;
   };
-  const run = async (alias, signal, context, action2) => {
-    if (signal?.aborted === true) throw failureOf2(void 0, { signal });
-    try {
-      return await connections.use(alias, signal, async (client) => {
-        if (signal?.aborted === true) throw failureOf2(void 0, { signal });
-        return action2(client);
-      });
-    } catch (error2) {
-      throw failureOf2(error2, { ...context, ...signal === void 0 ? {} : { signal }, alias });
-    }
-  };
   const operation = (op, extra = {}) => ({ op, ...extra });
   const stopped = (signal) => {
     if (signal?.aborted === true) throw failureOf2(void 0, { signal });
@@ -87169,16 +87165,17 @@ function createAdapter(connections, options = {}) {
     });
   };
   const refillPeers = (client) => {
-    const existing = refills.get(client);
+    const key = cacheClient(client);
+    const existing = refills.get(key);
     if (existing !== void 0) return existing;
     const task = (async () => {
       for await (const _dialog of client.iterDialogs({ limit: REFILL_LIMIT, archived: "keep" })) {
       }
-      refilledAt.set(client, now());
+      refilledAt.set(key, now());
     })();
-    refills.set(client, task);
+    refills.set(key, task);
     const clear = () => {
-      if (refills.get(client) === task) refills.delete(client);
+      if (refills.get(key) === task) refills.delete(key);
     };
     void task.then(clear, clear);
     return task;
@@ -87192,8 +87189,9 @@ function createAdapter(connections, options = {}) {
       if (!isPeerNotFound(error2)) throw error2;
     }
     stopped(signal);
-    const last = refilledAt.get(client);
-    if (refills.get(client) === void 0 && last !== void 0 && now() - last < REFILL_INTERVAL_MS) return false;
+    const key = cacheClient(client);
+    const last = refilledAt.get(key);
+    if (refills.get(key) === void 0 && last !== void 0 && now() - last < REFILL_INTERVAL_MS) return false;
     await waitForRefill(refillPeers(client), signal);
     stopped(signal);
     try {
@@ -87297,140 +87295,670 @@ function createAdapter(connections, options = {}) {
     }
     return { messages: slice, ...next === void 0 ? {} : { next } };
   };
-  return {
-    async user(alias, signal) {
-      return run(alias, signal, operation("user"), async (client) => {
-        stopped(signal);
-        return userOf(await client.getMe());
-      });
-    },
-    async chats(alias, input, signal) {
-      return run(alias, signal, operation("chats"), async (client) => {
-        const state = readCursor(alias, "chats", "chats", input.offset);
-        const offset = state.skip;
-        const limit = Math.max(0, input.limit);
-        const needed = offset + limit + 1;
-        const dialogs = [];
-        stopped(signal);
-        for await (const dialog of client.iterDialogs({ limit: needed, archived: "keep" })) {
-          stopped(signal);
-          dialogs.push(dialog);
+  const rawClients = /* @__PURE__ */ new WeakMap();
+  const wrapClient = (client, checkpoint) => {
+    const wrapped = new Proxy(client, {
+      get(target, prop) {
+        const value = Reflect.get(target, prop, target);
+        if (typeof value !== "function") return value;
+        const call = value;
+        if (prop === "iterDialogs") {
+          return (...args) => ({
+            [Symbol.asyncIterator]() {
+              let iterator;
+              return {
+                async next() {
+                  await checkpoint();
+                  if (iterator === void 0) {
+                    const iterable = call.apply(target, args);
+                    iterator = iterable[Symbol.asyncIterator]();
+                  }
+                  return iterator.next();
+                },
+                async return(value2) {
+                  await checkpoint();
+                  if (iterator !== void 0 && typeof iterator.return === "function") return iterator.return(value2);
+                  return { done: true, value: value2 };
+                },
+                async throw(error2) {
+                  await checkpoint();
+                  if (iterator !== void 0 && typeof iterator.throw === "function") return iterator.throw(error2);
+                  throw error2;
+                },
+                [Symbol.asyncIterator]() {
+                  return this;
+                }
+              };
+            }
+          });
         }
-        const slice = dialogs.slice(offset, offset + limit);
-        const more = dialogs.length > offset + slice.length;
-        const next = more ? saveCursor({ alias, op: "chats", kind: "chats", skip: offset + slice.length }) : void 0;
-        return {
-          chats: slice.map(chatOfDialog),
-          ...next === void 0 ? {} : { next }
+        return async (...args) => {
+          await checkpoint();
+          return call.apply(target, args);
         };
-      });
-    },
-    async chat(alias, ref, signal) {
-      return run(alias, signal, operation("chat"), async (client) => {
-        const input = "id" in ref ? markedIdOf(ref.id) : stringOrUndefined(ref.username);
-        if (input === void 0) return void 0;
+      }
+    });
+    rawClients.set(wrapped, client);
+    return wrapped;
+  };
+  const cacheClient = (client) => rawClients.get(client) ?? client;
+  const makePort = (active, boundAlias) => {
+    const run = async (alias, signal, context, action2) => {
+      if (signal?.aborted === true) throw failureOf2(void 0, { signal });
+      try {
+        return await active.use(alias, signal, async (raw, checkpoint) => {
+          if (signal?.aborted === true) throw failureOf2(void 0, { signal });
+          const check2 = checkpoint ?? (async () => void 0);
+          const client = checkpoint === void 0 ? raw : wrapClient(raw, check2);
+          const result = await action2(client, check2);
+          await check2();
+          return result;
+        });
+      } catch (error2) {
+        throw failureOf2(error2, { ...context, ...signal === void 0 ? {} : { signal }, alias });
+      }
+    };
+    const port = {
+      async withSession(alias, signal, action2) {
         try {
-          stopped(signal);
-          const found = await client.findDialogs(input);
-          const dialog = found[0];
-          return dialog === void 0 ? void 0 : chatOfDialog(dialog);
+          if (boundAlias !== void 0) {
+            if (alias !== boundAlias) {
+              throw failure4("ACCOUNT_MISMATCH", "the operation is bound to another account", "Use the account the read named.");
+            }
+            return await action2(port);
+          }
+          return await active.bind(alias, signal, (bound) => action2(makePort(bound, alias)));
         } catch (error2) {
-          if (isPeerNotFound(error2)) return void 0;
-          throw error2;
+          throw failureOf2(error2, { ...signal === void 0 ? {} : { signal }, alias });
         }
-      });
-    },
-    async history(alias, input, signal) {
-      return run(alias, signal, operation("history", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        const limit = Math.max(0, input.limit);
-        if (limit === 0) return [];
-        const kept = [];
-        let offset = input.until === void 0 ? void 0 : { id: 0, date: input.until + 1 };
-        for (let pages = 0; pages < MAX_PAGES; pages += 1) {
+      },
+      async user(alias, signal) {
+        return run(alias, signal, operation("user"), async (client) => {
+          stopped(signal);
+          return userOf(await client.getMe());
+        });
+      },
+      async chats(alias, input, signal) {
+        return run(alias, signal, operation("chats"), async (client) => {
+          const state = readCursor(alias, "chats", "chats", input.offset);
+          const offset = state.skip;
+          const limit = Math.max(0, input.limit);
+          const needed = offset + limit + 1;
+          const dialogs = [];
+          stopped(signal);
+          for await (const dialog of client.iterDialogs({ limit: needed, archived: "keep" })) {
+            stopped(signal);
+            dialogs.push(dialog);
+          }
+          const slice = dialogs.slice(offset, offset + limit);
+          const more = dialogs.length > offset + slice.length;
+          const next = more ? saveCursor({ alias, op: "chats", kind: "chats", skip: offset + slice.length }) : void 0;
+          return {
+            chats: slice.map(chatOfDialog),
+            ...next === void 0 ? {} : { next }
+          };
+        });
+      },
+      async chat(alias, ref, signal) {
+        return run(alias, signal, operation("chat"), async (client) => {
+          const input = "id" in ref ? markedIdOf(ref.id) : stringOrUndefined(ref.username);
+          if (input === void 0) return void 0;
+          try {
+            stopped(signal);
+            const found = await client.findDialogs(input);
+            const dialog = found[0];
+            return dialog === void 0 ? void 0 : chatOfDialog(dialog);
+          } catch (error2) {
+            if (isPeerNotFound(error2)) return void 0;
+            throw error2;
+          }
+        });
+      },
+      async history(alias, input, signal) {
+        return run(alias, signal, operation("history", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          const limit = Math.max(0, input.limit);
+          if (limit === 0) return [];
+          const kept = [];
+          let offset = input.until === void 0 ? void 0 : { id: 0, date: input.until + 1 };
+          for (let pages = 0; pages < MAX_PAGES; pages += 1) {
+            stopped(signal);
+            const page = await client.getHistory(peer, {
+              limit: PAGE_SIZE,
+              ...offset === void 0 ? {} : { offset },
+              ...input.beforeId === void 0 ? {} : { maxId: input.beforeId },
+              ...input.afterId === void 0 ? {} : { minId: input.afterId }
+            });
+            const list2 = [...page];
+            if (list2.length === 0) break;
+            let sincePassed = false;
+            for (const message3 of list2) {
+              const held = messageOf(message3);
+              if (input.since !== void 0 && held.date < input.since) {
+                sincePassed = true;
+                continue;
+              }
+              if (input.until !== void 0 && held.date > input.until) continue;
+              if (input.fromId !== void 0 && held.from?.id !== input.fromId) continue;
+              kept.push(held);
+              if (kept.length >= limit) break;
+            }
+            if (kept.length >= limit || sincePassed) break;
+            const oldest = oldestDate(list2);
+            if (input.since !== void 0 && oldest !== void 0 && oldest < input.since) break;
+            if (list2.length < PAGE_SIZE) break;
+            const next = page.next;
+            if (next === void 0) break;
+            if (offset !== void 0 && next.id === offset.id && next.date === offset.date) break;
+            if (pages === MAX_PAGES - 1) throw historyTooWide(input.chat);
+            offset = next;
+          }
+          kept.sort(byNewest);
+          return kept.slice(0, limit);
+        });
+      },
+      async newer(alias, input, signal) {
+        return run(alias, signal, operation("newer", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          const limit = Math.max(0, input.limit);
+          if (limit === 0) return [];
           stopped(signal);
           const page = await client.getHistory(peer, {
-            limit: PAGE_SIZE,
-            ...offset === void 0 ? {} : { offset },
-            ...input.beforeId === void 0 ? {} : { maxId: input.beforeId },
-            ...input.afterId === void 0 ? {} : { minId: input.afterId }
+            limit,
+            reverse: true,
+            offset: input.afterId !== void 0 ? { id: input.afterId + 1, date: 0 } : input.since !== void 0 ? { id: 0, date: input.since } : { id: 1, date: 0 }
           });
-          const list2 = [...page];
-          if (list2.length === 0) break;
-          let sincePassed = false;
-          for (const message3 of list2) {
-            const held = messageOf(message3);
-            if (input.since !== void 0 && held.date < input.since) {
-              sincePassed = true;
-              continue;
-            }
-            if (input.until !== void 0 && held.date > input.until) continue;
-            if (input.fromId !== void 0 && held.from?.id !== input.fromId) continue;
-            kept.push(held);
-            if (kept.length >= limit) break;
+          let messages = [...page].map(messageOf).sort((left, right) => left.id - right.id);
+          if (input.afterId !== void 0) {
+            const afterId = input.afterId;
+            messages = messages.filter((message3) => message3.id > afterId);
+          } else if (input.since !== void 0) {
+            const since = input.since;
+            const start2 = messages.findIndex((message3) => message3.date >= since);
+            messages = start2 === -1 ? [] : messages.slice(start2);
           }
-          if (kept.length >= limit || sincePassed) break;
-          const oldest = oldestDate(list2);
-          if (input.since !== void 0 && oldest !== void 0 && oldest < input.since) break;
-          if (list2.length < PAGE_SIZE) break;
-          const next = page.next;
-          if (next === void 0) break;
-          if (offset !== void 0 && next.id === offset.id && next.date === offset.date) break;
-          if (pages === MAX_PAGES - 1) throw historyTooWide(input.chat);
-          offset = next;
-        }
-        kept.sort(byNewest);
-        return kept.slice(0, limit);
-      });
-    },
-    async newer(alias, input, signal) {
-      return run(alias, signal, operation("newer", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        const limit = Math.max(0, input.limit);
-        if (limit === 0) return [];
-        stopped(signal);
-        const page = await client.getHistory(peer, {
-          limit,
-          reverse: true,
-          offset: input.afterId !== void 0 ? { id: input.afterId + 1, date: 0 } : input.since !== void 0 ? { id: 0, date: input.since } : { id: 1, date: 0 }
+          return messages.slice(0, limit);
         });
-        let messages = [...page].map(messageOf).sort((left, right) => left.id - right.id);
-        if (input.afterId !== void 0) {
-          const afterId = input.afterId;
-          messages = messages.filter((message3) => message3.id > afterId);
-        } else if (input.since !== void 0) {
-          const since = input.since;
-          const start2 = messages.findIndex((message3) => message3.date >= since);
-          messages = start2 === -1 ? [] : messages.slice(start2);
-        }
-        return messages.slice(0, limit);
-      });
-    },
-    async message(alias, input, signal) {
-      return run(alias, signal, operation("message", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        try {
+      },
+      async message(alias, input, signal) {
+        return run(alias, signal, operation("message", { chat: input.chat, id: input.id }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          try {
+            stopped(signal);
+            const found = await client.getMessages(peer, input.id);
+            const message3 = found[0];
+            return message3 === null || message3 === void 0 ? void 0 : messageOf(message3);
+          } catch (error2) {
+            if (isMessageNotFound(error2)) return void 0;
+            throw error2;
+          }
+        });
+      },
+      async download(alias, input, signal) {
+        return run(
+          alias,
+          signal,
+          operation("download", {
+            chat: input.chat,
+            id: input.id,
+            index: input.index,
+            maxBytes: input.maxBytes
+          }),
+          async (client) => {
+            const peer = await peerOf(client, input.chat, signal);
+            let found;
+            try {
+              stopped(signal);
+              const messages = await client.getMessages(peer, input.id);
+              found = messages[0];
+            } catch (error2) {
+              if (isMessageNotFound(error2)) throw noMessage(input.chat, input.id);
+              throw error2;
+            }
+            if (found === null || found === void 0) throw noMessage(input.chat, input.id);
+            stopped(signal);
+            const media = found.media;
+            const file3 = fileOf(media);
+            if (!isFileMedia(media) || file3 === void 0 || input.index !== 0) {
+              throw noFile(input.chat, input.id, input.index);
+            }
+            if (file3.size !== void 0 && file3.size > input.maxBytes) throw fileTooLarge(input.maxBytes);
+            const unknownLimit = Math.ceil((input.maxBytes + 1) / 4096) * 4096;
+            const bytes2 = await withFileDeadline(
+              signal,
+              (deadlineSignal) => client.downloadAsBuffer(media, {
+                ...file3.size === void 0 ? { limit: unknownLimit, fileSize: unknownLimit } : { fileSize: file3.size },
+                abortSignal: deadlineSignal
+              })
+            );
+            if (bytes2.length > input.maxBytes) throw fileTooLarge(input.maxBytes);
+            return new Uint8Array(bytes2);
+          }
+        );
+      },
+      async search(alias, input, signal) {
+        return run(
+          alias,
+          signal,
+          operation("search", input.chat === void 0 ? {} : { chat: input.chat }),
+          async (client) => {
+            const limit = Math.max(0, input.limit);
+            if (input.fromId !== void 0 && input.chat === void 0) {
+              throw failure4(
+                "INPUT_INVALID",
+                "search across every chat cannot filter by sender",
+                "Pass a chat with the sender filter."
+              );
+            }
+            if (input.chat !== void 0) {
+              const state2 = readCursor(alias, "search", "chat-search", input.offset);
+              const needed2 = state2.skip + limit + 1;
+              const peer = await peerOf(client, input.chat, signal);
+              const fromNumber2 = input.fromId === void 0 ? void 0 : markedIdOf(input.fromId);
+              if (input.fromId !== void 0 && fromNumber2 === void 0) return { messages: [] };
+              if (fromNumber2 !== void 0) {
+                if (!await resolveWithRefill(client, fromNumber2, signal)) throw noUser(input.fromId ?? "");
+              }
+              const collected2 = await collectChatSearch(
+                client,
+                peer,
+                {
+                  query: input.query,
+                  ...fromNumber2 === void 0 ? {} : { fromUser: fromNumber2 },
+                  ...input.since === void 0 ? {} : { since: input.since },
+                  ...input.until === void 0 ? {} : { until: input.until }
+                },
+                needed2,
+                (message3) => {
+                  const held = messageOf(message3);
+                  if (input.since !== void 0 && held.date < input.since) return false;
+                  if (input.until !== void 0 && held.date > input.until) return false;
+                  return input.fromId === void 0 || held.from?.id === input.fromId;
+                },
+                signal,
+                state2.offset
+              );
+              const messages2 = collected2.messages.map(messageOf).sort(byNewest);
+              return searchPage(state2, collected2, messages2, limit);
+            }
+            const state = readCursor(alias, "search", "global-search", input.offset);
+            const needed = state.skip + limit + 1;
+            const collected = await collectGlobalSearch(
+              client,
+              {
+                query: input.query,
+                ...input.since === void 0 ? {} : { since: input.since },
+                ...input.until === void 0 ? {} : { until: input.until }
+              },
+              needed,
+              (message3) => {
+                const held = messageOf(message3);
+                if (input.since !== void 0 && held.date < input.since) return false;
+                return input.until === void 0 || held.date <= input.until;
+              },
+              signal,
+              state.offset
+            );
+            const messages = collected.messages.map(messageOf).sort(byNewest);
+            return searchPage(state, collected, messages, limit);
+          }
+        );
+      },
+      async thread(alias, input, signal) {
+        return run(alias, signal, operation("thread", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          const limit = Math.max(0, input.limit);
+          if (limit === 0) return [];
           stopped(signal);
-          const found = await client.getMessages(peer, input.id);
-          const message3 = found[0];
-          return message3 === null || message3 === void 0 ? void 0 : messageOf(message3);
+          let searchPeer = peer;
+          let threadId = input.rootId;
+          try {
+            const discussion = await client.getDiscussionMessage({ chatId: peer, message: input.rootId });
+            if (discussion !== null) {
+              searchPeer = discussion.chat.id;
+              threadId = discussion.id;
+            }
+          } catch (error2) {
+            const name = rpcNameOf(error2);
+            if (name === void 0 || !NO_DISCUSSION_NAMES.has(name)) throw error2;
+          }
+          stopped(signal);
+          const page = await client.searchMessages({
+            query: "",
+            chatId: searchPeer,
+            threadId,
+            limit,
+            ...input.beforeId === void 0 ? {} : { offset: input.beforeId }
+          });
+          let messages = [...page].map(messageOf);
+          if (searchPeer === peer) messages = messages.filter((message3) => message3.id !== input.rootId);
+          if (input.beforeId !== void 0) {
+            const beforeId = input.beforeId;
+            messages = messages.filter((message3) => message3.id < beforeId);
+          }
+          messages.sort(byNewest);
+          return messages.slice(0, limit);
+        });
+      },
+      async mentions(alias, input, signal) {
+        return run(alias, signal, operation("mentions"), async (client) => {
+          const state = readMentionsCursor(alias, input.offset);
+          const limit = Math.max(0, input.limit);
+          const needed = limit + 1;
+          const anchor2 = state.anchor;
+          const candidates = [];
+          const seen = /* @__PURE__ */ new Set();
+          const addCandidate = (dialog, last2) => {
+            if (last2 < input.since) return;
+            if (chatIdOf(dialog.peer.id) === SERVICE_CHAT_ID) return;
+            const kind = peerKind(dialog.peer);
+            if (kind !== "group" && kind !== "supergroup") return;
+            const id = dialog.peer.id;
+            if (seen.has(id)) return;
+            if (candidates.length >= MENTION_CHATS) throw mentionsTooWide();
+            seen.add(id);
+            candidates.push(id);
+          };
+          stopped(signal);
+          for await (const dialog of client.iterDialogs({ archived: "keep", pinned: "exclude" })) {
+            stopped(signal);
+            const last2 = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
+            if (last2 === void 0) continue;
+            if (last2 < input.since) break;
+            addCandidate(dialog, last2);
+          }
+          for (const archived of ["exclude", "only"]) {
+            stopped(signal);
+            for await (const dialog of client.iterDialogs({ archived, pinned: "only" })) {
+              stopped(signal);
+              const last2 = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
+              if (last2 === void 0) continue;
+              addCandidate(dialog, last2);
+            }
+          }
+          const found = /* @__PURE__ */ new Map();
+          for (const peer of candidates) {
+            stopped(signal);
+            let skipped = false;
+            let tooWide2 = false;
+            let rawSeen = 0;
+            let offset;
+            const held = [];
+            for (let pages = 0; pages < MAX_PAGES && held.length < needed; pages += 1) {
+              stopped(signal);
+              let page;
+              try {
+                page = await client.searchMessages({
+                  query: "",
+                  chatId: peer,
+                  filter: SearchFilters.MyMention,
+                  minDate: input.since * 1e3,
+                  ...anchor2 === void 0 ? {} : { maxDate: (anchor2.date + 1) * 1e3 },
+                  limit: PAGE_SIZE,
+                  ...offset === void 0 ? {} : { offset }
+                });
+              } catch (error2) {
+                const name = rpcNameOf(error2);
+                if (name !== void 0 && UNREADABLE_CHAT_NAMES.has(name)) {
+                  skipped = true;
+                  break;
+                }
+                throw error2;
+              }
+              const list2 = [...page];
+              if (list2.length === 0) break;
+              rawSeen += list2.length;
+              for (const message3 of list2) {
+                const one = messageOf(message3);
+                if (!one.mentioned || one.date < input.since) continue;
+                if (one.chatId === SERVICE_CHAT_ID || one.from?.id === SERVICE_CHAT_ID) continue;
+                if (anchor2 !== void 0 && byNewestMention(one, anchor2) <= 0) continue;
+                held.push(one);
+                if (held.length >= needed) break;
+              }
+              if (held.length >= needed) break;
+              const total = typeof page.total === "number" ? page.total : void 0;
+              const exhausted = total !== void 0 && rawSeen >= total;
+              const hasMore = total !== void 0 ? !exhausted : list2.length === PAGE_SIZE;
+              const next2 = page.next;
+              if (!hasMore || next2 === void 0 || next2 === offset) break;
+              if (pages === MAX_PAGES - 1) {
+                tooWide2 = true;
+                break;
+              }
+              offset = next2;
+            }
+            if (skipped) continue;
+            if (tooWide2) throw mentionsTooWide();
+            for (const message3 of held) found.set(`${message3.chatId}:${message3.id}`, message3);
+          }
+          const merged = [...found.values()].sort(byNewestMention);
+          const slice = merged.slice(0, limit);
+          const more = merged.length > limit;
+          let next;
+          const last = slice[slice.length - 1];
+          if (more && last !== void 0) {
+            next = saveCursor({
+              alias,
+              op: "mentions",
+              kind: "mentions",
+              anchor: { date: last.date, chatId: last.chatId, id: last.id }
+            });
+          } else if (more) {
+            next = saveCursor({
+              alias,
+              op: "mentions",
+              kind: "mentions",
+              ...anchor2 === void 0 ? {} : { anchor: anchor2 }
+            });
+          }
+          return { messages: slice, ...next === void 0 ? {} : { next } };
+        });
+      },
+      async folders(alias, signal) {
+        return run(alias, signal, operation("folders"), async (client) => {
+          stopped(signal);
+          const result = await client.getFolders();
+          return result.filters.filter((filter) => filter._ !== "dialogFilterDefault").map((filter) => ({
+            id: filter.id,
+            title: typeof filter.title.text === "string" ? filter.title.text : ""
+          }));
+        });
+      },
+      async folderChats(alias, input, signal) {
+        return run(alias, signal, operation("folderChats"), async (client) => {
+          stopped(signal);
+          const result = await client.getFolders();
+          const folder = result.filters.find(
+            (filter) => filter._ !== "dialogFilterDefault" && filter.id === input.folder
+          );
+          if (folder === void 0 || folder._ === "dialogFilterDefault") return void 0;
+          stopped(signal);
+          const chats = [];
+          const dialogs = folder._ === "dialogFilter" ? client.iterDialogs({ folder }) : client.iterDialogs({ folder: input.folder });
+          for await (const dialog of dialogs) {
+            stopped(signal);
+            chats.push(chatOfDialog(dialog));
+          }
+          return chats;
+        });
+      },
+      async watch(alias, listener, signal, onInvalid) {
+        if (signal?.aborted === true) throw failureOf2(void 0, { signal });
+        try {
+          return await active.watch(
+            alias,
+            (message3) => {
+              listener(noteOf(message3));
+            },
+            signal,
+            onInvalid
+          );
         } catch (error2) {
-          if (isMessageNotFound(error2)) return void 0;
-          throw error2;
+          throw failureOf2(error2, { op: "watch", ...signal === void 0 ? {} : { signal }, alias });
         }
-      });
-    },
-    async download(alias, input, signal) {
-      return run(
-        alias,
-        signal,
-        operation("download", {
-          chat: input.chat,
-          id: input.id,
-          index: input.index,
-          maxBytes: input.maxBytes
-        }),
-        async (client) => {
+      },
+      async send(alias, input, signal) {
+        return run(alias, signal, operation("send", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          stopped(signal);
+          return sendAccepted(client, peer, input.text, {
+            ...input.replyToId === void 0 ? {} : { replyTo: input.replyToId },
+            ...input.topicId === void 0 ? {} : { threadId: input.topicId },
+            ...signal === void 0 ? {} : { abortSignal: signal }
+          });
+        });
+      },
+      async sendFiles(alias, input, signal) {
+        return run(alias, signal, operation("sendFiles", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          const medias = [];
+          for (const [index, file3] of input.files.entries()) {
+            stopped(signal);
+            const uploaded = await withFileDeadline(
+              signal,
+              (deadlineSignal) => client.uploadFile({
+                file: file3.bytes,
+                fileName: file3.name,
+                abortSignal: deadlineSignal
+              }),
+              uploadTimedOut
+            );
+            medias.push(
+              factories_exports.document(uploaded, {
+                fileName: file3.name,
+                ...index === 0 ? { caption: input.caption } : {}
+              })
+            );
+          }
+          stopped(signal);
+          const params = signal === void 0 ? {} : { abortSignal: signal };
+          let list2;
+          if (medias.length === 1) {
+            const first = medias[0];
+            if (first === void 0) return { ids: [], date: 0 };
+            list2 = [await client.sendMedia(peer, first, params)];
+          } else {
+            const sent = await client.sendMediaGroup(peer, medias, params);
+            list2 = Array.isArray(sent) ? sent : [];
+          }
+          return {
+            ids: list2.map((message3) => message3.id),
+            date: unixOf(list2[0]?.date) ?? 0
+          };
+        });
+      },
+      async edit(alias, input, signal) {
+        return run(alias, signal, operation("edit", { chat: input.chat, id: input.id }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          stopped(signal);
+          try {
+            const edited = await client.editMessage({ chatId: peer, message: input.id, text: input.text });
+            return { date: unixOf(edited.editDate) ?? unixOf(edited.date) ?? 0 };
+          } catch (error2) {
+            if (rpcNameOf(error2) !== "MESSAGE_NOT_MODIFIED") throw error2;
+            stopped(signal);
+            const found = await client.getMessages(peer, input.id);
+            const current = found[0];
+            if (current === null || current === void 0) throw noMessage(input.chat, input.id);
+            return { date: unixOf(current.editDate) ?? unixOf(current.date) ?? 0 };
+          }
+        });
+      },
+      async remove(alias, input, signal) {
+        return run(alias, signal, operation("remove", { chat: input.chat, id: input.id }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          stopped(signal);
+          await client.deleteMessagesById(peer, [input.id], { revoke: true });
+        });
+      },
+      async markRead(alias, input, signal) {
+        return run(alias, signal, operation("markRead", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          stopped(signal);
+          await client.readHistory(peer, { maxId: input.maxId });
+        });
+      },
+      async saveDraft(alias, input, signal) {
+        return run(alias, signal, operation("saveDraft", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          stopped(signal);
+          await client.saveDraft(peer, { message: input.text });
+        });
+      },
+      async react(alias, input, signal) {
+        return run(
+          alias,
+          signal,
+          operation("react", {
+            chat: input.chat,
+            id: input.id,
+            ...input.emoji === void 0 ? {} : { emoji: input.emoji }
+          }),
+          async (client) => {
+            const peer = await peerOf(client, input.chat, signal);
+            stopped(signal);
+            try {
+              await client.sendReaction({ chatId: peer, message: input.id, emoji: input.emoji ?? null });
+            } catch (error2) {
+              if (rpcNameOf(error2) === "MESSAGE_NOT_MODIFIED") return;
+              throw error2;
+            }
+          }
+        );
+      },
+      async schedule(alias, input, signal) {
+        return run(alias, signal, operation("schedule", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          stopped(signal);
+          const sent = await sendAccepted(client, peer, input.text, {
+            schedule: input.sendAt * 1e3,
+            ...signal === void 0 ? {} : { abortSignal: signal }
+          });
+          return { id: sent.id, sendAt: sent.date === 0 ? input.sendAt : sent.date };
+        });
+      },
+      async scheduled(alias, input, signal) {
+        return run(alias, signal, operation("scheduled", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          stopped(signal);
+          const list2 = await client.getAllScheduledMessages(peer);
+          return list2.map((message3) => scheduledOf(message3, input.chat)).sort((left, right) => left.sendAt - right.sendAt || left.id - right.id);
+        });
+      },
+      async cancelScheduled(alias, input, signal) {
+        return run(
+          alias,
+          signal,
+          operation("cancelScheduled", { chat: input.chat, id: input.id }),
+          async (client) => {
+            const peer = await peerOf(client, input.chat, signal);
+            stopped(signal);
+            await client.deleteScheduledMessages(peer, [input.id]);
+          }
+        );
+      },
+      async createPoll(alias, input, signal) {
+        return run(alias, signal, operation("createPoll", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          stopped(signal);
+          const sent = await client.sendMedia(
+            peer,
+            factories_exports.poll({
+              question: input.question,
+              answers: [...input.options],
+              public: !input.anonymous,
+              multiple: input.multiple
+            }),
+            {
+              ...signal === void 0 ? {} : { abortSignal: signal }
+            }
+          );
+          return { id: sent.id, date: unixOf(sent.date) ?? 0 };
+        });
+      },
+      async poll(alias, input, signal) {
+        return run(alias, signal, operation("poll", { chat: input.chat, id: input.id }), async (client) => {
           const peer = await peerOf(client, input.chat, signal);
           let found;
           try {
@@ -87438,561 +87966,111 @@ function createAdapter(connections, options = {}) {
             const messages = await client.getMessages(peer, input.id);
             found = messages[0];
           } catch (error2) {
-            if (isMessageNotFound(error2)) throw noMessage(input.chat, input.id);
+            if (isMessageNotFound(error2)) return void 0;
             throw error2;
           }
-          if (found === null || found === void 0) throw noMessage(input.chat, input.id);
+          if (found === null || found === void 0) return void 0;
           stopped(signal);
           const media = found.media;
-          const file3 = fileOf(media);
-          if (!isFileMedia(media) || file3 === void 0 || input.index !== 0) {
-            throw noFile(input.chat, input.id, input.index);
+          if (media == null || media.type !== "poll") return void 0;
+          let poll2 = media;
+          try {
+            stopped(signal);
+            poll2 = await client.getPollResults({ chatId: peer, message: input.id });
+          } catch (error2) {
+            if (isMessageNotFound(error2)) return void 0;
+            throw error2;
           }
-          if (file3.size !== void 0 && file3.size > input.maxBytes) throw fileTooLarge(input.maxBytes);
-          const unknownLimit = Math.ceil((input.maxBytes + 1) / 4096) * 4096;
-          const bytes2 = await withFileDeadline(
-            signal,
-            (deadlineSignal) => client.downloadAsBuffer(media, {
-              ...file3.size === void 0 ? { limit: unknownLimit, fileSize: unknownLimit } : { fileSize: file3.size },
-              abortSignal: deadlineSignal
-            })
-          );
-          if (bytes2.length > input.maxBytes) throw fileTooLarge(input.maxBytes);
-          return new Uint8Array(bytes2);
-        }
-      );
-    },
-    async search(alias, input, signal) {
-      return run(
-        alias,
-        signal,
-        operation("search", input.chat === void 0 ? {} : { chat: input.chat }),
-        async (client) => {
-          const limit = Math.max(0, input.limit);
-          if (input.fromId !== void 0 && input.chat === void 0) {
-            throw failure4(
-              "INPUT_INVALID",
-              "search across every chat cannot filter by sender",
-              "Pass a chat with the sender filter."
-            );
-          }
-          if (input.chat !== void 0) {
-            const state2 = readCursor(alias, "search", "chat-search", input.offset);
-            const needed2 = state2.skip + limit + 1;
-            const peer = await peerOf(client, input.chat, signal);
-            const fromNumber2 = input.fromId === void 0 ? void 0 : markedIdOf(input.fromId);
-            if (input.fromId !== void 0 && fromNumber2 === void 0) return { messages: [] };
-            if (fromNumber2 !== void 0) {
-              if (!await resolveWithRefill(client, fromNumber2, signal)) throw noUser(input.fromId ?? "");
-            }
-            const collected2 = await collectChatSearch(
-              client,
-              peer,
-              {
-                query: input.query,
-                ...fromNumber2 === void 0 ? {} : { fromUser: fromNumber2 },
-                ...input.since === void 0 ? {} : { since: input.since },
-                ...input.until === void 0 ? {} : { until: input.until }
-              },
-              needed2,
-              (message3) => {
-                const held = messageOf(message3);
-                if (input.since !== void 0 && held.date < input.since) return false;
-                if (input.until !== void 0 && held.date > input.until) return false;
-                return input.fromId === void 0 || held.from?.id === input.fromId;
-              },
-              signal,
-              state2.offset
-            );
-            const messages2 = collected2.messages.map(messageOf).sort(byNewest);
-            return searchPage(state2, collected2, messages2, limit);
-          }
-          const state = readCursor(alias, "search", "global-search", input.offset);
-          const needed = state.skip + limit + 1;
-          const collected = await collectGlobalSearch(
-            client,
-            {
-              query: input.query,
-              ...input.since === void 0 ? {} : { since: input.since },
-              ...input.until === void 0 ? {} : { until: input.until }
-            },
-            needed,
-            (message3) => {
-              const held = messageOf(message3);
-              if (input.since !== void 0 && held.date < input.since) return false;
-              return input.until === void 0 || held.date <= input.until;
-            },
-            signal,
-            state.offset
-          );
-          const messages = collected.messages.map(messageOf).sort(byNewest);
-          return searchPage(state, collected, messages, limit);
-        }
-      );
-    },
-    async thread(alias, input, signal) {
-      return run(alias, signal, operation("thread", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        const limit = Math.max(0, input.limit);
-        if (limit === 0) return [];
-        stopped(signal);
-        let searchPeer = peer;
-        let threadId = input.rootId;
-        try {
-          const discussion = await client.getDiscussionMessage({ chatId: peer, message: input.rootId });
-          if (discussion !== null) {
-            searchPeer = discussion.chat.id;
-            threadId = discussion.id;
-          }
-        } catch (error2) {
-          const name = rpcNameOf(error2);
-          if (name === void 0 || !NO_DISCUSSION_NAMES.has(name)) throw error2;
-        }
-        stopped(signal);
-        const page = await client.searchMessages({
-          query: "",
-          chatId: searchPeer,
-          threadId,
-          limit,
-          ...input.beforeId === void 0 ? {} : { offset: input.beforeId }
+          return pollOf(poll2);
         });
-        let messages = [...page].map(messageOf);
-        if (searchPeer === peer) messages = messages.filter((message3) => message3.id !== input.rootId);
-        if (input.beforeId !== void 0) {
-          const beforeId = input.beforeId;
-          messages = messages.filter((message3) => message3.id < beforeId);
-        }
-        messages.sort(byNewest);
-        return messages.slice(0, limit);
-      });
-    },
-    async mentions(alias, input, signal) {
-      return run(alias, signal, operation("mentions"), async (client) => {
-        const state = readMentionsCursor(alias, input.offset);
-        const limit = Math.max(0, input.limit);
-        const needed = limit + 1;
-        const anchor2 = state.anchor;
-        const candidates = [];
-        const seen = /* @__PURE__ */ new Set();
-        const addCandidate = (dialog, last2) => {
-          if (last2 < input.since) return;
-          if (chatIdOf(dialog.peer.id) === SERVICE_CHAT_ID) return;
-          const kind = peerKind(dialog.peer);
-          if (kind !== "group" && kind !== "supergroup") return;
-          const id = dialog.peer.id;
-          if (seen.has(id)) return;
-          if (candidates.length >= MENTION_CHATS) throw mentionsTooWide();
-          seen.add(id);
-          candidates.push(id);
-        };
-        stopped(signal);
-        for await (const dialog of client.iterDialogs({ archived: "keep", pinned: "exclude" })) {
+      },
+      async invite(alias, input, signal) {
+        return run(alias, signal, operation("invite", { chat: input.chat, user: input.user }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          const user = await userPeerOf(client, input.user, signal);
           stopped(signal);
-          const last2 = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
-          if (last2 === void 0) continue;
-          if (last2 < input.since) break;
-          addCandidate(dialog, last2);
-        }
-        for (const archived of ["exclude", "only"]) {
-          stopped(signal);
-          for await (const dialog of client.iterDialogs({ archived, pinned: "only" })) {
+          const missing = await client.addChatMembers(peer, user, { forwardCount: 0 });
+          if (Array.isArray(missing) && missing.length > 0) throw cannotBeInvited(input.user, input.chat);
+        });
+      },
+      async forward(alias, input, signal) {
+        return run(
+          alias,
+          signal,
+          operation("forward", { chat: input.toChat, id: input.id }),
+          async (client) => {
+            const fromPeer = await peerOf(client, input.fromChat, signal);
+            const toPeer = await peerOf(client, input.toChat, signal);
             stopped(signal);
-            const last2 = dialog.lastMessage == null ? void 0 : unixOf(dialog.lastMessage.date);
-            if (last2 === void 0) continue;
-            addCandidate(dialog, last2);
-          }
-        }
-        const found = /* @__PURE__ */ new Map();
-        for (const peer of candidates) {
-          stopped(signal);
-          let skipped = false;
-          let tooWide2 = false;
-          let rawSeen = 0;
-          let offset;
-          const held = [];
-          for (let pages = 0; pages < MAX_PAGES && held.length < needed; pages += 1) {
-            stopped(signal);
-            let page;
+            let forwarded;
             try {
-              page = await client.searchMessages({
-                query: "",
-                chatId: peer,
-                filter: SearchFilters.MyMention,
-                minDate: input.since * 1e3,
-                ...anchor2 === void 0 ? {} : { maxDate: (anchor2.date + 1) * 1e3 },
-                limit: PAGE_SIZE,
-                ...offset === void 0 ? {} : { offset }
+              forwarded = await client.forwardMessagesById({
+                fromChatId: fromPeer,
+                toChatId: toPeer,
+                messages: [input.id]
               });
             } catch (error2) {
+              if (isMessageNotFound(error2)) throw noMessage(input.fromChat, input.id);
               const name = rpcNameOf(error2);
-              if (name !== void 0 && UNREADABLE_CHAT_NAMES.has(name)) {
-                skipped = true;
-                break;
+              if (name === "CHAT_FORWARDS_RESTRICTED" || name === "MESSAGE_FORWARD_FORBIDDEN") {
+                throw cannotForward(input.fromChat);
               }
               throw error2;
             }
-            const list2 = [...page];
-            if (list2.length === 0) break;
-            rawSeen += list2.length;
-            for (const message3 of list2) {
-              const one = messageOf(message3);
-              if (!one.mentioned || one.date < input.since) continue;
-              if (one.chatId === SERVICE_CHAT_ID || one.from?.id === SERVICE_CHAT_ID) continue;
-              if (anchor2 !== void 0 && byNewestMention(one, anchor2) <= 0) continue;
-              held.push(one);
-              if (held.length >= needed) break;
-            }
-            if (held.length >= needed) break;
-            const total = typeof page.total === "number" ? page.total : void 0;
-            const exhausted = total !== void 0 && rawSeen >= total;
-            const hasMore = total !== void 0 ? !exhausted : list2.length === PAGE_SIZE;
-            const next2 = page.next;
-            if (!hasMore || next2 === void 0 || next2 === offset) break;
-            if (pages === MAX_PAGES - 1) {
-              tooWide2 = true;
-              break;
-            }
-            offset = next2;
+            const first = forwarded[0];
+            if (first === void 0) throw uncertainOutcome();
+            return { id: first.id, date: unixOf(first.date) ?? 0 };
           }
-          if (skipped) continue;
-          if (tooWide2) throw mentionsTooWide();
-          for (const message3 of held) found.set(`${message3.chatId}:${message3.id}`, message3);
-        }
-        const merged = [...found.values()].sort(byNewestMention);
-        const slice = merged.slice(0, limit);
-        const more = merged.length > limit;
-        let next;
-        const last = slice[slice.length - 1];
-        if (more && last !== void 0) {
-          next = saveCursor({
-            alias,
-            op: "mentions",
-            kind: "mentions",
-            anchor: { date: last.date, chatId: last.chatId, id: last.id }
-          });
-        } else if (more) {
-          next = saveCursor({
-            alias,
-            op: "mentions",
-            kind: "mentions",
-            ...anchor2 === void 0 ? {} : { anchor: anchor2 }
-          });
-        }
-        return { messages: slice, ...next === void 0 ? {} : { next } };
-      });
-    },
-    async folders(alias, signal) {
-      return run(alias, signal, operation("folders"), async (client) => {
-        stopped(signal);
-        const result = await client.getFolders();
-        return result.filters.filter((filter) => filter._ !== "dialogFilterDefault").map((filter) => ({
-          id: filter.id,
-          title: typeof filter.title.text === "string" ? filter.title.text : ""
-        }));
-      });
-    },
-    async folderChats(alias, input, signal) {
-      return run(alias, signal, operation("folderChats"), async (client) => {
-        stopped(signal);
-        const result = await client.getFolders();
-        const folder = result.filters.find(
-          (filter) => filter._ !== "dialogFilterDefault" && filter.id === input.folder
         );
-        if (folder === void 0 || folder._ === "dialogFilterDefault") return void 0;
-        stopped(signal);
-        const chats = [];
-        const dialogs = folder._ === "dialogFilter" ? client.iterDialogs({ folder }) : client.iterDialogs({ folder: input.folder });
-        for await (const dialog of dialogs) {
-          stopped(signal);
-          chats.push(chatOfDialog(dialog));
-        }
-        return chats;
-      });
-    },
-    async watch(alias, listener, signal) {
-      if (signal?.aborted === true) throw failureOf2(void 0, { signal });
-      try {
-        return await connections.watch(
-          alias,
-          (message3) => {
-            listener(noteOf(message3));
-          },
-          signal
-        );
-      } catch (error2) {
-        throw failureOf2(error2, { op: "watch", ...signal === void 0 ? {} : { signal }, alias });
-      }
-    },
-    async send(alias, input, signal) {
-      return run(alias, signal, operation("send", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        return sendAccepted(client, peer, input.text, {
-          ...input.replyToId === void 0 ? {} : { replyTo: input.replyToId },
-          ...input.topicId === void 0 ? {} : { threadId: input.topicId },
-          ...signal === void 0 ? {} : { abortSignal: signal }
-        });
-      });
-    },
-    async sendFiles(alias, input, signal) {
-      return run(alias, signal, operation("sendFiles", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        const medias = [];
-        for (const [index, file3] of input.files.entries()) {
-          stopped(signal);
-          const uploaded = await withFileDeadline(
-            signal,
-            (deadlineSignal) => client.uploadFile({
-              file: file3.bytes,
-              fileName: file3.name,
-              abortSignal: deadlineSignal
-            }),
-            uploadTimedOut
-          );
-          medias.push(
-            factories_exports.document(uploaded, {
-              fileName: file3.name,
-              ...index === 0 ? { caption: input.caption } : {}
-            })
-          );
-        }
-        stopped(signal);
-        const params = signal === void 0 ? {} : { abortSignal: signal };
-        let list2;
-        if (medias.length === 1) {
-          const first = medias[0];
-          if (first === void 0) return { ids: [], date: 0 };
-          list2 = [await client.sendMedia(peer, first, params)];
-        } else {
-          const sent = await client.sendMediaGroup(peer, medias, params);
-          list2 = Array.isArray(sent) ? sent : [];
-        }
-        return {
-          ids: list2.map((message3) => message3.id),
-          date: unixOf(list2[0]?.date) ?? 0
-        };
-      });
-    },
-    async edit(alias, input, signal) {
-      return run(alias, signal, operation("edit", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        try {
-          const edited = await client.editMessage({ chatId: peer, message: input.id, text: input.text });
-          return { date: unixOf(edited.editDate) ?? unixOf(edited.date) ?? 0 };
-        } catch (error2) {
-          if (rpcNameOf(error2) !== "MESSAGE_NOT_MODIFIED") throw error2;
-          stopped(signal);
-          const found = await client.getMessages(peer, input.id);
-          const current = found[0];
-          if (current === null || current === void 0) throw noMessage(input.chat, input.id);
-          return { date: unixOf(current.editDate) ?? unixOf(current.date) ?? 0 };
-        }
-      });
-    },
-    async remove(alias, input, signal) {
-      return run(alias, signal, operation("remove", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        await client.deleteMessagesById(peer, [input.id], { revoke: true });
-      });
-    },
-    async markRead(alias, input, signal) {
-      return run(alias, signal, operation("markRead", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        await client.readHistory(peer, { maxId: input.maxId });
-      });
-    },
-    async saveDraft(alias, input, signal) {
-      return run(alias, signal, operation("saveDraft", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        await client.saveDraft(peer, { message: input.text });
-      });
-    },
-    async react(alias, input, signal) {
-      return run(
-        alias,
-        signal,
-        operation("react", {
-          chat: input.chat,
-          id: input.id,
-          ...input.emoji === void 0 ? {} : { emoji: input.emoji }
-        }),
-        async (client) => {
+      },
+      async pin(alias, input, signal) {
+        return run(alias, signal, operation("pin", { chat: input.chat, id: input.id }), async (client) => {
           const peer = await peerOf(client, input.chat, signal);
           stopped(signal);
           try {
-            await client.sendReaction({ chatId: peer, message: input.id, emoji: input.emoji ?? null });
+            await client.pinMessage({
+              chatId: peer,
+              message: input.id,
+              notify: input.notify === true
+            });
           } catch (error2) {
             if (rpcNameOf(error2) === "MESSAGE_NOT_MODIFIED") return;
             throw error2;
           }
-        }
-      );
-    },
-    async schedule(alias, input, signal) {
-      return run(alias, signal, operation("schedule", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        const sent = await sendAccepted(client, peer, input.text, {
-          schedule: input.sendAt * 1e3,
-          ...signal === void 0 ? {} : { abortSignal: signal }
         });
-        return { id: sent.id, sendAt: sent.date === 0 ? input.sendAt : sent.date };
-      });
-    },
-    async scheduled(alias, input, signal) {
-      return run(alias, signal, operation("scheduled", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        const list2 = await client.getAllScheduledMessages(peer);
-        return list2.map((message3) => scheduledOf(message3, input.chat)).sort((left, right) => left.sendAt - right.sendAt || left.id - right.id);
-      });
-    },
-    async cancelScheduled(alias, input, signal) {
-      return run(
-        alias,
-        signal,
-        operation("cancelScheduled", { chat: input.chat, id: input.id }),
-        async (client) => {
+      },
+      async unpin(alias, input, signal) {
+        return run(alias, signal, operation("unpin", { chat: input.chat, id: input.id }), async (client) => {
           const peer = await peerOf(client, input.chat, signal);
           stopped(signal);
-          await client.deleteScheduledMessages(peer, [input.id]);
-        }
-      );
-    },
-    async createPoll(alias, input, signal) {
-      return run(alias, signal, operation("createPoll", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        const sent = await client.sendMedia(
-          peer,
-          factories_exports.poll({
-            question: input.question,
-            answers: [...input.options],
-            public: !input.anonymous,
-            multiple: input.multiple
-          }),
-          {
-            ...signal === void 0 ? {} : { abortSignal: signal }
-          }
-        );
-        return { id: sent.id, date: unixOf(sent.date) ?? 0 };
-      });
-    },
-    async poll(alias, input, signal) {
-      return run(alias, signal, operation("poll", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        let found;
-        try {
-          stopped(signal);
-          const messages = await client.getMessages(peer, input.id);
-          found = messages[0];
-        } catch (error2) {
-          if (isMessageNotFound(error2)) return void 0;
-          throw error2;
-        }
-        if (found === null || found === void 0) return void 0;
-        stopped(signal);
-        const media = found.media;
-        if (media == null || media.type !== "poll") return void 0;
-        let poll2 = media;
-        try {
-          stopped(signal);
-          poll2 = await client.getPollResults({ chatId: peer, message: input.id });
-        } catch (error2) {
-          if (isMessageNotFound(error2)) return void 0;
-          throw error2;
-        }
-        return pollOf(poll2);
-      });
-    },
-    async invite(alias, input, signal) {
-      return run(alias, signal, operation("invite", { chat: input.chat, user: input.user }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        const user = await userPeerOf(client, input.user, signal);
-        stopped(signal);
-        const missing = await client.addChatMembers(peer, user, { forwardCount: 0 });
-        if (Array.isArray(missing) && missing.length > 0) throw cannotBeInvited(input.user, input.chat);
-      });
-    },
-    async forward(alias, input, signal) {
-      return run(
-        alias,
-        signal,
-        operation("forward", { chat: input.toChat, id: input.id }),
-        async (client) => {
-          const fromPeer = await peerOf(client, input.fromChat, signal);
-          const toPeer = await peerOf(client, input.toChat, signal);
-          stopped(signal);
-          let forwarded;
           try {
-            forwarded = await client.forwardMessagesById({
-              fromChatId: fromPeer,
-              toChatId: toPeer,
-              messages: [input.id]
-            });
+            await client.unpinMessage({ chatId: peer, message: input.id });
           } catch (error2) {
-            if (isMessageNotFound(error2)) throw noMessage(input.fromChat, input.id);
-            const name = rpcNameOf(error2);
-            if (name === "CHAT_FORWARDS_RESTRICTED" || name === "MESSAGE_FORWARD_FORBIDDEN") {
-              throw cannotForward(input.fromChat);
-            }
+            if (rpcNameOf(error2) === "MESSAGE_NOT_MODIFIED") return;
             throw error2;
           }
-          const first = forwarded[0];
-          if (first === void 0) throw uncertainOutcome();
-          return { id: first.id, date: unixOf(first.date) ?? 0 };
-        }
-      );
-    },
-    async pin(alias, input, signal) {
-      return run(alias, signal, operation("pin", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        try {
-          await client.pinMessage({
-            chatId: peer,
-            message: input.id,
-            notify: input.notify === true
-          });
-        } catch (error2) {
-          if (rpcNameOf(error2) === "MESSAGE_NOT_MODIFIED") return;
-          throw error2;
-        }
-      });
-    },
-    async unpin(alias, input, signal) {
-      return run(alias, signal, operation("unpin", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        try {
-          await client.unpinMessage({ chatId: peer, message: input.id });
-        } catch (error2) {
-          if (rpcNameOf(error2) === "MESSAGE_NOT_MODIFIED") return;
-          throw error2;
-        }
-      });
-    },
-    async archive(alias, input, signal) {
-      return run(alias, signal, operation("archive", { chat: input.chat }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        if (input.archived) await client.archiveChats(peer);
-        else await client.unarchiveChats(peer);
-      });
-    },
-    async closePoll(alias, input, signal) {
-      return run(alias, signal, operation("closePoll", { chat: input.chat, id: input.id }), async (client) => {
-        const peer = await peerOf(client, input.chat, signal);
-        stopped(signal);
-        const closed = await client.closePoll({ chatId: peer, message: input.id });
-        return pollOf(closed);
-      });
-    }
+        });
+      },
+      async archive(alias, input, signal) {
+        return run(alias, signal, operation("archive", { chat: input.chat }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          stopped(signal);
+          if (input.archived) await client.archiveChats(peer);
+          else await client.unarchiveChats(peer);
+        });
+      },
+      async closePoll(alias, input, signal) {
+        return run(alias, signal, operation("closePoll", { chat: input.chat, id: input.id }), async (client) => {
+          const peer = await peerOf(client, input.chat, signal);
+          stopped(signal);
+          const closed = await client.closePoll({ chatId: peer, message: input.id });
+          return pollOf(closed);
+        });
+      }
+    };
+    return port;
   };
+  return makePort(connections);
 }
 
 // node_modules/@mtcute/core/utils/tl-json.js
@@ -97982,37 +98060,32 @@ function createConnections(options) {
       await stopClientLoop(client);
     }
   };
-  const attach = (alias, client) => {
-    const held = watchers.get(alias);
-    if (held === void 0 || held.size === 0) return;
-    let attached = false;
-    for (const watcher of held) {
-      if (watcher.attached === client) continue;
-      if (watcher.attached !== void 0) watcher.attached.onNewMessage.remove(watcher.wrapper);
-      client.onNewMessage.add(watcher.wrapper);
-      watcher.attached = client;
-      attached = true;
-    }
-    if (attached || loops.get(alias) !== client) {
-      void startLoop(alias, client).catch(() => void 0);
-    }
-  };
-  const detachAll = (alias, client) => {
+  const dropEntryWatchers = (alias, entry) => {
     const held = watchers.get(alias);
     if (held === void 0) return;
-    for (const watcher of held) {
-      if (watcher.attached === client) {
-        client.onNewMessage.remove(watcher.wrapper);
+    for (const watcher of [...held]) {
+      if (watcher.entry !== entry) continue;
+      watcher.active = false;
+      if (watcher.attached !== void 0) {
+        watcher.attached.onNewMessage.remove(watcher.wrapper);
         watcher.attached = void 0;
       }
+      held.delete(watcher);
+      if (watcher.onInvalid !== void 0) {
+        try {
+          watcher.onInvalid();
+        } catch {
+        }
+      }
     }
+    if (held.size === 0) watchers.delete(alias);
   };
   const dropAlias = async (alias) => {
     loopFailed.delete(alias);
     const entry = entries.get(alias);
     if (entry === void 0) return;
     entries.delete(alias);
-    detachAll(alias, entry.client);
+    dropEntryWatchers(alias, entry);
     await stopLoop(alias, entry.client);
     await destroyClient(entry.client);
   };
@@ -98082,15 +98155,43 @@ function createConnections(options) {
       if (current !== void 0) await dropAlias(alias);
       const entry = { alias, key, session, registration, client };
       entries.set(alias, entry);
-      attach(alias, client);
       resolveEntry(entry);
     })();
     return promise2;
   };
-  const use = async (alias, signal, action2) => {
+  const sessionChanged = () => failure4("ACCOUNT_MISMATCH", "the account's session changed during the read", "Read again from a fresh call.");
+  const assertBoundEntry = async (alias, entry, key) => {
+    if (disposed) throw shuttingDown();
+    let stored;
+    try {
+      stored = await options.sessions(alias);
+    } catch (error2) {
+      if (entries.get(alias) === entry) await dropAlias(alias);
+      throw error2;
+    }
+    if (disposed) {
+      if (entries.get(alias) === entry) await dropAlias(alias);
+      throw shuttingDown();
+    }
+    if (stored === void 0) {
+      if (entries.get(alias) === entry) await dropAlias(alias);
+      throw needsSignIn(alias);
+    }
+    if (keyOf(stored.session, stored.registration) !== key || entries.get(alias) !== entry) {
+      if (entries.get(alias) === entry) await dropAlias(alias);
+      throw sessionChanged();
+    }
+  };
+  const acquire = async (alias, signal) => {
     if (disposed) throw shuttingDown();
     if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
-    const stored = await options.sessions(alias);
+    let stored;
+    try {
+      stored = await options.sessions(alias);
+    } catch (error2) {
+      if (entries.has(alias)) await dropAlias(alias);
+      throw error2;
+    }
     if (disposed) throw shuttingDown();
     if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
     if (stored === void 0) {
@@ -98133,60 +98234,166 @@ function createConnections(options) {
         }
       }
     }
-    let heldClient;
     const failedBefore = loopFailed.get(alias);
+    const entry = await ensureEntry(alias, stored.session, registration, key);
+    if (disposed) throw shuttingDown();
+    if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
+    return { entry, key, failedBefore };
+  };
+  const retryFailedLoop = (alias, entry, failedBefore) => {
+    const held = watchers.get(alias);
+    if (failedBefore === entry.client && !disposed && entries.get(alias) === entry && held !== void 0 && held.size > 0 && loops.get(alias) !== entry.client && loopFailed.get(alias) === entry.client) {
+      loopFailed.delete(alias);
+      void startLoop(alias, entry.client).catch(() => void 0);
+    }
+  };
+  const use = async (alias, signal, action2) => {
+    let heldClient;
+    let heldKey;
     try {
-      const entry = await ensureEntry(alias, stored.session, registration, key);
+      const { entry, key, failedBefore } = await acquire(alias, signal);
       heldClient = entry.client;
-      if (disposed) throw shuttingDown();
-      if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
-      const retryLoop = failedBefore === entry.client;
-      const value = await action2(entry.client);
-      const held = watchers.get(alias);
-      if (retryLoop && !disposed && entries.get(alias) === entry && held !== void 0 && held.size > 0 && loops.get(alias) !== entry.client && loopFailed.get(alias) === entry.client) {
-        loopFailed.delete(alias);
-        void startLoop(alias, entry.client).catch(() => void 0);
-      }
+      heldKey = key;
+      const checkpoint = () => assertBoundEntry(alias, entry, key);
+      const value = await action2(entry.client, checkpoint);
+      await checkpoint();
+      retryFailedLoop(alias, entry, failedBefore);
       return value;
     } catch (error2) {
+      if (error2 instanceof RefusalError) throw error2;
       if (isSessionGone(error2)) {
-        if (heldClient !== void 0) await endSession(alias, heldClient, key);
+        if (heldClient !== void 0 && heldKey !== void 0) await endSession(alias, heldClient, heldKey);
         throw needsSignIn(alias);
       }
       throw error2;
     }
   };
-  const watch = async (alias, listener, signal) => {
-    if (disposed) throw shuttingDown();
-    if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
-    const stop = await use(alias, signal, async (client) => {
-      if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
-      const wrappers = watchers.get(alias) ?? /* @__PURE__ */ new Set();
-      let watcher;
-      let stopped = false;
-      const wrapper = (message3) => {
-        if (disposed || stopped) return;
-        try {
-          listener(message3);
-        } catch {
+  const bind = async (alias, signal, action2) => {
+    let heldClient;
+    let heldKey;
+    try {
+      const { entry, key, failedBefore } = await acquire(alias, signal);
+      heldClient = entry.client;
+      heldKey = key;
+      const assertStillBound = () => assertBoundEntry(alias, entry, key);
+      const assertBound = async (callSignal) => {
+        if (disposed) throw shuttingDown();
+        if (aborted2(callSignal)) throw failureOf2(void 0, { ...callSignal === void 0 ? {} : { signal: callSignal } });
+        await assertStillBound();
+        if (aborted2(callSignal)) throw failureOf2(void 0, { ...callSignal === void 0 ? {} : { signal: callSignal } });
+      };
+      const bound = {
+        async use(callAlias, callSignal, runAction) {
+          if (callAlias !== alias) throw sessionChanged();
+          await assertBound(callSignal);
+          const result = await runAction(entry.client, assertStillBound);
+          await assertStillBound();
+          return result;
+        },
+        async bind(callAlias, callSignal, runAction) {
+          if (callAlias !== alias) throw sessionChanged();
+          await assertBound(callSignal);
+          const result = await runAction(bound);
+          await assertStillBound();
+          return result;
+        },
+        async watch(callAlias, listener, callSignal, onInvalid) {
+          if (callAlias !== alias) throw sessionChanged();
+          await assertBound(callSignal);
+          let stop;
+          try {
+            stop = await attachWatch(alias, callSignal, entry, listener, onInvalid);
+            await assertStillBound();
+            return stop;
+          } catch (error2) {
+            stop?.();
+            if (error2 instanceof RefusalError) throw error2;
+            if (isSessionGone(error2)) {
+              if (heldClient !== void 0 && heldKey !== void 0) await endSession(alias, heldClient, heldKey);
+              throw needsSignIn(alias);
+            }
+            throw error2;
+          }
+        },
+        closeSession(session) {
+          return closeSession(session);
+        },
+        dispose() {
+          return dispose();
         }
       };
-      watcher = { wrapper, attached: client };
-      wrappers.add(watcher);
-      watchers.set(alias, wrappers);
-      client.onNewMessage.add(wrapper);
-      try {
-        await startLoop(alias, client);
-      } catch (error2) {
-        wrappers.delete(watcher);
-        if (wrappers.size === 0 && watchers.get(alias) === wrappers) watchers.delete(alias);
-        client.onNewMessage.remove(wrapper);
-        watcher.attached = void 0;
-        throw error2;
+      const value = await action2(bound);
+      await assertStillBound();
+      retryFailedLoop(alias, entry, failedBefore);
+      return value;
+    } catch (error2) {
+      if (error2 instanceof RefusalError) throw error2;
+      if (isSessionGone(error2)) {
+        if (heldClient !== void 0 && heldKey !== void 0) await endSession(alias, heldClient, heldKey);
+        throw needsSignIn(alias);
       }
-      const stop2 = () => {
+      throw error2;
+    }
+  };
+  const attachWatch = async (alias, signal, entry, listener, onInvalid) => {
+    if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
+    const client = entry.client;
+    const wrappers = watchers.get(alias) ?? /* @__PURE__ */ new Set();
+    let watcher;
+    let stopped = false;
+    const wrapper = (message3) => {
+      if (disposed || stopped || watcher === void 0 || !watcher.active) return;
+      const held = watchers.get(alias);
+      if (entries.get(alias) !== entry || held === void 0 || !held.has(watcher)) {
+        watcher.active = false;
+        if (watcher.attached !== void 0) {
+          watcher.attached.onNewMessage.remove(wrapper);
+          watcher.attached = void 0;
+        }
+        return;
+      }
+      try {
+        listener(message3);
+      } catch {
+      }
+    };
+    watcher = { wrapper, entry, onInvalid, attached: client, active: true };
+    wrappers.add(watcher);
+    watchers.set(alias, wrappers);
+    client.onNewMessage.add(wrapper);
+    try {
+      await startLoop(alias, client);
+    } catch (error2) {
+      watcher.active = false;
+      wrappers.delete(watcher);
+      if (wrappers.size === 0 && watchers.get(alias) === wrappers) watchers.delete(alias);
+      client.onNewMessage.remove(wrapper);
+      watcher.attached = void 0;
+      throw error2;
+    }
+    const stillCurrent = async () => {
+      if (disposed || stopped || watcher === void 0 || !watcher.active) return false;
+      const held = watchers.get(alias);
+      if (entries.get(alias) !== entry || held === void 0 || !held.has(watcher)) return false;
+      let stored;
+      try {
+        stored = await options.sessions(alias);
+      } catch {
+        if (entries.get(alias) === entry) await dropAlias(alias);
+        return false;
+      }
+      if (disposed || stopped || watcher === void 0 || !watcher.active) return false;
+      const heldAfter = watchers.get(alias);
+      if (entries.get(alias) !== entry || heldAfter === void 0 || !heldAfter.has(watcher)) return false;
+      if (stored !== void 0 && keyOf(stored.session, stored.registration) === entry.key) return true;
+      if (entries.get(alias) === entry) await dropAlias(alias);
+      return false;
+    };
+    const stop = Object.assign(
+      () => {
         if (stopped) return;
         stopped = true;
+        if (watcher !== void 0) watcher.active = false;
         const held = watchers.get(alias);
         if (held !== void 0 && watcher !== void 0) {
           held.delete(watcher);
@@ -98198,19 +98405,48 @@ function createConnections(options) {
             if (attached !== void 0) void stopLoop(alias, attached);
           }
         }
-        signal?.removeEventListener("abort", stop2);
-      };
-      if (signal !== void 0) signal.addEventListener("abort", stop2, { once: true });
-      return stop2;
-    });
+        signal?.removeEventListener("abort", stop);
+      },
+      { stillCurrent }
+    );
+    if (signal !== void 0) signal.addEventListener("abort", stop, { once: true });
     return stop;
+  };
+  const watch = async (alias, listener, signal, onInvalid) => {
+    if (disposed) throw shuttingDown();
+    if (aborted2(signal)) throw failureOf2(void 0, { ...signal === void 0 ? {} : { signal } });
+    let heldClient;
+    let heldKey;
+    try {
+      const { entry, key, failedBefore } = await acquire(alias, signal);
+      heldClient = entry.client;
+      heldKey = key;
+      const checkpoint = () => assertBoundEntry(alias, entry, key);
+      await checkpoint();
+      const stop = await attachWatch(alias, signal, entry, listener, onInvalid);
+      try {
+        await checkpoint();
+      } catch (error2) {
+        stop();
+        throw error2;
+      }
+      retryFailedLoop(alias, entry, failedBefore);
+      return stop;
+    } catch (error2) {
+      if (error2 instanceof RefusalError) throw error2;
+      if (isSessionGone(error2)) {
+        if (heldClient !== void 0 && heldKey !== void 0) await endSession(alias, heldClient, heldKey);
+        throw needsSignIn(alias);
+      }
+      throw error2;
+    }
   };
   const closeSession = async (session) => {
     const held = [...entries.values()].filter((entry) => entry.session === session);
     for (const entry of held) {
       loopFailed.delete(entry.alias);
       entries.delete(entry.alias);
-      detachAll(entry.alias, entry.client);
+      dropEntryWatchers(entry.alias, entry);
       await stopLoop(entry.alias, entry.client);
       await destroyClient(entry.client);
     }
@@ -98220,7 +98456,7 @@ function createConnections(options) {
         if (entry.session === session && entries.get(entry.alias) === entry) {
           loopFailed.delete(entry.alias);
           entries.delete(entry.alias);
-          detachAll(entry.alias, entry.client);
+          dropEntryWatchers(entry.alias, entry);
           await stopLoop(entry.alias, entry.client);
           await destroyClient(entry.client);
         }
@@ -98236,7 +98472,7 @@ function createConnections(options) {
       entries.clear();
       loopFailed.clear();
       for (const entry of openEntries) {
-        detachAll(entry.alias, entry.client);
+        dropEntryWatchers(entry.alias, entry);
         await stopLoop(entry.alias, entry.client);
         await destroyClient(entry.client);
       }
@@ -98244,6 +98480,7 @@ function createConnections(options) {
       openings.clear();
       for (const [alias, held] of watchers) {
         for (const watcher of held) {
+          watcher.active = false;
           if (watcher.attached !== void 0) watcher.attached.onNewMessage.remove(watcher.wrapper);
           watcher.attached = void 0;
         }
@@ -98252,7 +98489,7 @@ function createConnections(options) {
     })();
     return disposal;
   };
-  return { use, watch, closeSession, dispose };
+  return { use, bind, watch, closeSession, dispose };
 }
 
 // src/handlers/screen.ts
@@ -102017,6 +102254,9 @@ function chatsListHandler(runtime) {
   };
 }
 
+// src/handlers/events.ts
+import { createHash as createHash9 } from "node:crypto";
+
 // src/handlers/links.ts
 var CHAT_ID3 = /^-?[1-9]\d{0,19}$/;
 var USERNAME3 = /^[A-Za-z][A-Za-z0-9_]{3,31}$/;
@@ -102158,22 +102398,46 @@ function parsePageInput(input, options, method) {
   }
   return parsed.value;
 }
+var OWNER_DIGEST = /^[0-9a-f]{16}$/;
+var CURSOR_NEXT = "Read again without a cursor, with since, to start again.";
+function ownerDigestOf(owner) {
+  return createHash9("sha256").update(owner.id).digest("hex").slice(0, 16);
+}
 function cursorFailure(method) {
   return new SourceError({
     code: "CURSOR_INVALID",
-    what: `the cursor was not issued by ${method} for this Telegram account, source and scope`,
-    next: "Read again without a cursor, with since, to start again."
+    what: `the cursor was not issued by ${method} for this Telegram account, owner, source and scope`,
+    next: CURSOR_NEXT
   });
 }
 function decodeCursor(binding, cursor, method) {
   if (cursor === void 0) return void 0;
   const decoded = decodeBoundCursor(binding, cursor);
   if (!decoded.ok) throw cursorFailure(method);
-  return decoded.state;
+  const ownerDigest = decoded.state["o"];
+  if (typeof ownerDigest !== "string" || !OWNER_DIGEST.test(ownerDigest)) {
+    throw new SourceError({
+      code: "CURSOR_INVALID",
+      what: `the cursor for ${method} has no verified Telegram owner binding and cannot be resumed`,
+      next: CURSOR_NEXT
+    });
+  }
+  const { o: _owner, ...state } = decoded.state;
+  return { state, ownerDigest };
 }
-function encodeCursor(binding, state, method) {
+function checkCursorOwner(cursor, owner, method) {
+  if (cursor.ownerDigest !== ownerDigestOf(owner)) {
+    throw new SourceError({
+      code: "CURSOR_INVALID",
+      what: `the cursor for ${method} belongs to a different Telegram owner of this account`,
+      next: CURSOR_NEXT
+    });
+  }
+  return cursor.state;
+}
+function encodeCursor(binding, state, method, owner) {
   try {
-    return encodeBoundCursor(binding, state);
+    return encodeBoundCursor(binding, { ...state, o: ownerDigestOf(owner) });
   } catch {
     throw new SourceError({
       code: "TOO_LARGE",
@@ -102192,6 +102456,24 @@ function isMessageId(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 var POSITION_CHAT_ID = /^-?\d+$/;
+var OWNER_CHAT_TOKEN = "self";
+function ownerChatIdOf(owner) {
+  return owner.id.startsWith("telegram:") ? owner.id.slice("telegram:".length) : owner.id;
+}
+function savedChatFailure() {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "the account's Saved Messages chat could not be read",
+    next: "Check Saved Messages in Telegram, then try again."
+  });
+}
+function encodeCursorChatId(chatId, owner) {
+  return chatId === ownerChatIdOf(owner) ? OWNER_CHAT_TOKEN : chatId;
+}
+function decodeCursorChatId(value, owner) {
+  if (value === OWNER_CHAT_TOKEN) return owner === void 0 ? void 0 : ownerChatIdOf(owner);
+  return POSITION_CHAT_ID.test(value) ? value : void 0;
+}
 function compareChat(left, right) {
   const a = BigInt(left);
   const b = BigInt(right);
@@ -102214,7 +102496,7 @@ function compareMessages(left, right) {
   if (chat !== 0) return chat;
   return left.id - right.id;
 }
-function parsePosition(state, method) {
+function parsePosition(state, method, owner) {
   const keys = Object.keys(state);
   const t = state["t"];
   if (!keys.every((key) => key === "t" || key === "c" || key === "i") || !isSecond(t)) {
@@ -102224,9 +102506,10 @@ function parsePosition(state, method) {
   const hasI = Object.hasOwn(state, "i");
   if (hasC !== hasI) throw cursorFailure(method);
   if (hasC) {
-    const c = state["c"];
+    const rawC = state["c"];
+    const c = typeof rawC === "string" ? decodeCursorChatId(rawC, owner) : void 0;
     const i = state["i"];
-    if (typeof c !== "string" || !POSITION_CHAT_ID.test(c) || !isMessageId(i)) throw cursorFailure(method);
+    if (c === void 0 || !isMessageId(i)) throw cursorFailure(method);
     return { t, c, i };
   }
   return { t };
@@ -102242,8 +102525,22 @@ function isAfterPosition(message3, position) {
 function positionOf(message3) {
   return { t: message3.date, c: message3.chatId, i: message3.id };
 }
-function positionState(position) {
-  return position.c !== void 0 && position.i !== void 0 ? { t: position.t, c: position.c, i: position.i } : { t: position.t };
+function positionState(position, owner) {
+  return position.c !== void 0 && position.i !== void 0 ? { t: position.t, c: encodeCursorChatId(position.c, owner), i: position.i } : { t: position.t };
+}
+function parseSavedPosition(state, method) {
+  const keys = Object.keys(state);
+  const t = state["t"];
+  const i = state["i"];
+  if (!keys.every((key) => key === "t" || key === "i") || !isSecond(t)) {
+    throw cursorFailure(method);
+  }
+  if (i === void 0) return { t };
+  if (!isMessageId(i)) throw cursorFailure(method);
+  return { t, i };
+}
+function savedPositionState(position) {
+  return position.i !== void 0 ? { t: position.t, i: position.i } : { t: position.t };
 }
 function pageExtras(plugin2, now, scope2, refused) {
   return {
@@ -102623,6 +102920,106 @@ function commitDeleteHandler(runtime) {
 
 // src/handlers/direct-list.ts
 var MAX_CANDIDATES = 50;
+async function runDirect(plugin2, clock, provider, request, call) {
+  const binding = {
+    plugin: plugin2,
+    source: DIRECT_SOURCE,
+    account: call.account
+  };
+  const cursor = decodeCursor(binding, request.cursor, "direct_list");
+  const owner = ownerOf2(await provider.user(call.account, call.signal));
+  const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "direct_list");
+  const now = clock();
+  const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "direct_list", owner);
+  const afterCursor = position.c !== void 0 && position.i !== void 0;
+  const candidates = [];
+  const seenChats = /* @__PURE__ */ new Set();
+  let offset;
+  let pages = 0;
+  let exhausted = false;
+  while (pages < 5) {
+    const answer = await provider.chats(
+      call.account,
+      { limit: 100, ...offset === void 0 ? {} : { offset } },
+      call.signal
+    );
+    pages += 1;
+    for (const chat of answer.chats) {
+      if (chat.kind !== "user" && chat.kind !== "bot") continue;
+      if (chat.id !== position.c && chat.lastMessageAt === void 0) continue;
+      if (seenChats.has(chat.id)) continue;
+      seenChats.add(chat.id);
+      candidates.push(chat);
+    }
+    if (answer.next === void 0) {
+      exhausted = true;
+      break;
+    }
+    offset = answer.next;
+  }
+  if (!exhausted) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: "direct_list did not finish reading the account's chats within five chat pages",
+      next: "Use chat_read or search for the chats that need reading."
+    });
+  }
+  if (candidates.length > MAX_CANDIDATES) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `direct_list found more than ${MAX_CANDIDATES} private chats with messages`,
+      next: "Use chat_read or search for the chats that need reading."
+    });
+  }
+  const listed = [];
+  let anyFull = false;
+  for (const chat of candidates) {
+    const ownChat = position.c !== void 0 && position.i !== void 0 && chat.id === position.c;
+    let query;
+    if (position.c === void 0 || position.i === void 0) {
+      query = { since: position.t };
+    } else {
+      const order = compareChat(chat.id, position.c);
+      if (order < 0) query = { since: position.t + 1 };
+      else if (order === 0) query = { afterId: position.i };
+      else query = { since: position.t };
+    }
+    const found = await provider.newer(
+      call.account,
+      { chat: chat.id, limit: request.limit + 1, ...query },
+      call.signal
+    );
+    const eligible = effectiveMessages(found, ownChat ? { floor: position.t } : {});
+    if (found.length > request.limit && eligible.length > 0) anyFull = true;
+    for (const item2 of eligible) {
+      const order = { date: item2.at, chatId: item2.message.chatId, id: item2.message.id };
+      if (afterCursor && !isAfterPosition(order, position)) continue;
+      listed.push({
+        message: item2.message,
+        event: messageEvent(DIRECT_SOURCE, call.account, item2.message, true, chat),
+        at: item2.at
+      });
+    }
+  }
+  listed.sort(
+    (left, right) => compareMessages(
+      { date: left.at, chatId: left.message.chatId, id: left.message.id },
+      { date: right.at, chatId: right.message.chatId, id: right.message.id }
+    )
+  );
+  const screened = screenMessageEvents(listed);
+  const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "direct_list", [], request.limit);
+  const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
+  const nextPosition = lastItem === void 0 ? position : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id };
+  const encoded = encodeCursor(binding, positionState(nextPosition, owner), "direct_list", owner);
+  const more = selected.consumed < listed.length || anyFull;
+  const extras = pageExtras(packageName, now, void 0, selected.refused);
+  return assertPageFits(
+    eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
+    65536,
+    "direct_list"
+  );
+}
 function directListHandler(runtime) {
   return {
     description: "List Telegram messages in the account's private chats with people and bots, oldest first; own messages carry self: true. Optional: source (direct), cursor, since, limit, account. Not Slack, Messaging or GWS.",
@@ -102631,102 +103028,10 @@ function directListHandler(runtime) {
     async run(input, call) {
       const request = parsePageInput(input, {}, "direct_list");
       checkSource(request.source, "direct_list", DIRECT_SOURCE);
-      const binding = {
-        plugin: runtime.manifest.plugin.name,
-        source: DIRECT_SOURCE,
-        account: call.account
-      };
-      const state = decodeCursor(binding, request.cursor, "direct_list");
-      const now = (runtime.now ?? Date.now)();
-      const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "direct_list");
-      const afterCursor = position.c !== void 0 && position.i !== void 0;
-      const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
-      const candidates = [];
-      const seenChats = /* @__PURE__ */ new Set();
-      let offset;
-      let pages = 0;
-      let exhausted = false;
-      while (pages < 5) {
-        const answer = await runtime.provider.chats(
-          call.account,
-          { limit: 100, ...offset === void 0 ? {} : { offset } },
-          call.signal
-        );
-        pages += 1;
-        for (const chat of answer.chats) {
-          if (chat.kind !== "user" && chat.kind !== "bot") continue;
-          if (chat.id !== position.c && chat.lastMessageAt === void 0) continue;
-          if (seenChats.has(chat.id)) continue;
-          seenChats.add(chat.id);
-          candidates.push(chat);
-        }
-        if (answer.next === void 0) {
-          exhausted = true;
-          break;
-        }
-        offset = answer.next;
-      }
-      if (!exhausted) {
-        throw new SourceError({
-          code: "TOO_LARGE",
-          what: "direct_list did not finish reading the account's chats within five chat pages",
-          next: "Use chat_read or search for the chats that need reading."
-        });
-      }
-      if (candidates.length > MAX_CANDIDATES) {
-        throw new SourceError({
-          code: "TOO_LARGE",
-          what: `direct_list found more than ${MAX_CANDIDATES} private chats with messages`,
-          next: "Use chat_read or search for the chats that need reading."
-        });
-      }
-      const listed = [];
-      let anyFull = false;
-      for (const chat of candidates) {
-        const ownChat = position.c !== void 0 && position.i !== void 0 && chat.id === position.c;
-        let query;
-        if (position.c === void 0 || position.i === void 0) {
-          query = { since: position.t };
-        } else {
-          const order = compareChat(chat.id, position.c);
-          if (order < 0) query = { since: position.t + 1 };
-          else if (order === 0) query = { afterId: position.i };
-          else query = { since: position.t };
-        }
-        const found = await runtime.provider.newer(
-          call.account,
-          { chat: chat.id, limit: request.limit + 1, ...query },
-          call.signal
-        );
-        const eligible = effectiveMessages(found, ownChat ? { floor: position.t } : {});
-        if (found.length > request.limit && eligible.length > 0) anyFull = true;
-        for (const item2 of eligible) {
-          const order = { date: item2.at, chatId: item2.message.chatId, id: item2.message.id };
-          if (afterCursor && !isAfterPosition(order, position)) continue;
-          listed.push({
-            message: item2.message,
-            event: messageEvent(DIRECT_SOURCE, call.account, item2.message, true, chat),
-            at: item2.at
-          });
-        }
-      }
-      listed.sort(
-        (left, right) => compareMessages(
-          { date: left.at, chatId: left.message.chatId, id: left.message.id },
-          { date: right.at, chatId: right.message.chatId, id: right.message.id }
-        )
-      );
-      const screened = screenMessageEvents(listed);
-      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "direct_list", [], request.limit);
-      const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
-      const nextPosition = lastItem === void 0 ? position : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id };
-      const cursor = encodeCursor(binding, positionState(nextPosition), "direct_list");
-      const more = selected.consumed < listed.length || anyFull;
-      const extras = pageExtras(packageName, now, void 0, selected.refused);
-      return assertPageFits(
-        eventsListResult({ source: DIRECT_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
-        65536,
-        "direct_list"
+      return runtime.provider.withSession(
+        call.account,
+        call.signal,
+        (provider) => runDirect(runtime.manifest.plugin.name, runtime.now ?? Date.now, provider, request, call)
       );
     }
   };
@@ -103098,7 +103403,7 @@ function commitEditHandler(runtime) {
 }
 
 // src/handlers/events-list.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 
 // src/handlers/folder-feed.ts
 var MAX_CANDIDATES2 = 100;
@@ -103111,15 +103416,17 @@ async function folderEventsList(runtime, call, request, parsed) {
     account: call.account,
     scope: scope2
   };
-  const state = decodeCursor(binding, request.cursor, "events_list");
+  const cursor = decodeCursor(binding, request.cursor, "events_list");
+  const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
+  const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "events_list");
   const now = (runtime.now ?? Date.now)();
-  const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "events_list");
+  const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "events_list", owner);
   const chatNamed = (id) => namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, id);
   const allChats = /* @__PURE__ */ new Map();
   const explicitlyAllowed = /* @__PURE__ */ new Set();
   for (const chatId of parsed.chats) {
     const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal);
-    if (found === void 0) throw noChat(chatId);
+    if (found === void 0) throw chatId === ownerChatIdOf(owner) ? savedChatFailure() : noChat(chatId);
     if (!allChats.has(found.id)) allChats.set(found.id, found);
     if (chatNamed(found.id)) explicitlyAllowed.add(found.id);
   }
@@ -103152,6 +103459,7 @@ async function folderEventsList(runtime, call, request, parsed) {
     call,
     request,
     binding,
+    owner,
     position,
     now,
     readable,
@@ -103160,9 +103468,8 @@ async function folderEventsList(runtime, call, request, parsed) {
   });
 }
 async function walkChatsByPosition(input) {
-  const { runtime, call, request, binding, position, now, readable, skippedPrivate, scope: scope2, extraCursorState } = input;
+  const { runtime, call, request, binding, owner, position, now, readable, skippedPrivate, scope: scope2, extraCursorState } = input;
   const currentSecond = Math.floor(now / 1e3);
-  const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
   const ownCursorChat = position.c !== void 0 && position.i !== void 0 ? position.c : void 0;
   const candidates = readable.filter(
     (chat) => chat.id === ownCursorChat || chat.lastMessageAt === void 0 || chat.lastMessageAt >= position.t
@@ -103187,11 +103494,19 @@ async function walkChatsByPosition(input) {
       else if (order === 0) query = { afterId: position.i };
       else query = { since: position.t };
     }
-    const found = await runtime.provider.newer(
-      call.account,
-      { chat: chat.id, limit: request.limit + 1, ...query },
-      call.signal
-    );
+    let found;
+    try {
+      found = await runtime.provider.newer(
+        call.account,
+        { chat: chat.id, limit: request.limit + 1, ...query },
+        call.signal
+      );
+    } catch (error2) {
+      if (chat.id === ownerChatIdOf(owner) && error2 instanceof SourceError && error2.code === "INPUT_INVALID") {
+        throw savedChatFailure();
+      }
+      throw error2;
+    }
     const eligible = effectiveMessages(found, {
       ...ownChat ? { floor: position.t } : {},
       holdBackBefore: currentSecond
@@ -103228,8 +103543,8 @@ async function walkChatsByPosition(input) {
     nextPosition = base.t < floor ? { t: floor } : base;
   }
   const refused = [...selected.refused, ...extraRefused];
-  const cursorState2 = extraCursorState === void 0 ? positionState(nextPosition) : { ...positionState(nextPosition), ...extraCursorState };
-  const cursor = encodeCursor(binding, cursorState2, "events_list");
+  const cursorState2 = extraCursorState === void 0 ? positionState(nextPosition, owner) : { ...positionState(nextPosition, owner), ...extraCursorState };
+  const cursor = encodeCursor(binding, cursorState2, "events_list", owner);
   const extras = pageExtras(packageName, now, scope2, refused);
   return assertPageFits(
     eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
@@ -103357,7 +103672,6 @@ async function resolveScopeChats(provider, alias, parsed, options) {
 }
 
 // src/handlers/events-list.ts
-var CHAT_ID5 = /^-?\d+$/;
 var MAX_DEFAULT_CHATS = 50;
 var MAX_DEFAULT_CHAT_PAGES = 5;
 function isDefaultChat(chat) {
@@ -103375,7 +103689,165 @@ function excludedDigestFor(list2, accounts, account) {
   }
   if (matched.size === 0) return void 0;
   const canonical = [...matched].sort((left, right) => left < right ? -1 : left > right ? 1 : 0).join(",");
-  return createHash9("sha256").update(canonical).digest("hex").slice(0, 16);
+  return createHash10("sha256").update(canonical).digest("hex").slice(0, 16);
+}
+async function runEventsList(runtime, call, request, parsedScope) {
+  if (parsedScope.chats.length === 0 && parsedScope.folders.length === 0) {
+    const now2 = (runtime.now ?? Date.now)();
+    const scope3 = request.scope;
+    const binding2 = {
+      plugin: runtime.manifest.plugin.name,
+      source: CHATS_SOURCE,
+      account: call.account,
+      ...scope3 === void 0 ? {} : { scope: scope3 }
+    };
+    const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, runtime.accounts.length, call.account);
+    const cursor2 = decodeCursor(binding2, request.cursor, "events_list");
+    const owner2 = ownerOf2(await runtime.provider.user(call.account, call.signal));
+    const state2 = cursor2 === void 0 ? void 0 : checkCursorOwner(cursor2, owner2, "events_list");
+    let position;
+    if (state2 === void 0) {
+      position = { t: Math.floor(startTime(request, now2) / 1e3) };
+    } else {
+      const hasX = Object.hasOwn(state2, "x");
+      if (excludeDigest === void 0 ? hasX : !hasX || state2["x"] !== excludeDigest) {
+        throw cursorFailure("events_list");
+      }
+      const positionOnly = hasX ? Object.fromEntries(Object.entries(state2).filter(([key]) => key !== "x")) : state2;
+      position = parsePosition(positionOnly, "events_list", owner2);
+    }
+    const eligible = /* @__PURE__ */ new Map();
+    let offset;
+    for (let pages = 0; pages < MAX_DEFAULT_CHAT_PAGES; pages += 1) {
+      const answer = await runtime.provider.chats(
+        call.account,
+        { limit: 100, ...offset === void 0 ? {} : { offset } },
+        call.signal
+      );
+      for (const chat of answer.chats) {
+        if (!isDefaultChat(chat)) continue;
+        if (chat.lastMessageAt === void 0) continue;
+        if (namedForEvents(runtime.eventsExcludeChats, runtime.accounts.length, call.account, chat.id)) continue;
+        if (!eligible.has(chat.id)) eligible.set(chat.id, chat);
+      }
+      if (answer.next === void 0) break;
+      offset = answer.next;
+    }
+    const readable = [...eligible.values()].sort(
+      (left, right) => (right.lastMessageAt ?? -1) - (left.lastMessageAt ?? -1) || compareChat(left.id, right.id)
+    ).slice(0, MAX_DEFAULT_CHATS);
+    return walkChatsByPosition({
+      runtime,
+      call,
+      request,
+      binding: binding2,
+      owner: owner2,
+      position,
+      now: now2,
+      readable,
+      skippedPrivate: 0,
+      scope: scope3,
+      ...excludeDigest === void 0 ? {} : { extraCursorState: { x: excludeDigest } }
+    });
+  }
+  if (parsedScope.folders.length > 0) {
+    return folderEventsList(runtime, call, request, parsedScope);
+  }
+  const chats = parsedScope.chats;
+  const scope2 = request.scope;
+  const binding = {
+    plugin: runtime.manifest.plugin.name,
+    source: CHATS_SOURCE,
+    account: call.account,
+    scope: scope2
+  };
+  const cursor = decodeCursor(binding, request.cursor, "events_list");
+  const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
+  const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "events_list");
+  const now = (runtime.now ?? Date.now)();
+  const bounds = /* @__PURE__ */ new Map();
+  let startSeconds;
+  if (state === void 0) {
+    startSeconds = Math.floor(startTime(request, now) / 1e3);
+  } else {
+    const okShape = Object.keys(state).every((key) => key === "t" || key === "c") && isSecond(state["t"]) && isPlainObject4(state["c"]);
+    if (!okShape) throw cursorFailure("events_list");
+    const entries = Object.entries(state["c"]);
+    for (const [rawChatId, value] of entries) {
+      const chatId = decodeCursorChatId(rawChatId, owner);
+      if (chatId === void 0 || !chats.includes(chatId) || !isMessageId(value)) throw cursorFailure("events_list");
+      bounds.set(chatId, value);
+    }
+    startSeconds = state["t"];
+  }
+  const chatsById = /* @__PURE__ */ new Map();
+  const readableChats = [];
+  let skippedPrivate = 0;
+  for (const chatId of chats) {
+    const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal);
+    if (found === void 0) throw chatId === ownerChatIdOf(owner) ? savedChatFailure() : noChat(chatId);
+    if (!isPublicOrChannel(found) && !namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, found.id)) {
+      skippedPrivate += 1;
+      continue;
+    }
+    chatsById.set(chatId, found);
+    readableChats.push(chatId);
+  }
+  const listed = [];
+  let anyFull = false;
+  for (const [order, chatId] of readableChats.entries()) {
+    const bound = bounds.get(chatId);
+    let found;
+    try {
+      found = await runtime.provider.newer(
+        call.account,
+        {
+          chat: chatId,
+          limit: request.limit + 1,
+          ...bound === void 0 ? { since: startSeconds } : { afterId: bound }
+        },
+        call.signal
+      );
+    } catch (error2) {
+      if (chatId === ownerChatIdOf(owner) && error2 instanceof SourceError && error2.code === "INPUT_INVALID") {
+        throw savedChatFailure();
+      }
+      throw error2;
+    }
+    if (found.length > request.limit) anyFull = true;
+    for (const item2 of effectiveMessages(found)) {
+      listed.push({
+        chatId,
+        order,
+        message: item2.message,
+        event: messageEvent(CHATS_SOURCE, call.account, item2.message, true, chatsById.get(chatId)),
+        at: item2.at
+      });
+    }
+  }
+  listed.sort(
+    (left, right) => left.at - right.at || left.order - right.order || left.message.id - right.message.id
+  );
+  const screened = screenMessageEvents(listed);
+  const extraRefused = skippedPrivate > 0 ? [privateChatsRefusal(skippedPrivate)] : [];
+  const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "events_list", extraRefused);
+  const nextBounds = new Map(bounds);
+  for (const item2 of listed.slice(0, selected.consumed)) {
+    const previous = nextBounds.get(item2.chatId);
+    if (previous === void 0 || item2.message.id > previous) nextBounds.set(item2.chatId, item2.message.id);
+  }
+  const refused = [...selected.refused, ...extraRefused];
+  const encodedBounds = Object.fromEntries(
+    [...nextBounds].map(([chatId, value]) => [encodeCursorChatId(chatId, owner), value])
+  );
+  const encoded = encodeCursor(binding, { t: startSeconds, c: encodedBounds }, "events_list", owner);
+  const more = selected.consumed < listed.length || anyFull;
+  const extras = pageExtras(packageName, now, scope2, refused);
+  return assertPageFits(
+    eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
+    65536,
+    "events_list"
+  );
 }
 function eventsListHandler(runtime) {
   return {
@@ -103389,152 +103861,17 @@ function eventsListHandler(runtime) {
       const rawScope = isPlainObject4(rawInput["scope"]) ? rawInput["scope"] : void 0;
       const parsedScope = parseScopeKeys(rawScope, "events_list");
       refuseEmptyScopeKeys(parsedScope);
-      if (parsedScope.chats.length === 0 && parsedScope.folders.length === 0) {
-        if (Object.hasOwn(rawInput, "scope") && rawInput["scope"] !== void 0) {
-          throw new SourceError({
-            code: "INPUT_INVALID",
-            what: '"scope" must name at least one chat or folder id',
-            next: "Omit scope to read default active chats, or pass scope.chats or scope.folders."
-          });
-        }
-        const now2 = (runtime.now ?? Date.now)();
-        const scope3 = request.scope;
-        const binding2 = {
-          plugin: runtime.manifest.plugin.name,
-          source: CHATS_SOURCE,
-          account: call.account,
-          ...scope3 === void 0 ? {} : { scope: scope3 }
-        };
-        const excludeDigest = excludedDigestFor(runtime.eventsExcludeChats, runtime.accounts.length, call.account);
-        const state2 = decodeCursor(binding2, request.cursor, "events_list");
-        let position;
-        if (state2 === void 0) {
-          position = { t: Math.floor(startTime(request, now2) / 1e3) };
-        } else {
-          const hasX = Object.hasOwn(state2, "x");
-          if (excludeDigest === void 0 ? hasX : !hasX || state2["x"] !== excludeDigest) {
-            throw cursorFailure("events_list");
-          }
-          const positionOnly = hasX ? Object.fromEntries(Object.entries(state2).filter(([key]) => key !== "x")) : state2;
-          position = parsePosition(positionOnly, "events_list");
-        }
-        const eligible = /* @__PURE__ */ new Map();
-        let offset;
-        for (let pages = 0; pages < MAX_DEFAULT_CHAT_PAGES; pages += 1) {
-          const answer = await runtime.provider.chats(
-            call.account,
-            { limit: 100, ...offset === void 0 ? {} : { offset } },
-            call.signal
-          );
-          for (const chat of answer.chats) {
-            if (!isDefaultChat(chat)) continue;
-            if (chat.lastMessageAt === void 0) continue;
-            if (namedForEvents(runtime.eventsExcludeChats, runtime.accounts.length, call.account, chat.id)) continue;
-            if (!eligible.has(chat.id)) eligible.set(chat.id, chat);
-          }
-          if (answer.next === void 0) break;
-          offset = answer.next;
-        }
-        const readable = [...eligible.values()].sort(
-          (left, right) => (right.lastMessageAt ?? -1) - (left.lastMessageAt ?? -1) || compareChat(left.id, right.id)
-        ).slice(0, MAX_DEFAULT_CHATS);
-        return walkChatsByPosition({
-          runtime,
-          call,
-          request,
-          binding: binding2,
-          position,
-          now: now2,
-          readable,
-          skippedPrivate: 0,
-          scope: scope3,
-          ...excludeDigest === void 0 ? {} : { extraCursorState: { x: excludeDigest } }
+      if (parsedScope.chats.length === 0 && parsedScope.folders.length === 0 && Object.hasOwn(rawInput, "scope") && rawInput["scope"] !== void 0) {
+        throw new SourceError({
+          code: "INPUT_INVALID",
+          what: '"scope" must name at least one chat or folder id',
+          next: "Omit scope to read default active chats, or pass scope.chats or scope.folders."
         });
       }
-      if (parsedScope.folders.length > 0) {
-        return folderEventsList(runtime, call, request, parsedScope);
-      }
-      const chats = parsedScope.chats;
-      const scope2 = request.scope;
-      const binding = {
-        plugin: runtime.manifest.plugin.name,
-        source: CHATS_SOURCE,
-        account: call.account,
-        scope: scope2
-      };
-      const state = decodeCursor(binding, request.cursor, "events_list");
-      const now = (runtime.now ?? Date.now)();
-      const bounds = /* @__PURE__ */ new Map();
-      let startSeconds;
-      if (state === void 0) {
-        startSeconds = Math.floor(startTime(request, now) / 1e3);
-      } else {
-        const okShape = Object.keys(state).every((key) => key === "t" || key === "c") && isSecond(state["t"]) && isPlainObject4(state["c"]);
-        if (!okShape) throw cursorFailure("events_list");
-        const entries = Object.entries(state["c"]);
-        for (const [chatId, value] of entries) {
-          if (!CHAT_ID5.test(chatId) || !chats.includes(chatId) || !isMessageId(value)) throw cursorFailure("events_list");
-          bounds.set(chatId, value);
-        }
-        startSeconds = state["t"];
-      }
-      const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
-      const chatsById = /* @__PURE__ */ new Map();
-      const readableChats = [];
-      let skippedPrivate = 0;
-      for (const chatId of chats) {
-        const found = await runtime.provider.chat(call.account, { id: chatId }, call.signal);
-        if (found === void 0) throw noChat(chatId);
-        if (!isPublicOrChannel(found) && !namedForEvents(runtime.eventsChats, runtime.accounts.length, call.account, found.id)) {
-          skippedPrivate += 1;
-          continue;
-        }
-        chatsById.set(chatId, found);
-        readableChats.push(chatId);
-      }
-      const listed = [];
-      let anyFull = false;
-      for (const [order, chatId] of readableChats.entries()) {
-        const bound = bounds.get(chatId);
-        const found = await runtime.provider.newer(
-          call.account,
-          {
-            chat: chatId,
-            limit: request.limit + 1,
-            ...bound === void 0 ? { since: startSeconds } : { afterId: bound }
-          },
-          call.signal
-        );
-        if (found.length > request.limit) anyFull = true;
-        for (const item2 of effectiveMessages(found)) {
-          listed.push({
-            chatId,
-            order,
-            message: item2.message,
-            event: messageEvent(CHATS_SOURCE, call.account, item2.message, true, chatsById.get(chatId)),
-            at: item2.at
-          });
-        }
-      }
-      listed.sort(
-        (left, right) => left.at - right.at || left.order - right.order || left.message.id - right.message.id
-      );
-      const screened = screenMessageEvents(listed);
-      const extraRefused = skippedPrivate > 0 ? [privateChatsRefusal(skippedPrivate)] : [];
-      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "events_list", extraRefused);
-      const nextBounds = new Map(bounds);
-      for (const item2 of listed.slice(0, selected.consumed)) {
-        const previous = nextBounds.get(item2.chatId);
-        if (previous === void 0 || item2.message.id > previous) nextBounds.set(item2.chatId, item2.message.id);
-      }
-      const refused = [...selected.refused, ...extraRefused];
-      const cursor = encodeCursor(binding, { t: startSeconds, c: Object.fromEntries(nextBounds) }, "events_list");
-      const more = selected.consumed < listed.length || anyFull;
-      const extras = pageExtras(packageName, now, scope2, refused);
-      return assertPageFits(
-        eventsListResult({ source: CHATS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
-        65536,
-        "events_list"
+      return runtime.provider.withSession(
+        call.account,
+        call.signal,
+        (provider) => runEventsList({ ...runtime, provider }, call, request, parsedScope)
       );
     }
   };
@@ -103545,7 +103882,7 @@ import { lstat, mkdir, open as open3, realpath as realpath2, unlink } from "node
 import path2 from "node:path";
 
 // src/handlers/folder.ts
-import { createHash as createHash10 } from "node:crypto";
+import { createHash as createHash11 } from "node:crypto";
 import { constants } from "node:fs";
 import { open as open2, realpath, stat } from "node:fs/promises";
 import os from "node:os";
@@ -103682,7 +104019,7 @@ async function fileInFolder(root, given, limit, position = 1) {
     }
     const bytes2 = await readAtMost(handle, info.size);
     if (bytes2 === void 0) return notAFile(position);
-    const sha256 = createHash10("sha256").update(bytes2).digest("hex");
+    const sha256 = createHash11("sha256").update(bytes2).digest("hex");
     return { path: relative, name, size: info.size, sha256, bytes: bytes2 };
   } finally {
     await handle.close().catch(() => void 0);
@@ -103722,7 +104059,7 @@ async function plannedFile(root, entry) {
     if (info.size === 0 || info.size !== entry.size) throw refuse3();
     const bytes2 = await readAtMost(handle, entry.size);
     if (bytes2 === void 0) throw refuse3();
-    if (createHash10("sha256").update(bytes2).digest("hex") !== entry.sha256) throw refuse3();
+    if (createHash11("sha256").update(bytes2).digest("hex") !== entry.sha256) throw refuse3();
     return bytes2;
   } finally {
     await handle.close().catch(() => void 0);
@@ -105014,6 +105351,63 @@ function commitMarkReadHandler(runtime) {
 // src/handlers/mentions-list.ts
 var MENTION_PAGES = 5;
 var MENTION_PAGE_SIZE = 100;
+async function runMentions(plugin2, clock, provider, request, call) {
+  const binding = {
+    plugin: plugin2,
+    source: MENTIONS_SOURCE,
+    account: call.account
+  };
+  const cursor = decodeCursor(binding, request.cursor, "mentions_list");
+  const owner = ownerOf2(await provider.user(call.account, call.signal));
+  const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "mentions_list");
+  const now = clock();
+  const currentSecond = Math.floor(now / 1e3);
+  let position;
+  if (state === void 0) {
+    position = { t: Math.floor(startTime(request, now) / 1e3) };
+  } else {
+    position = parsePosition(state, "mentions_list", owner);
+  }
+  const isNew = (message3) => isAfterPosition(message3, position);
+  const found = /* @__PURE__ */ new Map();
+  let offset;
+  for (let page = 0; page < MENTION_PAGES; page += 1) {
+    const answer = await provider.mentions(
+      call.account,
+      { since: position.t, limit: MENTION_PAGE_SIZE, ...offset === void 0 ? {} : { offset } },
+      call.signal
+    );
+    for (const message3 of answer.messages) {
+      if (message3.out) continue;
+      if (message3.date >= currentSecond) continue;
+      if (!isNew(message3)) continue;
+      const externalId = `${message3.chatId}:${message3.id}`;
+      found.set(externalId, message3);
+    }
+    offset = answer.next;
+    if (offset === void 0) break;
+  }
+  if (offset !== void 0) {
+    throw new SourceError({
+      code: "TOO_LARGE",
+      what: `mentions_list needed more than ${MENTION_PAGES} mention pages for its window`,
+      next: "Call mentions_list again with a later since, without a cursor."
+    });
+  }
+  const listed = [...found.values()].map((message3) => ({ message: message3, event: messageEvent(MENTIONS_SOURCE, call.account, message3) })).sort((left, right) => compareMessages(left.message, right.message));
+  const screened = screenMessageEvents(listed);
+  const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "mentions_list");
+  const last = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
+  const nextState = positionState(last !== void 0 ? positionOf(last.message) : position, owner);
+  const encoded = encodeCursor(binding, nextState, "mentions_list", owner);
+  const more = selected.consumed < listed.length;
+  const extras = pageExtras(packageName, now, void 0, selected.refused);
+  return assertPageFits(
+    eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
+    65536,
+    "mentions_list"
+  );
+}
 function mentionsListHandler(runtime) {
   return {
     description: "List Telegram messages mentioning the signed-in user, oldest first; own messages are not mentions. Optional: source (mentions), cursor, since, limit, account. Not Slack, Messaging or GWS.",
@@ -105022,59 +105416,10 @@ function mentionsListHandler(runtime) {
     async run(input, call) {
       const request = parsePageInput(input, {}, "mentions_list");
       checkSource(request.source, "mentions_list", MENTIONS_SOURCE);
-      const binding = {
-        plugin: runtime.manifest.plugin.name,
-        source: MENTIONS_SOURCE,
-        account: call.account
-      };
-      const state = decodeCursor(binding, request.cursor, "mentions_list");
-      const now = (runtime.now ?? Date.now)();
-      const currentSecond = Math.floor(now / 1e3);
-      let position;
-      if (state === void 0) {
-        position = { t: Math.floor(startTime(request, now) / 1e3) };
-      } else {
-        position = parsePosition(state, "mentions_list");
-      }
-      const isNew = (message3) => isAfterPosition(message3, position);
-      const owner = ownerOf2(await runtime.provider.user(call.account, call.signal));
-      const found = /* @__PURE__ */ new Map();
-      let offset;
-      for (let page = 0; page < MENTION_PAGES; page += 1) {
-        const answer = await runtime.provider.mentions(
-          call.account,
-          { since: position.t, limit: MENTION_PAGE_SIZE, ...offset === void 0 ? {} : { offset } },
-          call.signal
-        );
-        for (const message3 of answer.messages) {
-          if (message3.out) continue;
-          if (message3.date >= currentSecond) continue;
-          if (!isNew(message3)) continue;
-          const externalId = `${message3.chatId}:${message3.id}`;
-          found.set(externalId, message3);
-        }
-        offset = answer.next;
-        if (offset === void 0) break;
-      }
-      if (offset !== void 0) {
-        throw new SourceError({
-          code: "TOO_LARGE",
-          what: `mentions_list needed more than ${MENTION_PAGES} mention pages for its window`,
-          next: "Call mentions_list again with a later since, without a cursor."
-        });
-      }
-      const listed = [...found.values()].map((message3) => ({ message: message3, event: messageEvent(MENTIONS_SOURCE, call.account, message3) })).sort((left, right) => compareMessages(left.message, right.message));
-      const screened = screenMessageEvents(listed);
-      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "mentions_list");
-      const last = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
-      const nextState = positionState(last !== void 0 ? positionOf(last.message) : position);
-      const cursor = encodeCursor(binding, nextState, "mentions_list");
-      const more = selected.consumed < listed.length;
-      const extras = pageExtras(packageName, now, void 0, selected.refused);
-      return assertPageFits(
-        eventsListResult({ source: MENTIONS_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
-        65536,
-        "mentions_list"
+      return runtime.provider.withSession(
+        call.account,
+        call.signal,
+        (provider) => runMentions(runtime.manifest.plugin.name, runtime.now ?? Date.now, provider, request, call)
       );
     }
   };
@@ -106478,6 +106823,65 @@ function commitReplyHandler(runtime) {
 }
 
 // src/handlers/saved-list.ts
+async function runSaved(plugin2, clock, provider, request, call) {
+  const binding = {
+    plugin: plugin2,
+    source: SAVED_SOURCE,
+    account: call.account
+  };
+  const cursor = decodeCursor(binding, request.cursor, "saved_list");
+  const user = await provider.user(call.account, call.signal);
+  const owner = ownerOf2(user);
+  const state = cursor === void 0 ? void 0 : checkCursorOwner(cursor, owner, "saved_list");
+  const now = clock();
+  const restored = state === void 0 ? void 0 : parseSavedPosition(state, "saved_list");
+  const position = restored === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : restored.i === void 0 ? { t: restored.t } : { t: restored.t, c: user.id, i: restored.i };
+  const afterCursor = position.i !== void 0;
+  const savedChat = {
+    id: user.id,
+    kind: "self",
+    title: "Saved Messages",
+    ...user.username === void 0 ? {} : { username: user.username },
+    unread: 0,
+    mentions: 0
+  };
+  const query = afterCursor && position.i !== void 0 ? { afterId: position.i } : { since: position.t };
+  let found;
+  try {
+    found = await provider.newer(
+      call.account,
+      { chat: user.id, limit: request.limit + 1, ...query },
+      call.signal
+    );
+  } catch (error2) {
+    if (error2 instanceof SourceError && error2.code === "INPUT_INVALID") throw savedChatFailure();
+    throw error2;
+  }
+  const eligible = effectiveMessages(found, afterCursor ? { floor: position.t } : {});
+  const anyFull = found.length > request.limit && eligible.length > 0;
+  const listed = [];
+  for (const item2 of eligible) {
+    const order = { date: item2.at, chatId: item2.message.chatId, id: item2.message.id };
+    if (afterCursor && !isAfterPosition(order, position)) continue;
+    listed.push({
+      message: item2.message,
+      event: messageEvent(SAVED_SOURCE, call.account, item2.message, true, savedChat),
+      at: item2.at
+    });
+  }
+  const screened = screenMessageEvents(listed);
+  const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "saved_list", [], request.limit);
+  const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
+  const nextPosition = lastItem === void 0 ? position : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id };
+  const encoded = encodeCursor(binding, savedPositionState(nextPosition), "saved_list", owner);
+  const more = selected.consumed < listed.length || anyFull;
+  const extras = pageExtras(packageName, now, void 0, selected.refused);
+  return assertPageFits(
+    eventsListResult({ source: SAVED_SOURCE, account: call.account, owner }, selected.events, encoded, more, extras),
+    65536,
+    "saved_list"
+  );
+}
 function savedListHandler(runtime) {
   return {
     description: "List messages in the account's personal Telegram Saved Messages chat, oldest first. Optional: source (saved), cursor, since, limit, account. Not Slack, Messaging or GWS.",
@@ -106486,55 +106890,9 @@ function savedListHandler(runtime) {
     async run(input, call) {
       const request = parsePageInput(input, {}, "saved_list");
       checkSource(request.source, "saved_list", SAVED_SOURCE);
-      const binding = {
-        plugin: runtime.manifest.plugin.name,
-        source: SAVED_SOURCE,
-        account: call.account
-      };
-      const state = decodeCursor(binding, request.cursor, "saved_list");
-      const now = (runtime.now ?? Date.now)();
-      const position = state === void 0 ? { t: Math.floor(startTime(request, now) / 1e3) } : parsePosition(state, "saved_list");
-      const afterCursor = position.c !== void 0 && position.i !== void 0;
-      const user = await runtime.provider.user(call.account, call.signal);
-      const owner = ownerOf2(user);
-      const savedChat = {
-        id: user.id,
-        kind: "self",
-        title: "Saved Messages",
-        ...user.username === void 0 ? {} : { username: user.username },
-        unread: 0,
-        mentions: 0
-      };
-      const query = afterCursor && position.i !== void 0 ? { afterId: position.i } : { since: position.t };
-      const found = await runtime.provider.newer(
-        call.account,
-        { chat: user.id, limit: request.limit + 1, ...query },
-        call.signal
-      );
-      const eligible = effectiveMessages(found, afterCursor ? { floor: position.t } : {});
-      const anyFull = found.length > request.limit && eligible.length > 0;
-      const listed = [];
-      for (const item2 of eligible) {
-        const order = { date: item2.at, chatId: item2.message.chatId, id: item2.message.id };
-        if (afterCursor && !isAfterPosition(order, position)) continue;
-        listed.push({
-          message: item2.message,
-          event: messageEvent(SAVED_SOURCE, call.account, item2.message, true, savedChat),
-          at: item2.at
-        });
-      }
-      const screened = screenMessageEvents(listed);
-      const selected = fitPageItems(listed, screened.refusedById, request.limit, 65536, "saved_list", [], request.limit);
-      const lastItem = selected.consumed > 0 ? listed[selected.consumed - 1] : void 0;
-      const nextPosition = lastItem === void 0 ? position : { t: lastItem.at, c: lastItem.message.chatId, i: lastItem.message.id };
-      const cursor = encodeCursor(binding, positionState(nextPosition), "saved_list");
-      const more = selected.consumed < listed.length || anyFull;
-      const extras = pageExtras(packageName, now, void 0, selected.refused);
-      return assertPageFits(
-        eventsListResult({ source: SAVED_SOURCE, account: call.account, owner }, selected.events, cursor, more, extras),
-        65536,
-        "saved_list"
-      );
+      return runtime.provider.withSession(call.account, call.signal, (provider) => {
+        return runSaved(runtime.manifest.plugin.name, runtime.now ?? Date.now, provider, request, call);
+      });
     }
   };
 }
@@ -108005,7 +108363,7 @@ function threadReadHandler(runtime) {
         account: call.account,
         scope: pageScope ?? { chats: [chatId] }
       };
-      const cursor = encodeCursor(binding, { t: topId }, "thread_read");
+      const cursor = encodeCursor(binding, { t: topId }, "thread_read", owner);
       const page = eventsListResult(
         { source: CHATS_SOURCE, account: call.account, owner },
         screened.events,
@@ -108258,11 +108616,37 @@ function createNudges(timing = {}) {
   });
   let bus;
   let disposed = false;
+  let nextGeneration = 0;
   const entries = /* @__PURE__ */ new Map();
-  const pending = /* @__PURE__ */ new Set();
-  const started = /* @__PURE__ */ new Set();
-  const stops = /* @__PURE__ */ new Map();
+  const watches = /* @__PURE__ */ new Map();
   const entryOf = (account, capability) => entries.get(account)?.get(capability);
+  const safeStop = (stop) => {
+    if (typeof stop !== "function") return;
+    try {
+      ;
+      stop();
+    } catch {
+    }
+  };
+  const clearAccountTimers = (account) => {
+    const byCapability = entries.get(account);
+    if (byCapability === void 0) return;
+    for (const entry of byCapability.values()) {
+      try {
+        clearTimer(entry.handle);
+      } catch {
+      }
+    }
+    entries.delete(account);
+  };
+  const invalidate = (account, generation) => {
+    const state = watches.get(account);
+    if (state === void 0) return;
+    if (generation !== void 0 && state.generation !== generation) return;
+    watches.delete(account);
+    clearAccountTimers(account);
+    safeStop(state.stop);
+  };
   const removeEntry = (account, capability) => {
     const byCapability = entries.get(account);
     if (byCapability === void 0) return;
@@ -108282,22 +108666,43 @@ function createNudges(timing = {}) {
     } catch {
     }
   };
-  const fire = (account, capability, entry) => {
+  const completeFire = (account, capability, entry) => {
     if (disposed || entryOf(account, capability) !== entry) return;
+    if (watches.get(account)?.generation !== entry.generation) return;
     removeEntry(account, capability);
     emit2(account, capability);
     if (entry.again && !disposed) {
-      arm(account, capability, AGAIN_DELAY_MS);
+      arm(account, capability, AGAIN_DELAY_MS, entry.generation);
     }
   };
-  const arm = (account, capability, delay) => {
-    const entry = { handle: void 0, firesAt: now() + delay, again: false };
+  const fire = (account, capability, entry) => {
+    if (disposed || entryOf(account, capability) !== entry) return;
+    const state = watches.get(account);
+    if (state === void 0 || state.generation !== entry.generation) return;
+    const guard = state.guard;
+    if (guard === void 0) {
+      completeFire(account, capability, entry);
+      return;
+    }
+    void Promise.resolve().then(() => guard()).then(
+      (current) => {
+        if (!current) {
+          invalidate(account, entry.generation);
+          return;
+        }
+        completeFire(account, capability, entry);
+      },
+      () => invalidate(account, entry.generation)
+    );
+  };
+  const arm = (account, capability, delay, generation) => {
+    const entry = { handle: void 0, firesAt: now() + delay, again: false, generation };
     entry.handle = setTimer(() => fire(account, capability, entry), delay);
     unref(entry.handle);
     setEntry(account, capability, entry);
   };
-  const note2 = (account, received) => {
-    if (disposed) return;
+  const note2 = (account, received, generation) => {
+    if (disposed || watches.get(account)?.generation !== generation) return;
     try {
       const capabilities = [CHATS_CAPABILITY];
       if (!received.chatId.startsWith("-")) capabilities.push(DIRECT_CAPABILITY);
@@ -108305,7 +108710,7 @@ function createNudges(timing = {}) {
       for (const capability of capabilities) {
         const current = entryOf(account, capability);
         if (current === void 0) {
-          arm(account, capability, FIRST_DELAY_MS);
+          arm(account, capability, FIRST_DELAY_MS, generation);
           continue;
         }
         if (current.firesAt - now() < AGAIN_WINDOW_MS) current.again = true;
@@ -108313,33 +108718,69 @@ function createNudges(timing = {}) {
     } catch {
     }
   };
+  const receive = (account, generation, received) => {
+    if (disposed || watches.get(account)?.generation !== generation) return;
+    const state = watches.get(account);
+    if (state === void 0) return;
+    const guard = state.guard;
+    if (guard === void 0) {
+      if (state.stop === void 0) return;
+      note2(account, received, generation);
+      return;
+    }
+    void Promise.resolve().then(() => guard()).then(
+      (current) => {
+        if (!current) {
+          invalidate(account, generation);
+          return;
+        }
+        if (disposed || watches.get(account)?.generation !== generation) return;
+        note2(account, received, generation);
+      },
+      () => invalidate(account, generation)
+    );
+  };
   const beginWatch = (account, port) => {
-    if (disposed || started.has(account) || pending.has(account)) return;
-    pending.add(account);
+    if (disposed || watches.has(account)) return;
+    const generation = nextGeneration + 1;
+    nextGeneration = generation;
+    const state = { generation };
+    watches.set(account, state);
     let watch;
     try {
-      watch = port.watch(account, (received) => note2(account, received));
+      watch = port.watch(
+        account,
+        (received) => receive(account, generation, received),
+        void 0,
+        () => invalidate(account, generation)
+      );
     } catch {
-      pending.delete(account);
+      if (watches.get(account) === state) watches.delete(account);
       return;
     }
     void Promise.resolve(watch).then(
       (stop) => {
-        pending.delete(account);
         if (disposed) {
-          if (typeof stop === "function") {
-            try {
-              stop();
-            } catch {
-            }
-          }
+          safeStop(stop);
           return;
         }
-        started.add(account);
-        if (typeof stop === "function") stops.set(account, stop);
+        if (watches.get(account) !== state) {
+          safeStop(stop);
+          return;
+        }
+        if (typeof stop === "function") {
+          state.stop = stop;
+          if (typeof stop.stillCurrent === "function") {
+            const current = stop.stillCurrent;
+            state.guard = () => current.call(stop);
+          }
+        }
       },
       () => {
-        pending.delete(account);
+        if (watches.get(account) === state) {
+          watches.delete(account);
+          clearAccountTimers(account);
+        }
       }
     );
   };
@@ -108349,155 +108790,169 @@ function createNudges(timing = {}) {
     } catch {
     }
   };
+  const observe = (port, track = true) => {
+    const after = (account) => {
+      if (track) used(account, port);
+    };
+    return {
+      async withSession(alias, signal, action2) {
+        if (!track) return port.withSession(alias, signal, (bound) => action2(observe(bound, false)));
+        let boundPort;
+        const result = await port.withSession(alias, signal, (bound) => {
+          boundPort = bound;
+          return action2(observe(bound, false));
+        });
+        if (boundPort !== void 0) used(alias, boundPort);
+        return result;
+      },
+      async user(alias, signal) {
+        const result = await port.user(alias, signal);
+        after(alias);
+        return result;
+      },
+      async chats(alias, input, signal) {
+        const result = await port.chats(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async chat(alias, ref, signal) {
+        const result = await port.chat(alias, ref, signal);
+        after(alias);
+        return result;
+      },
+      async history(alias, input, signal) {
+        const result = await port.history(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async newer(alias, input, signal) {
+        const result = await port.newer(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async message(alias, input, signal) {
+        const result = await port.message(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async download(alias, input, signal) {
+        const result = await port.download(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async search(alias, input, signal) {
+        const result = await port.search(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async thread(alias, input, signal) {
+        const result = await port.thread(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async mentions(alias, input, signal) {
+        const result = await port.mentions(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async folders(alias, signal) {
+        const result = await port.folders(alias, signal);
+        after(alias);
+        return result;
+      },
+      async folderChats(alias, input, signal) {
+        const result = await port.folderChats(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async send(alias, input, signal) {
+        const result = await port.send(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async sendFiles(alias, input, signal) {
+        const result = await port.sendFiles(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async edit(alias, input, signal) {
+        const result = await port.edit(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async remove(alias, input, signal) {
+        await port.remove(alias, input, signal);
+        after(alias);
+      },
+      async markRead(alias, input, signal) {
+        await port.markRead(alias, input, signal);
+        after(alias);
+      },
+      async saveDraft(alias, input, signal) {
+        await port.saveDraft(alias, input, signal);
+        after(alias);
+      },
+      async react(alias, input, signal) {
+        await port.react(alias, input, signal);
+        after(alias);
+      },
+      async schedule(alias, input, signal) {
+        const result = await port.schedule(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async scheduled(alias, input, signal) {
+        const result = await port.scheduled(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async cancelScheduled(alias, input, signal) {
+        await port.cancelScheduled(alias, input, signal);
+        after(alias);
+      },
+      async createPoll(alias, input, signal) {
+        const result = await port.createPoll(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async poll(alias, input, signal) {
+        const result = await port.poll(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async invite(alias, input, signal) {
+        await port.invite(alias, input, signal);
+        after(alias);
+      },
+      async forward(alias, input, signal) {
+        const result = await port.forward(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      async pin(alias, input, signal) {
+        await port.pin(alias, input, signal);
+        after(alias);
+      },
+      async unpin(alias, input, signal) {
+        await port.unpin(alias, input, signal);
+        after(alias);
+      },
+      async archive(alias, input, signal) {
+        await port.archive(alias, input, signal);
+        after(alias);
+      },
+      async closePoll(alias, input, signal) {
+        const result = await port.closePoll(alias, input, signal);
+        after(alias);
+        return result;
+      },
+      watch(alias, listener, signal, onInvalid) {
+        return port.watch(alias, listener, signal, onInvalid);
+      }
+    };
+  };
   return {
-    observe(port) {
-      return {
-        async user(alias, signal) {
-          const result = await port.user(alias, signal);
-          used(alias, port);
-          return result;
-        },
-        async chats(alias, input, signal) {
-          const result = await port.chats(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async chat(alias, ref, signal) {
-          const result = await port.chat(alias, ref, signal);
-          used(alias, port);
-          return result;
-        },
-        async history(alias, input, signal) {
-          const result = await port.history(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async newer(alias, input, signal) {
-          const result = await port.newer(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async message(alias, input, signal) {
-          const result = await port.message(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async download(alias, input, signal) {
-          const result = await port.download(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async search(alias, input, signal) {
-          const result = await port.search(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async thread(alias, input, signal) {
-          const result = await port.thread(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async mentions(alias, input, signal) {
-          const result = await port.mentions(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async folders(alias, signal) {
-          const result = await port.folders(alias, signal);
-          used(alias, port);
-          return result;
-        },
-        async folderChats(alias, input, signal) {
-          const result = await port.folderChats(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async send(alias, input, signal) {
-          const result = await port.send(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async sendFiles(alias, input, signal) {
-          const result = await port.sendFiles(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async edit(alias, input, signal) {
-          const result = await port.edit(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async remove(alias, input, signal) {
-          await port.remove(alias, input, signal);
-          used(alias, port);
-        },
-        async markRead(alias, input, signal) {
-          await port.markRead(alias, input, signal);
-          used(alias, port);
-        },
-        async saveDraft(alias, input, signal) {
-          await port.saveDraft(alias, input, signal);
-          used(alias, port);
-        },
-        async react(alias, input, signal) {
-          await port.react(alias, input, signal);
-          used(alias, port);
-        },
-        async schedule(alias, input, signal) {
-          const result = await port.schedule(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async scheduled(alias, input, signal) {
-          const result = await port.scheduled(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async cancelScheduled(alias, input, signal) {
-          await port.cancelScheduled(alias, input, signal);
-          used(alias, port);
-        },
-        async createPoll(alias, input, signal) {
-          const result = await port.createPoll(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async poll(alias, input, signal) {
-          const result = await port.poll(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async invite(alias, input, signal) {
-          await port.invite(alias, input, signal);
-          used(alias, port);
-        },
-        async forward(alias, input, signal) {
-          const result = await port.forward(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        async pin(alias, input, signal) {
-          await port.pin(alias, input, signal);
-          used(alias, port);
-        },
-        async unpin(alias, input, signal) {
-          await port.unpin(alias, input, signal);
-          used(alias, port);
-        },
-        async archive(alias, input, signal) {
-          await port.archive(alias, input, signal);
-          used(alias, port);
-        },
-        async closePoll(alias, input, signal) {
-          const result = await port.closePoll(alias, input, signal);
-          used(alias, port);
-          return result;
-        },
-        watch(alias, listener, signal) {
-          return port.watch(alias, listener, signal);
-        }
-      };
-    },
+    observe,
     bindBus(next) {
       bus = next;
     },
@@ -108514,16 +108969,9 @@ function createNudges(timing = {}) {
         }
       }
       entries.clear();
-      pending.clear();
-      const held = [...stops.values()];
-      stops.clear();
-      started.clear();
-      for (const stop of held) {
-        try {
-          stop();
-        } catch {
-        }
-      }
+      const held = [...watches.values()];
+      watches.clear();
+      for (const state of held) safeStop(state.stop);
     }
   };
 }

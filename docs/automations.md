@@ -36,9 +36,10 @@ access level without a prompt unless an explicit OpenCode rule narrows them.
 
 The `changed` bus event is a nudge to read again and carries only capability, account and reason. A new message emits
 `reason: "message"` for `telegram.chats`, for `telegram.direct` on a private chat and for `telegram.mentions` when it
-mentions the signed-in user. The watch opens after the first successful port call for an alias, coalesces notes with a
-two second window and at most one emit a second, and carries no message content. Notes are best effort, so an
-automation still polls on its cadence as well. Each commit emits `changed` for `telegram.chats` and, on a private chat
+mentions the signed-in user. The watch opens after the first successful port call for an alias (for a bound read, only
+after the whole validated read succeeds), coalesces notes with a two second window and at most one emit a second, and
+carries no message content. Notes and timer firings recheck the current stored session, so stale watches and queued
+timers emit nothing. Notes are best effort, so an automation still polls on its cadence as well. Each commit emits `changed` for `telegram.chats` and, on a private chat
 other than Saved Messages, also for `telegram.direct`, with reason `send`, `reply`, `edit`, `delete`, `mark_read`,
 `draft`, `note`, `react`, `schedule`, `"schedule_cancel"`, `poll`, `poll_close`, `invite`, `forward`, `pin`, `unpin`,
 `archive` or `file_export`.
@@ -48,8 +49,9 @@ maximum of the dates so far in that chat's read. It reads at most 100 chats that
 refuses with `TOO_LARGE` beyond that; it holds back messages whose effective date is in the current second, with every
 later message of that chat, and a drained cursor keeps a 60 second floor behind the clock. `direct_list` and
 `mentions_list` still refuse with `TOO_LARGE` after a long idle, over 50 private chats, more than 20
-candidate groups for `mentions_list` or more than 500 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; a watch
-stays with the alias and moves to the replacement client after a session changes.
+candidate groups for `mentions_list` or more than 500 mentions since the cursor. `status` and `accounts_list` read every account and so start every account's watch; each watch,
+listener and updates loop is pinned to the exact session entry that established it and fails closed on a session
+change or unreadable session, with no replacement watch started.
 
 ## Events in a Decisions queue
 

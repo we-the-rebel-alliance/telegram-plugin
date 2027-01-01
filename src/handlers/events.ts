@@ -2,6 +2,7 @@
  * Shared pieces for the feed reads: one contract event for one Telegram message, page extras, cursors, the source
  * names the four feed methods answer and the total-order positions `mentions_list` and the folder feed share.
  */
+import { createHash } from "node:crypto"
 import { decodeBoundCursor, encodeBoundCursor, type CursorBinding } from "@we-the-rebel-alliance/plugin-contract/cursor"
 import {
   EVENT_LIMITS,
@@ -150,12 +151,26 @@ export function parsePageInput(input: unknown, options: ParseOptions, method: st
   return parsed.value
 }
 
+const OWNER_DIGEST = /^[0-9a-f]{16}$/
+const CURSOR_NEXT = "Read again without a cursor, with since, to start again."
+
+/** A decoded feed cursor: the method's state without the owner digest, and the bound owner digest. */
+export interface FeedCursor {
+  readonly state: Record<string, unknown>
+  readonly ownerDigest: string
+}
+
+/** A short SHA-256 digest of the provider-reported Telegram owner, never the raw user id. */
+export function ownerDigestOf(owner: { readonly id: string }): string {
+  return createHash("sha256").update(owner.id).digest("hex").slice(0, 16)
+}
+
 /** The refusal for a cursor that does not decode or has the wrong shape for a feed method. */
 export function cursorFailure(method: string): SourceError {
   return new SourceError({
     code: "CURSOR_INVALID",
-    what: `the cursor was not issued by ${method} for this Telegram account, source and scope`,
-    next: "Read again without a cursor, with since, to start again.",
+    what: `the cursor was not issued by ${method} for this Telegram account, owner, source and scope`,
+    next: CURSOR_NEXT,
   })
 }
 
@@ -164,17 +179,43 @@ export function decodeCursor(
   binding: CursorBinding,
   cursor: string | undefined,
   method: string,
-): Record<string, unknown> | undefined {
+): FeedCursor | undefined {
   if (cursor === undefined) return undefined
   const decoded = decodeBoundCursor(binding, cursor)
   if (!decoded.ok) throw cursorFailure(method)
-  return decoded.state
+  const ownerDigest = decoded.state["o"]
+  if (typeof ownerDigest !== "string" || !OWNER_DIGEST.test(ownerDigest)) {
+    throw new SourceError({
+      code: "CURSOR_INVALID",
+      what: `the cursor for ${method} has no verified Telegram owner binding and cannot be resumed`,
+      next: CURSOR_NEXT,
+    })
+  }
+  const { o: _owner, ...state } = decoded.state
+  return { state, ownerDigest }
 }
 
-/** Encode a feed cursor; a state too long for one cursor is refused with TOO_LARGE. */
-export function encodeCursor(binding: CursorBinding, state: Readonly<Record<string, unknown>>, method: string): string {
+/** Check a decoded cursor against the provider-reported current owner and return its state. */
+export function checkCursorOwner(cursor: FeedCursor, owner: { readonly id: string }, method: string): Record<string, unknown> {
+  if (cursor.ownerDigest !== ownerDigestOf(owner)) {
+    throw new SourceError({
+      code: "CURSOR_INVALID",
+      what: `the cursor for ${method} belongs to a different Telegram owner of this account`,
+      next: CURSOR_NEXT,
+    })
+  }
+  return cursor.state
+}
+
+/** Encode a feed cursor with its current owner digest; a state too long for one cursor is refused with TOO_LARGE. */
+export function encodeCursor(
+  binding: CursorBinding,
+  state: Readonly<Record<string, unknown>>,
+  method: string,
+  owner: { readonly id: string },
+): string {
   try {
-    return encodeBoundCursor(binding, state)
+    return encodeBoundCursor(binding, { ...state, o: ownerDigestOf(owner) })
   } catch {
     throw new SourceError({
       code: "TOO_LARGE",
@@ -200,6 +241,32 @@ export function isMessageId(value: unknown): value is number {
 }
 
 const POSITION_CHAT_ID = /^-?\d+$/
+const OWNER_CHAT_TOKEN = "self"
+
+/** The raw Telegram user id that is also the Saved Messages chat id of a cursor owner. */
+export function ownerChatIdOf(owner: { readonly id: string }): string {
+  return owner.id.startsWith("telegram:") ? owner.id.slice("telegram:".length) : owner.id
+}
+
+/** The safe refusal for a Saved Messages chat that cannot be read, with no raw owner chat id. */
+export function savedChatFailure(): SourceError {
+  return new SourceError({
+    code: "INPUT_INVALID",
+    what: "the account's Saved Messages chat could not be read",
+    next: "Check Saved Messages in Telegram, then try again.",
+  })
+}
+
+/** Encode one cursor chat id, replacing the signed-in user's own Saved Messages chat id with a safe non-numeric token. */
+export function encodeCursorChatId(chatId: string, owner: { readonly id: string }): string {
+  return chatId === ownerChatIdOf(owner) ? OWNER_CHAT_TOKEN : chatId
+}
+
+/** Decode one cursor chat id for the current owner, keeping the safe token unambiguous from numeric ids. */
+export function decodeCursorChatId(value: string, owner?: { readonly id: string }): string | undefined {
+  if (value === OWNER_CHAT_TOKEN) return owner === undefined ? undefined : ownerChatIdOf(owner)
+  return POSITION_CHAT_ID.test(value) ? value : undefined
+}
 
 /** A position in the total order of messages: date, numeric chat id, then message id. */
 export interface Position {
@@ -253,7 +320,7 @@ export function compareMessages(
 }
 
 /** Parse a position state strictly, refusing any other shape with CURSOR_INVALID for the method. */
-export function parsePosition(state: Record<string, unknown>, method: string): Position {
+export function parsePosition(state: Record<string, unknown>, method: string, owner?: { readonly id: string }): Position {
   const keys = Object.keys(state)
   const t = state["t"]
   if (!keys.every((key) => key === "t" || key === "c" || key === "i") || !isSecond(t)) {
@@ -263,9 +330,10 @@ export function parsePosition(state: Record<string, unknown>, method: string): P
   const hasI = Object.hasOwn(state, "i")
   if (hasC !== hasI) throw cursorFailure(method)
   if (hasC) {
-    const c = state["c"]
+    const rawC = state["c"]
+    const c = typeof rawC === "string" ? decodeCursorChatId(rawC, owner) : undefined
     const i = state["i"]
-    if (typeof c !== "string" || !POSITION_CHAT_ID.test(c) || !isMessageId(i)) throw cursorFailure(method)
+    if (c === undefined || !isMessageId(i)) throw cursorFailure(method)
     return { t, c, i }
   }
   return { t }
@@ -289,11 +357,29 @@ export function positionOf(message: { readonly date: number; readonly chatId: st
   return { t: message.date, c: message.chatId, i: message.id }
 }
 
-/** A cursor state for a position. */
-export function positionState(position: Position): Record<string, unknown> {
+/** A cursor state for a position, with the owner's own chat id kept as the safe token. */
+export function positionState(position: Position, owner: { readonly id: string }): Record<string, unknown> {
   return position.c !== undefined && position.i !== undefined
-    ? { t: position.t, c: position.c, i: position.i }
+    ? { t: position.t, c: encodeCursorChatId(position.c, owner), i: position.i }
     : { t: position.t }
+}
+
+/** Parse a saved_list cursor position: a time and optional message id, never the redundant Saved Messages chat id. */
+export function parseSavedPosition(state: Record<string, unknown>, method: string): Position {
+  const keys = Object.keys(state)
+  const t = state["t"]
+  const i = state["i"]
+  if (!keys.every((key) => key === "t" || key === "i") || !isSecond(t)) {
+    throw cursorFailure(method)
+  }
+  if (i === undefined) return { t }
+  if (!isMessageId(i)) throw cursorFailure(method)
+  return { t, i }
+}
+
+/** A saved_list cursor state for a position without the redundant chat id. */
+export function savedPositionState(position: Position): Record<string, unknown> {
+  return position.i !== undefined ? { t: position.t, i: position.i } : { t: position.t }
 }
 
 /** The extras every feed page carries. */

@@ -493,6 +493,7 @@ test("no method votes, joins, leaves or creates a group, and the port members ar
     "unpin",
     "user",
     "watch",
+    "withSession",
   ])
   const groupCreation = /create_group|createGroup|createChat|create_chat/i
   for (const name of [...Object.keys(manifest.methods), ...Object.keys(handlersFor(runtimeFor())), ...portKeys]) {

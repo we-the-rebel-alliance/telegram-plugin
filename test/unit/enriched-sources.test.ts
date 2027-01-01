@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { decodeBoundCursor, encodeBoundCursor } from "@we-the-rebel-alliance/plugin-contract/cursor"
 import { SourceError } from "@we-the-rebel-alliance/plugin-contract/events"
 import { checkOutput } from "@we-the-rebel-alliance/plugin-contract/outputs"
 import { SERVICE_CHAT_ID } from "../../src/provider/guard.ts"
@@ -211,6 +212,19 @@ test("saved_list streams personal Saved Messages with cursor pagination, secret 
   const labels = first.events[0]?.["labels"] as readonly string[]
   assert.ok(labels.includes("saved"))
   assert.ok(labels.includes("self"))
+  const decoded = decodeBoundCursor({ plugin: "telegram", source: "saved", account: "work" }, first.cursor)
+  assert.equal(decoded.ok, true)
+  if (decoded.ok) {
+    assert.equal(Object.hasOwn(decoded.state, "c"), false, "saved_list cursor carries no redundant owner chat id")
+    assert.equal(JSON.stringify(decoded.state).includes(WORK_USER.id), false, "saved_list cursor hides the raw owner id")
+    assert.deepEqual(Object.keys(decoded.state).sort(), ["i", "o", "t"])
+    const withChat = encodeBoundCursor(
+      { plugin: "telegram", source: "saved", account: "work" },
+      { o: decoded.state["o"], t: decoded.state["t"], c: WORK_USER.id, i: decoded.state["i"] },
+    )
+    const badShape = await refusalOf(() => run(runtime, "saved_list", { cursor: withChat }, "work"))
+    assert.equal(badShape.code, "CURSOR_INVALID")
+  }
 
   const second = (await run(runtime, "saved_list", { source: "saved", cursor: first.cursor, limit: 10 }, "work")) as {
     readonly events: ReadonlyArray<Record<string, unknown>>
@@ -229,4 +243,20 @@ test("saved_list streams personal Saved Messages with cursor pagination, secret 
 
   const withScope = await refusalOf(() => run(runtime, "saved_list", { scope: { chats: [WORK_USER.id] } }, "work"))
   assert.equal(withScope.code, "INPUT_INVALID")
+
+  const missingSaved = fakeTelegram({
+    data: {
+      work: {
+        ...WORK,
+        chats: WORK.chats.filter((chat) => chat.id !== WORK_USER.id),
+        messages: Object.fromEntries(Object.entries(WORK.messages).filter(([chatId]) => chatId !== WORK_USER.id)),
+      },
+    },
+  })
+  const missing = await refusalOf(() =>
+    run(runtimeFor(undefined, { provider: missingSaved, now: () => FIXTURE_NOW }), "saved_list", { since: SINCE }, "work"),
+  )
+  assert.equal(missing.code, "INPUT_INVALID")
+  assert.match(missing.what, /Saved Messages chat could not be read/)
+  assert.equal(missing.message.includes(WORK_USER.id), false, "saved_list refusal hides the raw owner id")
 })

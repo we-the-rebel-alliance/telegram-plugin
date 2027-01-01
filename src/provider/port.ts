@@ -162,7 +162,23 @@ export interface TelegramNote {
  * Everything the handlers need from Telegram. Every method takes the account alias and an optional abort signal.
  * There is no member that votes, creates a chat, joins a chat or leaves a chat.
  */
+/** A watch subscription: call it to stop; `stillCurrent` checks the exact owning session where the port can tell. */
+export interface WatchStop {
+  (): void
+  /** Whether this watch still belongs to the current stored session; absent on ports without a session lease. */
+  readonly stillCurrent?: () => Promise<boolean>
+}
+
 export interface TelegramPort {
+  /**
+   * Run one operation bound to the alias's exact current session. Every port call through the bound port checks the
+   * stored session still matches before dispatch and refuses with ACCOUNT_MISMATCH when it changed.
+   */
+  withSession<T>(
+    alias: string,
+    signal: AbortSignal | undefined,
+    action: (port: TelegramPort) => Promise<T>,
+  ): Promise<T>
   /** Who the alias's session is signed in as. Refuses with NEEDS_SIGN_IN when the alias has no session. It reads no content. */
   user(alias: string, signal?: AbortSignal): Promise<TelegramUser>
   /** The account's chats by recency, newest activity first. `offset` is the previous page's `next`; an `offset` the port did not issue rejects with `badOffset()` (CURSOR_INVALID). Refuses with NEEDS_SIGN_IN when the alias has no session. */
@@ -202,7 +218,7 @@ export interface TelegramPort {
    * the returned function is called. Notes are best effort: none is replayed after a gap. Refuses with NEEDS_SIGN_IN
    * when the alias has no session.
    */
-  watch(alias: string, listener: (note: TelegramNote) => void, signal?: AbortSignal): Promise<() => void>
+  watch(alias: string, listener: (note: TelegramNote) => void, signal?: AbortSignal, onInvalid?: () => void): Promise<WatchStop>
   /**
    * Sends one text message to one chat as the signed-in user and answers the new message's id and its time in Unix
    * seconds. `replyToId` is the message it replies to; `topicId` is the forum topic it sits in. It never retries.

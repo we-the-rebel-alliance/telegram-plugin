@@ -258,7 +258,7 @@
                 "hash": "sha256:441a64b5ab1b02d074a574386d2a7747dc2372a6a7c8dd369e0876d8cd650ef2"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMiLCJiIjoiNDAxNmRhYTEzNjZlNDIwMCIsInQiOjE3OTYyMTI3NDB9",
+            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMiLCJiIjoiNDAxNmRhYTEzNjZlNDIwMCIsInQiOjE3OTYyMTI3NDAsIm8iOiIxMDExYzUyM2I1YjdiNGQ3In0",
             "more": false,
             "trust": "untrusted",
             "plugin": "@we-the-rebel-alliance/telegram-plugin",
@@ -315,7 +315,7 @@
                 "hash": "sha256:6c5090426347bb255df2d8e1504474c162998443ff0feaad6394f24e0e9c76a5"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMiLCJiIjoiMTAyYmE1NTJiZGYyZmE3ZiIsInQiOjE3OTQ5NjAwMDAsImMiOnsiLTEwMDAwMDA3MDAwMDAwMDEiOjF9fQ",
+            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMiLCJiIjoiMTAyYmE1NTJiZGYyZmE3ZiIsInQiOjE3OTQ5NjAwMDAsImMiOnsiLTEwMDAwMDA3MDAwMDAwMDEiOjF9LCJvIjoiMTAxMWM1MjNiNWI3YjRkNyJ9",
             "more": true,
             "trust": "untrusted",
             "scope": {
@@ -336,7 +336,7 @@
                 "-1000000700000001"
               ]
             },
-            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMiLCJiIjoiMTAyYmE1NTJiZGYyZmE3ZiIsInQiOjE3OTQ5NjAwMDAsImMiOnsiLTEwMDAwMDA3MDAwMDAwMDEiOjF9fQ",
+            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMiLCJiIjoiMTAyYmE1NTJiZGYyZmE3ZiIsInQiOjE3OTQ5NjAwMDAsImMiOnsiLTEwMDAwMDA3MDAwMDAwMDEiOjF9LCJvIjoiMTAxMWM1MjNiNWI3YjRkNyJ9",
             "limit": 1
           },
           "expect": "page",
@@ -378,7 +378,7 @@
                 "hash": "sha256:441a64b5ab1b02d074a574386d2a7747dc2372a6a7c8dd369e0876d8cd650ef2"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMiLCJiIjoiMTAyYmE1NTJiZGYyZmE3ZiIsInQiOjE3OTQ5NjAwMDAsImMiOnsiLTEwMDAwMDA3MDAwMDAwMDEiOjJ9fQ",
+            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMiLCJiIjoiMTAyYmE1NTJiZGYyZmE3ZiIsInQiOjE3OTQ5NjAwMDAsImMiOnsiLTEwMDAwMDA3MDAwMDAwMDEiOjJ9LCJvIjoiMTAxMWM1MjNiNWI3YjRkNyJ9",
             "more": false,
             "trust": "untrusted",
             "scope": {
@@ -468,7 +468,7 @@
                 "hash": "sha256:441a64b5ab1b02d074a574386d2a7747dc2372a6a7c8dd369e0876d8cd650ef2"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMiLCJiIjoiOGY3YmIxZjFkZTUwMTU5OCIsInQiOjE3OTYyMTI3NDB9",
+            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMiLCJiIjoiOGY3YmIxZjFkZTUwMTU5OCIsInQiOjE3OTYyMTI3NDAsIm8iOiIxMDExYzUyM2I1YjdiNGQ3In0",
             "more": false,
             "trust": "untrusted",
             "scope": {
@@ -616,7 +616,7 @@
                 "hash": "sha256:cb2a8ee9a8db01606edf1f078a1678ef6a6dc729507f6b29311bdfb2a77e25cc"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMudGhyZWFkIiwiYiI6ImI1YWNmNzVjY2YzOTQ1YmUiLCJ0IjoxfQ",
+            "cursor": "eyJ2IjoyLCJzIjoiY2hhdHMudGhyZWFkIiwiYiI6ImI1YWNmNzVjY2YzOTQ1YmUiLCJ0IjoxLCJvIjoiOWI0ZTYxMjYzZjBhNWE0YyJ9",
             "more": false,
             "trust": "untrusted",
             "scope": {
@@ -712,7 +712,7 @@
                 "hash": "sha256:98c6f69011a9bb3635a492f06e654813adf2afe7ce747473fc40b3e7f0f6c3c5"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoiZGlyZWN0IiwiYiI6IjQ5ZmY1MTMyN2RkZjI1OWEiLCJ0IjoxNzk1MTY1MjAwLCJjIjoiMjEwMDEwMSIsImkiOjJ9",
+            "cursor": "eyJ2IjoyLCJzIjoiZGlyZWN0IiwiYiI6IjQ5ZmY1MTMyN2RkZjI1OWEiLCJ0IjoxNzk1MTY1MjAwLCJjIjoiMjEwMDEwMSIsImkiOjIsIm8iOiIxMDExYzUyM2I1YjdiNGQ3In0",
             "more": false,
             "trust": "untrusted",
             "plugin": "@we-the-rebel-alliance/telegram-plugin",
@@ -781,7 +781,7 @@
                 "hash": "sha256:97f14c65ee1373eaffe41066a0b96218563bf5e3a0394f94b61e4830481394a3"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoibWVudGlvbnMiLCJiIjoiMzc0YmMzZmE2MmRhMWY5ZSIsInQiOjE3OTUxNjcwMDAsImMiOiItMTAwMDAwMDcwMDAwMDAwMSIsImkiOjJ9",
+            "cursor": "eyJ2IjoyLCJzIjoibWVudGlvbnMiLCJiIjoiMzc0YmMzZmE2MmRhMWY5ZSIsInQiOjE3OTUxNjcwMDAsImMiOiItMTAwMDAwMDcwMDAwMDAwMSIsImkiOjIsIm8iOiIxMDExYzUyM2I1YjdiNGQ3In0",
             "more": false,
             "trust": "untrusted",
             "plugin": "@we-the-rebel-alliance/telegram-plugin",
@@ -850,7 +850,7 @@
                 "hash": "sha256:8ea5965e674cacb7cf973e18d08a5ff494e33bd270e719250744efcfc54e3ed0"
               }
             ],
-            "cursor": "eyJ2IjoyLCJzIjoic2F2ZWQiLCJiIjoiZjYxZDIzNTdjOWM3MGI2MiIsInQiOjE3OTUwODk2MDAsImMiOiIxMDAwMDAyIiwiaSI6MX0",
+            "cursor": "eyJ2IjoyLCJzIjoic2F2ZWQiLCJiIjoiZjYxZDIzNTdjOWM3MGI2MiIsInQiOjE3OTUwODk2MDAsImkiOjEsIm8iOiIxMDExYzUyM2I1YjdiNGQ3In0",
             "more": false,
             "trust": "untrusted",
             "plugin": "@we-the-rebel-alliance/telegram-plugin",
