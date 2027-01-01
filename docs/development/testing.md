@@ -46,6 +46,18 @@ integrations and account refusals. `test/host/sweep.test.ts` drives similar dest
 accepted writes, dropped responses across a restart, independent destination readback and the four feed cursors over
 synthetic Telegram data. The owner-only real account checks in issue #12 remain separate and open.
 
+The fixture-backed handler suite for
+[plugin-contract issue #236](https://github.com/we-the-rebel-alliance/plugin-contract/issues/236) is
+`test/conformance/synthetic-fixture.test.ts` with `test/support/conformance-fixture.ts`. It drives the real registered
+handlers over the existing fake port for every plan
+and commit pair, `file_read` and the four feed cursors, and exposes a typed factory that accepts the public
+`syntheticProviderFixture` inputs and expected effects. It checks declined asks, single provider attempts, exact
+arguments, results, complete readbacks and state transitions, files, two aliases, restart replay and deliberate
+wrong-answer controls. It does not make the generic `plugin-kit` T1 probes fixture-backed: the contract's synthetic
+host provides only HTTP fetch and MCP tool adapters, while the bundled Telegram transport in
+`src/provider/adapter.ts` uses MTProto with no fetch or MCP path. Those generic warnings therefore remain named missing
+proof, and no substitute transport is added to the plugin.
+
 ## Run them
 
 ```sh
@@ -112,6 +124,7 @@ the pack check, the docs check and the conformance check.
 | `test/unit/boundary.test.ts` | no file under `src/` outside `src/provider/` names a Telegram address or client library; no runtime, peer or optional dependency names a client library; the package has no `dependencies` key; and `devDependencies` names exactly one client library pinned exact |
 | `test/unit/bundle.test.ts` | the bundle inlines exactly the expected bundled packages, all named by NOTICE, includes the real provider files, has no wasm input, and the committed `dist/index.js` matches the bundle of the current source |
 | `test/conformance/fixture.test.ts` | the recorded status, probe, source pages, source probes, details with their consumer scope, suggest answers through the declared suggest method, scheduled list, poll read and file read answers and cursor refusals replay through the handlers, the recorded previews and commits for all eighteen actions, the cancellation refusal of all eighteen commits with a valid synthetic plan and the eight non-local grant cases replay, exactly `changed` is declared, and the fixture holds nothing shaped like a phone number, session or registration value, the service chat id or a secret inside a cursor |
+| `test/conformance/synthetic-fixture.test.ts` | the fixture-backed handler suite for plugin-contract issue #236: the public `syntheticProviderFixture` inputs and expected effects cover all eighteen plan and commit pairs, `file_read` and the four cursor methods; each case checks the declined ask, approval, exact provider arguments, one attempt, returned result, complete readback and state transition, files, two aliases, restart replay, distinct cursor restart and alias or method refusal; deliberate wrong account, target, argument, result, state and duplicate-effect controls fail the checks; the generic MTProto T1 gap is named rather than simulated |
 | `test/host/act.test.ts` | all eighteen action pairs, through the real `register`: the planId, the permission gate at each access level, unknown, used and expired plans, a plan of another action, a Read-only account's `SCOPE_MISSING`, a preview with a file carrying only the seven public keys and no path or hash, eleven files refused before the handler and ten planned, and a send with one file asked before the write, refused when the ask is denied, and sent once with replay |
 | `test/host/entry.test.ts` | `setup` from `src/index.ts` registers the integration accounts, answers through the real `register`, refuses missing and unknown aliases for `probe`, each read that resolves an account, all eighteen plans, registers all eighteen commits, resolves accounts for `direct_list`, `mentions_list` and `file_read`, emits `changed` through the shared wiring and disposes the watch and registration |
 | `test/host/sources.test.ts` | the sources through the real `register`: `direct_list` and `mentions_list` run without `metadata.required`, `file_read` is allowed under `all`, asks under `ask-changes` and is denied under `read-only`, a declined ask refuses with no provider call, an allow rule added under `ask-changes` names the agent in `unguardedAgents`, and `file_read` downloads one file only after approval, `status.unguardedAgents` names the agent while `state` stays `ready`, a fake arrival emits `changed` through the RPC registration, and `events_list` needs its scope and reads chats and folders |

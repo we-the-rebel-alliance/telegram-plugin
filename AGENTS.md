@@ -105,7 +105,7 @@ no bot accounts and is not for talking to an agent from Telegram. The [decision 
 - `test/unit/sources.test.ts`, `test/unit/enriched-sources.test.ts`, `test/unit/enriched-actions.test.ts`, `test/unit/send.test.ts`, `test/unit/send-files.test.ts`, `test/unit/reply.test.ts`, `test/unit/edit.test.ts`, `test/unit/delete.test.ts`, `test/unit/mark-read.test.ts`, `test/unit/draft.test.ts`, `test/unit/note.test.ts`, `test/unit/react.test.ts`, `test/unit/schedule.test.ts`, `test/unit/scheduled-list.test.ts`, `test/unit/schedule-cancel.test.ts`, `test/unit/poll.test.ts`, `test/unit/poll-read.test.ts`, `test/unit/file-read.test.ts`, `test/unit/invite.test.ts`, `test/unit/actions.test.ts`, `test/unit/nudges.test.ts`
 - `test/unit/notice.test.ts`, `test/unit/bundle.test.ts`, `test/unit/lockfile.test.ts`, `test/unit/telemetry.test.ts`, `test/unit/skills.test.ts`
 - `test/unit/grants.test.ts`, `test/unit/docs-drift.test.ts`, `test/unit/names.test.ts`, `test/unit/boundary.test.ts`
-- `test/conformance/fixture.test.ts`
+- `test/conformance/fixture.test.ts`, `test/conformance/synthetic-fixture.test.ts`
 - `test/host/entry.test.ts`, `test/host/sources.test.ts`, `test/host/act.test.ts`, `test/host/host.test.ts`, `test/host/skills.test.ts`, `test/host/beta.test.ts`, `test/host/packed.test.ts`, `test/host/sweep.test.ts`
 
 <!-- org-baseline:start -->

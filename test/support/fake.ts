@@ -324,6 +324,8 @@ export interface FakeAccountData {
   readonly memberIds?: Readonly<Record<string, readonly string[]>>
   /** User ids whose privacy settings refuse an add. */
   readonly privateUsers?: readonly string[]
+  /** Pinned message ids seeded in each chat, by chat id. */
+  readonly pinned?: Readonly<Record<string, readonly number[]>>
 }
 
 const SERVICE_CHAT = chat("777000", "user", "Service Notices", 1, 1, 1795168800, { username: "service_notices" })
@@ -652,7 +654,9 @@ export function fakeTelegram(options: FakeTelegramOptions = {}): FakeTelegram {
       fileBytes,
       memberIds,
       privateUsers: source.privateUsers === undefined ? [] : [...source.privateUsers],
-      pinned: {},
+      pinned: Object.fromEntries(
+        Object.entries(source.pinned ?? {}).map(([chatId, ids]) => [chatId, [...ids]]),
+      ),
     }
     copies.set(alias, copy)
     return copy

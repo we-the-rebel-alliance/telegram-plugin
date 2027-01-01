@@ -1,0 +1,1207 @@
+/**
+ * Programmatic conformance data for the Telegram plugin's registered handlers over the existing fake port.
+ *
+ * This is test-only. The public contract fixture (`syntheticProviderFixture`) describes inputs, expected effects and a
+ * state transition, but the contract's synthetic host has no adapter for the bundled MTProto transport in
+ * `src/provider/adapter.ts` (it only simulates HTTP fetch and MCP tools). The cases below therefore drive the real
+ * registered handlers through `registered` and the existing fake port, and the expected result, provider argument,
+ * readback and state transition are checked independently. The factory still accepts a caller's public
+ * `SyntheticProviderFixture` for inputs and expected effects, while the missing proof for the actual bundled MTProto
+ * adapter stays named rather than simulated.
+ */
+import assert from "node:assert/strict"
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import {
+  isTrustedSyntheticFixture,
+  syntheticProviderFixture,
+  type SyntheticExpectedEffect,
+  type SyntheticProviderFixture,
+  type SyntheticStateTransition,
+} from "@we-the-rebel-alliance/plugin-contract/conformance"
+import { manifest } from "../../src/manifest.ts"
+import type { TelegramChat, TelegramFile, TelegramMessage, TelegramPoll, TelegramScheduled, TelegramSender } from "../../src/provider/port.ts"
+import {
+  draftOf,
+  fakeTelegram,
+  memberIdsOf,
+  ownReaction,
+  PERSONAL,
+  PERSONAL_USER,
+  pinnedIdsOf,
+  WORK,
+  WORK_USER,
+  type FakeAccountData,
+  type FakeTelegram,
+} from "./fake.ts"
+import type { Registered } from "./register.ts"
+
+export const CONFORMANCE_NOW_MS = Date.parse("2026-12-20T12:00:00Z")
+export const CONFORMANCE_NOW_SEC = Math.floor(CONFORMANCE_NOW_MS / 1000)
+export const CONFORMANCE_T0 = Date.parse("2026-12-01T10:00:00Z") / 1000
+export const CONFORMANCE_SINCE = "2026-12-01T10:00:00Z"
+export const CONFORMANCE_SCHEDULE_AT = "2026-12-20T13:00:00Z"
+
+export const WORK_PRIVATE = "2100101"
+export const WORK_GROUP = "-1000000700000001"
+export const WORK_SAVED = WORK_USER.id
+export const PERSONAL_PRIVATE = "2000101"
+export const PERSONAL_GROUP = "-1000000500000001"
+export const PERSONAL_SAVED = PERSONAL_USER.id
+
+const PRIYA_SENDER: TelegramSender = { id: WORK_PRIVATE, name: "Priya Example", username: "priyaexample" }
+const KAI_SENDER: TelegramSender = { id: PERSONAL_PRIVATE, name: "Kai Example", username: "kaiexample" }
+const BO_SENDER: TelegramSender = { id: WORK_USER.id, name: WORK_USER.name }
+const ANA_SENDER: TelegramSender = { id: PERSONAL_USER.id, name: PERSONAL_USER.name, ...(PERSONAL_USER.username === undefined ? {} : { username: PERSONAL_USER.username }) }
+
+export const WORK_FILE_BYTES = new TextEncoder().encode("work report body\n")
+export const PERSONAL_FILE_BYTES = new TextEncoder().encode("personal document body\n")
+export const SEND_FILE_BYTES = new TextEncoder().encode("attachment body\n")
+
+export const POSTED_SEND = "Conformance send.\n\nSent by an agent on my behalf."
+export const POSTED_REPLY = "Conformance reply.\n\nSent by an agent on my behalf."
+export const POSTED_EDIT = "Conformance edit.\n\nSent by an agent on my behalf."
+export const POSTED_SCHEDULE = "Conformance schedule.\n\nSent by an agent on my behalf."
+export const POSTED_POLL_QUESTION = "Conformance poll? Sent by an agent on my behalf."
+export const POSTED_FILES = "Conformance files.\n\nSent by an agent on my behalf."
+
+const WORK_GROUP_FILE: TelegramFile = {
+  kind: "document",
+  name: "work-report.txt",
+  mime: "text/plain",
+  size: WORK_FILE_BYTES.length,
+}
+const PERSONAL_FILE: TelegramFile = {
+  kind: "document",
+  name: "conformance.txt",
+  mime: "text/plain",
+  size: PERSONAL_FILE_BYTES.length,
+}
+const WORK_POLL: TelegramPoll = {
+  question: "Which day works?",
+  options: [{ text: "Yes", voters: 2 }, { text: "No", voters: 1 }],
+  totalVoters: 3,
+  closed: false,
+  multiple: false,
+  anonymous: true,
+  quiz: false,
+}
+const SEEDED_SCHEDULE_AT = CONFORMANCE_NOW_SEC + 3600
+
+function rawMessage(
+  chatId: string,
+  id: number,
+  date: number,
+  from: TelegramSender,
+  text: string,
+  extra: { readonly out?: boolean; readonly mentioned?: boolean; readonly files?: readonly TelegramFile[]; readonly replyToId?: number; readonly threadId?: number } = {},
+): TelegramMessage {
+  return {
+    chatId,
+    id,
+    date,
+    out: extra.out ?? false,
+    from,
+    text,
+    ...(extra.replyToId === undefined ? {} : { replyToId: extra.replyToId }),
+    ...(extra.threadId === undefined ? {} : { threadId: extra.threadId }),
+    mentioned: extra.mentioned ?? false,
+    files: extra.files ?? [],
+  }
+}
+
+function rawChat(
+  id: string,
+  kind: TelegramChat["kind"],
+  title: string,
+  extra: { readonly username?: string; readonly members?: number; readonly unread?: number; readonly mentions?: number } = {},
+): TelegramChat {
+  return {
+    id,
+    kind,
+    title,
+    ...(extra.username === undefined ? {} : { username: extra.username }),
+    unread: extra.unread ?? 0,
+    mentions: extra.mentions ?? 0,
+    ...(extra.members === undefined ? {} : { members: extra.members }),
+  }
+}
+
+/** The compact two-alias synthetic account data every conformance case starts from. */
+export function conformanceData(): { readonly work: FakeAccountData; readonly personal: FakeAccountData } {
+  const work: FakeAccountData = {
+    ...WORK,
+    chats: [
+      rawChat(WORK_SAVED, "self", "Saved Messages"),
+      rawChat(WORK_PRIVATE, "user", "Priya Example", { username: "priyaexample", unread: 1 }),
+      rawChat(WORK_GROUP, "supergroup", "Bo Team", { username: "bo_team", members: 4, unread: 2, mentions: 1 }),
+    ],
+    messages: {
+      [WORK_SAVED]: [rawMessage(WORK_SAVED, 1, CONFORMANCE_T0, BO_SENDER, "Work saved note.", { out: true })],
+      [WORK_PRIVATE]: [
+        rawMessage(WORK_PRIVATE, 2, CONFORMANCE_T0 + 10, PRIYA_SENDER, "The client code review is at noon.", { files: [WORK_GROUP_FILE] }),
+        rawMessage(WORK_PRIVATE, 6, CONFORMANCE_T0 + 20, BO_SENDER, "My earlier private message.", { out: true }),
+      ],
+      [WORK_GROUP]: [
+        rawMessage(WORK_GROUP, 2, CONFORMANCE_T0 + 30, PRIYA_SENDER, "Bo, the client code review is ready.", { mentioned: true }),
+        rawMessage(WORK_GROUP, 4, CONFORMANCE_T0 + 40, BO_SENDER, "My earlier group message.", { out: true }),
+        rawMessage(WORK_GROUP, 5, CONFORMANCE_T0 + 50, BO_SENDER, "", { out: true }),
+      ],
+    },
+    folders: [{ id: 1, title: "Clients" }],
+    folderChats: { 1: [WORK_PRIVATE, WORK_GROUP] },
+    fileBytes: { [WORK_PRIVATE]: { 2: [WORK_FILE_BYTES] } },
+    polls: { [WORK_GROUP]: { 5: WORK_POLL } },
+    memberIds: { [WORK_GROUP]: [WORK_USER.id] },
+    pinned: { [WORK_GROUP]: [2] },
+    scheduled: {},
+  }
+  const personal: FakeAccountData = {
+    ...PERSONAL,
+    chats: [
+      rawChat(PERSONAL_SAVED, "self", "Saved Messages"),
+      rawChat(PERSONAL_PRIVATE, "user", "Kai Example", { username: "kaiexample", unread: 1 }),
+      rawChat(PERSONAL_GROUP, "supergroup", "Design Team", { username: "design_team", members: 3, unread: 1, mentions: 1 }),
+    ],
+    messages: {
+      [PERSONAL_SAVED]: [rawMessage(PERSONAL_SAVED, 1, CONFORMANCE_T0, ANA_SENDER, "Personal saved note.", { out: true })],
+      [PERSONAL_PRIVATE]: [
+        rawMessage(PERSONAL_PRIVATE, 2, CONFORMANCE_T0 + 10, KAI_SENDER, "Personal document message.", { files: [PERSONAL_FILE] }),
+        rawMessage(PERSONAL_PRIVATE, 7, CONFORMANCE_T0 + 20, ANA_SENDER, "Ana's own private message.", { out: true }),
+      ],
+      [PERSONAL_GROUP]: [
+        rawMessage(PERSONAL_GROUP, 2, CONFORMANCE_T0 + 30, KAI_SENDER, "Ana, design review is ready.", { mentioned: true }),
+        rawMessage(PERSONAL_GROUP, 4, CONFORMANCE_T0 + 40, ANA_SENDER, "Ana's earlier group message.", { out: true }),
+      ],
+    },
+    folders: [{ id: 1, title: "Design" }],
+    folderChats: { 1: [PERSONAL_PRIVATE, PERSONAL_GROUP] },
+    fileBytes: { [PERSONAL_PRIVATE]: { 2: [PERSONAL_FILE_BYTES] } },
+    polls: {},
+    memberIds: { [PERSONAL_GROUP]: [PERSONAL_USER.id] },
+    pinned: {},
+    scheduled: {
+      [PERSONAL_GROUP]: [
+        {
+          chatId: PERSONAL_GROUP,
+          id: 1,
+          sendAt: SEEDED_SCHEDULE_AT,
+          out: true,
+          from: ANA_SENDER,
+          text: "Seeded personal schedule.",
+          files: [],
+        },
+      ],
+    },
+  }
+  return { work, personal }
+}
+
+/** The fake with deterministic clock and the shared two-alias data. */
+export function conformanceFake(): FakeTelegram {
+  return fakeTelegram({ data: conformanceData(), now: () => CONFORMANCE_NOW_MS })
+}
+
+function sortedFiles(folder: string | undefined): { readonly folderMode: number | null; readonly files: Record<string, unknown> } {
+  if (folder === undefined) return { folderMode: null, files: {} }
+  const root = join(folder, "telegram-files")
+  if (!existsSync(root)) return { folderMode: null, files: {} }
+  const folderMode = statSync(root).mode & 0o777
+  const files: Record<string, unknown> = {}
+  for (const name of readdirSync(root).sort()) {
+    const full = join(root, name)
+    const bytes = readFileSync(full)
+    files[`telegram-files/${name}`] = {
+      bytes: bytes.length,
+      text: bytes.toString("utf8"),
+      mode: statSync(full).mode & 0o777,
+    }
+  }
+  return { folderMode, files }
+}
+
+/** A JSON snapshot of the fake backend state and optional working-folder files, for independent state checks. */
+export async function snapshotState(fake: FakeTelegram, folder?: string): Promise<Record<string, unknown>> {
+  const accounts: Record<string, unknown> = {}
+  for (const alias of ["work", "personal"]) {
+    const user = await fake.user(alias)
+    const page = await fake.chats(alias, { limit: 100 })
+    const chats: Record<string, unknown> = {}
+    const messages: Record<string, Record<string, unknown>> = {}
+    const drafts: Record<string, unknown> = {}
+    const reactions: Record<string, Record<string, unknown>> = {}
+    const scheduled: Record<string, Record<string, unknown>> = {}
+    const polls: Record<string, Record<string, unknown>> = {}
+    const members: Record<string, unknown> = {}
+    const pinned: Record<string, unknown> = {}
+    for (const chat of page.chats) {
+      chats[chat.id] = { ...chat, archived: chat.archived === true, muted: chat.muted === true }
+      const history = await fake.history(alias, { chat: chat.id, limit: 1000 })
+      const byId: Record<string, unknown> = {}
+      for (const message of [...history].sort((left, right) => left.id - right.id)) {
+        byId[String(message.id)] = { ...message }
+        const reaction = ownReaction(fake, alias, chat.id, message.id)
+        if (reaction !== undefined) {
+          reactions[chat.id] ??= {}
+          ;(reactions[chat.id] as Record<string, unknown>)[String(message.id)] = reaction
+        }
+        const poll = await fake.poll(alias, { chat: chat.id, id: message.id })
+        if (poll !== undefined) {
+          polls[chat.id] ??= {}
+          ;(polls[chat.id] as Record<string, unknown>)[String(message.id)] = { ...poll, options: poll.options.map((option) => ({ ...option })) }
+        }
+      }
+      messages[chat.id] = byId
+      const draft = draftOf(fake, alias, chat.id)
+      if (draft !== undefined) drafts[chat.id] = draft
+      const queue = await fake.scheduled(alias, { chat: chat.id })
+      if (queue.length > 0) {
+        scheduled[chat.id] = Object.fromEntries(queue.map((entry) => [String(entry.id), { ...entry, files: [...entry.files] }]))
+      }
+      const memberList = memberIdsOf(fake, alias, chat.id)
+      if (memberList.length > 0 || chat.kind === "group" || chat.kind === "supergroup") members[chat.id] = [...memberList]
+      const pinnedList = pinnedIdsOf(fake, alias, chat.id)
+      if (pinnedList.length > 0) pinned[chat.id] = [...pinnedList]
+    }
+    accounts[alias] = { user: { ...user }, chats, messages, drafts, reactions, scheduled, polls, members, pinned }
+  }
+  const { files } = sortedFiles(folder)
+  return { accounts, files }
+}
+
+/** Read a transition's value from a state snapshot. */
+export function valueAtPath(state: unknown, path: readonly string[]): unknown {
+  let current: unknown = state
+  for (const segment of path) {
+    if (typeof current !== "object" || current === null || Array.isArray(current) || !Object.hasOwn(current, segment)) {
+      return undefined
+    }
+    current = (current as Record<string, unknown>)[segment]
+  }
+  return current
+}
+
+/** Compare two expected/actual values and return a short mismatch message, or undefined when equal. */
+export function mismatchOf(actual: unknown, expected: unknown, label: string): string | undefined {
+  try {
+    assert.deepEqual(actual, expected)
+    return undefined
+  } catch (error) {
+    return `${label}: ${error instanceof Error ? error.message : String(error)}`
+  }
+}
+
+/** The provider calls made for one effect method. */
+export function effectCalls(fake: FakeTelegram, method: string, alias?: string): ReadonlyArray<{
+  readonly method: string
+  readonly alias: string
+  readonly input: unknown
+}> {
+  return fake.calls
+    .filter((call) => call.method === method && (alias === undefined || call.alias === alias))
+    .map((call) => ({ method: call.method, alias: call.alias, input: call.input }))
+}
+
+function msgView(message: TelegramMessage): Record<string, unknown> {
+  const fromName = message.from?.name?.trim() ?? ""
+  const fromUsername = message.from?.username?.trim() ?? ""
+  return {
+    id: message.id,
+    chat: message.chatId,
+    at: new Date(message.date * 1000).toISOString(),
+    out: message.out,
+    ...(message.from === undefined
+      ? {}
+      : { from: { id: message.from.id, ...(fromName === "" ? {} : { name: fromName }), ...(fromUsername === "" ? {} : { username: fromUsername }) } }),
+    text: message.text,
+    ...(message.replyToId === undefined ? {} : { replyTo: message.replyToId }),
+    ...(message.threadId === undefined ? {} : { thread: `telegram-thread:${message.chatId}:${message.threadId}` }),
+    ...(message.mentioned ? { mentioned: true } : {}),
+    ...(message.files.length === 0
+      ? {}
+      : {
+          files: message.files.map((file) => ({
+            kind: file.kind,
+            ...(file.name === undefined ? {} : { name: file.name }),
+            ...(file.mime === undefined ? {} : { mime: file.mime }),
+            ...(file.size === undefined ? {} : { size: file.size }),
+          })),
+        }),
+  }
+}
+
+function answerOf(value: unknown): Record<string, unknown> {
+  assert.ok(typeof value === "object" && value !== null && !Array.isArray(value))
+  return value as Record<string, unknown>
+}
+
+async function chatMessages(plugin: Registered, account: string, chat: string, limit = 100): Promise<readonly Record<string, unknown>[]> {
+  const answer = answerOf(await plugin.call("chat_read", { account, chat, limit }))
+  return answer["messages"] as readonly Record<string, unknown>[]
+}
+
+async function chatsListOptions(plugin: Registered, account: string): Promise<readonly Record<string, unknown>[]> {
+  const answer = answerOf(await plugin.call("chats_list", { account, limit: 64 }))
+  return answer["options"] as readonly Record<string, unknown>[]
+}
+
+async function chatsSnapshotRow(plugin: Registered, account: string, chatId: string): Promise<Record<string, unknown>> {
+  const answer = answerOf(await plugin.call("chats_snapshot", { account, source: "chats-list", limit: 100 }))
+  const data = answerOf(answer["data"])
+  const rows = data["rows"] as readonly Record<string, unknown>[]
+  const row = rows.find((entry) => entry["id"] === chatId)
+  assert.ok(row !== undefined, `no chats_snapshot row for ${chatId}`)
+  return row
+}
+
+function scheduledListExpected(chat: TelegramChat, entries: readonly TelegramScheduled[], user: TelegramSender): Record<string, unknown> {
+  const username = chat.username?.trim() ?? ""
+  return {
+    chat: {
+      id: chat.id,
+      kind: chat.kind,
+      title: chat.title,
+      ...(username === "" ? {} : { username }),
+    },
+    scheduled: entries.map((entry) => ({
+      id: entry.id,
+      send_at: new Date(entry.sendAt * 1000).toISOString(),
+      mine: entry.out && entry.from?.id === user.id,
+      text: entry.text,
+      ...(entry.files.length === 0 ? {} : { files: entry.files.map((file) => ({ kind: file.kind, ...(file.name === undefined ? {} : { name: file.name }), ...(file.mime === undefined ? {} : { mime: file.mime }), ...(file.size === undefined ? {} : { size: file.size }) })) }),
+    })),
+    trust: "untrusted",
+  }
+}
+
+function pollReadExpected(chat: TelegramChat, messageId: number, poll: TelegramPoll): Record<string, unknown> {
+  const username = chat.username?.trim() ?? ""
+  return {
+    chat: {
+      id: chat.id,
+      kind: chat.kind,
+      title: chat.title,
+      ...(username === "" ? {} : { username }),
+    },
+    message_id: messageId,
+    question: poll.question,
+    options: poll.options.map((option) => ({ text: option.text, ...(option.voters === undefined ? {} : { voters: option.voters }) })),
+    ...(poll.totalVoters === undefined ? {} : { total_voters: poll.totalVoters }),
+    closed: poll.closed,
+    multiple: poll.multiple,
+    anonymous: poll.anonymous,
+    quiz: poll.quiz,
+    trust: "untrusted",
+  }
+}
+
+export interface ReadbackContext {
+  readonly plugin: Registered
+  readonly fake: FakeTelegram
+  readonly folder?: string
+}
+
+export interface ProviderExpectation {
+  readonly method: string
+  readonly alias: string
+  readonly input: unknown
+}
+
+export interface TelegramConformanceCase {
+  readonly id: string
+  readonly action?: string | undefined
+  readonly plan: string
+  readonly commit?: string | undefined
+  readonly account: "work" | "personal"
+  readonly other: "work" | "personal"
+  readonly planInput: Readonly<Record<string, unknown>>
+  readonly useFolder: boolean
+  readonly expectedPreviewOutput?: Readonly<Record<string, unknown>> | undefined
+  readonly expectedProvider: ProviderExpectation
+  readonly expectedResult: Readonly<Record<string, unknown>>
+  readonly readback: (context: ReadbackContext) => Promise<Record<string, unknown>>
+  readonly expectedReadback: Readonly<Record<string, unknown>>
+  readonly effect: SyntheticExpectedEffect
+  readonly effectKey: string
+  readonly effectOperation: string
+  readonly effectTarget: string
+}
+
+export interface TelegramCursorCase {
+  readonly id: string
+  readonly method: "events_list" | "direct_list" | "mentions_list" | "saved_list"
+  readonly input: Readonly<Record<string, unknown>>
+  readonly expectedFirst: string
+  readonly expectedSecond: string
+  readonly fake: () => FakeTelegram
+}
+
+interface CaseBase {
+  readonly id: string
+  readonly action?: string | undefined
+  readonly plan: string
+  readonly commit?: string | undefined
+  readonly account: "work" | "personal"
+  readonly planInput: Readonly<Record<string, unknown>>
+  readonly expectedPreviewOutput?: Readonly<Record<string, unknown>> | undefined
+  readonly expectedProvider: ProviderExpectation
+  readonly expectedResult: Readonly<Record<string, unknown>>
+  readonly readback: (context: ReadbackContext) => Promise<Record<string, unknown>>
+  readonly expectedReadback: Readonly<Record<string, unknown>>
+  readonly effectPath: readonly string[]
+  readonly effectOperation: string
+  readonly effectTarget: string
+  readonly effectBefore?: { readonly present: boolean; readonly value?: unknown }
+  readonly effectAfter?: { readonly present: boolean; readonly value?: unknown }
+  readonly useFolder?: boolean
+}
+
+const baseWorkMessages = conformanceData().work.messages
+const basePersonalMessages = conformanceData().personal.messages
+
+const EXISTING_WORK_GROUP: readonly TelegramMessage[] = baseWorkMessages[WORK_GROUP] ?? []
+const EXISTING_WORK_SAVED: readonly TelegramMessage[] = baseWorkMessages[WORK_SAVED] ?? []
+const EXISTING_PERSONAL_GROUP: readonly TelegramMessage[] = basePersonalMessages[PERSONAL_GROUP] ?? []
+const EXISTING_PERSONAL_PRIVATE: readonly TelegramMessage[] = basePersonalMessages[PERSONAL_PRIVATE] ?? []
+
+const NEW_WORK_GROUP_SEND_MESSAGE = rawMessage(WORK_GROUP, 6, CONFORMANCE_NOW_SEC, BO_SENDER, POSTED_SEND, { out: true })
+const NEW_PERSONAL_GROUP_REPLY = rawMessage(PERSONAL_GROUP, 5, CONFORMANCE_NOW_SEC, ANA_SENDER, POSTED_REPLY, {
+  out: true,
+  replyToId: 2,
+  threadId: 2,
+})
+const EDITED_WORK_GROUP_MESSAGE: TelegramMessage = {
+  ...(EXISTING_WORK_GROUP.find((message) => message.id === 4) as TelegramMessage),
+  text: POSTED_EDIT,
+  editedAt: CONFORMANCE_NOW_SEC,
+}
+const NEW_WORK_SAVED_NOTE = rawMessage(WORK_SAVED, 7, CONFORMANCE_NOW_SEC, BO_SENDER, "Conformance note.", { out: true })
+const NEW_WORK_SCHEDULE: TelegramScheduled = {
+  chatId: WORK_GROUP,
+  id: 1,
+  sendAt: Math.floor(Date.parse(CONFORMANCE_SCHEDULE_AT) / 1000),
+  out: true,
+  from: BO_SENDER,
+  text: POSTED_SCHEDULE,
+  files: [],
+}
+const NEW_WORK_POLL: TelegramPoll = {
+  question: POSTED_POLL_QUESTION,
+  options: [{ text: "Yes", voters: 0 }, { text: "No", voters: 0 }],
+  totalVoters: 0,
+  closed: false,
+  multiple: true,
+  anonymous: false,
+  quiz: false,
+}
+const NEW_PERSONAL_FORWARD: TelegramMessage = rawMessage(
+  PERSONAL_GROUP,
+  5,
+  CONFORMANCE_NOW_SEC,
+  ANA_SENDER,
+  "Personal document message.",
+  { out: true, files: [PERSONAL_FILE] },
+)
+const CLOSED_WORK_POLL: TelegramPoll = { ...WORK_POLL, closed: true }
+const FILE_EXPORT_PATH = `telegram-files/personal-${PERSONAL_PRIVATE}-2-0-conformance.txt`
+const FILE_READ_PATH = `telegram-files/work-${WORK_PRIVATE}-2-0-work-report.txt`
+const FILE_SEND_PATH = `telegram-files/personal-${PERSONAL_PRIVATE}-8-0-conformance-send.txt`
+const NEW_PERSONAL_SENT_FILE_MESSAGE = rawMessage(PERSONAL_PRIVATE, 8, CONFORMANCE_NOW_SEC, ANA_SENDER, POSTED_FILES, {
+  out: true,
+  files: [{ kind: "document", name: "conformance-send.txt", size: SEND_FILE_BYTES.length }],
+})
+
+function effect(
+  operation: string,
+  account: "work" | "personal",
+  target: string,
+  path: readonly string[],
+  before: { readonly present: boolean; readonly value?: unknown },
+  after: { readonly present: boolean; readonly value?: unknown },
+): SyntheticExpectedEffect {
+  const state: SyntheticStateTransition = {
+    path: [...path],
+    ...(before.present ? { before: before.value } : {}),
+    ...(after.present ? { after: after.value } : {}),
+  }
+  return { operation, account, target, state }
+}
+
+async function initialState(): Promise<{
+  readonly state: Record<string, unknown>
+  readonly workGroup: readonly TelegramMessage[]
+}> {
+  const fake = conformanceFake()
+  const state = await snapshotState(fake)
+  return { state, workGroup: await fake.history("work", { chat: WORK_GROUP, limit: 100 }) }
+}
+
+function cursorMetadata(): readonly Omit<TelegramCursorCase, "fake">[] {
+  return [
+    { id: "events", method: "events_list", input: { account: "work", scope: { chats: ["-1000000800000001", "-1000000800000002"] }, since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: "-1000000800000001:1", expectedSecond: "-1000000800000001:2" },
+    { id: "direct", method: "direct_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: "2002101:1", expectedSecond: "2002101:2" },
+    { id: "mentions", method: "mentions_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: "-1000000800000001:1", expectedSecond: "-1000000800000001:2" },
+    { id: "saved", method: "saved_list", input: { account: "work", since: CONFORMANCE_SINCE, limit: 1 }, expectedFirst: `${WORK_SAVED}:1`, expectedSecond: `${WORK_SAVED}:2` },
+  ]
+}
+
+function cursorMessages(chatId: string, mentioned = false): readonly TelegramMessage[] {
+  return [
+    rawMessage(chatId, 1, CONFORMANCE_T0, PRIYA_SENDER, "Cursor one.", { mentioned }),
+    rawMessage(chatId, 2, CONFORMANCE_T0, PRIYA_SENDER, "Cursor two.", { mentioned }),
+  ]
+}
+
+function cursorFakeFor(id: string): FakeTelegram {
+  const work = conformanceData().work
+  if (id === "events") {
+    const a = "-1000000800000001"
+    const b = "-1000000800000002"
+    return fakeTelegram({
+      data: {
+        work: {
+          ...work,
+          chats: [rawChat(a, "supergroup", "Cursor Alpha", { username: "cursor_alpha" }), rawChat(b, "supergroup", "Cursor Beta", { username: "cursor_beta" })],
+          messages: { [a]: cursorMessages(a), [b]: cursorMessages(b) },
+        },
+      },
+      now: () => CONFORMANCE_NOW_MS,
+    })
+  }
+  if (id === "direct") {
+    const a = "2002101"
+    const b = "2002102"
+    return fakeTelegram({
+      data: {
+        work: {
+          ...work,
+          chats: [rawChat(a, "user", "Alpha Cursor"), rawChat(b, "user", "Beta Cursor")],
+          messages: { [a]: cursorMessages(a, true), [b]: cursorMessages(b, true) },
+        },
+      },
+      now: () => CONFORMANCE_NOW_MS,
+    })
+  }
+  if (id === "mentions") {
+    const a = "-1000000800000001"
+    const b = "-4000901"
+    return fakeTelegram({
+      data: {
+        work: {
+          ...work,
+          chats: [rawChat(a, "supergroup", "Mention Super", { username: "mention_super" }), rawChat(b, "group", "Mention Group")],
+          messages: { [a]: cursorMessages(a, true), [b]: cursorMessages(b, true) },
+        },
+      },
+      now: () => CONFORMANCE_NOW_MS,
+    })
+  }
+  return fakeTelegram({
+    data: {
+      work: {
+        ...work,
+        chats: [rawChat(WORK_SAVED, "self", "Saved Messages")],
+        messages: {
+          [WORK_SAVED]: [
+            rawMessage(WORK_SAVED, 1, CONFORMANCE_T0, BO_SENDER, "Saved cursor one.", { out: true }),
+            rawMessage(WORK_SAVED, 2, CONFORMANCE_T0, BO_SENDER, "Saved cursor two.", { out: true }),
+          ],
+        },
+      },
+    },
+    now: () => CONFORMANCE_NOW_MS,
+  })
+}
+
+export function cursorCases(): readonly TelegramCursorCase[] {
+  return cursorMetadata().map((entry) => ({ ...entry, fake: () => cursorFakeFor(entry.id) }))
+}
+
+function workGroupChatForReadback(): TelegramChat {
+  return { id: WORK_GROUP, kind: "supergroup", title: "Bo Team", username: "bo_team", unread: 2, mentions: 1, members: 4, lastMessageAt: CONFORMANCE_T0 + 50 }
+}
+
+function personalGroupChatForReadback(): TelegramChat {
+  return { id: PERSONAL_GROUP, kind: "supergroup", title: "Design Team", username: "design_team", unread: 1, mentions: 1, members: 3, lastMessageAt: CONFORMANCE_T0 + 40 }
+}
+
+/** Build the canonical cases and current public contract fixture for the 18 pairs, file_read and four cursors. */
+export async function createTelegramSyntheticFixture(): Promise<{
+  readonly fixture: SyntheticProviderFixture
+  readonly cases: readonly TelegramConformanceCase[]
+  readonly extraSendFiles: TelegramConformanceCase
+  readonly cursors: readonly TelegramCursorCase[]
+}> {
+  const initial = await initialState()
+  const workGroupMessages = initial.workGroup
+  const workGroupMessage4 = workGroupMessages.find((message) => message.id === 4) as TelegramMessage
+  const personalPrivateMessage7 = EXISTING_PERSONAL_PRIVATE.find((message) => message.id === 7) as TelegramMessage
+  const workSavedMessage1 = EXISTING_WORK_SAVED[0] as TelegramMessage
+
+  const bases: readonly CaseBase[] = [
+    {
+      id: "send",
+      action: "telegram.send",
+      plan: "plan_send",
+      commit: "commit_send",
+      account: "work",
+      planInput: { account: "work", to: WORK_GROUP, text: "Conformance send." },
+      expectedPreviewOutput: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", text: POSTED_SEND, trust: "untrusted" },
+      expectedProvider: { method: "send", alias: "work", input: { chat: WORK_GROUP, text: POSTED_SEND } },
+      expectedResult: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", text: POSTED_SEND, message_id: 6, sent_at: new Date(CONFORMANCE_NOW_SEC * 1000).toISOString(), trust: "untrusted" },
+      readback: async ({ plugin }) => ({ messages: await chatMessages(plugin, "work", WORK_GROUP) }),
+      expectedReadback: { messages: [NEW_WORK_GROUP_SEND_MESSAGE, ...[...EXISTING_WORK_GROUP].reverse()].map(msgView) },
+      effectPath: ["accounts", "work", "messages", WORK_GROUP, "6"],
+      effectOperation: "messages.send",
+      effectTarget: WORK_GROUP,
+      effectBefore: { present: false },
+      effectAfter: { present: true, value: NEW_WORK_GROUP_SEND_MESSAGE },
+    },
+    {
+      id: "reply",
+      action: "telegram.reply",
+      plan: "plan_reply",
+      commit: "commit_reply",
+      account: "personal",
+      planInput: { account: "personal", chat: PERSONAL_GROUP, message: 2, text: "Conformance reply." },
+      expectedPreviewOutput: { account: "personal", chat_id: PERSONAL_GROUP, chat: "Design Team", text: POSTED_REPLY, reply_to: 2, trust: "untrusted" },
+      expectedProvider: { method: "send", alias: "personal", input: { chat: PERSONAL_GROUP, text: POSTED_REPLY, replyToId: 2 } },
+      expectedResult: { account: "personal", chat_id: PERSONAL_GROUP, chat: "Design Team", text: POSTED_REPLY, reply_to: 2, message_id: 5, sent_at: new Date(CONFORMANCE_NOW_SEC * 1000).toISOString(), trust: "untrusted" },
+      readback: async ({ plugin }) => ({ messages: await chatMessages(plugin, "personal", PERSONAL_GROUP) }),
+      expectedReadback: { messages: [NEW_PERSONAL_GROUP_REPLY, ...[...EXISTING_PERSONAL_GROUP].reverse()].map(msgView) },
+      effectPath: ["accounts", "personal", "messages", PERSONAL_GROUP, "5"],
+      effectOperation: "messages.send",
+      effectTarget: PERSONAL_GROUP,
+      effectBefore: { present: false },
+      effectAfter: { present: true, value: NEW_PERSONAL_GROUP_REPLY },
+    },
+    {
+      id: "edit",
+      action: "telegram.edit",
+      plan: "plan_edit",
+      commit: "commit_edit",
+      account: "work",
+      planInput: { account: "work", chat: WORK_GROUP, message: 4, text: "Conformance edit." },
+      expectedPreviewOutput: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", message_id: 4, previous_text: "My earlier group message.", text: POSTED_EDIT, trust: "untrusted" },
+      expectedProvider: { method: "edit", alias: "work", input: { chat: WORK_GROUP, id: 4, text: POSTED_EDIT } },
+      expectedResult: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", message_id: 4, previous_text: "My earlier group message.", text: POSTED_EDIT, edited_at: new Date(CONFORMANCE_NOW_SEC * 1000).toISOString(), trust: "untrusted" },
+      readback: async ({ plugin, fake }) => ({
+        messages: await chatMessages(plugin, "work", WORK_GROUP),
+        editedAt: (await fake.message("work", { chat: WORK_GROUP, id: 4 }))?.editedAt,
+      }),
+      expectedReadback: {
+        messages: [...EXISTING_WORK_GROUP].map((message) => msgView(message.id === 4 ? EDITED_WORK_GROUP_MESSAGE : message)).reverse(),
+        editedAt: CONFORMANCE_NOW_SEC,
+      },
+      effectPath: ["accounts", "work", "messages", WORK_GROUP, "4"],
+      effectOperation: "messages.edit",
+      effectTarget: WORK_GROUP,
+      effectBefore: { present: true, value: workGroupMessage4 },
+      effectAfter: { present: true, value: EDITED_WORK_GROUP_MESSAGE },
+    },
+    {
+      id: "delete",
+      action: "telegram.delete",
+      plan: "plan_delete",
+      commit: "commit_delete",
+      account: "personal",
+      planInput: { account: "personal", chat: PERSONAL_PRIVATE, message: 7 },
+      expectedPreviewOutput: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", message_id: 7, text: "Ana's own private message.", files: 0, trust: "untrusted" },
+      expectedProvider: { method: "remove", alias: "personal", input: { chat: PERSONAL_PRIVATE, id: 7 } },
+      expectedResult: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", message_id: 7, text: "Ana's own private message.", files: 0, deleted: true, trust: "untrusted" },
+      readback: async ({ plugin }) => ({ messages: await chatMessages(plugin, "personal", PERSONAL_PRIVATE) }),
+      expectedReadback: { messages: [...EXISTING_PERSONAL_PRIVATE].filter((message) => message.id !== 7).map(msgView) },
+      effectPath: ["accounts", "personal", "messages", PERSONAL_PRIVATE, "7"],
+      effectOperation: "messages.delete",
+      effectTarget: PERSONAL_PRIVATE,
+      effectBefore: { present: true, value: personalPrivateMessage7 },
+      effectAfter: { present: false },
+    },
+    {
+      id: "mark_read",
+      action: "telegram.mark-read",
+      plan: "plan_mark_read",
+      commit: "commit_mark_read",
+      account: "work",
+      planInput: { account: "work", chat: WORK_GROUP },
+      expectedPreviewOutput: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", up_to: 5, unread: 2, trust: "untrusted" },
+      expectedProvider: { method: "markRead", alias: "work", input: { chat: WORK_GROUP, maxId: 5 } },
+      expectedResult: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", up_to: 5, unread: 2, marked_read: true, trust: "untrusted" },
+      readback: async ({ plugin }) => ({ option: (await chatsListOptions(plugin, "work")).find((entry) => entry["id"] === WORK_GROUP) }),
+      expectedReadback: {
+        option: {
+          id: WORK_GROUP,
+          label: "Bo Team",
+          kind: "supergroup",
+          username: "bo_team",
+          unread: 0,
+          mentions: 1,
+          lastMessageAt: new Date((CONFORMANCE_T0 + 50) * 1000).toISOString(),
+        },
+      },
+      effectPath: ["accounts", "work", "chats", WORK_GROUP, "unread"],
+      effectOperation: "chats.mark_read",
+      effectTarget: WORK_GROUP,
+      effectBefore: { present: true, value: 2 },
+      effectAfter: { present: true, value: 0 },
+    },
+    {
+      id: "draft",
+      action: "telegram.draft",
+      plan: "plan_draft",
+      commit: "commit_draft",
+      account: "personal",
+      planInput: { account: "personal", chat: PERSONAL_PRIVATE, text: "Conformance draft." },
+      expectedPreviewOutput: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", text: "Conformance draft.", trust: "untrusted" },
+      expectedProvider: { method: "saveDraft", alias: "personal", input: { chat: PERSONAL_PRIVATE, text: "Conformance draft." } },
+      expectedResult: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", text: "Conformance draft.", saved: true, trust: "untrusted" },
+      readback: async ({ plugin, fake }) => ({ draft: draftOf(fake, "personal", PERSONAL_PRIVATE), messages: await chatMessages(plugin, "personal", PERSONAL_PRIVATE) }),
+      expectedReadback: { draft: "Conformance draft.", messages: [...EXISTING_PERSONAL_PRIVATE].map(msgView).reverse() },
+      effectPath: ["accounts", "personal", "drafts", PERSONAL_PRIVATE],
+      effectOperation: "drafts.save",
+      effectTarget: PERSONAL_PRIVATE,
+      effectBefore: { present: false },
+      effectAfter: { present: true, value: "Conformance draft." },
+    },
+    {
+      id: "note",
+      action: "telegram.note",
+      plan: "plan_note",
+      commit: "commit_note",
+      account: "work",
+      planInput: { account: "work", text: "Conformance note." },
+      expectedPreviewOutput: { account: "work", chat_id: WORK_SAVED, chat: "Saved Messages", text: "Conformance note.", trust: "untrusted" },
+      expectedProvider: { method: "send", alias: "work", input: { chat: WORK_SAVED, text: "Conformance note." } },
+      expectedResult: { account: "work", chat_id: WORK_SAVED, chat: "Saved Messages", text: "Conformance note.", message_id: 7, sent_at: new Date(CONFORMANCE_NOW_SEC * 1000).toISOString(), trust: "untrusted" },
+      readback: async ({ plugin }) => ({ messages: await chatMessages(plugin, "work", WORK_SAVED) }),
+      expectedReadback: { messages: [NEW_WORK_SAVED_NOTE, workSavedMessage1].map(msgView) },
+      effectPath: ["accounts", "work", "messages", WORK_SAVED, "7"],
+      effectOperation: "messages.send",
+      effectTarget: WORK_SAVED,
+      effectBefore: { present: false },
+      effectAfter: { present: true, value: NEW_WORK_SAVED_NOTE },
+    },
+    {
+      id: "react",
+      action: "telegram.react",
+      plan: "plan_react",
+      commit: "commit_react",
+      account: "personal",
+      planInput: { account: "personal", chat: PERSONAL_PRIVATE, message: 2, emoji: "👍" },
+      expectedPreviewOutput: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", message_id: 2, emoji: "👍", remove: false, trust: "untrusted" },
+      expectedProvider: { method: "react", alias: "personal", input: { chat: PERSONAL_PRIVATE, id: 2, emoji: "👍" } },
+      expectedResult: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", message_id: 2, emoji: "👍", remove: false, done: true, trust: "untrusted" },
+      readback: async ({ plugin, fake }) => ({ reaction: ownReaction(fake, "personal", PERSONAL_PRIVATE, 2), messages: await chatMessages(plugin, "personal", PERSONAL_PRIVATE) }),
+      expectedReadback: { reaction: "👍", messages: [...EXISTING_PERSONAL_PRIVATE].map(msgView).reverse() },
+      effectPath: ["accounts", "personal", "reactions", PERSONAL_PRIVATE, "2"],
+      effectOperation: "messages.react",
+      effectTarget: PERSONAL_PRIVATE,
+      effectBefore: { present: false },
+      effectAfter: { present: true, value: "👍" },
+    },
+    {
+      id: "schedule",
+      action: "telegram.schedule",
+      plan: "plan_schedule",
+      commit: "commit_schedule",
+      account: "work",
+      planInput: { account: "work", to: WORK_GROUP, text: "Conformance schedule.", at: CONFORMANCE_SCHEDULE_AT },
+      expectedPreviewOutput: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", text: POSTED_SCHEDULE, send_at: new Date(Math.floor(Date.parse(CONFORMANCE_SCHEDULE_AT) / 1000) * 1000).toISOString(), trust: "untrusted" },
+      expectedProvider: { method: "schedule", alias: "work", input: { chat: WORK_GROUP, text: POSTED_SCHEDULE, sendAt: Math.floor(Date.parse(CONFORMANCE_SCHEDULE_AT) / 1000) } },
+      expectedResult: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", text: POSTED_SCHEDULE, send_at: new Date(NEW_WORK_SCHEDULE.sendAt * 1000).toISOString(), scheduled_id: 1, trust: "untrusted" },
+      readback: async ({ plugin }) => ({ scheduled: answerOf(await plugin.call("scheduled_list", { account: "work", chat: WORK_GROUP })) }),
+      expectedReadback: { scheduled: scheduledListExpected(workGroupChatForReadback(), [NEW_WORK_SCHEDULE], BO_SENDER) },
+      effectPath: ["accounts", "work", "scheduled", WORK_GROUP, "1"],
+      effectOperation: "messages.schedule",
+      effectTarget: WORK_GROUP,
+      effectBefore: { present: false },
+      effectAfter: { present: true, value: NEW_WORK_SCHEDULE },
+    },
+    {
+      id: "schedule_cancel",
+      action: "telegram.schedule-cancel",
+      plan: "plan_schedule_cancel",
+      commit: "commit_schedule_cancel",
+      account: "personal",
+      planInput: { account: "personal", chat: PERSONAL_GROUP, scheduled: 1 },
+      expectedPreviewOutput: { account: "personal", chat_id: PERSONAL_GROUP, chat: "Design Team", scheduled_id: 1, text: "Seeded personal schedule.", files: 0, send_at: new Date(SEEDED_SCHEDULE_AT * 1000).toISOString(), trust: "untrusted" },
+      expectedProvider: { method: "cancelScheduled", alias: "personal", input: { chat: PERSONAL_GROUP, id: 1 } },
+      expectedResult: { account: "personal", chat_id: PERSONAL_GROUP, chat: "Design Team", scheduled_id: 1, text: "Seeded personal schedule.", files: 0, send_at: new Date(SEEDED_SCHEDULE_AT * 1000).toISOString(), cancelled: true, trust: "untrusted" },
+      readback: async ({ plugin }) => ({ scheduled: answerOf(await plugin.call("scheduled_list", { account: "personal", chat: PERSONAL_GROUP })) }),
+      expectedReadback: { scheduled: scheduledListExpected(personalGroupChatForReadback(), [], ANA_SENDER) },
+      effectPath: ["accounts", "personal", "scheduled", PERSONAL_GROUP, "1"],
+      effectOperation: "scheduled.cancel",
+      effectTarget: PERSONAL_GROUP,
+      effectBefore: {
+        present: true,
+        value: {
+          chatId: PERSONAL_GROUP,
+          id: 1,
+          sendAt: SEEDED_SCHEDULE_AT,
+          out: true,
+          from: ANA_SENDER,
+          text: "Seeded personal schedule.",
+          files: [],
+        },
+      },
+      effectAfter: { present: false },
+    },
+    {
+      id: "poll",
+      action: "telegram.poll",
+      plan: "plan_poll",
+      commit: "commit_poll",
+      account: "work",
+      planInput: { account: "work", to: WORK_GROUP, question: "Conformance poll?", options: ["Yes", "No"], multiple: true, anonymous: false },
+      expectedPreviewOutput: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", question: POSTED_POLL_QUESTION, options: ["Yes", "No"], multiple: true, anonymous: false, trust: "untrusted" },
+      expectedProvider: { method: "createPoll", alias: "work", input: { chat: WORK_GROUP, question: POSTED_POLL_QUESTION, options: ["Yes", "No"], multiple: true, anonymous: false } },
+      expectedResult: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", question: POSTED_POLL_QUESTION, options: ["Yes", "No"], multiple: true, anonymous: false, message_id: 6, sent_at: new Date(CONFORMANCE_NOW_SEC * 1000).toISOString(), trust: "untrusted" },
+      readback: async ({ plugin }) => ({ poll: answerOf(await plugin.call("poll_read", { account: "work", chat: WORK_GROUP, message: 6 })) }),
+      expectedReadback: { poll: pollReadExpected(workGroupChatForReadback(), 6, NEW_WORK_POLL) },
+      effectPath: ["accounts", "work", "polls", WORK_GROUP, "6"],
+      effectOperation: "polls.create",
+      effectTarget: WORK_GROUP,
+      effectBefore: { present: false },
+      effectAfter: { present: true, value: NEW_WORK_POLL },
+    },
+    {
+      id: "invite",
+      action: "telegram.invite",
+      plan: "plan_invite",
+      commit: "commit_invite",
+      account: "work",
+      planInput: { account: "work", chat: WORK_GROUP, user: WORK_PRIVATE },
+      expectedPreviewOutput: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", user_id: WORK_PRIVATE, user: "Priya Example", trust: "untrusted" },
+      expectedProvider: { method: "invite", alias: "work", input: { chat: WORK_GROUP, user: WORK_PRIVATE } },
+      expectedResult: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", user_id: WORK_PRIVATE, user: "Priya Example", invited: true, trust: "untrusted" },
+      readback: async ({ plugin, fake }) => ({ members: memberIdsOf(fake, "work", WORK_GROUP), messages: await chatMessages(plugin, "work", WORK_GROUP) }),
+      expectedReadback: { members: [WORK_USER.id, WORK_PRIVATE], messages: [...EXISTING_WORK_GROUP].map(msgView).reverse() },
+      effectPath: ["accounts", "work", "members", WORK_GROUP],
+      effectOperation: "members.invite",
+      effectTarget: WORK_GROUP,
+      effectBefore: { present: true, value: [WORK_USER.id] },
+      effectAfter: { present: true, value: [WORK_USER.id, WORK_PRIVATE] },
+    },
+    {
+      id: "forward",
+      action: "telegram.forward",
+      plan: "plan_forward",
+      commit: "commit_forward",
+      account: "personal",
+      planInput: { account: "personal", from_chat: PERSONAL_PRIVATE, message: 2, to: PERSONAL_GROUP },
+      expectedPreviewOutput: { account: "personal", from_chat_id: PERSONAL_PRIVATE, from_chat: "Kai Example", message_id: 2, to_chat_id: PERSONAL_GROUP, to_chat: "Design Team", text: "Personal document message.", files: 1, trust: "untrusted" },
+      expectedProvider: { method: "forward", alias: "personal", input: { fromChat: PERSONAL_PRIVATE, toChat: PERSONAL_GROUP, id: 2 } },
+      expectedResult: { account: "personal", from_chat_id: PERSONAL_PRIVATE, from_chat: "Kai Example", message_id: 2, to_chat_id: PERSONAL_GROUP, to_chat: "Design Team", text: "Personal document message.", files: 1, forwarded_message_id: 5, sent_at: new Date(CONFORMANCE_NOW_SEC * 1000).toISOString(), trust: "untrusted" },
+      readback: async ({ plugin }) => ({ destination: await chatMessages(plugin, "personal", PERSONAL_GROUP), source: await chatMessages(plugin, "personal", PERSONAL_PRIVATE) }),
+      expectedReadback: {
+        destination: [NEW_PERSONAL_FORWARD, ...[...EXISTING_PERSONAL_GROUP].reverse()].map(msgView),
+        source: [...EXISTING_PERSONAL_PRIVATE].map(msgView).reverse(),
+      },
+      effectPath: ["accounts", "personal", "messages", PERSONAL_GROUP, "5"],
+      effectOperation: "messages.forward",
+      effectTarget: PERSONAL_GROUP,
+      effectBefore: { present: false },
+      effectAfter: { present: true, value: NEW_PERSONAL_FORWARD },
+    },
+    {
+      id: "pin",
+      action: "telegram.pin",
+      plan: "plan_pin",
+      commit: "commit_pin",
+      account: "work",
+      planInput: { account: "work", chat: WORK_GROUP, message: 4 },
+      expectedPreviewOutput: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", message_id: 4, notify: false, trust: "untrusted" },
+      expectedProvider: { method: "pin", alias: "work", input: { chat: WORK_GROUP, id: 4, notify: false } },
+      expectedResult: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", message_id: 4, notify: false, pinned: true, trust: "untrusted" },
+      readback: async ({ plugin, fake }) => ({ pinned: pinnedIdsOf(fake, "work", WORK_GROUP), messages: await chatMessages(plugin, "work", WORK_GROUP) }),
+      expectedReadback: { pinned: [2, 4], messages: [...EXISTING_WORK_GROUP].map(msgView).reverse() },
+      effectPath: ["accounts", "work", "pinned", WORK_GROUP],
+      effectOperation: "messages.pin",
+      effectTarget: WORK_GROUP,
+      effectBefore: { present: true, value: [2] },
+      effectAfter: { present: true, value: [2, 4] },
+    },
+    {
+      id: "unpin",
+      action: "telegram.unpin",
+      plan: "plan_unpin",
+      commit: "commit_unpin",
+      account: "work",
+      planInput: { account: "work", chat: WORK_GROUP, message: 2 },
+      expectedPreviewOutput: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", message_id: 2, trust: "untrusted" },
+      expectedProvider: { method: "unpin", alias: "work", input: { chat: WORK_GROUP, id: 2 } },
+      expectedResult: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", message_id: 2, unpinned: true, trust: "untrusted" },
+      readback: async ({ plugin, fake }) => ({ pinned: pinnedIdsOf(fake, "work", WORK_GROUP), messages: await chatMessages(plugin, "work", WORK_GROUP) }),
+      expectedReadback: { pinned: [], messages: [...EXISTING_WORK_GROUP].map(msgView).reverse() },
+      effectPath: ["accounts", "work", "pinned", WORK_GROUP],
+      effectOperation: "messages.pin",
+      effectTarget: WORK_GROUP,
+      effectBefore: { present: true, value: [2] },
+      effectAfter: { present: false },
+    },
+    {
+      id: "archive",
+      action: "telegram.archive",
+      plan: "plan_archive",
+      commit: "commit_archive",
+      account: "personal",
+      planInput: { account: "personal", chat: PERSONAL_PRIVATE, archived: true },
+      expectedPreviewOutput: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", archived: true, trust: "untrusted" },
+      expectedProvider: { method: "archive", alias: "personal", input: { chat: PERSONAL_PRIVATE, archived: true } },
+      expectedResult: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", archived: true, done: true, trust: "untrusted" },
+      readback: async ({ plugin }) => ({ row: await chatsSnapshotRow(plugin, "personal", PERSONAL_PRIVATE), messages: await chatMessages(plugin, "personal", PERSONAL_PRIVATE) }),
+      expectedReadback: {
+        row: { id: PERSONAL_PRIVATE, title: "Kai Example", kind: "user", username: "kaiexample", unread: 1, mentions: 0, last_activity: new Date((CONFORMANCE_T0 + 20) * 1000).toISOString(), archived: true, muted: false },
+        messages: [...EXISTING_PERSONAL_PRIVATE].map(msgView).reverse(),
+      },
+      effectPath: ["accounts", "personal", "chats", PERSONAL_PRIVATE, "archived"],
+      effectOperation: "chats.archive",
+      effectTarget: PERSONAL_PRIVATE,
+      effectBefore: { present: true, value: false },
+      effectAfter: { present: true, value: true },
+    },
+    {
+      id: "poll_close",
+      action: "telegram.poll-close",
+      plan: "plan_poll_close",
+      commit: "commit_poll_close",
+      account: "work",
+      planInput: { account: "work", chat: WORK_GROUP, message: 5 },
+      expectedPreviewOutput: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", message_id: 5, question: "Which day works?", trust: "untrusted" },
+      expectedProvider: { method: "closePoll", alias: "work", input: { chat: WORK_GROUP, id: 5 } },
+      expectedResult: { account: "work", chat_id: WORK_GROUP, chat: "Bo Team", message_id: 5, question: "Which day works?", closed: true, total_voters: 3, trust: "untrusted" },
+      readback: async ({ plugin }) => ({ poll: answerOf(await plugin.call("poll_read", { account: "work", chat: WORK_GROUP, message: 5 })) }),
+      expectedReadback: { poll: pollReadExpected(workGroupChatForReadback(), 5, CLOSED_WORK_POLL) },
+      effectPath: ["accounts", "work", "polls", WORK_GROUP, "5"],
+      effectOperation: "polls.close",
+      effectTarget: WORK_GROUP,
+      effectBefore: { present: true, value: WORK_POLL },
+      effectAfter: { present: true, value: CLOSED_WORK_POLL },
+    },
+    {
+      id: "file_export",
+      action: "telegram.file-export",
+      plan: "plan_file_export",
+      commit: "commit_file_export",
+      account: "personal",
+      planInput: { account: "personal", chat: PERSONAL_PRIVATE, message: 2 },
+      expectedPreviewOutput: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", message_id: 2, file_index: 0, file: { kind: "document", name: "conformance.txt", mime: "text/plain", size: PERSONAL_FILE_BYTES.length }, path: FILE_EXPORT_PATH, trust: "untrusted" },
+      expectedProvider: { method: "download", alias: "personal", input: { chat: PERSONAL_PRIVATE, id: 2, index: 0, maxBytes: 20 * 1024 * 1024 } },
+      expectedResult: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", message_id: 2, file_index: 0, file: { kind: "document", name: "conformance.txt", mime: "text/plain", size: PERSONAL_FILE_BYTES.length }, path: FILE_EXPORT_PATH, bytes: PERSONAL_FILE_BYTES.length, saved: true, trust: "untrusted" },
+      readback: async ({ folder }) => ({ ...sortedFiles(folder) }),
+      expectedReadback: {
+        folderMode: 0o700,
+        files: { [FILE_EXPORT_PATH]: { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 } },
+      },
+      effectPath: ["files", FILE_EXPORT_PATH],
+      effectOperation: "files.export",
+      effectTarget: FILE_EXPORT_PATH,
+      effectBefore: { present: false },
+      effectAfter: { present: true, value: { bytes: PERSONAL_FILE_BYTES.length, text: "personal document body\n", mode: 0o600 } },
+      useFolder: true,
+    },
+    {
+      id: "file_read",
+      action: undefined,
+      plan: "file_read",
+      commit: undefined,
+      account: "work",
+      planInput: { account: "work", chat: WORK_PRIVATE, message: 2, file: 0 },
+      expectedPreviewOutput: undefined,
+      expectedProvider: { method: "download", alias: "work", input: { chat: WORK_PRIVATE, id: 2, index: 0, maxBytes: 20 * 1024 * 1024 } },
+      expectedResult: { account: "work", chat: { id: WORK_PRIVATE, kind: "user", title: "Priya Example", username: "priyaexample" }, message_id: 2, file: { kind: "document", name: "work-report.txt", mime: "text/plain", size: WORK_FILE_BYTES.length }, path: FILE_READ_PATH, bytes: WORK_FILE_BYTES.length, trust: "untrusted" },
+      readback: async ({ folder }) => ({ ...sortedFiles(folder) }),
+      expectedReadback: {
+        folderMode: 0o700,
+        files: { [FILE_READ_PATH]: { bytes: WORK_FILE_BYTES.length, text: "work report body\n", mode: 0o600 } },
+      },
+      effectPath: ["files", FILE_READ_PATH],
+      effectOperation: "files.read",
+      effectTarget: FILE_READ_PATH,
+      effectBefore: { present: false },
+      effectAfter: { present: true, value: { bytes: WORK_FILE_BYTES.length, text: "work report body\n", mode: 0o600 } },
+      useFolder: true,
+    },
+  ]
+
+  const cases: TelegramConformanceCase[] = bases.map((base) => {
+    const effectValue = effect(
+      base.effectOperation,
+      base.account,
+      base.effectTarget,
+      base.effectPath,
+      base.effectBefore ?? { present: false },
+      base.effectAfter ?? { present: false },
+    )
+    return {
+      ...base,
+      other: base.account === "work" ? "personal" : "work",
+      commit: base.commit,
+      effect: effectValue,
+      effectKey: base.commit ?? base.plan,
+      useFolder: base.useFolder === true,
+    } as TelegramConformanceCase
+  })
+
+  const extraSendFiles: TelegramConformanceCase = {
+    id: "send_files",
+    action: "telegram.send",
+    plan: "plan_send",
+    commit: "commit_send",
+    account: "personal",
+    other: "work",
+    planInput: { account: "personal", to: PERSONAL_PRIVATE, text: "Conformance files.", files: ["conformance-send.txt"] },
+    useFolder: true,
+    expectedPreviewOutput: { account: "personal", chat_id: PERSONAL_PRIVATE, chat: "Kai Example", text: POSTED_FILES, files: [{ name: "conformance-send.txt", size: SEND_FILE_BYTES.length }], trust: "untrusted" },
+    expectedProvider: {
+      method: "sendFiles",
+      alias: "personal",
+      input: { chat: PERSONAL_PRIVATE, caption: POSTED_FILES, files: [{ name: "conformance-send.txt", bytes: SEND_FILE_BYTES }] },
+    },
+    expectedResult: {
+      account: "personal",
+      chat_id: PERSONAL_PRIVATE,
+      chat: "Kai Example",
+      text: POSTED_FILES,
+      files: [{ name: "conformance-send.txt", size: SEND_FILE_BYTES.length }],
+      message_id: 8,
+      message_ids: [8],
+      sent_at: new Date(CONFORMANCE_NOW_SEC * 1000).toISOString(),
+      trust: "untrusted",
+    },
+    readback: async ({ plugin, folder }) => {
+      const messages = await chatMessages(plugin, "personal", PERSONAL_PRIVATE)
+      const fileRead = answerOf(await plugin.call("file_read", { account: "personal", chat: PERSONAL_PRIVATE, message: 8 }))
+      return { messages, fileRead, ...sortedFiles(folder) }
+    },
+    expectedReadback: {
+      messages: [NEW_PERSONAL_SENT_FILE_MESSAGE, ...[...EXISTING_PERSONAL_PRIVATE].reverse()].map(msgView),
+      fileRead: {
+        account: "personal",
+        chat: { id: PERSONAL_PRIVATE, kind: "user", title: "Kai Example", username: "kaiexample" },
+        message_id: 8,
+        file: { kind: "document", name: "conformance-send.txt", size: SEND_FILE_BYTES.length },
+        path: FILE_SEND_PATH,
+        bytes: SEND_FILE_BYTES.length,
+        trust: "untrusted",
+      },
+      folderMode: 0o700,
+      files: { [FILE_SEND_PATH]: { bytes: SEND_FILE_BYTES.length, text: "attachment body\n", mode: 0o600 } },
+    },
+    effect: effect("messages.send", "personal", PERSONAL_PRIVATE, ["accounts", "personal", "messages", PERSONAL_PRIVATE, "8"], { present: false }, { present: true, value: NEW_PERSONAL_SENT_FILE_MESSAGE }),
+    effectKey: "commit_send",
+    effectOperation: "messages.send",
+    effectTarget: PERSONAL_PRIVATE,
+  }
+
+  const inputs: Record<string, Readonly<Record<string, unknown>>> = {}
+  for (const item of [...cases, extraSendFiles]) inputs[item.plan] ??= structuredClone(item.planInput)
+  for (const cursor of cursorMetadata()) inputs[cursor.method] = structuredClone(cursor.input)
+
+  const expectedEffects: Record<string, SyntheticExpectedEffect> = {}
+  for (const item of cases) expectedEffects[item.effectKey] = item.effect
+
+  const initialStateValue = initial.state
+  const fixture = syntheticProviderFixture({
+    plugin: manifest.plugin.name,
+    accounts: [
+      { alias: "work", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-work" },
+      { alias: "personal", profile: { access: "write", attribution: true }, credential: "synthetic-telegram-personal" },
+    ],
+    state: initialStateValue,
+    inputs,
+    expectedEffects,
+    answerAsk: () => "approve",
+  })
+
+  return { fixture, cases, extraSendFiles, cursors: cursorCases() }
+}
+
+/** Build the canonical fixture only, for a caller that wants the public `syntheticProviderFixture` value. */
+export async function telegramConformanceFixture(): Promise<SyntheticProviderFixture> {
+  return (await createTelegramSyntheticFixture()).fixture
+}
+
+/**
+ * Accept a caller's public `SyntheticProviderFixture` and return the typed cases driven by its `inputs` and
+ * `expectedEffects`. The returned `fixture` is the caller's trusted value; this factory does not pretend the contract's
+ * generic HTTP/MCP runner can execute the MTProto provider.
+ */
+export async function telegramConformanceCases(fixture: SyntheticProviderFixture): Promise<{
+  readonly fixture: SyntheticProviderFixture
+  readonly cases: readonly TelegramConformanceCase[]
+  readonly extraSendFiles: TelegramConformanceCase
+  readonly cursors: readonly TelegramCursorCase[]
+}> {
+  if (!isTrustedSyntheticFixture(fixture)) {
+    throw new Error("SYNTHETIC_FIXTURE_UNTRUSTED: pass the public syntheticProviderFixture value created by the contract factory")
+  }
+  assert.equal(fixture.plugin, manifest.plugin.name)
+  const created = await createTelegramSyntheticFixture()
+  const requiredInputs = new Set([...created.cases.map((item) => item.plan), ...created.cursors.map((item) => item.method)])
+  const requiredEffects = new Set(created.cases.map((item) => item.effectKey))
+  assert.deepEqual(Object.keys(fixture.inputs).filter((key) => requiredInputs.has(key)).sort(), [...requiredInputs].sort(), "fixture inputs")
+  assert.deepEqual(Object.keys(fixture.expectedEffects).sort(), [...requiredEffects].sort(), "fixture expectedEffects")
+  const cases = created.cases.map((item) => ({
+    ...item,
+    planInput: fixture.inputs[item.plan] as Readonly<Record<string, unknown>>,
+    effect: fixture.expectedEffects[item.effectKey] as SyntheticExpectedEffect,
+  }))
+  const extraSendFiles = created.extraSendFiles
+  const cursors = created.cursors.map((cursor) => ({
+    ...cursor,
+    input: fixture.inputs[cursor.method] as Readonly<Record<string, unknown>>,
+  }))
+  return { fixture, cases, extraSendFiles, cursors }
+}
+
+/** Prepare a temporary working folder with the files a case needs. */
+export function prepareWorkingFolder(caseId: string, folder: string): void {
+  mkdirSync(folder, { recursive: true })
+  if (caseId === "send_files") writeFileSync(join(folder, "conformance-send.txt"), SEND_FILE_BYTES)
+}
+
+/** The write/effect provider methods of every case, used for attempt counts. */
+export const EFFECT_METHODS: ReadonlySet<string> = new Set([
+  "send",
+  "sendFiles",
+  "edit",
+  "remove",
+  "markRead",
+  "saveDraft",
+  "react",
+  "schedule",
+  "cancelScheduled",
+  "createPoll",
+  "invite",
+  "forward",
+  "pin",
+  "unpin",
+  "archive",
+  "closePoll",
+  "download",
+])
+
+/** Check one expected transition against before/after snapshots, returning a mismatch description or undefined. */
+export function transitionMismatch(
+  beforeSnapshot: unknown,
+  afterSnapshot: unknown,
+  transition: SyntheticStateTransition,
+): string | undefined {
+  const before = valueAtPath(beforeSnapshot, transition.path)
+  const after = valueAtPath(afterSnapshot, transition.path)
+  if (Object.hasOwn(transition, "before")) {
+    const problem = mismatchOf(before, transition.before, `before ${transition.path.join(".")}`)
+    if (problem !== undefined) return problem
+  } else if (before !== undefined) {
+    return `before ${transition.path.join(".")}: expected absent, saw ${JSON.stringify(before)}`
+  }
+  if (Object.hasOwn(transition, "after")) {
+    const problem = mismatchOf(after, transition.after, `after ${transition.path.join(".")}`)
+    if (problem !== undefined) return problem
+  } else if (after !== undefined) {
+    return `after ${transition.path.join(".")}: expected absent, saw ${JSON.stringify(after)}`
+  }
+  return undefined
+}
+
