@@ -1,0 +1,43 @@
+# telegram-plugin
+
+> Conforming OpenCode plugin for a person's own Telegram account: integration accounts, a plain-data port, eight sources, fifty-five methods and eighteen previewed actions.
+
+## Start here
+
+- [Home](./): Overview, declarations and requirements.
+- [Installation](getting-started/installation/): Install the plugin and start OpenCode.
+- [Quick start](getting-started/quick-start/): Configure aliases, call the reads and preview and commit every action.
+
+## Guides
+
+- [Guides overview](guides/): Reading, changing and the options day to day.
+- [Accounts](accounts/): The integration mechanism and how to pick an account.
+- [Configuration](configuration/): Every option and a full example.
+- [Automations](automations/): Follow the Telegram change nudge on a timer.
+- [Security](security/): What leaves the machine, credentials and local storage.
+
+## Reference
+
+- [Contract](reference/contract/): The plugin boundary, methods and host guarantees.
+- [Capabilities](capabilities/): Every method, source, action and bus event.
+- [Access](reference/access/): Permission classes, effects and access levels.
+- [Errors](reference/errors/): Error codes and the next step.
+
+## Development
+
+- [Architecture](architecture/): Layers, plain-data port, handlers and modules.
+- [Testing](development/testing/): Unit, host, conformance and documentation checks.
+- [CI](development/ci/): The check, install, docs, actionlint, brand and repository standard jobs.
+- [Release](development/release/): Tagged releases, tarball contents and checksums.
+- [Decision 0001: Personal accounts only](decisions/0001-personal-accounts-only/): Why the plugin serves personal accounts only.
+
+## Skills and repository files
+
+- [Telegram skill](https://github.com/we-the-rebel-alliance/telegram-plugin/blob/master/skills/telegram/SKILL.md): Accounts, access, errors and the Telegram workflow skills.
+- [Telegram search skill](https://github.com/we-the-rebel-alliance/telegram-plugin/blob/master/skills/telegram-search/SKILL.md): Search and read workflow for Telegram content.
+- [README](https://github.com/we-the-rebel-alliance/telegram-plugin/blob/master/README.md): Repository overview and contract summary.
+- [Contributing](https://github.com/we-the-rebel-alliance/telegram-plugin/blob/master/CONTRIBUTING.md): How to build, test and propose changes.
+- [Changelog](https://github.com/we-the-rebel-alliance/telegram-plugin/blob/master/CHANGELOG.md): Release history.
+- [Licence](https://github.com/we-the-rebel-alliance/telegram-plugin/blob/master/LICENSE): MIT licence text.
+- [Notice](https://github.com/we-the-rebel-alliance/telegram-plugin/blob/master/NOTICE): Attribution notices.
+- [Agent instructions](https://github.com/we-the-rebel-alliance/telegram-plugin/blob/master/AGENTS.md): Repository rules for coding agents.

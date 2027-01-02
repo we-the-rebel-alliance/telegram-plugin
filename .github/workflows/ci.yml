@@ -99,10 +99,13 @@ jobs:
       runner: boxd-public
 
   repo-check:
-    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-repository-check.yml@master
+    uses: we-the-rebel-alliance/.github/.github/workflows/reusable-repository-check-v2.yml@1d5cdcc4ce63e6419b3a53ed2f0ce13aa1f173d1
     with:
       runner: boxd-public
       kind: plugin
+      scripts_ref: 1d5cdcc4ce63e6419b3a53ed2f0ce13aa1f173d1
+      check_site_assets: true
+      check_llms: true
 
   brand:
     name: brand
