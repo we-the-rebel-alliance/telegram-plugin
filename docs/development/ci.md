@@ -11,7 +11,7 @@ waits for approval before it runs there.
 | `install` | installs OpenCode 2.6.7 in an isolated `HOME` and the pushed commit as a plugin, then proves the package carries `dist/index.js` |
 | `docs` | calls `reusable-docs.yml@master` to build the site with `mkdocs build --strict` |
 | `actionlint` | calls `reusable-actionlint.yml@master` to check every workflow |
-| `repo-check` | calls `reusable-repository-check.yml@master` (`kind: plugin`) for repository standards |
+| `repo-check` | calls `reusable-repository-check-v2.yml` at the reviewed commit `1d5cdcc4ce63e6419b3a53ed2f0ce13aa1f173d1` with `kind: plugin`, `scripts_ref` on the same commit, `check_site_assets: true` and `check_llms: true` for repository standards and the built site's asset and `llms.txt` checks |
 | `brand` | runs `scripts/brand-guard.mjs --self-test`, then the guard, so no runtime file names a product of ours |
 | `ci` | passes only when the six jobs above passed |
 
